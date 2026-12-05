@@ -525,6 +525,9 @@ pub const CARD_BLOCK_INDENT_MAX: usize = 80;
 /// so the commit message keeps room. A longer commit is refused where asked about, never cut:
 /// a person cannot read more before deciding, and `git push` carries large changes.
 pub const CARD_COMMIT_ACTIONS_MAX: u32 = 100;
+/// The most named inputs a card lists, one line each (the `inputs` decoder): GitHub starts a
+/// workflow with at most 25. More is refused where asked about, never cut.
+pub const CARD_INPUTS_MAX: u32 = 25;
 /// (P6-CARD-1) Reads one approval entry may declare, and the gateway makes per card: two cover
 /// "the thing and what it sits in" and bound the work a held request can cause.
 pub const CARD_LOOKUPS_MAX: usize = 2;

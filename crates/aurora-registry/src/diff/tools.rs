@@ -371,6 +371,7 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             one_of: _,
             json_only: _,
             empty_ok: _,
+            refuse_body: _,
         } = check;
         let Approval {
             // `card`.
@@ -426,6 +427,9 @@ const _: fn(&ToolRoute, &WhenBody, &AnswerShape) = |route, when, shape| {
         refuse_query: _,
         body_check: _,
         answer_shape: _,
+        // Only takes more out of an answer already reduced to the shape: losing it hands a
+        // caller nothing the shape withholds.
+        needs_header: _,
     } = route;
     let WhenBody {
         member: _,

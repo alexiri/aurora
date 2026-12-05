@@ -2173,8 +2173,19 @@ impl PolicyHandler {
         // anyway is withheld, never streamed unchecked). Removed before injection, so no
         // signature covers the header.
         let answer = route
-            .and_then(|r| r.answer_shape.clone())
-            .map(AnswerFilter::Shape)
+            .and_then(|r| {
+                Some(AnswerFilter::Shape(Box::new(
+                    aurora_registry::manifest::Reduction {
+                        shape: r.answer_shape.clone()?,
+                        needs_header: r.needs_header.clone(),
+                        origin: aurora_registry::manifest::Origin {
+                            https: scheme == crate::pipeline::Scheme::Https,
+                            host: host.clone(),
+                            port,
+                        },
+                    },
+                )))
+            })
             .or_else(|| {
                 tool.and_then(|t| t.project.clone())
                     .map(AnswerFilter::Project)

@@ -101,6 +101,9 @@ pub struct BodyCheck {
     /// there is held to every other part.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty_ok: bool,
+    /// A request with any body at all is refused: a write whose card says nothing of a body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refuse_body: bool,
 }
 
 /// An entry rule of [`BodyCheck::entry_len`].
@@ -319,7 +322,12 @@ impl BodyCheck {
         // A rule that also requires the key: kept only as a rule.
         let never = |_: &String| false;
 
-        (self.empty_ok && !was.empty_ok)
+        // No body at all is stricter than whatever else a check says.
+        if self.refuse_body {
+            return false;
+        }
+        was.refuse_body
+            || (self.empty_ok && !was.empty_ok)
             // (FIX-343) Another type the body is read as.
             || (was.json_only && self.media_type != was.media_type)
             || was.refuse_keys.iter().any(|k| !refuses(k))
@@ -394,6 +402,10 @@ impl BodyCheck {
     /// Why the body violates the shape, in words shown to the agent (`None` = it may pass).
     #[must_use]
     pub fn violation(&self, body: &[u8], truncated: bool) -> Option<String> {
+        if self.refuse_body {
+            return (truncated || !body.is_empty())
+                .then(|| "this request takes no body: send it without one".into());
+        }
         if self.empty_ok && !truncated && body.is_empty() {
             return None;
         }

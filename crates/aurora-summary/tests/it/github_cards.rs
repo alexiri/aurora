@@ -382,7 +382,7 @@ fn every_member_an_added_github_write_may_send_is_a_whole_row_of_its_card() {
                     ) && !format!("{:?}", f.source).starts_with("Body");
                 assert!(f.whole || number, "{app} {tool}: `{}` can be cut", f.label);
             }
-            if format!("{check:?}").contains("refuse_body: true") {
+            if check.refuse_body {
                 continue;
             }
             assert!(

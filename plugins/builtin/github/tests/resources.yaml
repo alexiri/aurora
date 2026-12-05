@@ -149,9 +149,9 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/releases/latest" }
   expect: { app: github, tool: list_releases }
-- name: "negative list_releases: creating a release selects no tool"
+- name: "negative list_releases: deleting a release selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
-  request: { method: POST, url: "https://api.github.com/repos/example/demo/releases", headers: { content-type: application/json }, body: '{"tag_name":"v1"}' }
+  request: { method: DELETE, url: "https://api.github.com/repos/example/demo/releases/1" }
   expect: { app: github, no_tool: true }
 - name: "list_issue_events"
   connection: { credentials: { access_token: "tok-fixture-1" } }
@@ -237,10 +237,10 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/actions/workflows/ci.yml/runs" }
   expect: { app: github, tool: list_workflows }
-- name: "negative list_workflows: starting a workflow selects no tool"
+- name: "negative list_workflows: starting a workflow is no read"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/actions/workflows/ci.yml/dispatches", headers: { content-type: application/json }, body: '{"ref":"main"}' }
-  expect: { app: github, no_tool: true }
+  expect: { app: github, tool: dispatch_workflow }
 - name: "list_workflow_runs: the jobs of a run"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/actions/runs/8/jobs" }
@@ -420,4 +420,45 @@
 - name: "negative cancel_workflow_run: forcing a cancel selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/actions/runs/8/force-cancel" }
+  expect: { app: github, no_tool: true }
+- name: "refused cancel_workflow_run input: a cancel takes no body"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://api.github.com/repos/example/demo/actions/runs/8/cancel", headers: { content-type: application/json }, body: '{}' }
+  expect: { app: github, refused: tool_body_refused }
+- name: "dispatch_workflow: with inputs"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://api.github.com/repos/example/demo/actions/workflows/ci.yml/dispatches", headers: { content-type: application/json }, body: '{"ref":"main","inputs":{"target":"staging"}}' }
+  expect:
+    app: github
+    tool: dispatch_workflow
+    summary: { title: "start an Actions workflow", fields: { Owner: example, Repository: demo, Workflow: ci.yml, Ref: main, Inputs: '"target" = "staging"' } }
+- name: "negative dispatch_workflow: disabling a workflow selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://api.github.com/repos/example/demo/actions/workflows/ci.yml/disable" }
+  expect: { app: github, no_tool: true }
+- name: "create_release: the card shows every member"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.github.com/repos/example/demo/releases"
+    headers: { content-type: application/json }
+    body: '{"tag_name":"v1.2.0","target_commitish":"main","name":"One two","body":"Notes","draft":false,"prerelease":true,"make_latest":"true","generate_release_notes":false,"discussion_category_name":"News"}'
+  expect:
+    app: github
+    tool: create_release
+    summary: { title: "create a release", fields: { Owner: example, Repository: demo, Tag: v1.2.0, "Tag made from": main, Name: "One two", Notes: Notes, Draft: "false", "Pre-release": "true", "Mark as latest": "true", "Add generated notes": "false", "Discussion in": News } }
+- name: "negative create_release: editing a release selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PATCH, url: "https://api.github.com/repos/example/demo/releases/1" }
+  expect: { app: github, no_tool: true }
+- name: "create_commit_status"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://api.github.com/repos/example/demo/statuses/6dcb09b5b57875f334f61aebed695e2e4193db5e", headers: { content-type: application/json }, body: '{"state":"success","context":"ci/build","description":"Passed","target_url":"https://ci.example.org/runs/8"}' }
+  expect:
+    app: github
+    tool: create_commit_status
+    summary: { title: "set a commit status", fields: { Owner: example, Repository: demo, Commit: "6dcb09b5b57875f334f61aebed695e2e4193db5e", State: success, Check: "ci/build", Description: Passed, "Links to": "https://ci.example.org/runs/8" } }
+- name: "negative create_commit_status: PUT selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://api.github.com/repos/example/demo/statuses/abc123" }
   expect: { app: github, no_tool: true }

@@ -917,6 +917,11 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
                         || (form_doubt && form_first(steps))
                 }
                 Source::Query { .. } => query_doubt,
+                // A segment the server could read as another number than it says.
+                s @ Source::TailSegment {
+                    name_or_number: true,
+                    ..
+                } => source_value(s, inp).is_none(),
                 _ => false,
             };
             if blind {
@@ -1171,8 +1176,10 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
             (p.as_str(), true, true)
         }
         [Decoder::ContentSize(c)] => (c.content.as_str(), false, true),
+        [Decoder::Inputs(p)] => (p.as_str(), false, true),
         _ => return Member::AsRead,
     };
+    let named = matches!(steps.as_slice(), [Decoder::Inputs(_)]);
     let max_entries = matches!(steps.as_slice(), [Decoder::CommitActions(_)])
         .then_some(aurora_core::limits::CARD_COMMIT_ACTIONS_MAX as usize);
     if inp.truncated || pointer.contains('*') {
@@ -1189,6 +1196,23 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
         Lookup::Ambiguous => return Member::Unread,
     };
     match node {
+        Node::Object(members) if named => {
+            if members.is_empty() {
+                Member::Empty("(none)")
+            } else if members.len() > aurora_core::limits::CARD_INPUTS_MAX as usize {
+                Member::TooLong
+            } else if members
+                .iter()
+                .enumerate()
+                .all(|(i, (name, _))| members[..i].iter().all(|(other, _)| other != name))
+                && source_value(source, inp).is_some()
+            {
+                Member::AsRead
+            } else {
+                Member::Unread
+            }
+        }
+        _ if named => Member::Unread,
         // A content's size is shown, an empty one included, or the content cannot be measured.
         Node::Scalar(_) if decoded && !list => match source_value(source, inp) {
             Some(_) => Member::AsRead,
@@ -1306,6 +1330,41 @@ fn commit_lines(list: &serde_json::Value) -> Option<String> {
     }
     let lines: Vec<String> = list.iter().map(commit_line).collect::<Option<_>>()?;
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// The lines of a workflow's named inputs, in the order sent; `None` unless the object holds
+/// only strings, numbers and booleans, and no more of them than a card lists.
+fn input_lines(inputs: &serde_json::Value) -> Option<String> {
+    let inputs = inputs.as_object()?;
+    if inputs.len() > aurora_core::limits::CARD_INPUTS_MAX as usize {
+        return None;
+    }
+    let lines: Vec<String> = inputs
+        .iter()
+        .map(|(name, value)| {
+            let value = match value {
+                serde_json::Value::String(s) => quote(s),
+                serde_json::Value::Bool(_) | serde_json::Value::Number(_) => value.to_string(),
+                _ => return None,
+            };
+            Some(format!("{} = {value}", quote(name)))
+        })
+        .collect::<Option<_>>()?;
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// A path segment a server cannot read as another number than it says: plain digits (`0`, or
+/// digits with no leading zero), or a name that starts with a letter, `_` or `.`.
+fn reads_as_written(segment: &str) -> bool {
+    let number = segment == "0"
+        || (!segment.is_empty()
+            && !segment.starts_with('0')
+            && segment.bytes().all(|b| b.is_ascii_digit()));
+    number
+        || segment
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'_' | b'.'))
 }
 
 /// (FIX-343) How many Git LFS objects a list holds and their total size; `None` unless every
@@ -1510,6 +1569,7 @@ fn reads_document(d: &Decoder) -> bool {
             | Decoder::CommitActions(_)
             | Decoder::ContentSize(_)
             | Decoder::LfsObjects(_)
+            | Decoder::Inputs(_)
     )
 }
 
@@ -1550,7 +1610,8 @@ fn has_two_readings(steps: &[Decoder], body: &[u8]) -> bool {
             | Decoder::JsonText(p)
             | Decoder::Variables(p)
             | Decoder::CommitActions(p)
-            | Decoder::LfsObjects(p),
+            | Decoder::LfsObjects(p)
+            | Decoder::Inputs(p),
         ) => (vec![p], false),
         Some(Decoder::ContentSize(c)) => (vec![&c.content, &c.encoding], false),
         Some(Decoder::Graphql(_)) => (vec!["/query", "/operationName"], false),
@@ -1705,7 +1766,8 @@ fn members_read(steps: &[Decoder]) -> Vec<String> {
             | Decoder::JsonText(p)
             | Decoder::Variables(p)
             | Decoder::CommitActions(p)
-            | Decoder::LfsObjects(p),
+            | Decoder::LfsObjects(p)
+            | Decoder::Inputs(p),
         ) => first(p).into_iter().collect(),
         Some(Decoder::ContentSize(c)) => [&c.content, &c.encoding]
             .into_iter()
@@ -1816,7 +1878,13 @@ fn source_value(s: &Source, inp: &Input<'_>) -> Option<String> {
         // The repository and object names are no secrets, however long: the approver reads
         // them as they are sent.
         Source::Repository => repository(inp.raw_path),
-        Source::TailSegment { tail } => tail_match(tail, inp.raw_path).flatten().map(str::to_owned),
+        Source::TailSegment {
+            tail,
+            name_or_number,
+        } => tail_match(tail, inp.raw_path)
+            .flatten()
+            .filter(|s| !name_or_number || reads_as_written(s))
+            .map(str::to_owned),
         Source::Words { text } => Some(text.clone()),
     }
 }
@@ -1934,6 +2002,9 @@ fn step(d: &Decoder, v: &Val) -> Option<Val> {
         }
         Decoder::LfsObjects(ptr) => {
             lfs_objects(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
+        }
+        Decoder::Inputs(ptr) => {
+            input_lines(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
         }
         Decoder::CommitActions(ptr) => {
             commit_lines(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)

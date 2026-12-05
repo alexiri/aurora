@@ -93,8 +93,9 @@ pub trait Retry: Send + 'static {
 pub enum AnswerFilter {
     /// A tool's `project`: the `$`-paths every item of its JSON answer keeps.
     Project(Vec<String>),
-    /// A route's `answer_shape`: the only parts, at every depth, of the JSON answer.
-    Shape(aurora_registry::manifest::AnswerShape),
+    /// A route's `answer_shape`: the only parts, at every depth, of the JSON answer (and what
+    /// of it is answered as an error, `needs_header`).
+    Shape(Box<aurora_registry::manifest::Reduction>),
 }
 
 /// Post-response hook (pipeline steps 14-15): guidance replacement and request log.

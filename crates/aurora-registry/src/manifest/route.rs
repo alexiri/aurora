@@ -31,6 +31,120 @@ pub struct ToolRoute {
     /// caller. Any other answer is withheld.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_shape: Option<AnswerShape>,
+    /// With `answer_shape`: entries of the answer whose next request needs a header the shape
+    /// drops are answered as errors instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_header: Option<NeedsHeader>,
+}
+
+/// Entries of the list `list` of an answer hold named requests to make next, under `actions`:
+/// `{href, header}`. One whose `header` carries `header` (a credential the caller is not given)
+/// and whose `href` is not on the server the request went to, where the gateway adds the
+/// connection's own, cannot be made. Its entry keeps what the shape keeps, loses `actions` and
+/// gets `error: {code: 403, message}`, so that a client gives up at once instead of trying,
+/// and asking, again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NeedsHeader {
+    pub list: String,
+    pub actions: String,
+    pub header: String,
+    /// What the caller is told; agent- and person-facing words.
+    pub message: String,
+}
+
+/// The server a request went to, as an answer's addresses are compared with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    pub https: bool,
+    pub host: String,
+    pub port: u16,
+}
+
+impl Origin {
+    /// `href` is an address on this server: its scheme, host and port. Anything not read as
+    /// plainly that is not.
+    fn holds(&self, href: &str) -> bool {
+        let (https, rest) = match (href.strip_prefix("https://"), href.strip_prefix("http://")) {
+            (Some(rest), _) => (true, rest),
+            (_, Some(rest)) => (false, rest),
+            _ => return false,
+        };
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((host, port)) if !port.contains(']') => match port.parse() {
+                Ok(port) => (host, port),
+                Err(_) => return false,
+            },
+            _ => (authority, if https { 443 } else { 80 }),
+        };
+        https == self.https && port == self.port && host.eq_ignore_ascii_case(&self.host)
+    }
+}
+
+impl NeedsHeader {
+    /// The action of `entry` cannot be made: see [`NeedsHeader`].
+    fn unusable(&self, entry: &Value, origin: &Origin) -> bool {
+        let Some(actions) = entry.get(&self.actions).and_then(Value::as_object) else {
+            return false;
+        };
+        actions.values().any(|a| {
+            let carries = a.get("header").and_then(Value::as_object).is_some_and(|h| {
+                h.iter()
+                    .any(|(k, v)| k.eq_ignore_ascii_case(&self.header) && !v.is_null())
+            });
+            carries
+                && !a
+                    .get("href")
+                    .and_then(Value::as_str)
+                    .is_some_and(|href| origin.holds(href))
+        })
+    }
+
+    /// `reduced`, the shape's reduction of `body`, with every entry that cannot be acted on
+    /// answered as an error. `None` when the two cannot be read side by side: withheld.
+    fn apply(&self, body: &[u8], reduced: &[u8], origin: &Origin) -> Option<Vec<u8>> {
+        let sent = read_unrepeated(body).ok()?;
+        let mut kept: Value = serde_json::from_slice(reduced).ok()?;
+        let Some(entries) = sent.get(&self.list).and_then(Value::as_array) else {
+            return Some(reduced.to_vec());
+        };
+        let out = kept.get_mut(&self.list)?.as_array_mut()?;
+        if out.len() != entries.len() {
+            return None;
+        }
+        for (sent, kept) in entries.iter().zip(out) {
+            if self.unusable(sent, origin) {
+                let kept = kept.as_object_mut()?;
+                kept.remove(&self.actions);
+                kept.insert(
+                    "error".to_owned(),
+                    serde_json::json!({"code": 403, "message": self.message}),
+                );
+            }
+        }
+        serde_json::to_vec(&kept).ok()
+    }
+}
+
+/// What a route lets of its answer reach a caller: its shape, and what it answers as errors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reduction {
+    pub shape: AnswerShape,
+    pub needs_header: Option<NeedsHeader>,
+    pub origin: Origin,
+}
+
+impl Reduction {
+    /// The answer as the caller gets it; `None` when it must be withheld.
+    #[must_use]
+    pub fn apply(&self, body: &[u8]) -> Option<Vec<u8>> {
+        let reduced = self.shape.reduce(body)?;
+        match &self.needs_header {
+            Some(n) => n.apply(body, &reduced, &self.origin),
+            None => Some(reduced),
+        }
+    }
 }
 
 impl ToolRoute {

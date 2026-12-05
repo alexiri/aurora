@@ -386,7 +386,7 @@ apps:
               json_only: true
               allow_keys: [labels]
               kinds: { labels: [strings] }
-          - { id: remove_issue_label, description: "Removes one label from an issue or pull request.", name: Remove a label, host: api.github.com, path: "/repos/*/*/issues/*/labels/*", number_segments: [5], methods: [DELETE], refuse_query: true }
+          - { id: remove_issue_label, description: "Removes one label from an issue or pull request.", name: Remove a label, host: api.github.com, path: "/repos/*/*/issues/*/labels/*", number_segments: [5], methods: [DELETE], refuse_query: true, body_check: &no_body { refuse_body: true } }
           - id: request_reviewers
             description: "Asks people or teams to review a pull request."
             name: Request reviewers
@@ -421,7 +421,40 @@ apps:
             methods: [POST]
             refuse_query: true
             body_check: *rerun_body
-          - { id: cancel_workflow_run, description: "Cancels an Actions run that is in progress.", name: Cancel an Actions run, host: api.github.com, path: "/repos/*/*/actions/runs/*/cancel", number_segments: [6], methods: [POST], refuse_query: true }
+          - { id: cancel_workflow_run, description: "Cancels an Actions run that is in progress.", name: Cancel an Actions run, host: api.github.com, path: "/repos/*/*/actions/runs/*/cancel", number_segments: [6], methods: [POST], refuse_query: true, body_check: *no_body }
+          - id: dispatch_workflow
+            description: "Starts an Actions workflow on a branch or tag, with its inputs."
+            name: Start an Actions workflow
+            host: api.github.com
+            path: "/repos/*/*/actions/workflows/*/dispatches"
+            methods: [POST]
+            refuse_query: true
+            body_check: &dispatch_body
+              json_only: true
+              allow_keys: [ref, inputs]
+              kinds: { ref: [string] }
+          - id: create_release
+            description: "Creates a release, and the tag for it where there is none."
+            name: Create a release
+            host: api.github.com
+            path: "/repos/*/*/releases"
+            methods: [POST]
+            refuse_query: true
+            body_check: &release_body
+              json_only: true
+              allow_keys: [tag_name, target_commitish, name, body, draft, prerelease, make_latest, generate_release_notes, discussion_category_name]
+              kinds: { tag_name: [string], target_commitish: [string], name: [string], body: [string], draft: [boolean], prerelease: [boolean], make_latest: [string], generate_release_notes: [boolean], discussion_category_name: [string] }
+          - id: create_commit_status
+            description: "Reports a check's result on a commit."
+            name: Set a commit status
+            host: api.github.com
+            path: "/repos/*/*/statuses/*"
+            methods: [POST]
+            refuse_query: true
+            body_check: &status_body
+              json_only: true
+              allow_keys: [state, context, description, target_url]
+              kinds: { state: [string], context: [string], description: [string], target_url: [string] }
           # Beside `git_push`: what `git lfs` writes. Only the members it sends, so that the
           # card shows what the request does.
           - id: git_lfs_push
@@ -457,6 +490,14 @@ apps:
                           expires_in: number
                           header: { Content-Type: string, Transfer-Encoding: string }
                         verify: { href: url, expires_at: string, expires_in: number }
+                # An upload or its confirmation that needs the `Authorization` the answer is
+                # passed on without, on another server, cannot be made: its object is
+                # answered as an error, so that `git-lfs` gives up instead of asking again.
+                needs_header: &lfs_needs_credential
+                  list: objects
+                  actions: actions
+                  header: Authorization
+                  message: "This new object cannot be uploaded through this connection: its upload needs a credential from this answer, which is not passed on. Do not retry; tell the person."
               - tail: "*.git/info/lfs/objects/verify"
                 methods: [POST]
                 refuse_query: true
@@ -582,23 +623,25 @@ apps:
         fields:
           - { label: Owner, source: path, segment: 1 }
           - { label: Repository, source: path, segment: 2 }
+      # The added writes. Every value is shown `whole` (a number in the address is digits), the
+      # repository as it is sent, so that a card never shows less than the request.
       update_pull:
         title: update a pull request
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*", whole: true }
           - { label: Pull request, source: path, segment: 5 }
           - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
           - { label: State, source: body, steps: [ { json: /state } ], whole: true }
           - { label: Into, source: body, steps: [ { json: /base } ], whole: true }
           - { label: Body, source: body, steps: [ { json: /body } ], whole: true }
-          - { label: Maintainers can push to it, source: body, steps: [ { json: /maintainer_can_modify } ] }
+          - { label: Maintainers can push to it, source: body, steps: [ { json: /maintainer_can_modify } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/pull/{path.5}"
       create_pull_review:
         title: review a pull request
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/reviews", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/reviews", whole: true }
           - { label: Pull request, source: path, segment: 5 }
           - { label: Verdict, source: body, steps: [ { json: /event } ], whole: true }
           - { label: Review, source: body, steps: [ { json: /body } ], whole: true }
@@ -607,8 +650,8 @@ apps:
       submit_pull_review:
         title: submit a pending review
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/reviews/*/events", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/reviews/*/events", whole: true }
           - { label: Pull request, source: path, segment: 5 }
           - { label: Review number, source: path, segment: 7 }
           - { label: Verdict, source: body, steps: [ { json: /event } ], whole: true }
@@ -617,25 +660,25 @@ apps:
       create_pull_review_comment:
         title: comment on a line of a pull request
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/comments", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/comments", whole: true }
           - { label: Pull request, source: path, segment: 5 }
           - { label: File, source: body, steps: [ { json: /path } ], whole: true }
-          - { label: Line, source: body, steps: [ { json: /line } ] }
-          - { label: Side, source: body, steps: [ { json: /side } ] }
-          - { label: Start line, source: body, steps: [ { json: /start_line } ] }
-          - { label: Start side, source: body, steps: [ { json: /start_side } ] }
-          - { label: Position in the diff, source: body, steps: [ { json: /position } ] }
-          - { label: Comments on, source: body, steps: [ { json: /subject_type } ] }
-          - { label: Reply to comment, source: body, steps: [ { json: /in_reply_to } ] }
+          - { label: Line, source: body, steps: [ { json: /line } ], whole: true }
+          - { label: Side, source: body, steps: [ { json: /side } ], whole: true }
+          - { label: Start line, source: body, steps: [ { json: /start_line } ], whole: true }
+          - { label: Start side, source: body, steps: [ { json: /start_side } ], whole: true }
+          - { label: Position in the diff, source: body, steps: [ { json: /position } ], whole: true }
+          - { label: Comments on, source: body, steps: [ { json: /subject_type } ], whole: true }
+          - { label: Reply to comment, source: body, steps: [ { json: /in_reply_to } ], whole: true }
           - { label: Commit, source: body, steps: [ { json: /commit_id } ], whole: true }
           - { label: Comment, source: body, steps: [ { json: /body } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/pull/{path.5}"
       reply_pull_review_comment:
         title: reply to a pull request line comment
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/comments/*/replies", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/comments/*/replies", whole: true }
           - { label: Pull request, source: path, segment: 5 }
           - { label: Reply to comment, source: path, segment: 7 }
           - { label: Reply, source: body, steps: [ { json: /body } ], whole: true }
@@ -643,24 +686,24 @@ apps:
       add_issue_labels:
         title: add labels to an issue or pull request
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/issues/*/labels", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/issues/*/labels", whole: true }
           - { label: Issue, source: path, segment: 5 }
           - { label: Labels added, source: body, steps: [ { json: "/labels/*" } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/issues/{path.5}"
       remove_issue_label:
         title: remove a label from an issue or pull request
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/issues/*/labels/*", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/issues/*/labels/*", whole: true }
           - { label: Issue, source: path, segment: 5 }
           - { label: Label removed, source: path_from, segment: 7, whole: true }
         link: "https://github.com/{path.2}/{path.3}/issues/{path.5}"
       request_reviewers:
         title: request reviews of a pull request
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/requested_reviewers", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/requested_reviewers", whole: true }
           - { label: Pull request, source: path, segment: 5 }
           - { label: Reviewers, source: body, steps: [ { json: "/reviewers/*" } ], whole: true }
           - { label: Teams, source: body, steps: [ { json: "/team_reviewers/*" } ], whole: true }
@@ -668,26 +711,62 @@ apps:
       rerun_workflow_run:
         title: run all jobs of an Actions run again
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/actions/runs/*/rerun", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/rerun", whole: true }
           - { label: Run, source: path, segment: 6 }
-          - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ] }
+          - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/actions/runs/{path.6}"
       rerun_failed_jobs:
         title: run the failed jobs of an Actions run again
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/actions/runs/*/rerun-failed-jobs", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/rerun-failed-jobs", whole: true }
           - { label: Run, source: path, segment: 6 }
-          - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ] }
+          - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/actions/runs/{path.6}"
       cancel_workflow_run:
         title: cancel an Actions run
         fields:
-          - { label: Owner, source: path, segment: 2 }
-          - { label: Repository, source: path, segment: 3 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/actions/runs/*/cancel", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/cancel", whole: true }
           - { label: Run, source: path, segment: 6 }
         link: "https://github.com/{path.2}/{path.3}/actions/runs/{path.6}"
+      dispatch_workflow:
+        title: start an Actions workflow
+        fields:
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/actions/workflows/*/dispatches", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/workflows/*/dispatches", whole: true }
+          # GitHub reads a name that starts otherwise by its leading digits: another workflow.
+          - { label: Workflow, source: tail_segment, tail: "repos/*/*/actions/workflows/{}/dispatches", name_or_number: true, whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref } ], whole: true }
+          - { label: Inputs, source: body, steps: [ { inputs: /inputs } ], whole: true }
+        link: "https://github.com/{path.2}/{path.3}/actions"
+      create_release:
+        title: create a release
+        fields:
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/releases", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/releases", whole: true }
+          - { label: Tag, source: body, steps: [ { json: /tag_name } ], whole: true }
+          - { label: Tag made from, source: body, steps: [ { json: /target_commitish } ], whole: true }
+          - { label: Name, source: body, steps: [ { json: /name } ], whole: true }
+          - { label: Notes, source: body, steps: [ { json: /body } ], whole: true }
+          - { label: Draft, source: body, steps: [ { json: /draft } ], whole: true }
+          - { label: Pre-release, source: body, steps: [ { json: /prerelease } ], whole: true }
+          - { label: Mark as latest, source: body, steps: [ { json: /make_latest } ], whole: true }
+          - { label: Add generated notes, source: body, steps: [ { json: /generate_release_notes } ], whole: true }
+          - { label: Discussion in, source: body, steps: [ { json: /discussion_category_name } ], whole: true }
+        link: "https://github.com/{path.2}/{path.3}/releases"
+      create_commit_status:
+        title: set a commit status
+        fields:
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/statuses/*", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/statuses/*", whole: true }
+          - { label: Commit, source: tail_segment, tail: "repos/*/*/statuses/{}", whole: true }
+          - { label: State, source: body, steps: [ { json: /state } ], whole: true }
+          - { label: Check, source: body, steps: [ { json: /context } ], whole: true }
+          - { label: Description, source: body, steps: [ { json: /description } ], whole: true }
+          - { label: Links to, source: body, steps: [ { json: /target_url } ], whole: true }
+        link: "https://github.com/{path.2}/{path.3}"
       # Each Git LFS request says what it does (`at` its path). Like a push, none shows a
       # file's content.
       git_lfs_push:
@@ -730,13 +809,17 @@ apps:
         issue comment endpoint. Only requests that are one of this app's operations are sent: any
         other path or method is refused, whatever you were granted; say so when you need one.
         Write a number as plain digits. Reviewing and line comments, changing a pull request,
-        adding or removing a label, asking for reviews and re-running or cancelling an Actions run
-        take no query string and only a JSON body with the documented fields, labels as
-        {"labels": ["name"]}; a review cannot carry its line comments, so post each on its own.
-        Git LFS files come down with a normal clone where git-lfs is installed. Uploading a file
-        GitHub does not already have through Git LFS does not work: GitHub asks for a credential
-        you are not given, so say so instead of retrying. Releasing another person's lock (git lfs
-        unlock --force) is asked about on its own: only do it when the person asks for it.
+        adding or removing a label, asking for reviews, starting a workflow, creating a release,
+        setting a commit status and re-running or cancelling an Actions run take no query string
+        and only a JSON body with the documented fields, labels as {"labels": ["name"]}; cancelling
+        a run and removing a label take no body. A review cannot carry its line comments, so post
+        each on its own. Name a workflow by its file name or its number; a file name that starts
+        with a digit cannot be shown for approval, so use its number. Git LFS files come down with
+        a normal clone where git-lfs is installed. Uploading a file GitHub does not already have
+        through Git LFS does not work: GitHub asks for a credential you are not given, so the push
+        fails with a message saying so; tell the person instead of retrying. Releasing another
+        person's lock (git lfs unlock --force) is asked about on its own: only do it when the
+        person asks for it.
   - about:
       id: github-ghes
       name: GitHub Enterprise Server
@@ -1020,7 +1103,7 @@ apps:
             methods: [POST]
             refuse_query: true
             body_check: *labels_body
-          - { id: remove_issue_label, description: "Removes one label from an issue or pull request.", name: Remove a label, host: "{instance}", path: "/api/v3/repos/*/*/issues/*/labels/*", number_segments: [7], methods: [DELETE], refuse_query: true }
+          - { id: remove_issue_label, description: "Removes one label from an issue or pull request.", name: Remove a label, host: "{instance}", path: "/api/v3/repos/*/*/issues/*/labels/*", number_segments: [7], methods: [DELETE], refuse_query: true, body_check: *no_body }
           - id: request_reviewers
             description: "Asks people or teams to review a pull request."
             name: Request reviewers
@@ -1048,7 +1131,31 @@ apps:
             methods: [POST]
             refuse_query: true
             body_check: *rerun_body
-          - { id: cancel_workflow_run, description: "Cancels an Actions run that is in progress.", name: Cancel an Actions run, host: "{instance}", path: "/api/v3/repos/*/*/actions/runs/*/cancel", number_segments: [8], methods: [POST], refuse_query: true }
+          - { id: cancel_workflow_run, description: "Cancels an Actions run that is in progress.", name: Cancel an Actions run, host: "{instance}", path: "/api/v3/repos/*/*/actions/runs/*/cancel", number_segments: [8], methods: [POST], refuse_query: true, body_check: *no_body }
+          - id: dispatch_workflow
+            description: "Starts an Actions workflow on a branch or tag, with its inputs."
+            name: Start an Actions workflow
+            host: "{instance}"
+            path: "/api/v3/repos/*/*/actions/workflows/*/dispatches"
+            methods: [POST]
+            refuse_query: true
+            body_check: *dispatch_body
+          - id: create_release
+            description: "Creates a release, and the tag for it where there is none."
+            name: Create a release
+            host: "{instance}"
+            path: "/api/v3/repos/*/*/releases"
+            methods: [POST]
+            refuse_query: true
+            body_check: *release_body
+          - id: create_commit_status
+            description: "Reports a check's result on a commit."
+            name: Set a commit status
+            host: "{instance}"
+            path: "/api/v3/repos/*/*/statuses/*"
+            methods: [POST]
+            refuse_query: true
+            body_check: *status_body
           - id: git_lfs_push
             description: "Uploads Git LFS files over HTTPS, locks files and releases this account's own locks."
             name: Upload Git LFS files and lock files
@@ -1063,6 +1170,7 @@ apps:
                 refuse_query: true
                 body_check: *lfs_upload_batch
                 answer_shape: *lfs_upload_answer
+                needs_header: *lfs_needs_credential
               - { tail: "storage/lfs/*/objects/*", methods: [PUT], refuse_query: true }
               - tail: "*.git/info/lfs/objects/verify"
                 methods: [POST]
@@ -1172,23 +1280,24 @@ apps:
         fields:
           - { label: Owner, source: path, segment: 1 }
           - { label: Repository, source: path, segment: 2 }
+      # The added writes, as on github.com.
       update_pull:
         title: update a pull request
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*", whole: true }
           - { label: Pull request, source: path, segment: 7 }
           - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
           - { label: State, source: body, steps: [ { json: /state } ], whole: true }
           - { label: Into, source: body, steps: [ { json: /base } ], whole: true }
           - { label: Body, source: body, steps: [ { json: /body } ], whole: true }
-          - { label: Maintainers can push to it, source: body, steps: [ { json: /maintainer_can_modify } ] }
+          - { label: Maintainers can push to it, source: body, steps: [ { json: /maintainer_can_modify } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/pull/{path.7}"
       create_pull_review:
         title: review a pull request
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/reviews", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/reviews", whole: true }
           - { label: Pull request, source: path, segment: 7 }
           - { label: Verdict, source: body, steps: [ { json: /event } ], whole: true }
           - { label: Review, source: body, steps: [ { json: /body } ], whole: true }
@@ -1197,8 +1306,8 @@ apps:
       submit_pull_review:
         title: submit a pending review
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/reviews/*/events", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/reviews/*/events", whole: true }
           - { label: Pull request, source: path, segment: 7 }
           - { label: Review number, source: path, segment: 9 }
           - { label: Verdict, source: body, steps: [ { json: /event } ], whole: true }
@@ -1207,25 +1316,25 @@ apps:
       create_pull_review_comment:
         title: comment on a line of a pull request
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/comments", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/comments", whole: true }
           - { label: Pull request, source: path, segment: 7 }
           - { label: File, source: body, steps: [ { json: /path } ], whole: true }
-          - { label: Line, source: body, steps: [ { json: /line } ] }
-          - { label: Side, source: body, steps: [ { json: /side } ] }
-          - { label: Start line, source: body, steps: [ { json: /start_line } ] }
-          - { label: Start side, source: body, steps: [ { json: /start_side } ] }
-          - { label: Position in the diff, source: body, steps: [ { json: /position } ] }
-          - { label: Comments on, source: body, steps: [ { json: /subject_type } ] }
-          - { label: Reply to comment, source: body, steps: [ { json: /in_reply_to } ] }
+          - { label: Line, source: body, steps: [ { json: /line } ], whole: true }
+          - { label: Side, source: body, steps: [ { json: /side } ], whole: true }
+          - { label: Start line, source: body, steps: [ { json: /start_line } ], whole: true }
+          - { label: Start side, source: body, steps: [ { json: /start_side } ], whole: true }
+          - { label: Position in the diff, source: body, steps: [ { json: /position } ], whole: true }
+          - { label: Comments on, source: body, steps: [ { json: /subject_type } ], whole: true }
+          - { label: Reply to comment, source: body, steps: [ { json: /in_reply_to } ], whole: true }
           - { label: Commit, source: body, steps: [ { json: /commit_id } ], whole: true }
           - { label: Comment, source: body, steps: [ { json: /body } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/pull/{path.7}"
       reply_pull_review_comment:
         title: reply to a pull request line comment
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/comments/*/replies", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/comments/*/replies", whole: true }
           - { label: Pull request, source: path, segment: 7 }
           - { label: Reply to comment, source: path, segment: 9 }
           - { label: Reply, source: body, steps: [ { json: /body } ], whole: true }
@@ -1233,24 +1342,24 @@ apps:
       add_issue_labels:
         title: add labels to an issue or pull request
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/issues/*/labels", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/issues/*/labels", whole: true }
           - { label: Issue, source: path, segment: 7 }
           - { label: Labels added, source: body, steps: [ { json: "/labels/*" } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/issues/{path.7}"
       remove_issue_label:
         title: remove a label from an issue or pull request
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/issues/*/labels/*", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/issues/*/labels/*", whole: true }
           - { label: Issue, source: path, segment: 7 }
           - { label: Label removed, source: path_from, segment: 9, whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/issues/{path.7}"
       request_reviewers:
         title: request reviews of a pull request
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/requested_reviewers", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/requested_reviewers", whole: true }
           - { label: Pull request, source: path, segment: 7 }
           - { label: Reviewers, source: body, steps: [ { json: "/reviewers/*" } ], whole: true }
           - { label: Teams, source: body, steps: [ { json: "/team_reviewers/*" } ], whole: true }
@@ -1258,26 +1367,61 @@ apps:
       rerun_workflow_run:
         title: run all jobs of an Actions run again
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/actions/runs/*/rerun", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/rerun", whole: true }
           - { label: Run, source: path, segment: 8 }
-          - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ] }
+          - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/actions/runs/{path.8}"
       rerun_failed_jobs:
         title: run the failed jobs of an Actions run again
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/actions/runs/*/rerun-failed-jobs", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/rerun-failed-jobs", whole: true }
           - { label: Run, source: path, segment: 8 }
-          - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ] }
+          - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/actions/runs/{path.8}"
       cancel_workflow_run:
         title: cancel an Actions run
         fields:
-          - { label: Owner, source: path, segment: 4 }
-          - { label: Repository, source: path, segment: 5 }
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/actions/runs/*/cancel", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/cancel", whole: true }
           - { label: Run, source: path, segment: 8 }
         link: "https://{request.host}/{path.4}/{path.5}/actions/runs/{path.8}"
+      dispatch_workflow:
+        title: start an Actions workflow
+        fields:
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/actions/workflows/*/dispatches", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/workflows/*/dispatches", whole: true }
+          - { label: Workflow, source: tail_segment, tail: "repos/*/*/actions/workflows/{}/dispatches", name_or_number: true, whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref } ], whole: true }
+          - { label: Inputs, source: body, steps: [ { inputs: /inputs } ], whole: true }
+        link: "https://{request.host}/{path.4}/{path.5}/actions"
+      create_release:
+        title: create a release
+        fields:
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/releases", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/releases", whole: true }
+          - { label: Tag, source: body, steps: [ { json: /tag_name } ], whole: true }
+          - { label: Tag made from, source: body, steps: [ { json: /target_commitish } ], whole: true }
+          - { label: Name, source: body, steps: [ { json: /name } ], whole: true }
+          - { label: Notes, source: body, steps: [ { json: /body } ], whole: true }
+          - { label: Draft, source: body, steps: [ { json: /draft } ], whole: true }
+          - { label: Pre-release, source: body, steps: [ { json: /prerelease } ], whole: true }
+          - { label: Mark as latest, source: body, steps: [ { json: /make_latest } ], whole: true }
+          - { label: Add generated notes, source: body, steps: [ { json: /generate_release_notes } ], whole: true }
+          - { label: Discussion in, source: body, steps: [ { json: /discussion_category_name } ], whole: true }
+        link: "https://{request.host}/{path.4}/{path.5}/releases"
+      create_commit_status:
+        title: set a commit status
+        fields:
+          - { label: Owner, source: tail_segment, tail: "repos/{}/*/statuses/*", whole: true }
+          - { label: Repository, source: tail_segment, tail: "repos/*/{}/statuses/*", whole: true }
+          - { label: Commit, source: tail_segment, tail: "repos/*/*/statuses/{}", whole: true }
+          - { label: State, source: body, steps: [ { json: /state } ], whole: true }
+          - { label: Check, source: body, steps: [ { json: /context } ], whole: true }
+          - { label: Description, source: body, steps: [ { json: /description } ], whole: true }
+          - { label: Links to, source: body, steps: [ { json: /target_url } ], whole: true }
+        link: "https://{request.host}/{path.4}/{path.5}"
       git_lfs_push:
         title: upload Git LFS files or change file locks
         fields:
@@ -1318,10 +1462,14 @@ apps:
         through the issue comment endpoint. Only requests that are one of this app's operations
         are sent: any other path or method is refused, whatever you were granted; say so when you
         need one. Write a number as plain digits. Reviewing and line comments, changing a pull
-        request, adding or removing a label, asking for reviews and re-running or cancelling an
-        Actions run take no query string and only a JSON body with the documented fields, labels
-        as {"labels": ["name"]}; a review cannot carry its line comments, so post each on its own.
-        Git LFS files come down with a normal clone where git-lfs is installed. The batch answer
-        carries no credential header: send object requests as given, without one; if an upload is
-        refused, say so instead of retrying. Releasing another person's lock (git lfs unlock
-        --force) is asked about on its own: only do it when the person asks for it.
+        request, adding or removing a label, asking for reviews, starting a workflow, creating a
+        release, setting a commit status and re-running or cancelling an Actions run take no query
+        string and only a JSON body with the documented fields, labels as {"labels": ["name"]};
+        cancelling a run and removing a label take no body. A review cannot carry its line
+        comments, so post each on its own. Name a workflow by its file name or its number; a file
+        name that starts with a digit cannot be shown for approval, so use its number. Git LFS
+        files come down with a normal clone where git-lfs is installed. The batch answer carries
+        no credential header: send object requests as given, without one; an upload the server
+        takes only with such a header fails with a message saying so, so tell the person instead
+        of retrying. Releasing another person's lock (git lfs unlock --force) is asked about on its
+        own: only do it when the person asks for it.
