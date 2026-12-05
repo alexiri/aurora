@@ -677,9 +677,16 @@ async fn activation_introducing_custom_only_converts_full_grants_atomically_and_
         "edited after the conversion"
     );
 
-    // Nothing is converted back when a later version drops the flag, and full is allowed again.
+    // A later version that drops the flags waits for an administrator; once approved nothing is
+    // converted back, and full is allowed again.
     let v = a.upload(&yaml("1.2.0", "", HOST)).await;
-    assert_eq!(v["status"], "active", "{v}");
+    assert_eq!(
+        (v["status"].as_str(), v["status_reason"].as_str()),
+        (Some("pending_approval"), Some("permissions_widened")),
+        "{v}"
+    );
+    let (s, b) = a.act(&v["id"], "approve").await;
+    assert_eq!(s, 200, "{b}");
     assert_eq!(w.grant_row(w.agent, conn).await.0, "custom");
     let (s, _) = w
         .call(

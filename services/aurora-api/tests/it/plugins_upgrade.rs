@@ -262,6 +262,54 @@ async fn a_held_version_leaves_the_active_version_serving() {
     );
 }
 
+/// An upgrade that stops blocking requests outside the app's tools waits for an administrator,
+/// and the previous version keeps serving until then.
+#[tokio::test]
+async fn an_upgrade_that_drops_block_untooled_is_held_and_the_previous_version_keeps_serving() {
+    let v = |version: &str, block: bool| {
+        format!(
+            "{}    grants: {{ block_untooled: {block} }}\n    tools:\n      read:\n        items:\n          - {{ id: list, name: List, host: {HOST}, path: /things, methods: [GET] }}\n",
+            yaml(version, &[("api_token", false)], HOST)
+        )
+    };
+    let h = Harness::new().await;
+    let a = setup(&h).await;
+    let v1 = a.upload(&v("1.0.0", true)).await;
+    let (s, b) = a.act(&v1["id"], "approve").await;
+    assert_eq!(s, 200, "{b}");
+
+    let v2 = a.upload(&v("1.1.0", false)).await;
+    assert_eq!(
+        (v2["status"].as_str(), v2["status_reason"].as_str()),
+        (Some("pending_approval"), Some("permissions_widened")),
+        "{v2}"
+    );
+    assert_eq!(
+        a.status(&v2["id"]).await["widenings"],
+        json!([{
+            "kind": "untooled",
+            "detail": "up_app: the app no longer blocks requests outside its tools"
+        }])
+    );
+    assert_eq!(a.status(&v1["id"]).await["status"], "active");
+    let (s, snap) = a
+        .json(Method::GET, "/v1/admin/registry/snapshot", None)
+        .await;
+    assert_eq!(s, 200, "{snap}");
+    let app = snap["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "up_app" || x["app_id"] == "up_app")
+        .unwrap_or_else(|| panic!("the active version's app is not served: {snap}"));
+    assert_eq!(app["grants"]["block_untooled"], true, "{app}");
+
+    let (s, b) = a.act(&v2["id"], "approve").await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(a.status(&v2["id"]).await["status"], "active");
+    assert_eq!(a.status(&v1["id"]).await["status"], "superseded");
+}
+
 #[tokio::test]
 async fn kept_fields_and_optional_additions_flip_nothing_but_unknown_legacy_fails_closed() {
     let h = Harness::new().await;

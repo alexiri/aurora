@@ -211,7 +211,9 @@ A change of `summary`, `instructions`, the operations file or any skill (a scrip
 **not a permission widening** (`09 §10`, D-452(c)): the text an app gives agents is untrusted
 data, labelled as such wherever it is read, and gives the package no new capability: a script
 runs only when the agent runs it, in that agent's sandbox, with that agent's access, and every
-request it makes passes the gateway like any other (SEC-150). It is visible and audited
+request it makes passes the gateway like any other (SEC-150). (FIX-344) What the gateway holds a
+request to is different: a version that drops a protection or widens a tool is a widening and
+waits for an instance administrator (`09 §10`). The agent text is visible and audited
 instead:
 
 - the permissions review of a pending version has a **For agents** section (§9) and marks what
