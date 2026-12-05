@@ -716,8 +716,8 @@ injection. **Object storage:** with GitLab's default proxied download, and for e
 GitLab host and takes the tools above. With direct download (object storage with `proxy_download` off) the
 download `href` is a presigned address on the storage's host: it is passed on as it is, and the request to it is
 an ordinary one to another host, with no GitLab credential, under the workspace's rules for that host. Nothing
-was widened for it. Git LFS over SSH and a client without `git-lfs` are not covered; the sandbox image does not
-ship `git-lfs`.
+was widened for it. Git LFS over SSH and a client without `git-lfs` are not covered. The sandbox image ships
+`git-lfs` with its filters on (`11 §Sandbox image`, FIX-347), so a normal clone in a sandbox gets the files.
 
 **Request shapes checked on a real server (FIX-345, CE 19.5.9, 2026-12-05;
 `services/aurora-gateway/tests/it/card_gitlab_shapes_live.rs`, opt-in).**

@@ -173,7 +173,19 @@ pub async fn spawn_proxy(
     handler: Arc<dyn aurora_gateway::pipeline::RequestHandler>,
     extra_ca_pem: Option<Vec<u8>>,
 ) -> (SocketAddr, Arc<aurora_gateway::proxy::Proxy>) {
-    let (pl, addr, parts) = proxy_parts(gw, resolver, handler, extra_ca_pem).await;
+    spawn_proxy_via(gw, resolver, handler, extra_ca_pem, None).await
+}
+
+/// [`spawn_proxy`] for a gateway that dials its upstreams through `egress_proxy`.
+pub async fn spawn_proxy_via(
+    gw: &GeneratedCa,
+    resolver: Arc<dyn aurora_gateway::auth::CredentialResolver>,
+    handler: Arc<dyn aurora_gateway::pipeline::RequestHandler>,
+    extra_ca_pem: Option<Vec<u8>>,
+    egress_proxy: Option<String>,
+) -> (SocketAddr, Arc<aurora_gateway::proxy::Proxy>) {
+    let (pl, addr, mut parts) = proxy_parts(gw, resolver, handler, extra_ca_pem).await;
+    parts.egress_proxy = egress_proxy;
     let p = aurora_gateway::proxy::Proxy::new(parts).unwrap();
     tokio::spawn(p.clone().run(pl, std::future::pending()));
     (addr, p)
