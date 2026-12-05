@@ -112,6 +112,8 @@ const EVAL_CTX: &str = "auc_eval";
 /// (FIX-290) a boot credential with the `browser` capability (the open lane).
 const BROWSER: &str = "aub_browser";
 
+/// Git LFS and untooled requests on the shipped GitHub package.
+mod github_lfs;
 /// Git LFS on the shipped GitLab package.
 mod gitlab_lfs;
 /// (FIX-339) Refused request headers and parameters, and refused token scopes.
@@ -295,6 +297,9 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
         return Ok(r);
     }
     if parts.uri.path().ends_with("/info/lfs/objects/batch") {
+        if parts.uri.path().starts_with("/gh/") {
+            return Ok(github_lfs::batch_answer(&body));
+        }
         return Ok(gitlab_lfs::batch_answer(parts.uri.path(), &body));
     }
     if parts.uri.path() == "/pat/self" {
