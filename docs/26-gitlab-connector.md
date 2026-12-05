@@ -657,6 +657,14 @@ suffix such as `…/notes.json` or `…/commits.json`, the impersonation and per
 pipeline trigger routes, `HEAD` and `OPTIONS` requests, and every other REST route or web page. Git fetch and
 push over HTTPS are tools. Aurora's own reads (probes, card lookups, token scopes) are not agent requests.
 
+**No REST path passes for git (1.14.0).** Git tools are recognised by how a path ends, so
+`POST …/repository/files/git-upload-pack` used to be `git_fetch`, a read tool: a read grant could create that
+file, with no body check and no card. Now a path that ends like a git operation and that a git tool and
+another tool both cover selects no tool, so it is blocked under every grant (`09 §Git tools and paths that end
+like git`; a file named `git-upload-pack` or `git-receive-pack` cannot be written or read over the API: use
+git), and `git_fetch` and `git_push` carry `except_path: /api/**`, so nothing under GitLab's own routes is git
+(`api` is no group's name on GitLab).
+
 **The apply cards (P6-CARD-3, D-546, D-547, C-1247, SEC-189; P6-CARD-4, D-551; app 1.9.0).** What the paragraph below says of
 a card that cannot show the change is history: both apply tools now declare **context hints** (`project`,
 `merge_request`), two **lookups** and `lookup_required` (`06 §Context hints and lists`). The agent sends

@@ -843,6 +843,17 @@ fn app_rules(cx: &mut Ctx<'_>, clients: &BTreeSet<&str>, used: &mut BTreeSet<Hoo
                         "invalid path pattern",
                     );
                 }
+                if it
+                    .except_path
+                    .as_deref()
+                    .is_some_and(|x| aurora_policy::PathPattern::parse(x).is_err())
+                {
+                    cx.v(
+                        "tool_path_invalid",
+                        &format!("{p}/except_path"),
+                        "invalid path pattern",
+                    );
+                }
             }
         }
     }

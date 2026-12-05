@@ -981,6 +981,10 @@ pub struct ToolItem {
     pub description: Option<String>,
     pub host: String,
     pub path: String,
+    /// (FIX-341) A path pattern this tool never matches, inside `path` (a git tool's REST
+    /// prefix). Absent = none (and no change to the package's snapshot hash).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub except_path: Option<String>,
     #[serde(default)]
     pub methods: Vec<String>,
     /// (FIX-123, D-214) Connect method ids this tool works with; empty = every method. The

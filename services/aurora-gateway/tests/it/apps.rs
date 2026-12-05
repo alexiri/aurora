@@ -2396,6 +2396,12 @@ async fn grafana_tool_refusals_are_logged_and_the_database_accepts_the_rows() {
 /// The shipped GitLab package on the live gateway, one registered instance on `localhost` and a
 /// grant of the whole connection.
 async fn shipped_gitlab() -> Env {
+    shipped_gitlab_granting(false).await
+}
+
+/// [`shipped_gitlab`], when `read_only` with a grant of the read tools only, as such a grant is
+/// compiled: they are allowed and the rest of the connection is blocked.
+async fn shipped_gitlab_granting(read_only: bool) -> Env {
     let path = format!(
         "{}/../../plugins/builtin/gitlab/plugin.yaml",
         env!("CARGO_MANIFEST_DIR")
@@ -2403,6 +2409,12 @@ async fn shipped_gitlab() -> Env {
     let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
         .unwrap();
     m.apps[0].agent = None;
+    let reads: Vec<String> = m.apps[0]
+        .tools
+        .iter()
+        .filter_map(|t| t.read.as_ref())
+        .flat_map(|g| g.items.iter().map(|i| i.id.clone()))
+        .collect();
     let p = aurora_registry::snapshot::ActivePackage {
         manifest: m,
         digest: "d".into(),
@@ -2415,13 +2427,79 @@ async fn shipped_gitlab() -> Env {
     let (env, ..) = start(snap, &[("gl", r#"{"access_token":"GLTOKEN"}"#)], move |w| {
         let mut c = conn(w, "gitlab", "gl", None);
         c.instance_id = Some(inst);
-        let mut r = granted(c)(w);
+        let mut r = Rows::default();
+        let tools = read_only.then(|| reads.iter().map(String::as_str).collect());
+        r.ws.rules.push(allow_conn(&c, tools));
+        if read_only {
+            r.ws.rules.push(rule(
+                "rest",
+                "block",
+                json!([{"type": "connection", "id": c.id}]),
+                false,
+            ));
+        }
+        r.conns.push(c);
         r.instances
             .push(instance_row_at(inst, "gitlab", "localhost", None));
         r
     })
     .await;
     env
+}
+
+/// A REST path that ends like a git service is no git fetch or push: under a read grant, and
+/// under a whole one, nothing is sent. Git's own paths are the git tools as before.
+#[tokio::test]
+async fn gitlab_no_rest_path_passes_for_git() {
+    const JSON: &str = "Content-Type: application/json\r\n";
+    let body = r#"{"branch":"b","commit_message":"m","content":"x","start_project":9}"#;
+    for read_only in [true, false] {
+        let env = shipped_gitlab_granting(read_only).await;
+        for (method, path) in [
+            (
+                "POST",
+                "/api/v4/projects/42/repository/files/git-upload-pack",
+            ),
+            (
+                "POST",
+                "/api/v4/projects/42/repository/files/git-receive-pack",
+            ),
+            (
+                "GET",
+                "/api/v4/projects/42/info/refs?service=git-upload-pack",
+            ),
+            (
+                "GET",
+                "/api/v4/projects/42/info/refs?service=git-receive-pack",
+            ),
+            ("POST", "/api/v4/users/5/git-upload-pack"),
+        ] {
+            let r = send_host_with(&env, method, "localhost", path, JSON, body).await;
+            assert_eq!(r.status, 403, "{read_only} {method} {path}: {}", r.body);
+            let v: Value = serde_json::from_str(&r.body).unwrap();
+            assert_eq!(
+                v["error"]["details"]["reason"], "app_untooled_blocked",
+                "{read_only} {method} {path}: {}",
+                r.body
+            );
+            assert!(!r.body.contains("GLTOKEN"), "{method} {path}: {}", r.body);
+        }
+        for (method, path) in [
+            ("GET", "/group/demo.git/info/refs?service=git-upload-pack"),
+            ("POST", "/group/sub/demo.git/git-upload-pack"),
+        ] {
+            let r = send_host(&env, method, "localhost", path).await;
+            assert_eq!(r.status, 200, "{read_only} {method} {path}: {}", r.body);
+        }
+        for (method, path) in [
+            ("GET", "/group/demo.git/info/refs?service=git-receive-pack"),
+            ("POST", "/group/demo.git/git-receive-pack"),
+        ] {
+            let r = send_host(&env, method, "localhost", path).await;
+            let want = if read_only { 403 } else { 200 };
+            assert_eq!(r.status, want, "{read_only} {method} {path}: {}", r.body);
+        }
+    }
 }
 
 /// Commits, file writes, new branches and new discussions send one JSON body with the members

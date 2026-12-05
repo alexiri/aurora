@@ -401,6 +401,22 @@
     headers: { content-type: application/json }
     body: '{"query":"{ currentUser { id } }"}'
   expect: { app: gitlab, no_tool: true }
+- name: "refused file named like a git service: POST .../repository/files/git-upload-pack is no fetch"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/files/git-upload-pack"
+    headers: { content-type: application/json }
+    body: '{"branch":"b","commit_message":"m","content":"x"}'
+  expect: { app: gitlab, no_tool: true }
+- name: "negative git_fetch: nothing under /api/ is git"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/info/refs?service=git-upload-pack" }
+  expect: { app: gitlab, no_tool: true }
+- name: "negative git_push: nothing under /api/ is git"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/info/refs?service=git-receive-pack" }
+  expect: { app: gitlab, no_tool: true }
 - name: "other token: the Deploy-Token header is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/projects", headers: { Deploy-Token: "gldt-other" } }

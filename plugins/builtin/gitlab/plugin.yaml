@@ -155,7 +155,9 @@ apps:
           - { id: list_branches, description: "Lists the branches of a repository.", name: List branches, host: "{instance}", path: "/api/v4/projects/*/repository/branches", methods: [GET] }
           - { id: list_commits, description: "Lists the commits of a repository.", name: List commits, host: "{instance}", path: "/api/v4/projects/*/repository/commits", methods: [GET] }
           - { id: search_projects, description: "Searches for projects by name.", name: Search a project, host: "{instance}", path: "/api/v4/projects/*/search", methods: [GET] }
-          - { id: git_fetch, description: "Clones or fetches a repository over HTTPS.", name: Clone and fetch over HTTPS, host: "{instance}", path: "/**", methods: [GET, POST], git: fetch }
+          # Git is recognised by how a path ends: never under `/api/` (GitLab's own routes, no
+          # group's name), where a file or another name could end the same way.
+          - { id: git_fetch, description: "Clones or fetches a repository over HTTPS.", name: Clone and fetch over HTTPS, host: "{instance}", path: "/**", except_path: "/api/**", methods: [GET, POST], git: fetch }
       write:
         items:
           # The writes of issues, merge requests, their comments and pipelines send one JSON
@@ -372,7 +374,7 @@ apps:
               json_only: true
               allow_keys: [branch, commit_message, content, encoding, start_branch, last_commit_id, author_name, author_email, execute_filemode]
               kinds: { branch: [string], commit_message: [string], content: [string], encoding: [string], start_branch: [string], last_commit_id: [string], author_name: [string], author_email: [string], execute_filemode: [boolean] }
-          - { id: git_push, description: "Pushes commits to a repository over HTTPS.", name: Push code over HTTPS, host: "{instance}", path: "/**", methods: [GET, POST], git: push }
+          - { id: git_push, description: "Pushes commits to a repository over HTTPS.", name: Push code over HTTPS, host: "{instance}", path: "/**", except_path: "/api/**", methods: [GET, POST], git: push }
     approvals:
       # GitLab also reads every value from the URL query and from a urlencoded form (also a body
       # sent without a content type). The writes that send a body refuse both (`tools` above), so

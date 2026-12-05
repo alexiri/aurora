@@ -1119,6 +1119,14 @@ package (unknown key; packages that use it declare `min_core` of the release tha
 introduces it), which fails closed. The linter also rejects unknown keys inside `grants` and
 non-boolean values. Both flags are copied into the snapshot's `apps[].grants` (`§9`).
 
+#### Git tools and paths that end like git (FIX-341)
+
+A `git` tool is recognised by how a path ends, which a name in a REST path can copy
+(`…/repository/files/git-upload-pack`). So a request whose path ends like a git operation and that both a
+git tool of that operation and another tool of the app cover (host, path, method) **selects no tool**: it
+is neither. A tool may also take `except_path`, a path pattern inside `path` that it never matches (GitLab's
+git tools: `/api/**`).
+
 #### `library` (phase 4, P4-GSL, D-148, D-149, SEC-84; **ignored since P5-SKLIB-1, D-448**)
 
 > **Ignored.** A skill library is no longer served through an app: it is an https git URL that the API
