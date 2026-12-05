@@ -302,6 +302,22 @@ fn reaches(
     tool_serves_host(app, t, host, port, instance)
         && PathPattern::lenient(&t.path).matches(path)
         && (t.methods.is_empty() || t.methods.iter().any(|m| m.eq_ignore_ascii_case(method)))
+        && (t.routes.is_empty() || t.routes.iter().any(|r| r.reaches(path, method)))
+}
+
+/// A path a tool with `routes` covers (whatever its `except_path`) that a tool found by its
+/// path pattern covers too: it could be either, so it is neither.
+fn route_or_another(
+    app: &AppEntry,
+    instance: bool,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+) -> bool {
+    let reached = |t: &ToolItem| reaches(app, instance, t, host, port, path, method);
+    tools(app).any(|t| !t.routes.is_empty() && reached(t))
+        && tools(app).any(|t| t.routes.is_empty() && t.git.is_none() && reached(t))
 }
 
 /// A request whose path ends like a git operation, reached by a git tool of that operation and
@@ -322,6 +338,35 @@ fn git_or_another(
         && tools(app).any(|t| t.git.is_none() && reached(t))
 }
 
+/// A path that ends like a git operation and has a `-` segment before that ending, covered by
+/// a git tool of the operation: under `-` are a server's own routes (`<project>/-/…`), so it
+/// is no git tool. It is refused rather than left untooled, which a grant without the app's
+/// `block_untooled` would send without that tool's rules, asking or checks.
+fn git_under_dash(
+    app: &AppEntry,
+    instance: bool,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+    op: Option<aurora_policy::GitOp>,
+) -> bool {
+    let mut before: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    // The service is the last segment, `info/refs` the last two.
+    let ending = if path.trim_end_matches('/').ends_with("/info/refs") {
+        2
+    } else {
+        1
+    };
+    before.truncate(before.len().saturating_sub(ending));
+    op.is_some()
+        && before.contains(&"-")
+        && tools(app).any(|t| {
+            t.git.is_some_and(|k| git_is(k, op))
+                && reaches(app, instance, t, host, port, path, method)
+        })
+}
+
 fn git_is(kind: GitKind, op: Option<aurora_policy::GitOp>) -> bool {
     matches!(
         (kind, op),
@@ -339,7 +384,10 @@ pub fn needs_body(m: &AppMatch<'_>, host: &str, port: u16, path: &str, method: &
             || t.params
                 .as_deref()
                 .is_some_and(aurora_policy::params::needs_body)
-            || t.body_check.is_some())
+            || t.body_check.is_some()
+            || t.routes.iter().any(|r| {
+                (r.when_body.is_some() || r.body_check.is_some()) && r.reaches(path, method)
+            }))
             && serves(m.app, m.instance, t, host, port, path, method)
     })
 }
@@ -393,7 +441,10 @@ pub fn identify_tool_in<'a>(
 ) -> Option<&'a ToolItem> {
     let gql = graphql::classify(body_prefix, truncated, query);
     let git = aurora_policy::git::classify(path, query);
-    if git_or_another(app, instance, host, port, path, method, git) {
+    if git_or_another(app, instance, host, port, path, method, git)
+        || git_under_dash(app, instance, host, port, path, method, git)
+        || route_or_another(app, instance, host, port, path, method)
+    {
         return None;
     }
     let params = aurora_policy::ParamInput {
@@ -419,6 +470,7 @@ pub fn identify_tool_in<'a>(
                 )
             })
             && t.git.is_none_or(|k| git_is(k, git))
+            && (t.routes.is_empty() || t.route(path, method, body_prefix, truncated).is_some())
     })
 }
 
@@ -450,7 +502,9 @@ pub fn tags(
 }
 
 /// The tags of a request of the app that selected no tool: whether that is because two tools
-/// could be it, which the evaluator refuses under every grant.
+/// could be it, which the evaluator refuses under every grant. So is a request on a route that
+/// a body member picks, when the body picked none: a server may still read one of the two, and
+/// a rule that names it would be stepped around.
 pub fn unmatched_tags(
     m: &AppMatch<'_>,
     host: &str,
@@ -460,8 +514,17 @@ pub fn unmatched_tags(
     method: &str,
 ) -> ToolTags {
     let git = aurora_policy::git::classify(path, query);
+    let body_picks = tools(m.app).any(|t| {
+        t.routes
+            .iter()
+            .any(|r| r.when_body.is_some() && r.reaches(path, method))
+            && serves(m.app, m.instance, t, host, port, path, method)
+    });
     ToolTags {
-        ambiguous: git_or_another(m.app, m.instance, host, port, path, method, git),
+        ambiguous: body_picks
+            || git_or_another(m.app, m.instance, host, port, path, method, git)
+            || git_under_dash(m.app, m.instance, host, port, path, method, git)
+            || route_or_another(m.app, m.instance, host, port, path, method),
         ..ToolTags::default()
     }
 }

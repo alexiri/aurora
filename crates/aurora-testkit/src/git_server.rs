@@ -81,6 +81,13 @@ struct Inner {
     wrong_pack: bool,
     /// Plain GET answers by path (template packages).
     raw: BTreeMap<String, Vec<u8>>,
+    /// Git LFS served as GitLab serves it ([`GitServer::serve_lfs`]), and pushes accepted;
+    /// the address its batch answers give for objects.
+    lfs: Option<String>,
+    /// LFS objects by oid.
+    lfs_objects: HashMap<String, Vec<u8>>,
+    /// LFS file locks: the locked paths, a lock's id being its place (from 1).
+    lfs_locks: Vec<Option<String>>,
     log: Vec<Recorded>,
 }
 
@@ -415,6 +422,38 @@ impl GitServer {
         self.inner.lock().unwrap().allow_any_sha1 = on;
     }
 
+    /// Serves the Git LFS batch, object and lock-verification requests the way GitLab shapes
+    /// them (a credential in every batch action's header included), and accepts pushes.
+    /// `public` (`http://host:port`) is the server's external address, as its batch answers
+    /// give it for the objects.
+    pub fn serve_lfs(&self, public: &str) {
+        self.inner.lock().unwrap().lfs = Some(public.to_owned());
+    }
+
+    /// Stores an LFS object and returns the pointer file that names it.
+    pub fn add_lfs_object(&self, content: &[u8]) -> String {
+        let oid = lfs_oid(content);
+        self.inner
+            .lock()
+            .unwrap()
+            .lfs_objects
+            .insert(oid.clone(), content.to_vec());
+        format!(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {}\n",
+            content.len()
+        )
+    }
+
+    /// Whether the LFS object of `content` is stored.
+    pub fn has_lfs_object(&self, content: &[u8]) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .lfs_objects
+            .get(&lfs_oid(content))
+            .is_some_and(|c| c == content)
+    }
+
     /// Requires `Authorization: Basic base64(user:token)`; anything else is 401.
     pub fn require_token(&self, user: &str, token: &str) {
         self.inner.lock().unwrap().auth = Some((user.to_owned(), token.to_owned()));
@@ -614,6 +653,12 @@ async fn handle(inner: Arc<Mutex<Inner>>, root: PathBuf, req: Request<Body>) -> 
             .insert(header::LOCATION, HeaderValue::from_str(&loc).unwrap());
         return r;
     }
+    // GitLab's read of the calling token's own scopes, which Aurora makes with the token as a
+    // bearer before it first uses it.
+    let lfs = inner.lock().unwrap().lfs.clone();
+    if lfs.is_some() && path == "/api/v4/personal_access_tokens/self" {
+        return lfs_json(&serde_json::json!({"scopes": ["api"]}));
+    }
     if let Some((user, token)) = auth {
         let want = format!(
             "Basic {}",
@@ -627,6 +672,11 @@ async fn handle(inner: Arc<Mutex<Inner>>, root: PathBuf, req: Request<Body>) -> 
             );
             return r;
         }
+    }
+    if let Some(public) = &lfs
+        && let Some(r) = lfs_answer(&inner, &method, public, &path, &body)
+    {
+        return r;
     }
     if method == "GET"
         && let Some(bytes) = inner.lock().unwrap().raw.get(path.trim_start_matches('/'))
@@ -668,9 +718,134 @@ async fn handle(inner: Arc<Mutex<Inner>>, root: PathBuf, req: Request<Body>) -> 
         git_protocol.filter(|_| v2),
         filter,
         any,
+        lfs.is_some(),
         body,
     )
     .await
+}
+
+fn lfs_oid(content: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    Sha256::digest(content)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn lfs_json(v: &serde_json::Value) -> Response {
+    let mut r = Response::new(Body::from(v.to_string()));
+    r.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/vnd.git-lfs+json"),
+    );
+    r
+}
+
+/// `<repo>.git/info/lfs/...` and `<repo>.git/gitlab-lfs/objects/...`; `None` for other paths.
+fn lfs_answer(
+    inner: &Mutex<Inner>,
+    method: &str,
+    public: &str,
+    path: &str,
+    body: &[u8],
+) -> Option<Response> {
+    if let Some((repo, rest)) = path.split_once("/gitlab-lfs/objects/") {
+        let oid = rest.split('/').next().unwrap_or_default().to_owned();
+        let mut g = inner.lock().unwrap();
+        return Some(match method {
+            "GET" => g
+                .lfs_objects
+                .get(&oid)
+                .map_or_else(|| plain(404), |c| Response::new(Body::from(c.clone()))),
+            "PUT" if lfs_oid(body) == oid && !repo.is_empty() => {
+                g.lfs_objects.insert(oid, body.to_vec());
+                plain(200)
+            }
+            _ => plain(400),
+        });
+    }
+    let (repo, rest) = path.split_once("/info/lfs/")?;
+    let lock = |id: usize, path: &str| {
+        serde_json::json!({"id": id.to_string(), "path": path,
+                           "locked_at": "2030-01-01T00:00:00Z", "owner": {"name": "pusher"}})
+    };
+    let held = |g: &Inner| -> Vec<serde_json::Value> {
+        g.lfs_locks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| Some(lock(i + 1, p.as_deref()?)))
+            .collect()
+    };
+    if method == "GET" && rest == "locks" {
+        let locks = held(&inner.lock().unwrap());
+        return Some(lfs_json(&serde_json::json!({ "locks": locks })));
+    }
+    if method != "POST" {
+        return Some(plain(404));
+    }
+    if rest == "locks/verify" {
+        let ours = held(&inner.lock().unwrap());
+        return Some(lfs_json(&serde_json::json!({"ours": ours, "theirs": []})));
+    }
+    if rest == "locks" {
+        let asked: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        let Some(file) = asked["path"].as_str() else {
+            return Some(plain(422));
+        };
+        let mut g = inner.lock().unwrap();
+        g.lfs_locks.push(Some(file.to_owned()));
+        let mut r = lfs_json(&serde_json::json!({"lock": lock(g.lfs_locks.len(), file)}));
+        *r.status_mut() = StatusCode::CREATED;
+        return Some(r);
+    }
+    if let Some(id) = rest
+        .strip_prefix("locks/")
+        .and_then(|r| r.strip_suffix("/unlock"))
+        .and_then(|id| id.parse::<usize>().ok())
+    {
+        let mut g = inner.lock().unwrap();
+        let taken = id
+            .checked_sub(1)
+            .and_then(|i| g.lfs_locks.get_mut(i))
+            .and_then(Option::take);
+        return Some(taken.map_or_else(
+            || plain(404),
+            |file| lfs_json(&serde_json::json!({"lock": lock(id, &file)})),
+        ));
+    }
+    if rest != "objects/batch" {
+        return Some(plain(404));
+    }
+    let Ok(asked) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return Some(plain(422));
+    };
+    let upload = asked["operation"] == "upload";
+    let base = format!("{public}{repo}/gitlab-lfs/objects");
+    let auth = "Basic bGZzOnRva2VuLXRoZS1jYWxsZXItbXVzdC1ub3Qtc2Vl";
+    let g = inner.lock().unwrap();
+    let objects: Vec<serde_json::Value> = asked["objects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|o| {
+            let (oid, size) = (o["oid"].as_str().unwrap_or_default(), &o["size"]);
+            let held = g.lfs_objects.contains_key(oid);
+            let mut out = serde_json::json!({"oid": oid, "size": size});
+            if upload && !held {
+                out["actions"] = serde_json::json!({"upload": {
+                    "href": format!("{base}/{oid}/{size}"),
+                    "header": {"Authorization": auth, "Content-Type": "application/octet-stream",
+                               "Transfer-Encoding": "chunked"}}});
+            } else if !upload && held {
+                out["actions"] = serde_json::json!({"download": {
+                    "href": format!("{base}/{oid}"), "header": {"Authorization": auth}}});
+            } else if !upload {
+                out["error"] = serde_json::json!({"code": 404, "message": "Object does not exist"});
+            }
+            out
+        })
+        .collect();
+    Some(lfs_json(&serde_json::json!({ "objects": objects })))
 }
 
 /// A fetch answer carrying a valid pack of one unrelated blob.
@@ -726,6 +901,7 @@ async fn cgi(
     git_protocol: Option<String>,
     filter: bool,
     any: bool,
+    receive: bool,
     body: Vec<u8>,
 ) -> Response {
     let mut c = tokio::process::Command::new("git");
@@ -752,6 +928,10 @@ async fn cgi(
         .stderr(Stdio::null());
     if let Some(ct) = content_type {
         c.env("CONTENT_TYPE", ct);
+    }
+    // `git http-backend` serves a push only to a named user.
+    if receive {
+        c.env("REMOTE_USER", "pusher");
     }
     if let Some(p) = git_protocol {
         c.env("HTTP_GIT_PROTOCOL", p);

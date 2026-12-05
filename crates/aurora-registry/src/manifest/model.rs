@@ -7,7 +7,7 @@ use serde_yaml::Value;
 
 pub use aurora_policy::params::{ParamCondition, ParamMatch, ParamSource};
 
-use crate::manifest::{BodyCheck, Refuse};
+use crate::manifest::{BodyCheck, Refuse, ToolRoute};
 use crate::template::Template;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1026,6 +1026,12 @@ pub struct ToolItem {
     /// answer is forwarded as it arrived (and no change to the package's snapshot hash).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<Vec<String>>,
+    /// (FIX-343) The requests the tool is, by how the path ends, the method and a body member
+    /// ([`crate::manifest::ToolRoute`]): a request takes the tool only on one of them, inside
+    /// `host`, `path` and `methods`. Absent = no routes (and no change to the package's
+    /// snapshot hash). A gateway that does not know this key refuses the snapshot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<ToolRoute>,
 }
 
 /// (P5-TOOLASK, C-1042) The values of a tool's `approval`; only `ask` exists.
@@ -1187,6 +1193,11 @@ pub struct SummaryField {
     /// cannot be read.
     #[serde(default, skip_serializing_if = "is_false")]
     pub whole: bool,
+    /// (FIX-343) The field is on the card only of a request whose path ends this way
+    /// ([`crate::manifest::tail_match`]): one tool that is several requests says each one's
+    /// own values. Absent = every request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 /// Summary value source (09 §3.4 `approvals`).
@@ -1216,6 +1227,16 @@ pub enum Source {
     Body {
         #[serde(deserialize_with = "de_vec")]
         steps: Vec<Decoder>,
+    },
+    /// (FIX-343) The repository the path addresses ([`crate::manifest::repository`]).
+    Repository,
+    /// (FIX-343) The path segment at the `{}` of `tail`, for a path that ends so.
+    TailSegment {
+        tail: String,
+    },
+    /// (FIX-343) The package's own words (what the request on the field's `at` does).
+    Words {
+        text: String,
     },
 }
 
@@ -1269,6 +1290,10 @@ pub enum Decoder {
     /// (FIX-341) The size of the file content at `content` (lines and bytes, decoded when
     /// `encoding` says `base64`), never the content.
     ContentSize(ContentSource),
+    /// (FIX-343) The number of Git LFS objects in the `{oid, size}` list at this pointer and
+    /// their total size. An entry without a text `oid` and a whole `size` of 0 or more gives
+    /// nothing.
+    LfsObjects(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

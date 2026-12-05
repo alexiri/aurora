@@ -64,6 +64,9 @@ pub fn manifest(m: &mut Manifest) {
             ap.title = one_line(&ap.title, 1_000);
             for f in &mut ap.fields {
                 lab(&mut f.label);
+                if let super::model::Source::Words { text } = &mut f.source {
+                    lab(text);
+                }
             }
         }
         if let Some(ag) = &mut a.agent {

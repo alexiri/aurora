@@ -433,3 +433,168 @@ fn a_value_the_card_would_clean_is_shown_as_sent() {
     assert_eq!(value(&s, "Into"), "ma\\u{200B}in");
     assert_eq!(s.fields[0].label, "Warning", "{s:?}");
 }
+
+/// The card of a `git_lfs_push` request, from its method, path and body bytes.
+fn lfs_card(method: &str, path: &str, body: &[u8]) -> (ApprovalSummary, Option<Unshown>) {
+    card_of_lfs("git_lfs_push", method, path, body)
+}
+
+/// The card of a Git LFS request under `tool`.
+fn card_of_lfs(
+    tool: &str,
+    method: &str,
+    path: &str,
+    body: &[u8],
+) -> (ApprovalSummary, Option<Unshown>) {
+    let m = manifest();
+    let approval = m.apps[0].approvals.get(tool).unwrap();
+    let header = |n: &str| {
+        n.eq_ignore_ascii_case("content-type")
+            .then(|| "application/vnd.git-lfs+json; charset=utf-8".to_owned())
+    };
+    let inp = Input {
+        method,
+        host: "gitlab.com",
+        base_path: None,
+        path,
+        query: None,
+        header: &header,
+        body_prefix: body,
+        truncated: false,
+        declared_hosts: &[],
+        web_hosts: &[],
+        injected_headers: &[],
+        raw_path: path,
+        lookups: aurora_summary::template::no_lookups(),
+        hints: aurora_summary::template::no_hints(),
+    };
+    (summarize(approval, &inp), unshown(approval, &inp))
+}
+
+fn rows(s: &ApprovalSummary) -> Vec<(&str, &str)> {
+    s.fields
+        .iter()
+        .map(|f| (f.label.as_str(), f.value.as_str()))
+        .collect()
+}
+
+#[test]
+fn an_lfs_upload_names_the_repository_and_counts_its_objects() {
+    let objects: Vec<Value> = (0..300)
+        .map(|i| json!({ "oid": format!("{i:064}"), "size": 1000 }))
+        .collect();
+    let body = serde_json::to_vec(&json!({ "operation": "upload", "transfers": ["basic"],
+        "ref": { "name": "refs/heads/main" }, "objects": objects, "hash_algo": "sha256" }))
+    .unwrap();
+    let (s, why) = lfs_card(
+        "POST",
+        "/grp/sub/demo-assets-2024.git/info/lfs/objects/batch",
+        &body,
+    );
+    assert_eq!(why, None, "{s:?}");
+    assert_eq!(
+        rows(&s),
+        [
+            ("Repository", "grp/sub/demo-assets-2024.git"),
+            ("Request", "uploads Git LFS objects"),
+            ("Objects", "300 objects, 300000 bytes in total"),
+            ("Ref", "refs/heads/main"),
+        ]
+    );
+    for bad in [
+        json!({ "operation": "upload", "objects": [{ "oid": "a" }] }),
+        json!({ "operation": "upload", "objects": [{ "oid": "a", "size": -1 }] }),
+        json!({ "operation": "upload", "objects": [{ "oid": "a", "size": "5" }] }),
+        json!({ "operation": "upload", "objects": [{ "size": 5 }] }),
+        json!({ "operation": "upload", "objects": ["a"] }),
+        json!({ "operation": "upload", "objects": {} }),
+        json!({ "operation": "upload", "objects": [
+            { "oid": "a", "size": u64::MAX }, { "oid": "b", "size": 1 }] }),
+    ] {
+        let body = serde_json::to_vec(&bad).unwrap();
+        let (_, why) = lfs_card("POST", "/g/demo.git/info/lfs/objects/batch", &body);
+        assert_eq!(why, Some(Unshown::Unread("Objects".into())), "{bad}");
+    }
+}
+
+#[test]
+fn an_lfs_object_upload_and_its_confirmation_name_the_object() {
+    let oid = "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393";
+    let path = format!("/g/demo.git/gitlab-lfs/objects/{oid}/1234");
+    // The file itself: bytes no card reads.
+    let (s, why) = lfs_card("PUT", &path, &[0xff, 0x00, b'{']);
+    assert_eq!(why, None, "{s:?}");
+    assert_eq!(
+        rows(&s),
+        [
+            ("Repository", "g/demo.git"),
+            (
+                "Request",
+                "uploads one Git LFS object (its content is not shown)"
+            ),
+            ("Object", oid),
+            ("Size in bytes", "1234"),
+        ]
+    );
+    let body = serde_json::to_vec(&json!({ "oid": oid, "size": 1234 })).unwrap();
+    let (s, why) = lfs_card("POST", "/g/demo.git/info/lfs/objects/verify", &body);
+    assert_eq!(why, None, "{s:?}");
+    assert_eq!(
+        rows(&s),
+        [
+            ("Repository", "g/demo.git"),
+            ("Request", "confirms an uploaded Git LFS object"),
+            ("Object", oid),
+            ("Size in bytes", "1234"),
+        ]
+    );
+}
+
+#[test]
+fn an_lfs_lock_card_names_the_file_and_the_lock() {
+    let long = format!("assets/{}.psd", "n".repeat(500));
+    let body =
+        serde_json::to_vec(&json!({ "path": long, "ref": { "name": "refs/heads/main" } })).unwrap();
+    let (s, why) = lfs_card("POST", "/g/demo.git/info/lfs/locks", &body);
+    assert_eq!(why, None, "{s:?}");
+    assert_eq!(value(&s, "Request"), "locks a file");
+    assert_eq!(value(&s, "File to lock"), long);
+    assert_eq!(value(&s, "Ref"), "refs/heads/main");
+
+    let (s, why) = lfs_card(
+        "POST",
+        "/g/demo.git/info/lfs/locks/17/unlock",
+        br#"{"force":false,"ref":{"name":"refs/heads/main"}}"#,
+    );
+    assert_eq!(why, None, "{s:?}");
+    assert_eq!(
+        rows(&s),
+        [
+            ("Repository", "g/demo.git"),
+            ("Request", "releases a file lock of this account"),
+            ("Lock", "17"),
+            ("Ref", "refs/heads/main"),
+        ]
+    );
+}
+
+#[test]
+fn a_release_by_force_says_it_breaks_another_persons_lock() {
+    let (s, why) = card_of_lfs(
+        "git_lfs_force_unlock",
+        "POST",
+        "/g/sub/demo.git/info/lfs/locks/17/unlock",
+        br#"{"force":true,"ref":{"name":"refs/heads/main"}}"#,
+    );
+    assert_eq!(why, None, "{s:?}");
+    assert_eq!(s.title, "release a file lock by force");
+    assert_eq!(
+        rows(&s),
+        [
+            ("Repository", "g/sub/demo.git"),
+            ("Lock", "17"),
+            ("Breaks another person's lock", "true"),
+            ("Ref", "refs/heads/main"),
+        ]
+    );
+}

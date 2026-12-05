@@ -1689,6 +1689,102 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/group/demo.git/git-upload-pack" }
   expect: { app: gitlab, tool: git_fetch }
+- name: "git_lfs_push: a batch that uploads says how many objects and how large"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/objects/batch"
+    headers: { content-type: "application/vnd.git-lfs+json; charset=utf-8" }
+    body: '{"operation":"upload","transfers":["basic"],"ref":{"name":"refs/heads/main"},"objects":[{"oid":"4d7a","size":5},{"oid":"5e8b","size":7}],"hash_algo":"sha256"}'
+  expect:
+    tool: git_lfs_push
+    upstream: { headers: { authorization: "Basic b2F1dGgyOnRvay1maXh0dXJlLTE=" } }
+    summary: { title: "upload Git LFS files or change file locks", fields: { "Repository": "group/demo.git", "Request": "uploads Git LFS objects", "Objects": "2 objects, 12 bytes in total", "Ref": "refs/heads/main" } }
+- name: "git_lfs_push: an object upload"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/group/demo.git/gitlab-lfs/objects/4d7a/5", headers: { content-type: application/octet-stream }, body: "bytes" }
+  expect:
+    tool: git_lfs_push
+    summary: { title: "upload Git LFS files or change file locks", fields: { "Repository": "group/demo.git", "Object": "4d7a", "Size in bytes": "5" } }
+- name: "git_lfs_push: locking a file"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/locks"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"path":"art/hero.psd"}'
+  expect:
+    tool: git_lfs_push
+    summary: { title: "upload Git LFS files or change file locks", fields: { "File to lock": "art/hero.psd" } }
+- name: "git_lfs_push: releasing a lock without force"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/locks/17/unlock"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"force":false}'
+  expect:
+    tool: git_lfs_push
+    summary: { title: "upload Git LFS files or change file locks", fields: { "Lock": "17", "Request": "releases a file lock of this account" } }
+- name: "git_lfs_force_unlock: releasing a lock by force"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/locks/17/unlock"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"force":true,"ref":{"name":"refs/heads/main"}}'
+  expect:
+    tool: git_lfs_force_unlock
+    upstream: { headers: { authorization: "Basic b2F1dGgyOnRvay1maXh0dXJlLTE=" } }
+    summary: { title: "release a file lock by force", fields: { "Repository": "group/demo.git", "Lock": "17", "Breaks another person's lock": "true", "Ref": "refs/heads/main" } }
+- name: "negative git_lfs_force_unlock: a release without force"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/locks/17/unlock"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"force":false}'
+  expect: { app: gitlab, tool: git_lfs_push }
+- name: "negative git_lfs_push: a release by force"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/locks/17/unlock"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"force":true}'
+  expect: { app: gitlab, tool: git_lfs_force_unlock }
+- name: "negative git_lfs_force_unlock: force that is not true or false"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/locks/17/unlock"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"force":"true"}'
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
+- name: "git_lfs_push: a lock with another member is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/locks"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"path":"a","owner":"b"}'
+  expect: { tool: git_lfs_push, refused: tool_body_refused }
+- name: "negative git_lfs_push: a batch that downloads is a fetch"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/objects/batch"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"operation":"download","objects":[]}'
+  expect: { app: gitlab, tool: git_lfs_fetch }
+- name: "negative git_lfs_push: a batch with an unknown operation"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/objects/batch"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"operation":"verify","objects":[]}'
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
 # Token lifecycle: the gateway refreshes the OAuth token (oauth2_refresh) and stores the new
 # access token; what the package must guarantee is that the stored field is the one injected.
 - name: "token: a refreshed OAuth access token is what gets injected"

@@ -6,6 +6,7 @@ mod hooks_component;
 mod library_rules;
 mod package_rules;
 mod params_rules;
+mod route_rules;
 mod wildcard;
 
 pub use hooks_component::hooks_component;
@@ -422,6 +423,7 @@ pub fn manifest(m: &Manifest) -> Vec<Violation> {
         };
         app_rules(&mut cx, &clients, &mut used_hooks);
         params_rules::app_rules(app, &format!("/apps/{i}"), &mut cx.out);
+        route_rules::app_rules(app, &format!("/apps/{i}"), &mut cx.out);
         library_rules::app_rules(app, &format!("/apps/{i}"), &mut cx.out);
         cx.out.extend(
             crate::manifest::refuse::problems(app)
@@ -1436,10 +1438,13 @@ fn lookup_rules(
                     &format!("{vp}/source"),
                     "a variable reads the request, not another lookup",
                 ),
-                Source::Method { .. } => cx.v(
+                Source::Method { .. }
+                | Source::Repository
+                | Source::TailSegment { .. }
+                | Source::Words { .. } => cx.v(
                     "lookup_var_source",
                     &format!("{vp}/source"),
-                    "a variable reads a value of the request, not its method",
+                    "a variable reads a value of the request: its path, query, a header or its body",
                 ),
                 Source::Path { segment } if *segment == 0 => cx.v(
                     "lookup_var_source",
@@ -1618,7 +1623,11 @@ fn find_rules(
                 || n.starts_with("x-aurora-")
                 || injected.contains(&n))
         }
-        Source::Lookup { .. } | Source::Method { .. } => false,
+        Source::Lookup { .. }
+        | Source::Method { .. }
+        | Source::Repository
+        | Source::TailSegment { .. }
+        | Source::Words { .. } => false,
     };
     if !read {
         cx.v(
@@ -1912,19 +1921,48 @@ fn method_rules(cx: &mut Ctx<'_>) {
                 // A `body_check` only ever refuses, and its key names are quoted in the
                 // refusal message, so they are plain identifiers and the lists stay small.
                 // The check and each of its `one_of` variants are held to the same limits.
-                let root_bp = format!("/tools/{gname}/items/{j}/body_check");
-                let shapes = it.body_check.iter().flat_map(|root| {
+                let tp = format!("/tools/{gname}/items/{j}");
+                let roots = it
+                    .body_check
+                    .iter()
+                    .map(|c| (format!("{tp}/body_check"), c))
+                    .chain(it.routes.iter().enumerate().filter_map(|(n, r)| {
+                        Some((
+                            format!("{tp}/routes/{n}/body_check"),
+                            r.body_check.as_ref()?,
+                        ))
+                    }));
+                let shapes = roots.flat_map(|(root_bp, root)| {
                     std::iter::once((root_bp.clone(), root, None)).chain(
-                        root.one_of.iter().enumerate().map({
-                            let root_bp = &root_bp;
-                            move |(n, variant)| {
-                                (format!("{root_bp}/one_of/{n}"), variant, Some(root))
-                            }
+                        root.one_of.iter().enumerate().map(move |(n, variant)| {
+                            (format!("{root_bp}/one_of/{n}"), variant, Some(root))
                         }),
                     )
                 });
                 for (bp, bc, base) in shapes {
                     let empty = BodyCheck::default();
+                    // (FIX-343) Another JSON media type than `application/json`.
+                    if bc.media_type.as_deref().is_some_and(|m| {
+                        !bc.json_only
+                            || base.is_some()
+                            || m.len() > 100
+                            || !m.starts_with("application/")
+                            || !m.ends_with("+json")
+                            || !m.bytes().all(|b| {
+                                b.is_ascii_lowercase()
+                                    || b.is_ascii_digit()
+                                    || matches!(b, b'/' | b'.' | b'+' | b'-')
+                            })
+                    }) {
+                        cx.v(
+                            "body_check_media_type",
+                            &format!("{bp}/media_type"),
+                            format!(
+                                "tool `{}`: `media_type` is an `application/…+json` type beside `json_only`",
+                                it.id
+                            ),
+                        );
+                    }
                     if bc.one_of.len() > BODY_CHECK_VARIANTS_MAX
                         || (base.is_some()
                             && (!bc.one_of.is_empty()

@@ -4,7 +4,8 @@
 //! `apps.rs::read_only_custom_grant_decides_the_simulate_table`) cover the end-to-end decisions.
 use aurora_registry::Manifest;
 use aurora_registry::identify::{
-    Rank, identify_app, identify_instance_app, identify_tool, narrow, scope_missing,
+    AppMatch, Rank, identify_app, identify_instance_app, identify_tool, narrow, scope_missing,
+    unmatched_tags,
 };
 use aurora_registry::index::Snapshot;
 use aurora_registry::snapshot::{ActivePackage, compile};
@@ -50,16 +51,8 @@ fn a_tool_scope_is_missing_only_when_both_sides_are_known() {
     assert!(!scope_missing(&[], &s(&["read:a"])));
 }
 
-/// The tool a request of a built-in package's app selects, on a registered instance when the
-/// host is not one the package names.
-fn built_in_tool(
-    package: &str,
-    app: &str,
-    host: &str,
-    path: &str,
-    query: Option<&str>,
-    method: &str,
-) -> Option<String> {
+/// The snapshot of one built-in package.
+fn built_in(package: &str) -> Snapshot {
     let file = format!(
         "{}/../../plugins/builtin/{package}/plugin.yaml",
         env!("CARGO_MANIFEST_DIR")
@@ -74,12 +67,59 @@ fn built_in_tool(
         publisher: "aurora".into(),
         hooks_digest: None,
     };
-    let snap = Snapshot::from_slice(&compile(&[p], &[], &[], 1).unwrap().json).unwrap();
-    let found = identify_app(&snap, host, 443, path)
-        .or_else(|| identify_instance_app(&snap, app, path))
+    Snapshot::from_slice(&compile(&[p], &[], &[], 1).unwrap().json).unwrap()
+}
+
+/// The app serving `host path`, on a registered instance when the host is not one the package
+/// names.
+fn built_in_app<'a>(snap: &'a Snapshot, app: &str, host: &str, path: &str) -> AppMatch<'a> {
+    let found = identify_app(snap, host, 443, path)
+        .or_else(|| identify_instance_app(snap, app, path))
         .unwrap_or_else(|| panic!("no app for {host}{path}"));
     assert_eq!(found.app.app_id, app, "{host}{path}");
+    found
+}
+
+/// Whether the request, having selected no tool, is refused under every grant.
+fn unmatched_is_refused(
+    package: &str,
+    app: &str,
+    host: &str,
+    path: &str,
+    query: Option<&str>,
+    method: &str,
+) -> bool {
+    let snap = built_in(package);
+    let found = built_in_app(&snap, app, host, path);
+    unmatched_tags(&found, host, 443, path, query, method).ambiguous
+}
+
+/// The tool a request of a built-in package's app selects, on a registered instance when the
+/// host is not one the package names.
+fn built_in_tool(
+    package: &str,
+    app: &str,
+    host: &str,
+    path: &str,
+    query: Option<&str>,
+    method: &str,
+) -> Option<String> {
     let body = br#"{"branch":"b","commit_message":"m"}"#;
+    built_in_tool_of(package, app, host, path, query, method, body)
+}
+
+/// [`built_in_tool`] of a request with this body.
+fn built_in_tool_of(
+    package: &str,
+    app: &str,
+    host: &str,
+    path: &str,
+    query: Option<&str>,
+    method: &str,
+    body: &[u8],
+) -> Option<String> {
+    let snap = built_in(package);
+    let found = built_in_app(&snap, app, host, path);
     identify_tool(
         &found,
         host,
@@ -212,6 +252,164 @@ fn git_over_https_still_selects_the_git_tools() {
         .as_deref(),
         Some("git_fetch")
     );
+}
+
+/// Git LFS on the shipped GitLab package: the batch body's `operation` picks the tool, the
+/// object and lock paths go by method, and a name like a git service on one of them selects
+/// neither.
+#[test]
+fn gitlab_lfs_requests_select_the_lfs_tools() {
+    let gl = |path: &str, method: &str, body: &str| {
+        built_in_tool_of(
+            "gitlab",
+            "gitlab",
+            "gitlab.com",
+            path,
+            None,
+            method,
+            body.as_bytes(),
+        )
+    };
+    let batch = "/g/sub/demo.git/info/lfs/objects/batch";
+    for (body, tool) in [
+        (
+            r#"{"operation":"download","objects":[]}"#,
+            Some("git_lfs_fetch"),
+        ),
+        (
+            r#"{"operation":"upload","objects":[]}"#,
+            Some("git_lfs_push"),
+        ),
+        (r#"{"objects":[]}"#, None),
+        (r#"{"operation":"upload","operation":"upload"}"#, None),
+        (r#"{"operation":"download","operation":"upload"}"#, None),
+        (r#"{"operation":"delete"}"#, None),
+        (r#"{"operation":"download","OPERATION":"upload"}"#, None),
+        (r#"{"nested":{"operation":"upload"}}"#, None),
+        ("operation=download", None),
+    ] {
+        assert_eq!(gl(batch, "POST", body).as_deref(), tool, "{body}");
+    }
+    let repo = "/g/demo.git";
+    for (method, path, tool) in [
+        ("GET", "/gitlab-lfs/objects/ab12", "git_lfs_fetch"),
+        ("GET", "/gitlab-lfs/objects/ab12/5", "git_lfs_fetch"),
+        ("PUT", "/gitlab-lfs/objects/ab12/5", "git_lfs_push"),
+        ("POST", "/info/lfs/objects/verify", "git_lfs_push"),
+        ("GET", "/info/lfs/locks", "git_lfs_fetch"),
+        ("POST", "/info/lfs/locks", "git_lfs_push"),
+        // Asks which locks are whose: a read.
+        ("POST", "/info/lfs/locks/verify", "git_lfs_fetch"),
+        ("POST", "/info/lfs/locks/7/unlock", "git_lfs_push"),
+    ] {
+        let path = format!("{repo}{path}");
+        assert_eq!(
+            gl(&path, method, "{}").as_deref(),
+            Some(tool),
+            "{method} {path}"
+        );
+    }
+    for (method, path) in [
+        ("POST", "/g/demo.git/gitlab-lfs/objects/ab12"),
+        ("GET", "/g/demo/gitlab-lfs/objects/ab12"),
+        ("GET", "/g/.git/info/lfs/locks"),
+        ("GET", "/api/v4/projects/demo.git/info/lfs/locks"),
+        ("PUT", "/api/x.git/gitlab-lfs/objects/ab12/5"),
+        ("DELETE", "/g/demo.git/info/lfs/locks/7"),
+        ("PUT", "/g/r/-/update/main/x.git/gitlab-lfs/objects/a/1"),
+        // Could be a git fetch or an LFS download.
+        ("GET", "/g/demo.git/gitlab-lfs/objects/git-upload-pack"),
+    ] {
+        assert_eq!(gl(path, method, "{}"), None, "{method} {path}");
+    }
+}
+
+/// Releasing a lock by force is its own tool: the body's `force` picks it, only as `true`;
+/// a plain release only without it or as `false`; anything else is neither.
+#[test]
+fn gitlab_lfs_a_release_by_force_is_its_own_tool() {
+    let unlock = |body: &str| {
+        built_in_tool_of(
+            "gitlab",
+            "gitlab",
+            "gitlab.com",
+            "/g/demo.git/info/lfs/locks/7/unlock",
+            None,
+            "POST",
+            body.as_bytes(),
+        )
+    };
+    for (body, tool) in [
+        (r#"{"force":true}"#, Some("git_lfs_force_unlock")),
+        (
+            r#"{"force":true,"ref":{"name":"refs/heads/main"}}"#,
+            Some("git_lfs_force_unlock"),
+        ),
+        (r#"{"force":false}"#, Some("git_lfs_push")),
+        (
+            r#"{"ref":{"name":"refs/heads/main"}}"#,
+            Some("git_lfs_push"),
+        ),
+        ("{}", Some("git_lfs_push")),
+        (r#"{"force":"true"}"#, None),
+        (r#"{"force":"false"}"#, None),
+        (r#"{"force":1}"#, None),
+        (r#"{"force":null}"#, None),
+        (r#"{"Force":true}"#, None),
+        (r#"{"force":false,"FORCE":true}"#, None),
+        (r#"{"force":false,"force":true}"#, None),
+        (r#"{"force":true,"force":false}"#, None),
+        ("force=true", None),
+        ("", None),
+    ] {
+        assert_eq!(unlock(body).as_deref(), tool, "{body}");
+    }
+}
+
+/// Under a `-` segment are a server's own routes: a path there that ends like a git operation
+/// is no git tool, and is refused whoever sends it.
+#[test]
+fn a_path_under_a_dash_segment_is_no_git_tool() {
+    for (package, app, host) in [
+        ("gitlab", "gitlab", "gitlab.com"),
+        ("github", "github", "github.com"),
+    ] {
+        for (path, query, method) in [
+            ("/g/r/-/x.git/git-upload-pack", None, "POST"),
+            ("/g/r/-/x.git/git-receive-pack", None, "POST"),
+            ("/-/x/git-upload-pack", None, "POST"),
+            (
+                "/g/-/x.git/info/refs",
+                Some("service=git-upload-pack"),
+                "GET",
+            ),
+            ("/g/r/-/info/refs", Some("service=git-receive-pack"), "GET"),
+        ] {
+            assert_eq!(
+                built_in_tool(package, app, host, path, query, method),
+                None,
+                "{app} {method} {path}"
+            );
+            assert!(
+                unmatched_is_refused(package, app, host, path, query, method),
+                "{app} {method} {path}"
+            );
+        }
+        // A name that only holds a `-` is a name.
+        assert_eq!(
+            built_in_tool(
+                package,
+                app,
+                host,
+                "/g-/-r/x-.git/git-upload-pack",
+                None,
+                "POST"
+            )
+            .as_deref(),
+            Some("git_fetch"),
+            "{app}"
+        );
+    }
 }
 
 /// (FIX-215, SEC-04/SEC-59) The shipped atlassian package: a host entry's `path_prefix` covers

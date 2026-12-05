@@ -4,12 +4,14 @@ mod client_path;
 pub mod lookup;
 mod model;
 pub mod refuse;
+mod route;
 mod sanitize;
 
 pub use body_check::*;
 pub use client_path::*;
 pub use model::*;
 pub use refuse::{Refuse, RefusedScopes};
+pub use route::*;
 
 use crate::Violation;
 

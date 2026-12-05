@@ -579,9 +579,9 @@ fn caldav_scheduling_messages_and_webhook_sends_default_to_ask() {
 
 /// (FIX-324 review, SEC-187; FIX-326, D-547) GitLab's two tools that commit a code suggestion
 /// (text someone else wrote, which their card cannot show) carry no default of Ask: they follow
-/// the person's own ask settings like every other write tool, no tool of the package asks by
-/// default, and they send only the JSON body their card reads, never a query string, at most
-/// four numbers.
+/// the person's own ask settings like every other write tool, the only tool of the package that
+/// asks by default is the release of a lock by force, and they send only the JSON body their
+/// card reads, never a query string, at most four numbers.
 #[test]
 fn gitlab_applying_suggestions_follows_the_ask_settings_and_sends_only_what_the_card_reads() {
     use aurora_registry::manifest::ToolDefaultApproval::Ask;
@@ -604,10 +604,8 @@ fn gitlab_applying_suggestions_follows_the_ask_settings_and_sends_only_what_the_
         .filter(|i| i.approval == Some(Ask))
         .map(|i| i.id.as_str())
         .collect();
-    assert!(
-        asked.is_empty(),
-        "no GitLab tool asks by default: {asked:?}"
-    );
+    // (D-564) Releasing another person's lock by force is the one that does.
+    assert_eq!(asked, ["git_lfs_force_unlock"]);
     for id in ["apply_suggestion", "apply_suggestions"] {
         let t = all.iter().find(|i| i.id == id).unwrap();
         assert_ne!(

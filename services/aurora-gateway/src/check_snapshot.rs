@@ -531,8 +531,16 @@ fn execute(
         .filter(|(k, _)| k.eq_ignore_ascii_case("content-type"))
         .map(|(_, v)| *v)
         .collect();
-    if let Some(bc) = tool.and_then(|t| t.body_check.as_ref())
-        && let Some(msg) = bc.request_violation(body, c.request.body_truncated, &content_types)
+    let route =
+        tool.and_then(|t| t.route(&app_path, method.as_str(), body, c.request.body_truncated));
+    let checks = [
+        tool.and_then(|t| t.body_check.as_ref()),
+        route.and_then(|r| r.body_check.as_ref()),
+    ];
+    if let Some(msg) = checks
+        .into_iter()
+        .flatten()
+        .find_map(|bc| bc.request_violation(body, c.request.body_truncated, &content_types))
     {
         if let Some(o) = obs.as_object_mut() {
             o.insert(
@@ -545,7 +553,9 @@ fn execute(
     // A tool that declares no query parameters refuses any query string before any rule,
     // approval or injection: a parameter could make the answer carry what the tool's
     // description says never reaches the agent.
-    if tool.is_some_and(|t| t.refuse_query) && query.as_deref().is_some_and(|q| !q.is_empty()) {
+    if (tool.is_some_and(|t| t.refuse_query) || route.is_some_and(|r| r.refuse_query))
+        && query.as_deref().is_some_and(|q| !q.is_empty())
+    {
         if let Some(o) = obs.as_object_mut() {
             o.insert(
                 "refused".into(),

@@ -8,7 +8,8 @@ use aurora_policy::PathPattern;
 
 use super::Widening;
 use crate::manifest::{
-    App, Approval, BodyCheck, Decoder, Grants, INSTANCE_HOST, Source, SummaryField, ToolItem,
+    AnswerLeaf, AnswerShape, App, Approval, BodyCheck, Decoder, Grants, INSTANCE_HOST, Source,
+    SummaryField, ToolItem, ToolRoute, WhenBody, tail_covers, tails_may_meet,
 };
 
 /// A tool of one version, with its group and its place in the order requests are matched in
@@ -114,7 +115,148 @@ fn grew(from: &ToolItem, to: &ToolItem, connect: &[&str]) -> Vec<String> {
     {
         out.push("now works with other ways of connecting".to_owned());
     }
+    // A tool with routes takes only their requests.
+    if !from.routes.is_empty() {
+        if to.routes.is_empty() {
+            out.push("no longer matches only the requests of its routes".to_owned());
+        }
+        for r in &to.routes {
+            if from.routes.iter().any(|w| route_covers(w, r)) {
+                continue;
+            }
+            let (tail, methods) = (&r.tail, r.methods.join(", "));
+            out.push(
+                if from.routes.iter().any(|w| same_requests_but_body(w, r)) {
+                    format!(
+                        "now takes {methods} requests whose path ends `{tail}` with other bodies"
+                    )
+                } else {
+                    format!("now takes {methods} requests whose path ends `{tail}`")
+                },
+            );
+        }
+    }
     out
+}
+
+/// `wide` takes every path and method `narrow` does, whatever the body.
+fn same_requests_but_body(wide: &ToolRoute, narrow: &ToolRoute) -> bool {
+    tail_covers(&wide.tail, &narrow.tail)
+        && narrow
+            .methods
+            .iter()
+            .all(|m| wide.methods.iter().any(|w| w.eq_ignore_ascii_case(m)))
+}
+
+/// `wide` takes every request `narrow` does.
+fn route_covers(wide: &ToolRoute, narrow: &ToolRoute) -> bool {
+    same_requests_but_body(wide, narrow)
+        && match (&wide.when_body, &narrow.when_body) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(w), Some(n)) => {
+                w.member == n.member && w.value == n.value && (w.or_absent || !n.or_absent)
+            }
+        }
+}
+
+/// Some request may take either route.
+fn routes_may_meet(a: &ToolRoute, b: &ToolRoute) -> bool {
+    let apart = matches!((&a.when_body, &b.when_body), (Some(a), Some(b))
+        if a.member == b.member && a.value != b.value && !(a.or_absent && b.or_absent));
+    !apart
+        && tails_may_meet(&a.tail, &b.tail)
+        && a.methods
+            .iter()
+            .any(|m| b.methods.iter().any(|n| n.eq_ignore_ascii_case(m)))
+}
+
+/// Every part `now` keeps is one `was` kept, held at least as narrowly.
+fn keeps_no_more_shape(was: &AnswerShape, now: &AnswerShape) -> bool {
+    match (was, now) {
+        (AnswerShape::Leaf(was), AnswerShape::Leaf(now)) => {
+            was == now || (*was == AnswerLeaf::String && *now == AnswerLeaf::Url)
+        }
+        (AnswerShape::List([was]), AnswerShape::List([now])) => keeps_no_more_shape(was, now),
+        (AnswerShape::Object(was), AnswerShape::Object(now)) => now
+            .iter()
+            .all(|(k, n)| was.get(k).is_some_and(|w| keeps_no_more_shape(w, n))),
+        _ => false,
+    }
+}
+
+/// What a route of `old` held its requests and answers to that a route of `new` taking them (or
+/// the new tool, when it has no routes) no longer does. Every route that may take them counts:
+/// which one a request takes depends on their order.
+fn routes_loosened(app: &str, id: &str, old: &ToolItem, new: &ToolItem, out: &mut Vec<Widening>) {
+    if old.routes == new.routes
+        && old.body_check == new.body_check
+        && old.refuse_query == new.refuse_query
+    {
+        return;
+    }
+    let (app, tool) = (|| app.to_owned(), || id.to_owned());
+    let mut found = Vec::new();
+    for was in &old.routes {
+        let takers: Vec<Option<&ToolRoute>> = if new.routes.is_empty() {
+            vec![None]
+        } else {
+            new.routes
+                .iter()
+                .filter(|n| routes_may_meet(was, n))
+                .map(Some)
+                .collect()
+        };
+        for now in takers {
+            if was.refuse_query && !(new.refuse_query || now.is_some_and(|r| r.refuse_query)) {
+                found.push(Widening::QueryCheck {
+                    app: app(),
+                    tool: tool(),
+                });
+            }
+            if let Some(check) = &was.body_check {
+                let held: Vec<&BodyCheck> = new
+                    .body_check
+                    .iter()
+                    .chain(now.and_then(|r| r.body_check.as_ref()))
+                    .collect();
+                if held.is_empty() {
+                    found.push(Widening::BodyCheck {
+                        app: app(),
+                        tool: tool(),
+                        dropped: true,
+                    });
+                } else {
+                    if held.iter().all(|n| n.looser_than(check)) {
+                        found.push(Widening::BodyCheck {
+                            app: app(),
+                            tool: tool(),
+                            dropped: false,
+                        });
+                    }
+                    if check.json_only && !held.iter().any(|n| n.json_only) {
+                        found.push(Widening::JsonOnly {
+                            app: app(),
+                            tool: tool(),
+                        });
+                    }
+                }
+            }
+            if let Some(kept) = &was.answer_shape
+                && !now
+                    .and_then(|r| r.answer_shape.as_ref())
+                    .is_some_and(|n| keeps_no_more_shape(kept, n))
+            {
+                found.push(Widening::Projection {
+                    app: app(),
+                    tool: tool(),
+                });
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    out.extend(found);
 }
 
 /// Some request may match both tools. Wildcard and placeholder hosts count as meeting any.
@@ -210,9 +352,11 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             body_check: _,
             refuse_query: _,
             project: _,
+            routes: _,
         } = tool;
         // All in `BodyCheck::looser_than`, but `json_only`, which has its own line.
         let BodyCheck {
+            media_type: _,
             refuse_keys: _,
             allow_keys: _,
             only_keys: _,
@@ -246,6 +390,7 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             // `card`; the label and heading are words.
             source: _,
             whole: _,
+            at: _,
             label: _,
             heading: _,
         } = row;
@@ -255,6 +400,33 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             block_untooled: _,
         } = grants;
     };
+
+/// The same for a tool's routes.
+const _: fn(&ToolRoute, &WhenBody, &AnswerShape) = |route, when, shape| {
+    let ToolRoute {
+        // What the route matches: `route_covers`, in `grew`.
+        tail: _,
+        methods: _,
+        when_body: _,
+        // What it holds a request and its answer to: `routes_loosened`.
+        refuse_query: _,
+        body_check: _,
+        answer_shape: _,
+    } = route;
+    let WhenBody {
+        member: _,
+        value: _,
+        or_absent: _,
+    } = when;
+    // `keeps_no_more_shape`.
+    match shape {
+        AnswerShape::Leaf(
+            AnswerLeaf::String | AnswerLeaf::Number | AnswerLeaf::Boolean | AnswerLeaf::Url,
+        )
+        | AnswerShape::List(_)
+        | AnswerShape::Object(_) => {}
+    }
+};
 
 /// Every `$`-path `now` keeps is one `was` kept, or lies below one.
 fn keeps_no_more(was: &[String], now: &[String]) -> bool {
@@ -344,17 +516,27 @@ fn tool(
                 what,
             }),
     );
+    routes_loosened(&app(), id, old, new, out);
 }
 
 /// No request the new tool lets through can carry what this row reads: it takes no query, or
-/// only a JSON body.
-fn never_sent(source: &Source, now: Option<&ToolItem>) -> bool {
+/// only a JSON body. For a tool with routes, every route the row's requests may take (`at`;
+/// all of them without it) saying so is the tool saying so.
+fn never_sent(source: &Source, at: Option<&str>, now: Option<&ToolItem>) -> bool {
     let Some(t) = now else { return false };
+    let routes: Vec<&ToolRoute> = t
+        .routes
+        .iter()
+        .filter(|r| at.is_none_or(|at| tails_may_meet(at, &r.tail)))
+        .collect();
+    let every =
+        |holds: fn(&ToolRoute) -> bool| !routes.is_empty() && routes.iter().all(|r| holds(r));
     match source {
-        Source::Query { .. } => t.refuse_query,
+        Source::Query { .. } => t.refuse_query || every(|r| r.refuse_query),
         Source::Body { steps } => {
             matches!(steps.first(), Some(Decoder::Form(_)))
-                && t.body_check.as_ref().is_some_and(|c| c.json_only)
+                && (t.body_check.as_ref().is_some_and(|c| c.json_only)
+                    || every(|r| r.body_check.as_ref().is_some_and(|c| c.json_only)))
         }
         _ => false,
     }
@@ -378,14 +560,20 @@ fn card(
         return;
     };
     for row in &was.fields {
-        // A row is what it reads: a new label over the same value loses nothing.
+        // A row is what it reads, on the requests it is shown for (`at`): a new label over the
+        // same value loses nothing.
         let mut same = now
             .fields
             .iter()
-            .filter(|f| f.source == row.source)
+            .filter(|f| {
+                f.source == row.source
+                    && f.at.as_deref().is_none_or(|new| {
+                        row.at.as_deref().is_some_and(|was| tail_covers(new, was))
+                    })
+            })
             .peekable();
         if same.peek().is_none() {
-            if never_sent(&row.source, tool_now) {
+            if never_sent(&row.source, row.at.as_deref(), tool_now) {
                 continue;
             }
             out.push(Widening::CardRow {

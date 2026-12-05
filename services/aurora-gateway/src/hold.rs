@@ -40,7 +40,10 @@ pub struct SummaryRequest<'a> {
     pub truncated: bool,
     /// All request headers (the hook client filters sensitive ones). Empty skips none.
     pub headers: &'a [(String, String)],
-    /// (P6-CARD-1) The app path as received, for lookup variables only (never shown).
+    /// (P6-CARD-1) The app path as received, unredacted: lookup variables are read from it, and
+    /// so are a card's `at` conditions and its `repository` and `tail_segment` values, which
+    /// are shown as the path has them (an object id is long and not a secret). Other path
+    /// values on a card come from `path`.
     pub raw_path: &'a str,
     /// (P6-CARD-1) What the reads behind the card gave, by lookup name (see `decide`).
     pub lookups: &'a aurora_summary::template::LookupResults,

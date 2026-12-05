@@ -199,25 +199,53 @@ fn microsoft_365_1_8_0_is_tools_only_and_replaces_1_7_0_without_widening() {
 fn gitlab_1_11_0_types_operations_and_replaces_1_10_0_without_widening() {
     // Later versions supersede 1.11.0; an install still on 1.10.0 takes the shipped version the
     // same way.
-    check("gitlab", "1.10.0", "1.14.0");
+    adds_only_git_lfs("1.10.0");
 }
 
 /// (FIX-338) The write cards show everything the writes send, and what they cannot show is
 /// refused: tighter checks and fuller cards widen nothing.
 #[test]
 fn gitlab_1_12_0_shows_whole_writes_and_replaces_1_11_0_without_widening() {
-    check("gitlab", "1.11.0", "1.14.0");
+    adds_only_git_lfs("1.11.0");
 }
 
 /// (FIX-341) Fuller commit cards, tighter bodies, more refused inputs and blocking what no tool
 /// names widen nothing, so an install on 1.13.0 takes 1.14.0 by itself.
 #[test]
 fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening() {
-    check("gitlab", "1.13.0", "1.14.0");
+    adds_only_git_lfs("1.13.0");
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
     assert!(new.apps.iter().all(|a| a.grants.block_untooled));
     // `full` stays a grant: it means every tool.
     assert!(new.apps.iter().all(|a| !a.grants.custom_only));
+}
+
+/// What the shipped GitLab version widens of `previous`: the three Git LFS tools (new tools,
+/// FIX-344), and nothing else.
+fn adds_only_git_lfs(previous: &str) {
+    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.15.0")
+        .into_iter()
+        .map(|w| match w {
+            aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
+            other => panic!("gitlab {previous} widens more than new tools: {other:?}"),
+        })
+        .collect();
+    added.sort();
+    assert_eq!(
+        added,
+        [
+            ("gitlab", "git_lfs_fetch", false),
+            ("gitlab", "git_lfs_force_unlock", true),
+            ("gitlab", "git_lfs_push", true),
+        ]
+        .map(|(a, t, w)| (a.to_owned(), t.to_owned(), w))
+    );
+}
+
+/// (FIX-343, D-564) 1.15.0 adds the Git LFS tools and changes nothing else an upgrade reports.
+#[test]
+fn gitlab_1_15_0_adds_the_git_lfs_tools_and_widens_nothing_else_of_1_14_0() {
+    adds_only_git_lfs("1.14.0");
 }
 
 /// (FIX-339) Refusing the `sudo` scope, header and parameter widens nothing, so an install on
@@ -225,7 +253,7 @@ fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening()
 /// administrator, each named.
 #[test]
 fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
-    check("gitlab", "1.12.0", "1.14.0");
+    adds_only_git_lfs("1.12.0");
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
     let refuse = new.apps[0].refuse.as_ref().expect("gitlab refuses");
     assert_eq!(

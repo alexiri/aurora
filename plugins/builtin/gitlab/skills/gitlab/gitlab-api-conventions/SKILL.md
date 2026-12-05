@@ -48,7 +48,21 @@ pages with `page=<n>`; the response headers `x-next-page` (empty on the last pag
 
 `iid` is the number shown in the web UI (per project); `id` is the global id. `tools.md` lists the operations
 the catalogue covers and what you are allowed to do with each; a request that matches none is refused, with any
-access: GraphQL, Git LFS, a path ending in `.json` and every other route.
+access: GraphQL, a path ending in `.json` and every other route.
+
+## Git LFS
+
+A repository that stores large files with Git LFS works with `git clone` and `git push` where `git-lfs` is
+installed; use it rather than writing the LFS requests yourself. Downloading and the lock check before a push go
+with cloning and fetching. Uploading objects, locking files and releasing your own locks are a separate
+permission from the push, approved on their own: one push may ask for the upload list, each object and the push
+itself. Releasing a lock by force (`git lfs unlock --force`) breaks another person's lock: it is asked about
+on its own. Do it only when the person asks for it.
+
+The answer to the LFS batch request carries no `Authorization` header and no other credential: send the object
+requests to the `href` as given, with the headers the answer does give. Aurora adds the account's credential. An
+`href` on another host (a server's object storage) is a request like any other to that host, with no GitLab
+credential; if it is refused, tell the person that host has to be allowed.
 
 ## Commit and write files
 
