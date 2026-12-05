@@ -68,7 +68,7 @@ Not started, held by the owner, briefed and waiting, or running. A row moves to 
 | FIX-320 | **Owner 2026-12-01.** Say why Aurora can't create a bot for an agent (the connection has no Mattermost admin token) and who can fix it; the admin token's help and the saved connection's warning list what it enables | D-541 | S | Rust + Next.js | P6-BOTTOKEN | `channels/presences.rs` (one field), `agent-channels-tab.tsx`, connection settings | `FIX-320.md` | briefed 2026-12-01; **not scheduled: held in phase 6 by the owner** |
 | FIX-318 | **Owner 2026-12-01: "I don't see any button or method to move a chat platform from the org to the instance level."** Promotion (C-1219, instance admins only) is hidden in a collapsed fold on Administration › Chat platforms › platform, named "Make available to every organization…", and absent from the organization's Chat platforms page. Rename to **Make instance-wide…** (as Self-hosted apps), show the organizations' connections unfolded, add the button on the organization's page for a session instance admin and a one-line hint for org admins; nothing widened | D-533(g); C-1219 | S | Next.js | — | `connectors/instance-integrations.tsx`, `channels/channels-view.tsx`, `channels/promote-dialog.tsx` | `FIX-318.md` | briefed 2026-12-01; **not scheduled: the owner said to hold it in phase 6** |
 | FIX-346 | **Follow-ups of FIX-345 (2026-12-05).** A suffix on an issue or merge request number is dropped by GitLab (`issues/1.json` edits issue 1, the card shows "1.json"): a digits-only path segment for the iid tools; an update without content is refused by GitLab while the card says "empty file": refused or worded so | FIX-345, FIX-341 | S | Rust (`aurora-policy` path) + GitLab manifest + `aurora-summary` | FIX-343, FIX-342 | iid path segments, the commit card | `FIX-346.md` | running (Sonnet lane `fix-346`, 2026-12-05; Opus check before merge) |
-| FIX-348 | **Follow-up of FIX-343 and FIX-347 (Opus review, 2026-12-05).** Git LFS as GitHub and GitHub Enterprise tools (fetch, push, force-unlock asking), the batch answer filtered so no credential reaches the agent, cards; `block_untooled` for GitHub left to the owner | FIX-343, FIX-347, `09` | M | Rust (`aurora-summary`, gateway tests) + GitHub app | FIX-347 | `plugins/builtin/github`, GitHub 2.9.0 | `FIX-348.md` | ready (briefed 2026-12-05; after FIX-346, which edits card code too); Opus security review before merge |
+| FIX-348 | **Follow-up of FIX-343 and FIX-347 (Opus review, 2026-12-05).** Git LFS as GitHub and GitHub Enterprise tools (fetch, push, force-unlock asking), the batch answer filtered so no credential reaches the agent, cards; GitHub refuses requests no tool covers (`block_untooled`, owner D-565), after giving tools to what agents use | FIX-343, FIX-347, D-565, `09` | L | Rust (`aurora-summary`, gateway tests) + GitHub app | FIX-347 | `plugins/builtin/github`, GitHub 2.9.0 | `FIX-348.md` | ready (briefed 2026-12-05; after FIX-346, which edits card code too); Opus security review before merge |
 
 #### Completed
 
@@ -201,7 +201,7 @@ Not defined yet.
 
 ## Number allocation
 
-**Next free: FIX-349, D-565, C-1259, SEC-197, migration `20261201000313`** (2026-12-05; updated in place).
+**Next free: FIX-349, D-566, C-1259, SEC-197, migration `20261201000313`** (2026-12-05; updated in place).
 
 Live reservations (numbers a lane holds but has not used yet; released when the lane or task closes):
 
