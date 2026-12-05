@@ -660,7 +660,7 @@ state, external_id? }` in `GET /v1/orgs/{org}/members`.
 | GET / PUT `/v1/connections/{id}/webhook` | S/K | (phase 5, P5-WEBHOOK-2, D-320, C-909, C-912) an outgoing webhook's configuration; `can_own` of the connection's workspace (org owner/admin for an organization's). GET: the `WebhookConfig`, `host`, `secret_value_names` and `effective_rate { per_minute, per_day, source }`, never the URL, a secret value or the signing secret. PUT replaces it (`secret_values`: a value sets, `null` deletes, an absent name is kept; `signing_secret.mode` `keep`/`generate`/`provided`/`off`; a generated secret is returned once); a change of secrets bumps `credentials_version`; any change signals the gateway; 422 `webhook_config_invalid { fields: [{ path, code }] }`; audit `connection.webhook.update` (security-critical) with names only |
 | POST `/v1/connections/{id}/webhook/test` | S/K | (C-909) `{ values, dry_run? }`: sends (or with `dry_run` renders, masked) the stored webhook through `aurora-webhook` and the guarded client, rate-counted on the gateway's counters; the answer is ≤ 4 KiB and echo-checked; audit `webhook.test_sent` (best effort); 403 `outgoing_webhooks_disabled` when the org switch is off |
 | POST `/v1/apps/webhook/webhook-preview` · GET `/v1/apps/{app}/webhook-presets` | S/K | (C-909) the preview renders a configuration for sample values with no network (secrets as `«secret:name»`); the presets are those of the installed package version |
-| POST `/v1/accounts/{type}/{id}/test` | S/K | (phase 5, P5-UX-14, D-335, C-943, SEC-129) `type` = `connection` or `secret`; `can_own` (org owner/admin for an organization's account), rate class `check`: run the method's probe, a gateway database login, a hook mint or the AI-key verify; `{ result: ok\|rejected\|unreachable\|unexpected\|not_testable, detail?, checked_at }`, never upstream content; audited |
+| POST `/v1/accounts/{type}/{id}/test` | S/K | (phase 5, P5-UX-14, D-335, C-943, SEC-129) `type` = `connection` or `secret`; `can_own` (org owner/admin for an organization's account), rate class `check`: run the method's probe, a gateway database login, a hook mint or the AI-key verify; `{ result: ok\|rejected\|unreachable\|unexpected\|not_testable, detail?, checked_at }`, never upstream content; audited. (FIX-339, SEC-195) An app with `refuse.token_scopes` (`09 §3.4`): a pasted token's record is read too; a refused scope answers `rejected` with `detail.code = token_scope_refused` and the connection goes `reauth_required`, `status_reason = token_refused: <message>` (shown on the account) |
 | GET/POST `/v1/workspaces/{ws}/oauth-clients`, `/v1/orgs/{org}/oauth-clients`; PATCH/DELETE `/v1/oauth-clients/{id}` | S/K | BYOC; (phase 2, D-74) optional `instance_id` binds the client to a self-hosted instance; (phase 5, P5-REFINE-6, C-1070) each client carries `test: { result, at } \| null` and `state: ready_not_tested\|ready\|test_failed\|disabled` |
 | POST `/v1/oauth-clients/{id}/test` | S/K | (phase 5, P5-REFINE-6, D-407, C-1070) Test a sign-in app: the callers of `PATCH`; rate class `check`; one token request with a made-up code through the destination guard → `200 { result: ok\|rejected\|unreachable\|unexpected\|not_testable, checked_at, detail?: { host?, status? } }`; no upstream body is returned or stored; audited `oauth_client.test` |
 
@@ -674,6 +674,13 @@ state, external_id? }` in `GET /v1/orgs/{org}/members`.
 | PATCH/DELETE `/v1/app-instances/{id}` | S/K | label, `status`; delete disables its connections; owner/admin of its scope (instance admin for instance-wide); `base_path` (like `host`) cannot be changed: an unknown field, 400 |
 
 `POST /v1/apps/{app}/connect` takes `instance_id` for an instance-bound app (absent = `default_host`, refused when the app has none). The connect form and the dashboard list the instances visible to the org.
+
+**Refused token scopes** (FIX-339, SEC-195; `09 §3.4 apps[].refuse`). For an app that declares
+them, `POST /v1/apps/{app}/connect` and the attach of an agent's account with a pasted token
+(`POST /v1/agents/{agent}/presences`) read the token's own record and answer `422
+token_scope_refused` with the app's sentence when it lists a refused scope (a sign-in granted one is
+refused the same way; its callback page carries the code). A record that cannot be read answers `422
+connect_probe_failed`. Nothing is stored in either case.
 
 **Base path** (phase 5, FIX-145, D-231, C-731). Both POST bodies take `base_path?: string | null`
 for an app served under a path (`https://its.cern.ch/jira` → `host: "its.cern.ch"`,

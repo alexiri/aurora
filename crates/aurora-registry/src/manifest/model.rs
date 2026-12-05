@@ -7,7 +7,7 @@ use serde_yaml::Value;
 
 pub use aurora_policy::params::{ParamCondition, ParamMatch, ParamSource};
 
-use crate::manifest::BodyCheck;
+use crate::manifest::{BodyCheck, Refuse};
 use crate::template::Template;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +201,10 @@ pub struct App {
     /// data-only `GET` templates (09 §3.4 `library`); absent = the app cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<Library>,
+    /// (FIX-339, SEC-195) What the app is never sent (09 §3.4 `refuse`); absent = nothing is
+    /// refused (and no change to the package's snapshot hash).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refuse: Option<Refuse>,
 }
 
 /// `apps[].library` (phase 4, P4-GSL, D-149, SEC-84): three `GET` templates, a repository

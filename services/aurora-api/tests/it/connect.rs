@@ -107,6 +107,10 @@ apps:
 #[path = "account_test.rs"]
 mod account_test;
 
+// (FIX-339) Token scopes an app refuses.
+#[path = "refused_token_scopes.rs"]
+mod refused_token_scopes;
+
 // (P5-ICS, D-273) The secret-link app's connect.
 #[path = "link_connect.rs"]
 mod link_connect;

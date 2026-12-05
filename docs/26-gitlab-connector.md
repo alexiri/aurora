@@ -113,6 +113,10 @@ Instance settings (managed connector, `13 §3.1`): `public_url` (url, optional, 
 
   A token without `api` is refused with "This token needs the api scope." (`invalid`). A token of
   another server is impossible: the integration's `server_url` is the only address used.
+- **No `sudo` scope** (FIX-339, SEC-195): see [Acting as another user](#acting-as-another-user-fix-339-sec-195).
+  `credentials.validate` refuses a token whose scopes include `sudo` with "This token can act as
+  other GitLab users (sudo scope). Create one without it." (`invalid`), before anything else about
+  it matters.
 - **Stored once** (D-494): the token is the credential (`access_token`) of the agent's GitLab app
   connection with the `token` connect method, on the same server (the connection's instance is the
   registered self-hosted GitLab whose `https://<host><base_path>` equals `server_url`, or
@@ -122,6 +126,52 @@ Instance settings (managed connector, `13 §3.1`): `public_url` (url, optional, 
 - **Expiry.** GitLab requires an expiry by default, at most 365 days unless an administrator changes
   the maximum (docs.gitlab.com/user/profile/personal_access_tokens). The connector reports
   `expires_at` once a day (`POST /v1/connector/presence-report`).
+
+## Acting as another user (FIX-339, SEC-195)
+
+GitLab lets a token with the `sudo` scope (an administrator's) act as any user, through the `Sudo`
+header, a `sudo` query parameter or a `sudo` body member. It also prefers a token the request
+brings (a `PRIVATE-TOKEN` or `Job-Token` header, a `private_token`, `access_token` or `job_token`
+parameter) over the `Authorization` header Aurora injects, so a token an agent minted or read from
+a repository or CI variable would be used under the connection's name. Aurora never uses a token
+with `sudo` and never sends any of these. The GitLab app declares it (`apps[].refuse`, `09 §3.4`);
+nothing in the gateway or the API names GitLab.
+
+- **The request** (`refuse.request_headers: [Sudo, PRIVATE-TOKEN, Job-Token]`, `request_params:
+  [sudo, private_token, access_token, job_token]`): the gateway refuses it on every GitLab host and
+  path, reads, GraphQL, git and requests no tool matches included, `403 request_input_refused`. It
+  is refused, never stripped.
+- **Limit: request bodies over 10 MiB.** To look for those parameters the gateway reads in full
+  every body GitLab would take parameters from: JSON, a urlencoded or multipart form, XML, or a body
+  without a content type. One longer than **10 MiB** is refused, as is a compressed one. **A
+  multipart upload over 10 MiB (a large attachment) is therefore refused**; a file sent as
+  `application/octet-stream`, and git pushes and fetches, are not read and have no such limit.
+- **A token being connected** (`refuse.token_scopes`): the connect form, a reconnect and a pasted
+  agent-account token read `GET /api/v4/personal_access_tokens/self` and refuse `sudo` with `422
+  token_scope_refused`. A token whose scopes cannot be read is not accepted. A sign-in (OAuth) that
+  is granted the scope is refused the same way; Aurora asks for none.
+- **A stored token** is checked at its next use: the gateway reads its scopes once per stored
+  version before it first sends it (card lookups and the resend after a `401` included), and the
+  account's Test reads them too. With `sudo` the connection goes `reauth_required`, its
+  `status_reason` the app's message (`token_refused: …`), shown on the account; a token without it
+  puts it right. While the scopes cannot be read the request is refused `503 token_unverified` and
+  nothing changes.
+- **Agent accounts for tags** (P6-PINGS: the same GitLab tokens): the connector reads the scopes of
+  every served token before it first uses that version (polling and posting alike). With `sudo` it
+  uses it for nothing and sends `presence.removed` (`account_too_powerful`): the presence needs
+  attention ("The token can act as other users (sudo scope)…"), until the token is replaced. A
+  connection-backed presence also loses its token when the connection goes `reauth_required`.
+- **Not closed: an administrator's token without `sudo`.** It can still call GitLab's
+  administrator routes, among them `POST /api/v4/users/:id/impersonation_tokens` and
+  `POST /api/v4/users/:id/personal_access_tokens`, which make a token of another user. No tool of
+  the GitLab app covers either; such a request matches no tool and is sent only where the whole
+  connection is allowed (the Act level, a full grant). FIX-341 closes it by blocking requests no
+  tool matches. A token made that way cannot be sent back through the gateway in the places above.
+- **`admin_mode` is not refused.** It lets an administrator's token use administrator routes where
+  the instance has Admin Mode on; it does not make a request act as another user, and an
+  administrator's token on an instance without Admin Mode has those routes anyway, so refusing the
+  scope would not keep administrator tokens out. A deployment that wants it refused too adds it to
+  the manifest's `scopes` list.
 
 ## Rotation (D-494, C-1186)
 

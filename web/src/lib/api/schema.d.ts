@@ -8371,7 +8371,9 @@ export interface components {
             starter?: boolean | null;
             /**
              * @description (FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it
-             *     off: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again).
+             *     off: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again). On an
+             *     account that needs signing in again, only `token_refused: <the app's sentence>`: the stored token has a
+             *     scope the app refuses.
              */
             status_reason?: string | null;
             token?: components["schemas"]["ConnectionToken"] | null;
@@ -14494,7 +14496,9 @@ export interface components {
                 starter?: boolean | null;
                 /**
                  * @description (FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it
-                 *     off: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again).
+                 *     off: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again). On an
+                 *     account that needs signing in again, only `token_refused: <the app's sentence>`: the stored token has a
+                 *     scope the app refuses.
                  */
                 status_reason?: string | null;
                 token?: components["schemas"]["ConnectionToken"] | null;

@@ -84,6 +84,7 @@ pub async fn execute(integ: &Integ, core: Option<Arc<CoreClient>>, op: &Operatio
         _ => return Err(unsupported()),
     };
     let account = account_of(integ, op, sender)?;
+    crate::rotation::allowed(integ, &account).await?;
     let token = account.token();
     let s = integ.gl.session(&token, Some(&account.meter));
     match payload {

@@ -37,6 +37,12 @@ apps:
           expect_status: [200]
           label: /org/name
           metadata: { username: /email }
+    refuse:
+      token_scopes:
+        scopes: [sudo]
+        path: /api/v4/personal_access_tokens/self
+        at: /scopes
+        message: "This token can act as other users (sudo scope). Create one without it."
     hosts:
       - match: { host: "{instance}" }
         inject:
@@ -776,6 +782,30 @@ async fn a_failed_attach_leaves_nothing_behind() {
             .await,
         1
     );
+}
+
+/// (FIX-339) A pasted account token that carries a scope the app refuses: nothing is attached,
+/// even when the connector takes it.
+#[tokio::test]
+async fn a_pasted_token_with_a_refused_scope_attaches_nothing() {
+    let w = world().await;
+    let agent = w.agent("rex").await;
+    let (s, v, _) = w
+        .attach(
+            agent,
+            json!({"connection": {"token": format!("sudo-{CANARY}")}}),
+            account(ACCOUNT),
+        )
+        .await;
+    assert_eq!(
+        (s, v["error"]["code"].as_str()),
+        (422, Some("token_scope_refused")),
+        "{v}"
+    );
+    assert!(!v.to_string().contains(CANARY), "{v}");
+    for table in ["app_connections", "channel_presences"] {
+        assert_eq!(w.count(&format!("SELECT count(*) FROM {table}")).await, 0);
+    }
 }
 
 #[tokio::test]

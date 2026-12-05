@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.12.0
+  version: 1.13.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -46,7 +46,7 @@ apps:
       - id: token
         kind: fields
         label: Personal access token
-        description: "A token you create in GitLab (User settings, Access tokens). Pick the narrowest scopes and an expiry date; a project or group access token limits the reach to one project or group."
+        description: "A token you create in GitLab (User settings, Access tokens). Pick the narrowest scopes and an expiry date; a project or group access token limits the reach to one project or group. Don't tick sudo: a token that can act as other users is refused."
         # The scopes to tick on GitLab's token form (docs.gitlab.com/security/tokens/access_token_scopes/).
         access_levels:
           - { id: read, label: Read only, permission_hints: [read_api, read_repository] }
@@ -96,6 +96,19 @@ apps:
       - match: { host: "{instance}" }
         inject:
           - basic: { user: oauth2, password: "{credentials.access_token}" }
+    # GitLab lets an administrator's token with the sudo scope act as any other user, through the
+    # Sudo header or a sudo parameter; and it prefers a token the request brings (PRIVATE-TOKEN,
+    # Job-Token, private_token, access_token, job_token) over the injected one. No token with the
+    # sudo scope is used, and no request carries any of these.
+    refuse:
+      request_headers: [Sudo, PRIVATE-TOKEN, Job-Token]
+      request_params: [sudo, private_token, access_token, job_token]
+      message: "Requests use only the connected account, as itself: not another user (sudo) and not another token."
+      token_scopes:
+        scopes: [sudo]
+        path: /api/v4/personal_access_tokens/self
+        at: /scopes
+        message: "This token can act as other GitLab users (sudo scope). Create one without it."
     token:
       kind: oauth2_refresh
       client: gitlab

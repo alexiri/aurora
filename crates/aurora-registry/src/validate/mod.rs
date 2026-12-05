@@ -423,6 +423,11 @@ pub fn manifest(m: &Manifest) -> Vec<Violation> {
         app_rules(&mut cx, &clients, &mut used_hooks);
         params_rules::app_rules(app, &format!("/apps/{i}"), &mut cx.out);
         library_rules::app_rules(app, &format!("/apps/{i}"), &mut cx.out);
+        cx.out.extend(
+            crate::manifest::refuse::problems(app)
+                .into_iter()
+                .map(|(at, why)| Violation::new("refuse", format!("/apps/{i}{at}"), why)),
+        );
         out.append(&mut cx.out);
     }
 

@@ -15,6 +15,7 @@ use super::gateway::{Answer, Check};
 use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
 use crate::domains::connect::probe::{self, ProbeCause, Vars};
+use crate::domains::connect::token_scopes;
 use crate::domains::connections::service as connections;
 use crate::domains::plugins::registry;
 use crate::domains::secrets::service as secrets;
@@ -22,8 +23,9 @@ use crate::http::auth::Caller;
 use aurora_core::ApiError;
 use aurora_db::repo::app_instances;
 use aurora_db::repo::connections::{self as conn_repo, ConnectionRow};
+use aurora_db::repo::gateway as gateway_repo;
 use aurora_db::repo::secrets as secret_repo;
-use aurora_registry::manifest::{Connect, TokenKind};
+use aurora_registry::manifest::{Connect, RefusedScopes, TokenKind};
 use aurora_registry::snapshot::{AppEntry, Snapshot};
 use aurora_secrets::{Purpose, SealContext, SecretRef};
 use chrono::Utc;
@@ -158,8 +160,27 @@ async fn test_connection(state: &AppState, row: &ConnectionRow) -> Result<Checke
             return Ok(Checked::of(AccountTestResult::Ok));
         }
     }
-    if let Some(p) = probe {
-        return Ok(run_probe(state, &snap, app, row, p).await);
+    let checked = match probe {
+        Some(p) => Some(run_probe(state, &snap, app, row, p).await),
+        None => None,
+    };
+    // (FIX-339) A pasted token's own scopes are read too: a stored one with a refused scope
+    // stops being used here. A sign-in was judged by what it was granted.
+    let signed_in = app
+        .connect
+        .iter()
+        .any(|c| matches!(c, Connect::Oauth2(_)) && Some(c.id()) == method);
+    if let Some(rule) = token_scopes::rule(app)
+        && !signed_in
+        && checked
+            .as_ref()
+            .is_none_or(|c| c.result == AccountTestResult::Ok)
+        && let Some(stop) = check_token_scopes(state, &snap, app, row, rule).await?
+    {
+        return Ok(stop);
+    }
+    if let Some(c) = checked {
+        return Ok(c);
     }
     if app.database.is_some() {
         let a = state
@@ -169,6 +190,110 @@ async fn test_connection(state: &AppState, row: &ConnectionRow) -> Result<Checke
         return Ok(a.into());
     }
     Ok(Checked::of(AccountTestResult::NotTestable))
+}
+
+/// (FIX-339) Reads the stored token's scopes: `None` when it may be used. With a refused one the
+/// account stops being used until a person connects it again, and says why.
+async fn check_token_scopes(
+    state: &AppState,
+    snap: &Snapshot,
+    app: &AppEntry,
+    row: &ConnectionRow,
+    rule: &RefusedScopes,
+) -> Result<Option<Checked>, ApiError> {
+    // The version first: a token replaced while it is judged is not stopped for the old one.
+    let Some((_, version)) = conn_repo::credentials_state(&state.pool, row.id).await? else {
+        return Ok(Some(Checked::of(AccountTestResult::Unexpected)));
+    };
+    let Some(creds) = open_credentials(state, row).await else {
+        return Ok(Some(Checked::of(AccountTestResult::Unexpected)));
+    };
+    let metadata = row.metadata.as_object().cloned().unwrap_or_default();
+    let fields = Map::new();
+    let registration = registration(state, row).await;
+    let vars = vars(state, app, row, &creds, &metadata, &fields, &registration);
+    Ok(
+        match token_scopes::read(&state.connect, snap, app, rule, &vars).await {
+            token_scopes::Verdict::Allowed => None,
+            token_scopes::Verdict::Unread(f) => Some(failed(f)),
+            token_scopes::Verdict::Refused => {
+                let reason = format!("{}{}", token_scopes::TOKEN_REFUSED, rule.message);
+                if gateway_repo::mark_token_refused(&state.pool, row.id, version, &reason).await? {
+                    // A gateway that misses it reads the connection again within its cache time.
+                    if let Err(e) = aurora_db::bus::notify(
+                        &state.pool,
+                        aurora_db::bus::Channel::GatewayInvalidate,
+                        &json!({ "scope": "connection", "id": row.id }),
+                    )
+                    .await
+                    {
+                        tracing::warn!(connection_id = %row.id, error = %e, "the gateway was not told");
+                    }
+                }
+                Some(Checked::with(
+                    AccountTestResult::Rejected,
+                    AccountTestDetail {
+                        host: None,
+                        status: None,
+                        code: Some(token_scopes::CODE.to_owned()),
+                    },
+                ))
+            }
+        },
+    )
+}
+
+fn failed(f: probe::ProbeFail) -> Checked {
+    let result = match f.cause {
+        ProbeCause::Rejected => AccountTestResult::Rejected,
+        ProbeCause::Unreachable => AccountTestResult::Unreachable,
+        ProbeCause::Unexpected => AccountTestResult::Unexpected,
+    };
+    Checked::with(
+        result,
+        AccountTestDetail {
+            host: f.host,
+            status: f.status,
+            code: None,
+        },
+    )
+}
+
+/// (FIX-290, D-511) The connection's registration as it is now: a removed or disabled one opens
+/// nothing.
+async fn registration(state: &AppState, row: &ConnectionRow) -> Option<app_instances::InstanceRow> {
+    match row.instance_id {
+        Some(id) => app_instances::get(&state.pool, id).await.ok().flatten(),
+        None => None,
+    }
+}
+
+/// What a probe of `row`'s platform substitutes.
+fn vars<'a>(
+    state: &AppState,
+    app: &'a AppEntry,
+    row: &'a ConnectionRow,
+    creds: &'a Map<String, Value>,
+    metadata: &'a Map<String, Value>,
+    fields: &'a Map<String, Value>,
+    registration: &'a Option<app_instances::InstanceRow>,
+) -> Vars<'a> {
+    Vars {
+        credentials: creds,
+        metadata,
+        tenant_host: row.tenant_host.as_deref(),
+        fields,
+        instance_host: row.instance_host.as_deref().or_else(|| {
+            app.instances
+                .as_ref()
+                .and_then(|i| i.default_host.as_deref())
+        }),
+        instance_base_path: row.instance_base_path.as_deref(),
+        instance_registered: row.instance_id.is_some(),
+        app_host: registration
+            .as_ref()
+            .and_then(|i| state.connect.self_hosted(i)),
+    }
 }
 
 /// The connect method's probe, with the connection's own credentials. A 1 MiB-capped read; the answer carries the
@@ -185,21 +310,7 @@ async fn run_probe(
     };
     match probe_with(state, snap, app, row, &creds, p).await {
         Ok(_) => Checked::of(AccountTestResult::Ok),
-        Err(f) => {
-            let result = match f.cause {
-                ProbeCause::Rejected => AccountTestResult::Rejected,
-                ProbeCause::Unreachable => AccountTestResult::Unreachable,
-                ProbeCause::Unexpected => AccountTestResult::Unexpected,
-            };
-            Checked::with(
-                result,
-                AccountTestDetail {
-                    host: f.host,
-                    status: f.status,
-                    code: None,
-                },
-            )
-        }
+        Err(f) => failed(f),
     }
 }
 
@@ -215,28 +326,8 @@ pub(crate) async fn probe_with(
 ) -> Result<probe::ProbeOut, probe::ProbeFail> {
     let metadata = row.metadata.as_object().cloned().unwrap_or_default();
     let fields = Map::new();
-    let instance_host = row.instance_host.as_deref().or_else(|| {
-        app.instances
-            .as_ref()
-            .and_then(|i| i.default_host.as_deref())
-    });
-    // (FIX-290, D-511) The registration as it is now: a removed or disabled one opens nothing.
-    let registration = match row.instance_id {
-        Some(id) => app_instances::get(&state.pool, id).await.ok().flatten(),
-        None => None,
-    };
-    let vars = Vars {
-        credentials: creds,
-        metadata: &metadata,
-        tenant_host: row.tenant_host.as_deref(),
-        fields: &fields,
-        instance_host,
-        instance_base_path: row.instance_base_path.as_deref(),
-        instance_registered: row.instance_id.is_some(),
-        app_host: registration
-            .as_ref()
-            .and_then(|i| state.connect.self_hosted(i)),
-    };
+    let registration = registration(state, row).await;
+    let vars = vars(state, app, row, creds, &metadata, &fields, &registration);
     probe::run(&state.connect, snap, app, p, &vars).await
 }
 

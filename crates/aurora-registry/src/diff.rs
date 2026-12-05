@@ -47,6 +47,12 @@ pub enum Widening {
         /// admin approves the gateway to read and show, not only where.
         take: Vec<String>,
     },
+    /// (FIX-339, SEC-195) something the installed version refused for this app is no longer
+    /// refused: a request header or parameter, or tokens with a scope. `what` says which.
+    Refusal {
+        app: String,
+        what: String,
+    },
 }
 
 /// Lowercase host of a static `https://` URL (no port, userinfo or path); `None` for templates
@@ -221,6 +227,19 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
                 }
             }
         }
+    }
+    for a in &new.apps {
+        let Some(was) = old.apps.iter().find(|o| o.about.id == a.about.id) else {
+            continue;
+        };
+        out.extend(
+            crate::manifest::refuse::dropped(was, a)
+                .into_iter()
+                .map(|what| Widening::Refusal {
+                    app: a.about.id.clone(),
+                    what,
+                }),
+        );
     }
     out.sort();
     out.dedup();

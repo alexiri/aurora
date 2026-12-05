@@ -352,6 +352,45 @@ A request without a query string is unaffected. Absent = the query is not checke
 to the package's snapshot hash). Built-in user: `grafana` (1.7.0: `list_contact_points`, whose
 endpoint would answer `decrypt=true` with the contact points' settings and secrets).
 
+**What an app refuses (`apps[].refuse`, FIX-339, SEC-195).** An app-wide list of what is never
+sent to it, for a service where one request header, parameter or kind of token turns an account
+into somebody else. Absent = nothing is refused (and no change to the package's snapshot hash).
+Built-in user: `gitlab` (1.13.0: the headers `Sudo`, `PRIVATE-TOKEN` and `Job-Token`, the
+parameters `sudo`, `private_token`, `access_token` and `job_token`, and the `sudo` scope; `26
+§Acting as another user`).
+
+```yaml
+    refuse:
+      request_headers: [Sudo]      # 0-8 header names
+      request_params: [sudo]       # 0-8 query parameter or top-level body member names
+      message: "It would act as another user."   # why, put after the refusal (optional, ≤200)
+      token_scopes:                # optional
+        scopes: [sudo]             # 1-8 scopes a token must not carry
+        path: /api/v4/personal_access_tokens/self   # a GET of the token's own record
+        at: /scopes                # JSON pointer of its list of scope names
+        message: "This token can act as other users. Create one without it."   # ≤200
+```
+
+- **The request.** The gateway refuses (`403 request_input_refused`, never strips) a request on any
+  of the app's hosts and paths, whatever tool it matches or grant allows it, that carries a listed
+  header (any case, `_` read as `-`); a listed query parameter (percent-decoded; pairs split at `&`
+  and `;`; without case; leading brackets and white space dropped and read up to the next bracket,
+  as `sudo[]`); or a listed top-level body member. A body is read where a service would take
+  parameters from it: JSON (any `…json` content type), a urlencoded form, no content type (both),
+  `multipart/*` (every `name`, `filename` and `Content-ID` of every part head, anywhere in the
+  body) and XML (an element of that name). It is read whole, up to 10 MiB. A body of those kinds
+  that is longer, compressed (`Content-Encoding`), or not the JSON it says it is, is refused with
+  the same code. Several `Content-Type` headers: every kind of every one applies. Any other content
+  type (a git pack, `application/octet-stream`) is not read.
+- **The token** (`token_scopes`). `path` is read with the account's credential on the host the
+  credential is used on (an instance-bound app: the connection's instance and base path; else the
+  app's first host). Pasted-token (`fields`) connections: at connect and reconnect and on Test by
+  the API, and by the gateway once per stored version before its first use. A listed scope refuses
+  the token (`422 token_scope_refused` at connect; a stored one goes `reauth_required` with
+  `status_reason` `token_refused: <message>`); an answer that cannot be read as a list refuses the
+  use without concluding anything (`503 token_unverified`). A sign-in granted a listed scope is
+  refused at connect.
+
 **Response projection (`project: [$-paths]`).** A tool whose answer is a JSON array of objects
 with settings may declare the `$`-paths every item keeps (plain member names, 1 to 8, at most 8
 segments — no wildcards, no filters); the gateway reduces every answer to those paths on the

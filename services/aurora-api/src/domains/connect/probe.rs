@@ -80,6 +80,8 @@ impl ProbeFail {
 pub struct ProbeOut {
     pub label: Option<String>,
     pub metadata: Map<String, Value>,
+    /// The answer as JSON with one reading (no name twice), when it is that.
+    pub record: Option<Value>,
 }
 
 pub struct Vars<'a> {
@@ -372,7 +374,10 @@ pub async fn run(
         }
         body.extend_from_slice(&chunk);
     }
-    let mut out = ProbeOut::default();
+    let mut out = ProbeOut {
+        record: aurora_policy::json::read_unrepeated(&body).ok(),
+        ..ProbeOut::default()
+    };
     if probe.label.is_none() && probe.metadata.is_empty() {
         return Ok(out);
     }

@@ -275,6 +275,7 @@ fn widening(w: &Widening) -> PluginWidening {
                 take.join(", ")
             ),
         ),
+        Widening::Refusal { app, what } => ("refusal", format!("{app} no longer refuses {what}")),
         Widening::Library { app, host } => (
             "library",
             format!("{app} can serve a skill library: reads repository files from {host}"),

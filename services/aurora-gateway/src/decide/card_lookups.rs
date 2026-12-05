@@ -385,6 +385,23 @@ impl PolicyHandler {
             .map_err(|_| fail(NotVerified::Unreadable))?;
         let exec = Exec::new(m.app, pkg_ctx, conn, raw.expose(), cmap)
             .ok_or_else(|| fail(NotVerified::Unreadable))?;
+        // (FIX-339) A token the app's package refuses reads nothing for a card either.
+        let served = refuse::Served {
+            registry: c.registry,
+            instances: c.instances,
+            scheme: c.scheme,
+            host: c.host,
+            port: c.port,
+            serving: c.serving.filter(|_| m.instance),
+        };
+        if self
+            .scope_gate()
+            .allow(m.app, &served, conn, &exec)
+            .await
+            .is_err()
+        {
+            return Err(fail(NotVerified::Unreadable));
+        }
         let vars = exec.vars();
         let pages = if decl.find.is_some() {
             CARD_LOOKUP_PAGES_MAX

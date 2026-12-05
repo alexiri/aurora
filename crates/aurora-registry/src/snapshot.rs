@@ -17,8 +17,8 @@ use crate::claims::{ConflictGroup, claim_key, claims, conflict_groups, static_ho
 use crate::manifest::{
     About, Agent, Approval, BodyFormat, ClientAuth, ClientField, Connect, CredentialDecl, Database,
     Finalize, Grants, Hook, HostRule, INSTANCE_HOST, Inject, Instances, Intercept, Ldap, Library,
-    Manifest, MetadataDecl, OwnServer, Passthrough, RewriteHost, SecretLink, Tenant, Token, Tools,
-    Transform, UrlOrTemplate, de_opt, de_vec,
+    Manifest, MetadataDecl, OwnServer, Passthrough, Refuse, RewriteHost, SecretLink, Tenant, Token,
+    Tools, Transform, UrlOrTemplate, de_opt, de_vec,
 };
 
 pub const FORMAT: u32 = 1;
@@ -266,6 +266,9 @@ pub struct AppEntry {
     /// (P4-GSL, D-149) the app's git-library templates; absent = cannot serve a library.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<Library>,
+    /// (FIX-339) what the app is never sent; absent in older snapshots (hashes unchanged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refuse: Option<Refuse>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -549,6 +552,7 @@ pub fn compile_with_agent_files(
                 own_server: a.own_server.clone(),
                 grants: a.grants,
                 library: a.library.clone(),
+                refuse: a.refuse.clone(),
             });
             if let Some(o) = &a.own_server {
                 snap.own_server_hosts.push(HostEntry {

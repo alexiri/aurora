@@ -257,6 +257,37 @@ async fn two_gateways_one_provider_call() {
     assert_eq!(prov.lock().unwrap().calls, 2);
 }
 
+/// (FIX-339, D-562) The same under the gateway's own restricted role, as a running gateway is:
+/// before, the status trigger's write of `agents` failed the statement and nothing was recorded.
+#[tokio::test]
+async fn invalid_grant_is_recorded_by_the_gateways_own_role() {
+    let prov = Arc::new(Mutex::new(Provider {
+        calls: 0,
+        current: "other".into(),
+    }));
+    let base = serve(
+        Router::new()
+            .route("/token", post(token_endpoint))
+            .with_state(prov.clone()),
+    )
+    .await;
+    let mut fx = fixture("oauth2_refresh", &format!("{base}/token"), "r0").await;
+    let url = fx.db.gateway_role_url().await.unwrap();
+    let gateway = aurora_db::PgPool::connect(&url).await.unwrap();
+    let m = Arc::new(TokenManager::new(
+        gateway,
+        fx.vault.clone(),
+        None,
+        loopback_token_upstream(),
+    ));
+    let e = m
+        .ensure_fresh(&fx.loaded, &fx.cand, &HashMap::new(), false)
+        .await
+        .unwrap_err();
+    assert_eq!(e, RefreshError::Reauth);
+    assert_eq!(status(&fx).await, ("reauth_required".into(), 1));
+}
+
 #[tokio::test]
 async fn invalid_grant_marks_reauth_required() {
     let prov = Arc::new(Mutex::new(Provider {

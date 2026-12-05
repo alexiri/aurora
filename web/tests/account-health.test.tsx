@@ -53,6 +53,12 @@ describe("the health line (14 §7)", () => {
     expect(line({ state: "not_used" }).text).toBe("Not used yet");
   });
 
+  it("says why a token the app refuses is no longer used (FIX-339)", () => {
+    const refused = asAccount(acct({ state: "sign_in_expired" }, { status_reason: "token_refused: This token can act as other users. Create one without it." }));
+    expect(healthLine(refused)).toMatchObject({ tone: "attention", text: "This token can act as other users. Create one without it.", fix: { kind: "reconnect", label: "Replace token" } });
+    expect(healthClause(refused)).toBe("its token is not accepted");
+  });
+
   it("shows a test apart from the line, and a passed test never reads as Worked", () => {
     const now = Date.parse("2026-11-19T12:00:00Z");
     const at = new Date(now - 3 * 60_000).toISOString();

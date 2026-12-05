@@ -69,11 +69,12 @@ describe("the tracker row", () => {
     [{ poll: "slowed", status: "needs_attention", status_reason: "poll_slowed" }, "Checking more slowly (too many requests)"],
     [{ status: "disabled", status_reason: "credential_dead" }, "The token no longer works"],
     [{ status: "needs_attention", status_reason: "connection_unavailable" }, "The account is turned off"],
+    [{ status: "needs_attention", status_reason: "account_too_powerful" }, "The token can act as other users (sudo scope). Replace it with one without it."],
   ])("words the state %o", async (over, text) => {
     setup(trackerPresence(over));
     view();
     expect((await screen.findByTestId("tracker-presence-row")).textContent).toContain(text);
-    expect(screen.queryByText(/connection_unavailable|credential_dead|poll_slowed/)).toBeNull();
+    expect(screen.queryByText(/connection_unavailable|credential_dead|poll_slowed|account_too_powerful/)).toBeNull();
   });
 
   it("offers Replace token for a dead token only, opens the account's dialog, then re-attaches by itself", async () => {

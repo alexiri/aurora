@@ -53,6 +53,23 @@ impl Runner {
         needles: &[Vec<u8>],
         max: usize,
     ) -> Result<Vec<u8>, NotVerified> {
+        match self.answer(p, needles, max).await? {
+            (StatusCode::OK, body) => Ok(body),
+            _ => Err(NotVerified::Error),
+        }
+    }
+
+    /// [`Runner::fetch`] with the status the upstream answered: the body of anything but a
+    /// `200` is never read (it comes back empty).
+    ///
+    /// # Errors
+    /// As [`Runner::fetch`], for a request that got no answer or a `200` that cannot be read.
+    pub async fn answer(
+        &self,
+        p: PreparedRequest,
+        needles: &[Vec<u8>],
+        max: usize,
+    ) -> Result<(StatusCode, Vec<u8>), NotVerified> {
         let resp = match self.upstream.send(p).await {
             Ok(r) => r,
             Err(e) if e.status() == StatusCode::GATEWAY_TIMEOUT => {
@@ -60,8 +77,9 @@ impl Runner {
             }
             Err(_) => return Err(NotVerified::Unreadable),
         };
-        if resp.status() != StatusCode::OK {
-            return Err(NotVerified::Error);
+        let status = resp.status();
+        if status != StatusCode::OK {
+            return Ok((status, Vec::new()));
         }
         // The answer must arrive as bytes this module can read as they are.
         if resp
@@ -99,7 +117,7 @@ impl Runner {
         if echoes(needles, std::iter::once(out.as_slice())) {
             return Err(NotVerified::Unreadable);
         }
-        Ok(out)
+        Ok((status, out))
     }
 }
 

@@ -50893,7 +50893,7 @@
               "string",
               "null"
             ],
-            "description": "(FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it\noff: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again)."
+            "description": "(FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it\noff: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again). On an\naccount that needs signing in again, only `token_refused: <the app's sentence>`: the stored token has a\nscope the app refuses."
           },
           "token": {
             "oneOf": [
@@ -69502,7 +69502,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "(FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it\noff: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again)."
+                  "description": "(FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it\noff: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again). On an\naccount that needs signing in again, only `token_refused: <the app's sentence>`: the stored token has a\nscope the app refuses."
                 },
                 "token": {
                   "oneOf": [

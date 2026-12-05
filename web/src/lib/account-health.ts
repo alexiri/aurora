@@ -62,6 +62,13 @@ function testLine(h: Health, now?: number): HealthLine["test"] {
   return { ok: false, text: `Test failed ${when}: ${why}` };
 }
 
+const TOKEN_REFUSED = "token_refused: ";
+
+/** The app's sentence for an account whose token Aurora stopped using because of what it may do; `null` otherwise. */
+export function refusedTokenText(reason: string | null | undefined): string | null {
+  return reason?.startsWith(TOKEN_REFUSED) ? reason.slice(TOKEN_REFUSED.length) : null;
+}
+
 /** The line of `14 §7` for an account. */
 export function healthLine(a: Pick<Account, "app" | "name" | "health"> & { status_reason?: Account["status_reason"] }, now?: number): HealthLine {
   const h = a.health;
@@ -78,8 +85,11 @@ export function healthLine(a: Pick<Account, "app" | "name" | "health"> & { statu
       if (h.last_error === "unreachable") return { tone: "attention", text, fix: { kind: "test", label: "Try again" }, test };
       return { tone: "attention", text, fix: { kind: "replace", label: "Reconnect" }, test };
     }
-    case "sign_in_expired":
+    case "sign_in_expired": {
+      const refused = refusedTokenText(a.status_reason);
+      if (refused) return { tone: "attention", text: refused, fix: { kind: "reconnect", label: "Replace token" }, test };
       return { tone: "attention", text: "Sign-in expired", fix: { kind: "reconnect", label: "Sign in again" }, test };
+    }
     case "disabled":
       return { tone: "neutral", text: "Turned off", fix: { kind: "turn_on", label: "Turn on" }, test };
     case "working": {
@@ -100,7 +110,7 @@ export function needsAttention(a: Pick<Account, "health">): boolean {
  * The health line in lower case for a sentence ("Daneel can't use GitHub: the sign-in expired."). The app is already
  * named by the sentence, so the clause does not repeat it.
  */
-export function healthClause(a: Pick<Account, "app" | "name" | "health">): string {
+export function healthClause(a: Pick<Account, "app" | "name" | "health"> & { status_reason?: Account["status_reason"] }): string {
   const h = a.health;
   switch (h.state) {
     case "failing":
@@ -109,7 +119,7 @@ export function healthClause(a: Pick<Account, "app" | "name" | "health">): strin
       if (h.last_error === "unexpected") return "it gave an unexpected answer";
       return `it no longer accepts this ${wordOf(h)}`;
     case "sign_in_expired":
-      return "the sign-in expired";
+      return refusedTokenText(a.status_reason) ? "its token is not accepted" : "the sign-in expired";
     default:
       return healthLine(a).text.toLowerCase();
   }

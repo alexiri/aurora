@@ -479,6 +479,30 @@ fn execute(
         c.connection.method.as_deref(),
     );
     let mut obs = json!({ "app": m.app.app_id, "tool": tool.map(|t| t.id.as_str()) });
+    // (FIX-339) What the app is never sent, the gateway's own functions.
+    if let Some(rules) = &m.app.refuse
+        && let Some(err) = crate::decide::refuse::check_head(rules, &headers, query.as_deref())
+            .or_else(|| {
+                crate::decide::refuse::needs_body(rules, &headers)
+                    .then(|| {
+                        crate::decide::refuse::check_body(
+                            rules,
+                            &headers,
+                            body,
+                            c.request.body_truncated,
+                        )
+                    })
+                    .flatten()
+            })
+    {
+        if let Some(o) = obs.as_object_mut() {
+            o.insert(
+                "refused".into(),
+                json!({ "code": err.code(), "message": err.message() }),
+            );
+        }
+        return Ok(obs);
+    }
     // A tool's declared body shape is enforced before any rule, approval or injection
     // (fail closed: a body the gateway cannot check in full is refused too).
     let content_types: Vec<&str> = param_headers

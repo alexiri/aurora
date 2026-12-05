@@ -9,6 +9,7 @@ mod page;
 pub(crate) mod probe;
 mod routes;
 pub mod service;
+pub mod token_scopes;
 
 pub use env::Env;
 pub use routes::router;
