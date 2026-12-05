@@ -2928,6 +2928,176 @@ async fn gitlab_full_grant_sends_nothing_outside_its_tools() {
     }
 }
 
+/// Refused because the address is no operation of the app.
+fn assert_untooled(r: &Reply, what: &str) {
+    assert_eq!(r.status, 403, "{what}: {}", r.body);
+    assert_eq!(r.code(), "blocked_by_policy", "{what}: {}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(
+        v["error"]["details"]["reason"], "app_untooled_blocked",
+        "{what}: {}",
+        r.body
+    );
+}
+
+/// GitLab drops a suffix from an issue's, a merge request's or a suggestion's number
+/// (`…/issues/1.json` edits issue 1), so such an address is no operation of the app and is
+/// refused under a whole grant. A branch or file name keeps its suffix and stays its tool's.
+#[tokio::test]
+async fn gitlab_takes_no_suffix_on_an_issue_merge_request_or_suggestion_number() {
+    let env = shipped_gitlab().await;
+    const JSON: &str = "Content-Type: application/json\r\n";
+    let p = "/api/v4/projects/42";
+    for (method, rest) in [
+        ("GET", "issues/1.json"),
+        ("PUT", "issues/1.json"),
+        ("PUT", "issues/1.txt"),
+        ("PUT", "issues/1%2Ejson"),
+        ("PUT", "merge_requests/1.json"),
+        ("GET", "merge_requests/1.atom"),
+        ("PUT", "merge_requests/1.json/merge"),
+        ("POST", "issues/1.json/notes"),
+        ("POST", "merge_requests/1.json/notes"),
+        ("POST", "merge_requests/1.json/discussions"),
+        ("POST", "merge_requests/1.json/discussions/abc/notes"),
+        ("POST", "issues/1.json/discussions/abc/notes"),
+        ("GET", "merge_requests/1.json/diffs"),
+        ("GET", "merge_requests/x/versions"),
+    ] {
+        let path = format!("{p}/{rest}");
+        let r = send_host_with(&env, method, "localhost", &path, JSON, r#"{"body":"x"}"#).await;
+        assert_untooled(&r, &format!("{method} {path}"));
+        assert!(!r.body.contains("GLTOKEN"), "{method} {path}: {}", r.body);
+    }
+    for path in [
+        "/api/v4/suggestions/5.json/apply",
+        "/api/v4/suggestions/5x/apply",
+        "/api/v4/suggestions/05/apply",
+        "/api/v4/projects/42/issues/007",
+        "/api/v4/projects/42/merge_requests/1/merge.json",
+    ] {
+        let r = send_host_with(&env, "PUT", "localhost", path, JSON, "{}").await;
+        assert_untooled(&r, path);
+    }
+    for (method, path, body) in [
+        ("GET", "/api/v4/projects/42/issues/1", ""),
+        ("PUT", "/api/v4/projects/42/issues/1", r#"{"title":"T"}"#),
+        (
+            "PUT",
+            "/api/v4/projects/42/merge_requests/17",
+            r#"{"title":"T"}"#,
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/issues/1/notes",
+            r#"{"body":"x"}"#,
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/merge_requests/1/discussions/abc/notes",
+            r#"{"body":"x"}"#,
+        ),
+        ("PUT", "/api/v4/suggestions/5/apply", "{}"),
+        (
+            "DELETE",
+            "/api/v4/projects/42/repository/branches/main.json",
+            "",
+        ),
+        ("GET", "/api/v4/projects/42/repository/files/main.json", ""),
+    ] {
+        let headers = if body.is_empty() { "" } else { JSON };
+        let r = send_host_with(&env, method, "localhost", path, headers, body).await;
+        assert_eq!(r.status, 200, "{method} {path}: {}", r.body);
+    }
+}
+
+/// With no connection to win (a generic secret on the host, or no credential and a hand rule
+/// that lets it through), a rule that names a tool still holds an address GitLab would read as
+/// that tool's: a suffixed number or a format suffix is refused.
+#[tokio::test]
+async fn gitlab_a_suffix_does_not_step_around_a_rule_that_names_its_tool() {
+    let path = format!(
+        "{}/../../plugins/builtin/gitlab/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
+        .unwrap();
+    m.apps[0].agent = None;
+    let p = aurora_registry::snapshot::ActivePackage {
+        manifest: m,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
+    let snap: Value = serde_json::from_slice(&compiled.json).unwrap();
+    for secret in [true, false] {
+        let inst = Uuid::now_v7();
+        let (env, ..) = start(snap.clone(), &[("s1", r#""SECRET""#)], move |w| {
+            let mut r = Rows::default();
+            r.ws.rules.push(rule(
+                "no edits",
+                "block",
+                json!([{"type": "app", "app_id": "gitlab",
+                        "tools": ["update_issue", "merge_merge_request", "create_pipeline"]}]),
+                false,
+            ));
+            let through = if secret {
+                let s = SecretMetaRow {
+                    id: Uuid::now_v7(),
+                    workspace_id: Some(w.ws),
+                    name: "gen".into(),
+                    kind: "generic".into(),
+                    llm_provider: None,
+                    llm_auth_mode: None,
+                    llm_endpoint_id: None,
+                    host_pattern: "localhost".into(),
+                    path_pattern: None,
+                    injection: json!({"kind": "bearer"}),
+                    value_ref: SecretRef::ext("mem", "s1", None, "1").unwrap().to_column(),
+                    value_version: 1,
+                    origin: None,
+                };
+                let through = json!([{"type": "secret", "id": s.id}]);
+                r.secrets.push(s);
+                through
+            } else {
+                json!([{"type": "network", "host": "localhost"}])
+            };
+            r.ws.rules.push(rule("the host", "allow", through, false));
+            r.instances
+                .push(instance_row_at(inst, "gitlab", "localhost", None));
+            r
+        })
+        .await;
+        const JSON: &str = "Content-Type: application/json\r\n";
+        let p = "/api/v4/projects/42";
+        for (method, rest) in [
+            ("PUT", "issues/1"),
+            ("PUT", "issues/1.json"),
+            ("PUT", "issues/007"),
+            ("PUT", "merge_requests/1/merge"),
+            ("PUT", "merge_requests/1/merge.json"),
+            ("PUT", "merge_requests/1.json/merge.json"),
+            ("POST", "pipeline.json"),
+        ] {
+            let path = format!("{p}/{rest}");
+            let r = send_host_with(&env, method, "localhost", &path, JSON, "{}").await;
+            assert_eq!(r.status, 403, "{secret} {path}: {}", r.body);
+            assert_eq!(r.code(), "blocked_by_policy", "{secret} {path}: {}", r.body);
+        }
+        // The host is let through otherwise, a branch name that ends in `.json` too.
+        for (method, rest) in [
+            ("GET", "issues/1"),
+            ("DELETE", "repository/branches/main.json"),
+        ] {
+            let path = format!("{p}/{rest}");
+            let r = send_host(&env, method, "localhost", &path).await;
+            assert_eq!(r.status, 200, "{secret} {path}: {}", r.body);
+        }
+    }
+}
+
 /// (FIX-338) The shipped GitLab package on the live gateway: its issue, merge request, comment
 /// and pipeline writes send one JSON body with the members their card shows, whatever the grant
 /// allows: no form (nor a JSON body GitLab would read as one), no query, no other project.

@@ -1359,7 +1359,10 @@ fn commit_line(entry: &serde_json::Value) -> Option<String> {
     let mut parts = Vec::new();
     match text("content")? {
         Some(content) => parts.push(content_size(content, encoding)?),
-        // A moved file keeps its content; a file created or updated without one is empty.
+        // The server refuses an update that names no `content`: no card says what it would do.
+        None if action == "update" && !o.contains_key("content") => return None,
+        // A moved file keeps its content; a file created without one, or created or updated
+        // with `null`, is empty.
         None if action == "move" => parts.push("content unchanged".to_owned()),
         None if matches!(action, "create" | "update") => {
             parts.push("empty file (no content sent)".to_owned());
@@ -1572,14 +1575,28 @@ fn path_segment(path: &str, n: usize) -> Option<&str> {
 }
 
 /// (FIX-342) The path from segment `n` (counted as [`path_segment`] does) to its end,
-/// percent-decoded; as sent where the decoding is not text.
+/// percent-decoded; as sent where the decoding is not text. What the decoding brings that nobody
+/// would see, a line break or a turn of the writing direction among it, is written out.
 fn path_from(path: &str, n: usize) -> String {
     let rest: Vec<&str> = path.split('/').skip(n).collect();
     let rest = rest.join("/");
     match percent_decode_str(&rest).decode_utf8() {
-        Ok(decoded) => decoded.into_owned(),
+        Ok(decoded) => visible(&decoded),
         Err(_) => rest,
     }
+}
+
+/// The text with every character nobody would see, and every control character, written out.
+fn visible(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || unseen(c) {
+                format!("\\u{{{:X}}}", u32::from(c))
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }
 
 /// What an urlencoded document (a query, a form body) says of one name.

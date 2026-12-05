@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_yaml::Value;
 
+use aurora_policy::PathPattern;
 pub use aurora_policy::params::{ParamCondition, ParamMatch, ParamSource};
 
 use crate::manifest::{BodyCheck, Refuse, ToolRoute};
@@ -514,6 +515,31 @@ impl App {
 }
 
 impl ToolItem {
+    /// The tool's `path` as requests are matched against it.
+    #[must_use]
+    pub fn path_pattern(&self) -> PathPattern {
+        PathPattern::lenient(&self.path).with_numbers(&self.number_segments)
+    }
+
+    /// A concrete path the tool's `path` takes: `1` where only a number will do, `x` for
+    /// every other `*`.
+    #[must_use]
+    pub fn example_path(&self) -> String {
+        let path = self.path.strip_prefix('/').unwrap_or(&self.path);
+        path.split('/')
+            .zip(1u8..)
+            .fold(String::new(), |mut out, (segment, position)| {
+                out.push('/');
+                let fill = if self.number_segments.contains(&position) {
+                    "1"
+                } else {
+                    "x"
+                };
+                out.push_str(&segment.replace('*', fill));
+                out
+            })
+    }
+
     /// (FIX-123) Does the tool apply to connections made with `method`? A tool without
     /// `connect_methods` applies to every method; so does any tool to a connection that
     /// records no method (unknown: nothing is hidden).
@@ -985,6 +1011,13 @@ pub struct ToolItem {
     /// prefix). Absent = none (and no change to the package's snapshot hash).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub except_path: Option<String>,
+    /// (FIX-346) The `*` segments of `path` that are an unsigned decimal number and nothing
+    /// else, counted from 1 as a card's `segment`: a server that drops a suffix (`1.json`)
+    /// from a number acts on a request this tool then does not take. Absent = any segment (and
+    /// no change to the package's snapshot hash). A gateway that does not know this key
+    /// refuses the snapshot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub number_segments: Vec<u8>,
     #[serde(default)]
     pub methods: Vec<String>,
     /// (FIX-123, D-214) Connect method ids this tool works with; empty = every method. The
@@ -1051,6 +1084,12 @@ pub struct Grants {
     /// A request on the app's winning connection that matches no catalogue tool is blocked.
     #[serde(default)]
     pub block_untooled: bool,
+    /// (FIX-346) The app's server drops a format suffix from the end of an address
+    /// (`…/merge.json` acts on `…/merge`): an address a tool would take without one is refused,
+    /// whatever credential wins. Absent = no (and no change to the package's snapshot hash). A
+    /// gateway that does not know this key refuses the snapshot.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refuse_format_suffix: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

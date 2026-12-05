@@ -51,8 +51,8 @@ retrying or cancelling pipelines, creating or deleting branches, committing and 
 `git push`. These writes send one JSON body, and the approval shows what is in it; for a line comment it
 shows the file and the line or lines. For a commit or a file write it lists each file, what happens to it
 and the size of its new content (not the content), the branch and where it starts, whether it overwrites
-the branch's history, the author and the whole commit message; a commit of more than 100 files is refused
-when it has to be approved. The approval of a commit, a file write or an applied suggestion warns first
+the branch's history, the author and the whole commit message; a commit of more than 100 files, or one that
+updates a file without sending its content (GitLab refuses that), is refused when it has to be approved. The approval of a commit, a file write or an applied suggestion warns first
 when it changes CI configuration (`.gitlab-ci.yml` or anything under `.gitlab/`; a project that keeps its CI
 configuration elsewhere gets no warning for that file) or who must review (`CODEOWNERS` at the root, in
 `docs/` or in `.gitlab/`). A `git push` shows no files, so it carries no such warning, and neither does a
@@ -66,8 +66,8 @@ several times (the list of uploads, each object, the push); the lock check befor
 
 **Releasing a lock by force** (`git lfs unlock --force`) breaks a lock another person may hold. It is a
 permission of its own that asks first, even with full access, unless a rule names it. The approval shows the
-repository and the lock's number (not the locked file: look it up in GitLab). Sandboxes need `git-lfs`
-installed.
+repository and the lock's number (not the locked file: look it up in GitLab). Aurora's sandbox image ships
+`git-lfs`; a custom image or an agent you run yourself needs it installed.
 
 GitLab answers the list of objects with a credential of its own for transferring them. Aurora removes it from
 the answer for every caller and adds the connection's credential to the object requests instead. A GitLab that
@@ -78,7 +78,10 @@ host.
 **Only the operations listed here are sent, even with full access.** Any other request to GitLab is
 refused: GraphQL, the pipeline trigger and personal or impersonation token routes, project and
 group settings, variables, packages, job artifacts, archives, web pages, `HEAD` requests and paths ending
-in `.json` among them.
+in `.json` among them (`…/merge.json` would merge, so no rule lets it through either). An issue, merge
+request or suggestion number in an address is digits only, with no leading zero: GitLab would read
+`issues/1.json`, `issues/1.txt` or `issues/01` as issue 1, so such an address is refused. Branch and file
+names may end however they like.
 
 ## Self-managed GitLab
 

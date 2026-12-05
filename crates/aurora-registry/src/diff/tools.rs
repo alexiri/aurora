@@ -65,12 +65,12 @@ fn grew(from: &ToolItem, to: &ToolItem, connect: &[&str]) -> Vec<String> {
             format!("now serves the host `{}`", to.host)
         });
     }
-    if from.path != to.path
-        && !PathPattern::lenient(&from.path).covers(&PathPattern::lenient(&to.path))
-    {
+    let (was, now) = (from.path_pattern(), to.path_pattern());
+    if was != now && !was.covers(&now) {
         out.push(format!(
             "now reaches paths `{}` (before `{}`)",
-            to.path, from.path
+            now.as_str(),
+            was.as_str()
         ));
     }
     if !from.methods.is_empty() {
@@ -265,7 +265,7 @@ fn may_meet(a: &ToolItem, b: &ToolItem) -> bool {
     let excludes = |x: &ToolItem, y: &ToolItem| {
         x.except_path
             .as_deref()
-            .is_some_and(|e| PathPattern::lenient(e).covers(&PathPattern::lenient(&y.path)))
+            .is_some_and(|e| PathPattern::lenient(e).covers(&y.path_pattern()))
     };
     if excludes(a, b) || excludes(b, a) {
         return false;
@@ -284,11 +284,7 @@ fn may_meet(a: &ToolItem, b: &ToolItem) -> bool {
             .any(|m| b.connect_methods.contains(m));
     let kinds = (a.graphql.is_none() || b.graphql.is_none() || a.graphql == b.graphql)
         && (a.git.is_none() || b.git.is_none() || a.git == b.git);
-    hosts
-        && methods
-        && connect
-        && kinds
-        && PathPattern::lenient(&a.path).overlaps(&PathPattern::lenient(&b.path))
+    hosts && methods && connect && kinds && a.path_pattern().overlaps(&b.path_pattern())
 }
 
 /// `now` as far as the requests of `was` go: an `{instance}` tool still serves a host the app
@@ -341,6 +337,7 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             // What the tool matches: `grew`.
             host: _,
             path: _,
+            number_segments: _,
             except_path: _,
             methods: _,
             connect_methods: _,
@@ -400,6 +397,7 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
         let Grants {
             custom_only: _,
             block_untooled: _,
+            refuse_format_suffix: _,
         } = grants;
     };
 
@@ -653,6 +651,12 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
     }
     if old.grants.custom_only && !new.grants.custom_only {
         out.push(Widening::FullGrants { app: id.clone() });
+    }
+    if old.grants.refuse_format_suffix && !new.grants.refuse_format_suffix {
+        out.push(Widening::Refusal {
+            app: id.clone(),
+            what: "addresses of its tools with a format suffix".to_owned(),
+        });
     }
     if let (Some(was), Some(now)) = (
         old.instances.as_ref().and_then(|i| i.default_host.as_ref()),

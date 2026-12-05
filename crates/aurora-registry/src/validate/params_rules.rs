@@ -2,11 +2,11 @@
 //! D-123, D-124): shape, shadowing, and the fixture requirements.
 use std::collections::BTreeSet;
 
+use aurora_policy::HostPattern;
 use aurora_policy::params::{
     ALLOWED_HEADERS, IN_MAX, MAX_CONDITIONS, NAME_MAX, Outcome, PREFIX_MIN, ParamCondition,
     ParamInput, ParamSource, VALUE_MAX, matches, outcome,
 };
-use aurora_policy::{HostPattern, PathPattern};
 use serde_yaml::Value;
 
 use crate::Violation;
@@ -55,15 +55,6 @@ fn tool_count(app: &App) -> usize {
 
 fn example_host(h: &str) -> String {
     h.replace('*', "x")
-}
-
-fn example_path(p: &str) -> String {
-    let p = p.replace('*', "x");
-    if p.starts_with('/') {
-        p
-    } else {
-        format!("/{p}")
-    }
 }
 
 /// Whether every value `later` accepts is accepted by `earlier` (both on the same parameter):
@@ -121,7 +112,7 @@ fn shadows(earlier: &ToolItem, t: &ToolItem) -> bool {
         || (earlier.host != INSTANCE_HOST
             && t.host != INSTANCE_HOST
             && HostPattern::lenient(&earlier.host).matches(&example_host(&t.host), 443));
-    let path_ok = PathPattern::lenient(&earlier.path).matches(&example_path(&t.path));
+    let path_ok = earlier.path_pattern().matches(&t.example_path());
     let methods_ok = earlier.methods.is_empty()
         || (!t.methods.is_empty()
             && t.methods
@@ -359,7 +350,7 @@ pub fn fixtures(m: &Manifest, pkg: &crate::package::Package, out: &mut Vec<Viola
                     || (t.host == INSTANCE_HOST)
                     || example_host(&t.host) == r.host;
                 if !serves
-                    || !PathPattern::lenient(&t.path).matches(&r.path)
+                    || !t.path_pattern().matches(&r.path)
                     || !(t.methods.is_empty()
                         || t.methods.iter().any(|x| x.eq_ignore_ascii_case(&r.method)))
                 {

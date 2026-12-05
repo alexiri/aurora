@@ -438,48 +438,36 @@ async fn gitlab_shape_3_a_json_suffix_on_a_wildcard_write() {
     );
     assert!(plain && !suffixed, "{plain} {suffixed}");
 
-    // An issue and a merge request, whose last segment is a number.
+    // An issue and a merge request, whose last segment is a number. GitLab drops a suffix
+    // from it (3b below), so the gateway takes such an address for no tool, even under a
+    // whole grant.
     let iid = s.issue("Original title").await;
-    let (card, r) = approved(
-        &gw,
-        "PUT",
-        s.api(&format!("/issues/{iid}.json")),
-        json!({"title": "Changed through .json"}),
-        &mut seen,
-    )
-    .await;
-    let title = s.read(&format!("/issues/{iid}")).await["title"].clone();
-    eprintln!(
-        "RESULT issue {iid}.json: card {card:?}; GitLab {}; title is now {title}",
-        r.0
-    );
-    // GitLab drops the suffix of an issue's number and acts on the issue; the card shows it.
-    assert_eq!(
-        get(&card, "Issue"),
-        Some(format!("{iid}.json").as_str()),
-        "{card:?}"
-    );
-    assert_eq!(title, json!("Changed through .json"));
     let mr = s.merge_request("suffix-mr").await;
-    let (card, r) = approved(
-        &gw,
-        "PUT",
-        s.api(&format!("/merge_requests/{mr}.json")),
-        json!({"title": "Changed through .json"}),
-        &mut seen,
-    )
-    .await;
-    let mr_title = s.read(&format!("/merge_requests/{mr}")).await["title"].clone();
-    eprintln!(
-        "RESULT merge request {mr}.json: card {card:?}; GitLab {}; title is now {mr_title}",
-        r.0
-    );
-    assert_eq!(
-        get(&card, "Merge request"),
-        Some(format!("{mr}.json").as_str()),
-        "{card:?}"
-    );
-    assert_eq!(mr_title, json!("Changed through .json"));
+    let full = s.full().await;
+    for path in [format!("/issues/{iid}"), format!("/merge_requests/{mr}")] {
+        let before = s.read(&path).await["title"].clone();
+        let r = send(
+            &full,
+            "PUT",
+            &s.api(&format!("{path}.json")),
+            Some(json!({"title": "Changed through .json"})),
+        )
+        .await;
+        let after = s.read(&path).await["title"].clone();
+        eprintln!("RESULT {path}.json: gateway {}; title is {after}", r.0);
+        assert_eq!(r.0, 403, "{}", r.1);
+        assert!(r.1.contains("app_untooled_blocked"), "{}", r.1);
+        assert_eq!(after, before);
+        let (_, r) = approved(
+            &gw,
+            "PUT",
+            s.api(&path),
+            json!({"title": "Changed by number"}),
+            &mut seen,
+        )
+        .await;
+        assert_eq!(r.0, 200, "{}", r.1);
+    }
 
     // A file: `.json` is part of a file's name.
     s.file("main", "a.txt", "keep\n").await;
@@ -649,20 +637,24 @@ async fn gitlab_shape_4_a_null_content() {
         ("commit update, null", "update", "u3.txt", Some(Value::Null)),
         ("commit update, absent", "update", "u4.txt", None),
     ] {
-        // GitLab writes an empty file for each, except an update that names no `content`.
+        // GitLab writes an empty file for each, except an update that names no `content`:
+        // it refuses that one, so the gateway asks nobody about it.
         let refused = action == "update" && content.is_none();
         let mut entry = json!({"action": action, "file_path": file});
         if let Some(c) = content {
             entry["content"] = c;
         }
-        let (card, r) = approved(
-            &gw,
-            "POST",
-            s.api("/repository/commits"),
-            json!({"branch": "main", "commit_message": what, "actions": [entry]}),
-            &mut seen,
-        )
-        .await;
+        let body = json!({"branch": "main", "commit_message": what, "actions": [entry]});
+        if refused {
+            let r = send(&gw, "POST", &s.api("/repository/commits"), Some(body)).await;
+            let now = s.content(file, "main").await;
+            eprintln!("RESULT {what}: gateway {}; the file is {now:?}", r.0);
+            assert_eq!(r.0, 403, "{what}: {}", r.1);
+            assert!(r.1.contains("card_text_not_whole"), "{what}: {}", r.1);
+            assert_eq!(now.as_deref(), Some("had content\n"), "{what}");
+            continue;
+        }
+        let (card, r) = approved(&gw, "POST", s.api("/repository/commits"), body, &mut seen).await;
         let now = s.content(file, "main").await;
         let shown = get(&card, "Files").unwrap_or_default().to_owned();
         eprintln!(
@@ -671,13 +663,8 @@ async fn gitlab_shape_4_a_null_content() {
             short(&r.1)
         );
         assert!(shown.contains("empty file (no content sent)"), "{shown}");
-        if refused {
-            assert_eq!(r.0, 400, "{what}: {}", r.1);
-            assert_eq!(now.as_deref(), Some("had content\n"), "{what}");
-        } else {
-            assert_eq!(r.0, 201, "{what}: {}", r.1);
-            assert_eq!(now.as_deref(), Some(""), "{what}");
-        }
+        assert_eq!(r.0, 201, "{what}: {}", r.1);
+        assert_eq!(now.as_deref(), Some(""), "{what}");
     }
 }
 

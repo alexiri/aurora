@@ -299,10 +299,81 @@ fn reaches(
     path: &str,
     method: &str,
 ) -> bool {
+    t.path_pattern().matches(path)
+        && reaches_apart_from_path(app, instance, t, host, port, path, method)
+}
+
+/// [`reaches`] without the tool's `path`.
+fn reaches_apart_from_path(
+    app: &AppEntry,
+    instance: bool,
+    t: &ToolItem,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+) -> bool {
     tool_serves_host(app, t, host, port, instance)
-        && PathPattern::lenient(&t.path).matches(path)
         && (t.methods.is_empty() || t.methods.iter().any(|m| m.eq_ignore_ascii_case(method)))
         && (t.routes.is_empty() || t.routes.iter().any(|r| r.reaches(path, method)))
+}
+
+/// A request a tool would take but for what stands where it takes only a number
+/// (`issues/1.json`): the server may read the number and drop the rest, so it is refused
+/// rather than left untooled, which would step around the rules that name the tool.
+fn number_with_more(
+    app: &AppEntry,
+    instance: bool,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+) -> bool {
+    tools(app).any(|t| {
+        !t.number_segments.is_empty()
+            && PathPattern::lenient(&t.path).matches(path)
+            && !t.path_pattern().matches(path)
+            && reaches_apart_from_path(app, instance, t, host, port, path, method)
+    })
+}
+
+/// `path` without a format suffix of its last segment: every shorter reading of it, one per
+/// dot (also written `%2E`).
+fn without_suffix(path: &str) -> impl Iterator<Item = &str> {
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let last = path.rfind('/').map_or(0, |i| i + 1);
+    path.char_indices().filter_map(move |(i, c)| {
+        let dot = c == '.'
+            || path
+                .get(i..i + 3)
+                .is_some_and(|s| s.eq_ignore_ascii_case("%2e"));
+        (dot && i > last).then(|| &path[..i])
+    })
+}
+
+/// A request a tool would take without a format suffix, on a server that drops one
+/// (`grants.refuse_format_suffix`): refused rather than left untooled. An address a tool takes
+/// as it is (a branch named `main.json`) is that tool's and does not count for it.
+#[allow(clippy::too_many_arguments)]
+fn suffixed(
+    app: &AppEntry,
+    instance: bool,
+    host: &str,
+    port: u16,
+    path: &str,
+    query: Option<&str>,
+    method: &str,
+) -> bool {
+    app.grants.refuse_format_suffix
+        && without_suffix(path).any(|bare| {
+            let git = aurora_policy::git::classify(bare, query);
+            number_with_more(app, instance, host, port, bare, method)
+                || tools(app).any(|t| {
+                    serves(app, instance, t, host, port, bare, method)
+                        && (!serves(app, instance, t, host, port, path, method)
+                            || t.git.is_some_and(|k| git_is(k, git)))
+                })
+        })
 }
 
 /// A path a tool with `routes` covers (whatever its `except_path`) that a tool found by its
@@ -503,8 +574,9 @@ pub fn tags(
 
 /// The tags of a request of the app that selected no tool: whether that is because two tools
 /// could be it, which the evaluator refuses under every grant. So is a request on a route that
-/// a body member picks, when the body picked none: a server may still read one of the two, and
-/// a rule that names it would be stepped around.
+/// a body member picks, when the body picked none, and one a tool would take but for what
+/// follows the digits of a number or for a format suffix the app's server drops: a server may
+/// still read it as that tool's, and a rule that names it would be stepped around.
 pub fn unmatched_tags(
     m: &AppMatch<'_>,
     host: &str,
@@ -522,6 +594,8 @@ pub fn unmatched_tags(
     });
     ToolTags {
         ambiguous: body_picks
+            || number_with_more(m.app, m.instance, host, port, path, method)
+            || suffixed(m.app, m.instance, host, port, path, query, method)
             || git_or_another(m.app, m.instance, host, port, path, method, git)
             || git_under_dash(m.app, m.instance, host, port, path, method, git)
             || route_or_another(m.app, m.instance, host, port, path, method),

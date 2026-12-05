@@ -97,9 +97,10 @@ pub struct ToolTags {
     /// request needs approval unless an explicit rule of either scope allows it (a block wins).
     #[serde(default)]
     pub ask_default: bool,
-    /// (FIX-341) No tool is selected because two could be (a path that ends like a git
-    /// operation, reached by a git tool and another): the request is refused before any rule on
-    /// the app's connection, whether or not the app blocks untooled requests.
+    /// (FIX-341) No tool is selected although the server may read the request as one: two could
+    /// be it (a path that ends like a git operation, reached by a git tool and another), or one
+    /// would but for what follows the digits of a number. The request is refused before any
+    /// rule, whatever credential wins and whether or not the app blocks untooled requests.
     #[serde(default)]
     pub ambiguous: bool,
 }

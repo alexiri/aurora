@@ -894,8 +894,10 @@ room refuses the request, as a commit message does; any other member, kind or ty
 `commit_actions` (pointer to a list of `{action, file_path, previous_path?, content?, encoding?,
 last_commit_id?, execute_filemode?}`, a commit's file changes): one line each, the action (`create`, `update`,
 `move`, `delete`, `chmod`), the quoted path (`from` the previous one), the size of the new content in lines and
-bytes (decoded, with `sent as base64`), or without content `empty file (no content sent)` for a create or an
-update and `content unchanged` for a move, the executable bit and the expected last commit;
+bytes (decoded, with `sent as base64`), or without content `empty file (no content sent)` for a create, and for
+an update that sends `content: null`, and `content unchanged` for a move, the executable bit and the expected
+last commit (FIX-346: an update with no `content` member gives nothing, so the request is refused when it has
+to be approved: GitLab refuses it);
 **the content itself is never on the card**; a list over `CARD_COMMIT_ACTIONS_MAX` is too long, and any other
 member, action, encoding or type, or base64 that does not decode, gives nothing. (FIX-341) `content_size`
 (`{ content: <pointer>, encoding: <pointer> }`): the same size words for one file's content, under the same
@@ -903,7 +905,7 @@ rules. (FIX-341) A field may also take `source: method` with `say: { <METHOD>: <
 method in those words (the method itself when none is listed). (FIX-342) `source: path_from` (`segment`) is
 the path from that segment to its end, percent-decoded (as sent where that is not text) and, unlike `path`,
 never redacted: the file a contents route names. GitHub (2.8.0) shows it `whole` as the File row of
-`write_contents` on both apps. An upgrade from `path` to `path_from` of the same segment loses nothing.
+`write_contents` on both apps, and GitLab (1.17.0, FIX-346) as that of `write_repository_file`. An upgrade from `path` to `path_from` of the same segment loses nothing.
 (FIX-343) `lfs_objects` (pointer to a list
 of `{oid, size}`): the number of Git LFS objects and their total size; an entry without a text `oid` and a
 whole `size` of 0 or more, or a total past 64 bits, gives nothing. Further sources: `repository` (the path
@@ -1229,6 +1231,27 @@ grant and whatever credential wins** (the app's connection, a generic secret or 
 sets `grants.block_untooled`, so no rule, ask default or body check of either tool is stepped around. A tool may
 also take `except_path`, a path pattern inside `path` that it never matches (the git tools of GitLab and
 GitHub Enterprise: `/api/**`).
+
+(FIX-346) A tool may take `number_segments`, the `*` segments of its `path` that match only an unsigned
+decimal number (ASCII digits, nothing else), counted from 1 as a card's `segment`, in ascending order
+(`path: "/api/v4/projects/*/issues/*", number_segments: [6]`; a diff or message writes such a segment `{n}`).
+It is for a server that drops a suffix from a number: GitLab reads `issues/1.json`, `issues/1.txt` and
+`issues/1%2Ejson` as issue 1, so on GitLab the address of a tool with a number takes digits only and anything
+else matches no tool. An address a tool would take but for that (right host, method and path, something other
+than digits where digits are wanted) is refused like one two tools could be: before any rule, whatever
+credential wins (`app_untooled_blocked`), so a rule that names the tool is not stepped around. A number is `0`
+or digits with no leading zero: a server reads `007` as 7, which is not what the address shows.
+
+(FIX-346) `grants.refuse_format_suffix: true` says the app's server drops a format suffix from the end of an
+address (`…/merge.json` merges as `…/merge` does). A request that selects no tool, but would with a suffix of
+its last segment taken off (any `.…`, the dot also as `%2E`), is refused the same way, whatever credential wins.
+An address a tool takes as it is (a branch or file name with a dot) is that tool's. GitLab (1.17.0) sets it:
+its API takes `.json` after a route (some routes, the repository's among them, any extension), and its Rails
+routes (Git LFS) any extension. Absent = no change to the package's snapshot hash; an older gateway refuses a
+snapshot with the key; an upgrade that drops it is reported (`refusal`). The linter (`tool_path_invalid`) refuses a position that
+is no `*` segment. Absent = no change to the package's snapshot hash; a gateway that does not know the key
+refuses the snapshot. It is a field of a tool, not path syntax: the patterns people write in rules are as
+before.
 
 #### `library` (phase 4, P4-GSL, D-148, D-149, SEC-84; **ignored since P5-SKLIB-1, D-448**)
 
@@ -1813,7 +1836,8 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
   strict counts. Each is one line of the review, with its `widenings[].kind`:
   - the app: `block_untooled` dropped (`untooled`), `custom_only` dropped (`full_grants`), a
     new app, with how many read and write tools it brings (`new_app`), an entry of `refuse`
-    removed (`refusal`), and an `agent.default_blocklist` entry removed (`blocklist`);
+    removed or `grants.refuse_format_suffix` dropped (`refusal`), and an `agent.default_blocklist` entry
+    removed (`blocklist`);
   - where and how credentials go: a host claim is a rule's `match.host` and, for `{instance}`,
     also the app's `instances.default_host` and every preset, so a new one of those is a
     `host_claim`; a rule over a claim both versions hold whose `inject`, `tenant`,
@@ -1825,8 +1849,8 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
     (`body_check`), `json_only` dropped (`json_only`), `refuse_query` dropped (`query_check`); a
     response `project` dropped or keeping more (`projection`); its `scopes` emptied or gaining
     one, any of which is enough (`scopes`);
-  - what a tool matches (`tool_reach`): another host, a path the old pattern does not cover, an
-    added method, an `except_path` dropped or excluding less, fewer `params` conditions, a
+  - what a tool matches (`tool_reach`): another host, a path the old pattern does not cover (a segment
+    dropped from `number_segments` included), an added method, an `except_path` dropped or excluding less, fewer `params` conditions, a
     `graphql` or `git` kind dropped or changed, one more of the connect methods both versions
     declare, or a place in the matching order ahead of a tool it may share requests with;
   - a tool's `routes` (FIX-343): a route its old routes do not cover (a wider tail or method list, a

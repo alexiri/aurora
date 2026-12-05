@@ -42,10 +42,60 @@ fn github_2_8_0_adds_file_warnings_and_replaces_2_7_0_without_widening() {
     assert_eq!(lost_warnings(&widens(&new, &old)), 2 * 5);
 }
 
+/// Digits-only numbers and a file name read as sent widen nothing, so an install on 1.16.0
+/// takes 1.17.0 by itself; the step back is reported for every tool that asks for digits, and
+/// for the file name the card would redact.
+#[test]
+fn gitlab_1_17_0_asks_for_digits_in_numbers_and_replaces_1_16_0_without_widening() {
+    check("gitlab", "1.16.0", "1.17.0");
+    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    let old = read("tests/fixtures/previous/gitlab-1.16.0.yaml");
+    let mut reached = Vec::new();
+    let mut rows = Vec::new();
+    let mut refusals = Vec::new();
+    for w in widens(&new, &old) {
+        match w {
+            aurora_registry::diff::Widening::ToolReach { tool, .. } => reached.push(tool),
+            aurora_registry::diff::Widening::CardRow { tool, row, .. } => rows.push((tool, row)),
+            aurora_registry::diff::Widening::Refusal { what, .. } => refusals.push(what),
+            other => panic!("gitlab 1.17.0 -> 1.16.0 widens more: {other:?}"),
+        }
+    }
+    assert_eq!(refusals, ["addresses of its tools with a format suffix"]);
+    reached.sort();
+    assert_eq!(reached, GITLAB_NUMBERED);
+    assert_eq!(
+        rows,
+        [("write_repository_file".to_owned(), Some("File".to_owned()))]
+    );
+}
+
+/// The GitLab tools whose path holds an issue's, a merge request's or a suggestion's number.
+const GITLAB_NUMBERED: [&str; 18] = [
+    "apply_suggestion",
+    "create_issue_note",
+    "create_merge_request_discussion",
+    "create_merge_request_note",
+    "get_issue",
+    "get_merge_request",
+    "get_merge_request_diffs",
+    "get_merge_request_discussion",
+    "list_issue_discussions",
+    "list_issue_notes",
+    "list_merge_request_discussions",
+    "list_merge_request_notes",
+    "list_merge_request_versions",
+    "merge_merge_request",
+    "reply_issue_discussion",
+    "reply_merge_request_discussion",
+    "update_issue",
+    "update_merge_request",
+];
+
 /// (FIX-342) So does 1.16.0 on the four GitLab writes of files.
 #[test]
 fn gitlab_1_16_0_adds_file_warnings_and_replaces_1_15_0_without_widening() {
-    check("gitlab", "1.15.0", "1.16.0");
+    check("gitlab", "1.15.0", "1.17.0");
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
     let old = read("tests/fixtures/previous/gitlab-1.15.0.yaml");
     assert_eq!(lost_warnings(&widens(&new, &old)), 4 * 5);
@@ -248,7 +298,7 @@ fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening()
 /// What the shipped GitLab version widens of `previous`: the three Git LFS tools (new tools,
 /// FIX-344), and nothing else.
 fn adds_only_git_lfs(previous: &str) {
-    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.16.0")
+    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.17.0")
         .into_iter()
         .map(|w| match w {
             aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
@@ -309,6 +359,7 @@ fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
     assert_eq!(
         dropped,
         [
+            "addresses of its tools with a format suffix",
             "the `Deploy-Token` request header",
             "the `Job-Token` request header",
             "the `PRIVATE-TOKEN` request header",

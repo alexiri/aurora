@@ -28,6 +28,17 @@ fn card_at(
     path: &str,
     body: &Value,
 ) -> (ApprovalSummary, Option<Unshown>) {
+    card_logged_as(method, tool, path, path, body)
+}
+
+/// A card whose logged (redacted) path is `path` and whose path as received is `raw_path`.
+fn card_logged_as(
+    method: &str,
+    tool: &str,
+    path: &str,
+    raw_path: &str,
+    body: &Value,
+) -> (ApprovalSummary, Option<Unshown>) {
     let m = manifest();
     let approval = m.apps[0].approvals.get(tool).unwrap();
     let body = serde_json::to_vec(body).unwrap();
@@ -47,7 +58,7 @@ fn card_at(
         declared_hosts: &[],
         web_hosts: &[],
         injected_headers: &[],
-        raw_path: path,
+        raw_path,
         lookups: aurora_summary::template::no_lookups(),
         hints: aurora_summary::template::no_hints(),
     };
@@ -255,13 +266,13 @@ fn a_commit_lists_each_file_with_its_size_and_no_content() {
     assert_nowhere(&s, &b64(b"SECRET-C"));
 }
 
-/// GitLab writes an empty file for a create or an update that sends no content: the card says
-/// so, and never that the file stays as it is.
+/// GitLab writes an empty file for a create that sends no content, and for a create or an
+/// update that sends `null`: the card says so, and never that the file stays as it is.
 #[test]
-fn a_create_or_update_without_content_empties_the_file() {
+fn a_create_without_content_or_with_null_empties_the_file() {
     let (s, why) = commit(json!([
         { "action": "create", "file_path": "a" },
-        { "action": "update", "file_path": "b" },
+        { "action": "create", "file_path": "b", "content": null },
         { "action": "update", "file_path": "c", "content": null },
         { "action": "move", "file_path": "e", "previous_path": "d", "content": null },
     ]));
@@ -269,10 +280,51 @@ fn a_create_or_update_without_content_empties_the_file() {
     assert_eq!(
         value(&s, "Files"),
         "create \"a\": empty file (no content sent)\n\
-         update \"b\": empty file (no content sent)\n\
+         create \"b\": empty file (no content sent)\n\
          update \"c\": empty file (no content sent)\n\
          move \"e\" from \"d\": content unchanged"
     );
+}
+
+/// GitLab refuses an update that names no content, so nobody is asked to approve one.
+#[test]
+fn an_update_without_a_content_member_is_not_asked_about() {
+    for update in [
+        json!({ "action": "update", "file_path": "b" }),
+        json!({ "action": "update", "file_path": "b", "last_commit_id": "abc" }),
+    ] {
+        let (s, why) = commit(json!([{ "action": "create", "file_path": "a" }, update]));
+        assert_eq!(why, Some(Unshown::Unread("Files".into())), "{s:?}");
+        assert_nowhere(&s, "empty file");
+    }
+}
+
+/// The redaction of logged paths takes a long name with a digit for a secret. A file's name
+/// is none: the card names the file that changes.
+#[test]
+fn a_file_write_names_the_file_even_when_its_logged_path_is_redacted() {
+    for (name, sent) in [
+        (
+            "deploy-production-2026-v2.config.yml",
+            "deploy-production-2026-v2.config.yml",
+        ),
+        (
+            "release notes 2026-12-05 final.md",
+            "release%20notes%202026-12-05%20final.md",
+        ),
+    ] {
+        let logged = "/api/v4/projects/42/repository/files/[redacted]";
+        let received = format!("/api/v4/projects/42/repository/files/{sent}");
+        let (s, why) = card_logged_as(
+            "PUT",
+            "write_repository_file",
+            logged,
+            &received,
+            &json!({ "branch": "b", "commit_message": "m", "content": "x" }),
+        );
+        assert_eq!(why, None, "{s:?}");
+        assert_eq!(value(&s, "File"), name);
+    }
 }
 
 /// A file's name is on its card to the end: a long one is not cut.
@@ -288,6 +340,30 @@ fn a_long_file_name_is_whole_on_a_file_write() {
     );
     assert_eq!(why, None, "{s:?}");
     assert_eq!(value(&s, "File"), name);
+}
+
+/// A name decoded from the address can hold what nobody would see, or what would pass for
+/// another line or turn the text around: the card writes it out.
+#[test]
+fn a_file_name_with_unseen_characters_is_written_out() {
+    for (sent, shown) in [
+        ("a%0Ab.sh", "a\\u{A}b.sh"),
+        ("a%0Db%09c", "a\\u{D}b\\u{9}c"),
+        ("gpj%E2%80%AE.exe", "gpj\\u{202E}.exe"),
+        ("x%1B%5B2Ky", "x\\u{1B}[2Ky"),
+        ("a%C2%A0b%E2%80%8B", "a\\u{A0}b\\u{200B}"),
+        ("caf%C3%A9%20menu.md", "caf\u{e9} menu.md"),
+    ] {
+        let path = format!("/api/v4/projects/42/repository/files/{sent}");
+        let (s, why) = card_at(
+            "PUT",
+            "write_repository_file",
+            &path,
+            &json!({ "branch": "b", "commit_message": "m", "content": "x" }),
+        );
+        assert_eq!(why, None, "{sent}: {s:?}");
+        assert_eq!(value(&s, "File"), shown, "{sent}");
+    }
 }
 
 /// What changes what a commit is: the branch it starts from, a forced update and the author.
