@@ -43,6 +43,13 @@ impl ToolRoute {
 }
 
 impl ToolItem {
+    /// The tool promises that some of its answer never reaches a caller (`project`, or a
+    /// route's `answer_shape`): a lane that cannot reduce an answer refuses it.
+    #[must_use]
+    pub fn filters_answer(&self) -> bool {
+        self.project.is_some() || self.routes.iter().any(|r| r.answer_shape.is_some())
+    }
+
     /// The route of the tool the request takes: its tail, method and body.
     #[must_use]
     pub fn route(
@@ -71,12 +78,16 @@ fn segments(path: &str) -> Vec<&str> {
 /// Whether `path` ends with the segments of `tail`, and the segment its `{}` stands at. A tail
 /// segment is a name, `*` (any one segment), `{}` (the same, and returned) or `*suffix` (a
 /// segment that ends in the suffix and has something before it). No segment matches an empty
-/// one.
+/// one. A path with a `-` segment before the tail does not match: it starts a server's own
+/// routes (`<project>/-/…`), where the rest is the name of something, not a repository.
 #[must_use]
 pub fn tail_match<'p>(tail: &str, path: &'p str) -> Option<Option<&'p str>> {
     let want: Vec<&str> = tail.split('/').collect();
     let have = segments(path);
     let from = have.len().checked_sub(want.len())?;
+    if have[..from].contains(&"-") {
+        return None;
+    }
     let mut captured = None;
     for (w, h) in want.iter().zip(&have[from..]) {
         let ok = !h.is_empty()

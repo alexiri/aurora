@@ -721,11 +721,20 @@ impl Proxy {
                 }
             };
         }
+        let shaped = hook
+            .as_ref()
+            .is_some_and(|h| matches!(h.answer_filter(), Some(AnswerFilter::Shape(_))));
         if let Some(h) = hook
             && let Some(replacement) = h.on_response(resp.status(), resp.headers())
         {
             wire.replaced("guidance");
             return replacement;
+        }
+        // A shaped answer is reduced because the server puts in it what no caller may have; its
+        // headers (a cookie, anything of its own) could carry the same. Dropped after the hook,
+        // which reads the answer as the server sent it, and before the gateway's own headers.
+        if shaped {
+            keep_shaped_headers(resp.headers_mut());
         }
         for (k, v) in &response_headers {
             resp.headers_mut().insert(k.clone(), v.clone());
@@ -766,6 +775,21 @@ impl Proxy {
         hygiene::strip_hop_by_hop(resp.headers_mut());
         resp
     }
+}
+
+/// The headers of an upstream answer that stay on one reduced to an `answer_shape`: what a
+/// client reads the body by. Every other one, `Set-Cookie` included, is dropped.
+const SHAPED_ANSWER_HEADERS: [&str; 4] = ["content-type", "cache-control", "date", "x-request-id"];
+
+fn keep_shaped_headers(headers: &mut HeaderMap) {
+    let mut kept = HeaderMap::new();
+    for name in SHAPED_ANSWER_HEADERS {
+        let name = http::HeaderName::from_static(name);
+        for v in headers.get_all(&name) {
+            kept.append(name.clone(), v.clone());
+        }
+    }
+    *headers = kept;
 }
 
 /// Bytes of a response body searched for an injected value (docs/17 SEC-01); what follows is

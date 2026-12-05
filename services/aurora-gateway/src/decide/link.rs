@@ -226,8 +226,9 @@ impl PolicyHandler {
             )
         });
         ctx.tool_id = tool.map(|t| t.id.clone());
-        // This lane applies no response projection (see the LDAP check in `handle_with`).
-        if tool.is_some_and(|t| t.project.is_some()) {
+        // This lane applies no response projection or answer shape (see the LDAP check in
+        // `handle_with`).
+        if tool.is_some_and(aurora_registry::manifest::ToolItem::filters_answer) {
             return Outcome::Respond(self.refuse(
                 ctx,
                 &lane_projection_refusal(),

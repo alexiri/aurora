@@ -834,6 +834,33 @@ async fn a_statement_of_a_projected_tool_is_refused_and_never_reaches_the_server
     assert_eq!(refused, [("/read", 403), ("/write", 403)], "{rows:?}");
 }
 
+// The same for a stored package whose tool declares a route with an answer shape.
+#[tokio::test]
+async fn a_statement_of_a_tool_with_an_answer_shape_is_refused() {
+    let env = start().await;
+    let mut snap = snapshot();
+    for (group, tail) in [("read", "read"), ("write", "write")] {
+        snap["apps"][0]["tools"][group]["items"][0]["routes"] = json!([
+            {"tail": tail, "methods": ["POST"], "answer_shape": {"name": "string"}}
+        ]);
+    }
+    env.snapshots.install(parse("h3", snap).unwrap());
+    let mut pg = Pg::ok(&env).await;
+    for sql in ["select 'whole-answer'", "insert into dbl_t values (1, 'x')"] {
+        let r = tokio::time::timeout(Duration::from_secs(10), pg.query(sql))
+            .await
+            .unwrap_or_else(|_| panic!("{sql} was held, not refused"));
+        let e = error(&r).unwrap_or_else(|| panic!("{sql} was not refused: {r:?}"));
+        assert_eq!(e.0, "42501", "{sql}: {e:?}");
+        assert!(
+            e.1.contains("shows only some fields of its answer"),
+            "{sql}: {e:?}"
+        );
+        assert!(first_col(&r).is_empty(), "{sql}: {r:?}");
+    }
+    assert_eq!(rows_in(&env).await, 0);
+}
+
 #[tokio::test]
 async fn refusal_inside_a_transaction_aborts_it_like_a_server_error() {
     let env = start().await;

@@ -51,8 +51,10 @@ pub struct Input<'a> {
     pub web_hosts: &'a [String],
     /// Header names set by the matched host's inject mechanisms (never shown).
     pub injected_headers: &'a [String],
-    /// (P6-CARD-1) The app path as received (not redacted), read only by lookup variables, which
-    /// must match a strict pattern and are never shown. Equals `path` when nothing is redacted.
+    /// (P6-CARD-1) The app path as received (not redacted). Lookup variables read it (they must
+    /// match a strict pattern and are never shown); a field's `at` is held against it, and the
+    /// `repository` and `tail_segment` sources show their parts of it as it has them. Equals
+    /// `path` when nothing is redacted.
     pub raw_path: &'a str,
     /// (P6-CARD-1) What the gateway read for the entry's lookups, by lookup name. The template
     /// stays pure and synchronous: it never reads anything itself. A lookup missing from the

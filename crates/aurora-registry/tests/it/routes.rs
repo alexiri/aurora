@@ -179,6 +179,19 @@ fn tails_match_the_end_of_a_path_segment_by_segment() {
     ] {
         assert_eq!(tail_match(t, no), None, "{no}");
     }
+    // A `-` segment before the tail starts a server's own routes: no repository lies there.
+    for no in [
+        "/g/r/-/update/main/x.git/info/lfs/locks/7/unlock",
+        "/-/x.git/info/lfs/locks/7/unlock",
+        "/g/-/r.git/info/lfs/locks/7/unlock",
+    ] {
+        assert_eq!(tail_match(t, no), None, "{no}");
+    }
+    // A name that only holds a `-` is a name.
+    assert_eq!(
+        tail_match(t, "/a-b/-r/r-.git/info/lfs/locks/-/unlock"),
+        Some(Some("-"))
+    );
     assert_eq!(
         repository("/a/b/r.git/info/lfs/locks"),
         Some("a/b/r.git".to_owned())

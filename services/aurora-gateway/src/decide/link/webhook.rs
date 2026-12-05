@@ -239,9 +239,10 @@ impl PolicyHandler {
             )
         });
         ctx.tool_id = tool.map(|t| t.id.clone());
-        // This lane relays the receiver's answer without any response projection (see the LDAP
-        // check in `handle_with`): refused before the dry run, the approval and the send.
-        if tool.is_some_and(|t| t.project.is_some()) {
+        // This lane relays the receiver's answer without any response projection or answer shape
+        // (see the LDAP check in `handle_with`): refused before the dry run, the approval and the
+        // send.
+        if tool.is_some_and(aurora_registry::manifest::ToolItem::filters_answer) {
             return self.wh_refuse(ctx, &lane_projection_refusal(), RequestDecision::Blocked);
         }
         let facts = RequestFacts {

@@ -456,8 +456,14 @@ an LDAP, secret-link or database app may not use them (`tool_routes_lane`).
   tool_response_unprojectable`) when it is over 1 MiB, not one JSON value, repeats a name, or holds
   a named member of another kind; a `url` must be an `http` or `https` address with no user,
   password, backslash, space or control character. An error answer is withheld as for `project`.
-  The request is sent without `Accept-Encoding`. Built-in user: `gitlab` (1.15.0: the Git LFS batch
-  answer, whose `Authorization` header never reaches a caller).
+  The request is sent without `Accept-Encoding`. Of the server's response headers only
+  `Content-Type`, `Cache-Control`, `Date` and `X-Request-Id` stay; every other one, `Set-Cookie`
+  included, is dropped. The LDAP, secret-link, webhook and database lanes apply no shape: they refuse
+  a tool that declares one (`403 tool_projection_unsupported`), as one that declares `project`.
+  Built-in user: `gitlab` (1.15.0: the Git LFS batch answer, whose `Authorization` header never
+  reaches a caller).
+- **A `-` segment before the tail** never matches (`<project>/-/…` starts a server's own routes), for a
+  route's `tail`, a card field's `at` and a `tail_segment`.
 - **`body_check.media_type`** (with `json_only`): the `application/…+json` type the body is sent as
   instead of `application/json`.
 

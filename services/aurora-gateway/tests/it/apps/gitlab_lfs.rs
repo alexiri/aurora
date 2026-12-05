@@ -38,11 +38,44 @@ pub(super) fn batch_answer(path: &str, body: &[u8]) -> Response<Full<Bytes>> {
         "header": {"Authorization": auth}
     });
     let mut r = Response::new(Full::new(Bytes::from(answer.to_string())));
-    r.headers_mut().insert(
-        "content-type",
-        "application/vnd.git-lfs+json".parse().unwrap(),
-    );
+    for (name, value) in [
+        ("content-type", "application/vnd.git-lfs+json".to_owned()),
+        ("cache-control", "no-store".to_owned()),
+        ("x-request-id", "req-1".to_owned()),
+        ("set-cookie", format!("_gitlab_session={LFS_TOKEN}; path=/")),
+        ("lfs-authenticate", auth.clone()),
+        ("x-gitlab-meta", LFS_TOKEN.to_owned()),
+    ] {
+        r.headers_mut().insert(name, value.parse().unwrap());
+    }
     r
+}
+
+/// A reduced answer keeps only the headers a client reads the body by: no cookie and nothing
+/// else the server sets, any of which could carry what the body no longer does.
+#[tokio::test]
+async fn gitlab_lfs_a_reduced_answer_keeps_only_the_headers_it_needs() {
+    let env = shipped_gitlab().await;
+    let r = send_host_with(&env, "POST", "localhost", BATCH, LFS, DOWNLOAD).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let head = r.head.to_ascii_lowercase();
+    for kept in [
+        "content-type: application/vnd.git-lfs+json",
+        "cache-control: no-store",
+        "x-request-id: req-1",
+        "date: ",
+    ] {
+        assert!(head.contains(kept), "{kept}: {}", r.head);
+    }
+    for gone in [
+        "set-cookie",
+        "lfs-authenticate",
+        "x-gitlab-meta",
+        "_gitlab_session",
+    ] {
+        assert!(!head.contains(gone), "{gone}: {}", r.head);
+    }
+    assert!(!r.head.contains(LFS_TOKEN), "{}", r.head);
 }
 
 /// The requests of one push and one fetch besides the batch, as `(write, method, path, body)`.
@@ -156,6 +189,13 @@ async fn gitlab_lfs_a_full_grant_sends_every_lfs_request_with_the_connections_cr
         ("POST", "/group/demo.git/info/lfs/objects".to_owned()),
         ("DELETE", "/group/demo.git/info/lfs/locks/17".to_owned()),
         ("GET", "/group/demo/info/lfs/locks".to_owned()),
+        // Under `/-/` are GitLab's own pages, whatever the path ends with.
+        (
+            "PUT",
+            format!("/g/r/-/update/main/x.git/gitlab-lfs/objects/{OID}/1"),
+        ),
+        ("POST", "/g/r/-/x.git/info/lfs/locks".to_owned()),
+        ("GET", format!("/g/r/%2D/x.git/gitlab-lfs/objects/{OID}")),
         ("GET", "/api/v4/projects/demo.git/info/lfs/locks".to_owned()),
     ] {
         let r = send_host(&env, method, "localhost", &path).await;
@@ -624,7 +664,7 @@ async fn gitlab_lfs_ce_a_clone_and_a_push_with_lfs_files_work_through_the_gatewa
         )
         .build()
         .unwrap();
-    let reduced = ask(through, address).await;
+    let reduced = ask(through, address.clone()).await;
     let text = reduced.to_string();
     assert!(!text.contains("Authorization"), "{text}");
     assert!(
@@ -635,6 +675,121 @@ async fn gitlab_lfs_ce_a_clone_and_a_push_with_lfs_files_work_through_the_gatewa
         reduced["objects"][0]["actions"]["download"]["href"].is_string(),
         "{text}"
     );
+
+    // Why the answer is reduced: the credential GitLab puts in a download answer to a token
+    // that may only read can upload, which the token itself cannot.
+    let me: Value = http
+        .get(format!("{direct}/api/v4/user"))
+        .header("private-token", &token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let made = http
+        .post(format!(
+            "{direct}/api/v4/users/{}/personal_access_tokens",
+            me["id"]
+        ))
+        .header("private-token", &token)
+        .json(&json!({"name": name, "scopes": ["read_repository"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(made.status(), 201, "{}", made.text().await.unwrap());
+    let made: Value = made.json().await.unwrap();
+    let reader = made["token"].as_str().unwrap().to_owned();
+    let new = format!("an object nobody pushed, {name}");
+    let new_oid = lfs_oid(new.as_bytes());
+    let upload = json!({"operation": "upload",
+                        "objects": [{"oid": new_oid, "size": new.len()}]})
+    .to_string();
+    let batch_as = |authorization: String, body: String| {
+        http.post(address.replace("localhost.", "localhost"))
+            .header("authorization", authorization)
+            .header("accept", "application/vnd.git-lfs+json")
+            .header("content-type", "application/vnd.git-lfs+json")
+            .body(body)
+            .send()
+    };
+    let basic = format!("Basic {}", STANDARD.encode(format!("oauth2:{reader}")));
+    let download: Value = batch_as(basic.clone(), batch.clone())
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let answered = download["objects"][0]["actions"]["download"]["header"]["Authorization"]
+        .as_str()
+        .expect("a credential in the download answer")
+        .to_owned();
+    let refused = batch_as(basic, upload.clone()).await.unwrap();
+    assert_eq!(
+        refused.status(),
+        403,
+        "the read token itself uploads nothing"
+    );
+    let granted = batch_as(answered, upload).await.unwrap();
+    assert_eq!(
+        granted.status(),
+        200,
+        "the answer's credential asks to upload"
+    );
+    let granted: Value = granted.json().await.unwrap();
+    let action = &granted["objects"][0]["actions"]["upload"];
+    let put = http
+        .put(
+            action["href"]
+                .as_str()
+                .unwrap()
+                .replace("localhost.", "localhost"),
+        )
+        .header(
+            "authorization",
+            action["header"]["Authorization"].as_str().unwrap(),
+        )
+        .header("content-type", "application/octet-stream")
+        .body(new)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status(), 200, "the answer's credential uploads");
+    println!("a read_repository token: upload 403; with its download answer's credential: 200");
+
+    // The same read token behind the gateway: its download answer carries no credential.
+    let env = gitlab_with_token(&reader).await;
+    let proxy = plain_proxy(env.proxy).await;
+    let through = reqwest::Client::builder()
+        .proxy(
+            reqwest::Proxy::http(format!("http://{proxy}"))
+                .unwrap()
+                .basic_auth("agent", TOKEN),
+        )
+        .build()
+        .unwrap();
+    let r = through
+        .post(address)
+        .header("accept", "application/vnd.git-lfs+json")
+        .header("content-type", "application/vnd.git-lfs+json")
+        .body(batch.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(r.headers().get("set-cookie").is_none(), "{:?}", r.headers());
+    let text = r.text().await.unwrap();
+    assert!(!text.contains("Authorization"), "{text}");
+    assert!(text.contains("\"href\""), "{text}");
+}
+
+/// The object id of `content`.
+fn lfs_oid(content: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    Sha256::digest(content)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// `git` and `git-lfs` themselves, through the gateway, against a git server that puts a

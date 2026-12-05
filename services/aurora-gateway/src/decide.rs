@@ -1529,11 +1529,12 @@ impl PolicyHandler {
             );
             return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::ToolQueryRefused));
         }
-        // (FIX-259) The LDAP lane applies no response projection: a projected tool of an LDAP
-        // app (a package stored before the linter refused it) is refused here, before any rule,
-        // approval or search, rather than answered whole. The secret-link lane does the same.
+        // (FIX-259) The LDAP lane applies no response projection and no answer shape: such a
+        // tool of an LDAP app (a package stored before the linter refused it) is refused here,
+        // before any rule, approval or search, rather than answered whole. The secret-link lane
+        // does the same.
         if app_match.as_ref().is_some_and(|m| m.app.ldap.is_some())
-            && tool.is_some_and(|t| t.project.is_some())
+            && tool.is_some_and(aurora_registry::manifest::ToolItem::filters_answer)
         {
             return Outcome::Respond(self.refuse(
                 ctx,
@@ -3398,9 +3399,10 @@ impl DbSession {
             )
         });
         ctx.tool_id = tool.map(|t| t.id.clone());
-        // The database lane relays the server's rows and applies no response projection (see the
-        // LDAP check in `handle_with`): the statement is refused before any rule or approval.
-        if tool.is_some_and(|t| t.project.is_some()) {
+        // The database lane relays the server's rows and applies no response projection or answer
+        // shape (see the LDAP check in `handle_with`): the statement is refused before any rule
+        // or approval.
+        if tool.is_some_and(aurora_registry::manifest::ToolItem::filters_answer) {
             let err = lane_projection_refusal();
             h.refuse(ctx, &err, RequestDecision::Blocked);
             return DbVerdict::Deny(err);

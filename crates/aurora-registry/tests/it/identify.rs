@@ -288,6 +288,7 @@ fn gitlab_lfs_requests_select_the_lfs_tools() {
         ("GET", "/api/v4/projects/demo.git/info/lfs/locks"),
         ("PUT", "/api/x.git/gitlab-lfs/objects/ab12/5"),
         ("DELETE", "/g/demo.git/info/lfs/locks/7"),
+        ("PUT", "/g/r/-/update/main/x.git/gitlab-lfs/objects/a/1"),
         // Could be a git fetch or an LFS download.
         ("GET", "/g/demo.git/gitlab-lfs/objects/git-upload-pack"),
     ] {

@@ -651,23 +651,32 @@ async fn a_host_of_no_installed_app_says_no_app() {
     assert_eq!(seen.lock().unwrap().connections, 0);
 }
 
-// A package stored before the linter refused it: this lane applies no response projection, so a
-// projected tool is refused and the directory is never asked.
+// A package stored before the linter refused it: this lane applies no response projection and no
+// answer shape, so a tool that declares either is refused and the directory is never asked.
 #[tokio::test]
 async fn a_projected_tool_is_refused_and_the_directory_is_never_asked() {
-    let (env, seen) = lane_with(Script::Entries(vec![person("jdoe")], 0), true, |s| {
-        s["apps"][0]["tools"]["read"]["items"][0]["project"] = json!(["$.truncated"]);
-    })
-    .await;
-    let r = post(&env, "POST", "/search", r#"{"filter":"(uid=jdoe)"}"#).await;
-    assert_eq!(
-        (r.status, r.code().as_str()),
-        (403, "tool_projection_unsupported"),
-        "{}",
-        r.body
-    );
-    assert!(!r.body.contains("jdoe"), "{}", r.body);
-    assert_eq!(seen.lock().unwrap().connections, 0);
+    for (key, value) in [
+        ("project", json!(["$.truncated"])),
+        (
+            "routes",
+            json!([{"tail": "search", "methods": ["POST"],
+                    "answer_shape": {"truncated": "boolean"}}]),
+        ),
+    ] {
+        let (env, seen) = lane_with(Script::Entries(vec![person("jdoe")], 0), true, |s| {
+            s["apps"][0]["tools"]["read"]["items"][0][key] = value.clone();
+        })
+        .await;
+        let r = post(&env, "POST", "/search", r#"{"filter":"(uid=jdoe)"}"#).await;
+        assert_eq!(
+            (r.status, r.code().as_str()),
+            (403, "tool_projection_unsupported"),
+            "{key}: {}",
+            r.body
+        );
+        assert!(!r.body.contains("jdoe"), "{key}: {}", r.body);
+        assert_eq!(seen.lock().unwrap().connections, 0, "{key}");
+    }
 }
 
 #[tokio::test]
