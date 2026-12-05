@@ -1,0 +1,16 @@
+description: A request two tools could be (a git tool and another) is blocked before rules on the app's winning connection, whether or not the app blocks untooled requests
+org: {ordered_rules: [{logical_id: 00000000-0000-0000-0000-0000000000a1, name: full, action: allow, targets: [{type: connection, id: 00000000-0000-0000-0000-0000000000c1}]}]}
+workspace: {ordered_rules: []}
+facts:
+  host: forge.example.org
+  port: 443
+  path: /api/v3/repos/o/r/contents/dir/git-upload-pack
+  method: GET
+  app_id: forge
+  tool_tags: {ambiguous: true}
+  winning_credential: {type: connection, id: 00000000-0000-0000-0000-0000000000c1, app_id: forge, scope: workspace}
+  identity: {agent_id: 00000000-0000-0000-0000-000000000001}
+expect:
+  verdict: block
+  reason: app_untooled_blocked
+  trace_via: {organization: app_untooled_blocked, workspace: app_untooled_blocked}

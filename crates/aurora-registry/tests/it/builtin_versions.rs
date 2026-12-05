@@ -59,7 +59,33 @@ fn lookup_tools(id: &str, w: &[aurora_registry::diff::Widening]) -> Vec<String> 
 fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
     // 2.1.0 (FIX-133/136) is superseded by 2.2.0 (FIX-135); an install still on 2.0.0 takes the
     // shipped version the same way.
-    check("github", "2.0.0", "2.6.0");
+    check("github", "2.0.0", "2.7.0");
+}
+
+/// (FIX-341) The Enterprise git tools never match under `/api/`: matching less widens nothing,
+/// so an install on 2.6.0 takes 2.7.0 by itself.
+#[test]
+fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_replaces_2_6_0_without_widening() {
+    check("github", "2.6.0", "2.7.0");
+    let new = read("../../plugins/builtin/github/plugin.yaml");
+    let app = new
+        .apps
+        .iter()
+        .find(|a| a.about.id == "github-ghes")
+        .unwrap();
+    let git: Vec<_> = app
+        .tools
+        .iter()
+        .flat_map(|t| [&t.read, &t.write])
+        .flatten()
+        .flat_map(|g| &g.items)
+        .filter(|t| t.git.is_some())
+        .collect();
+    assert_eq!(git.len(), 2);
+    assert!(
+        git.iter()
+            .all(|t| t.except_path.as_deref() == Some("/api/**"))
+    );
 }
 
 /// FIX-135 (D-242): the packages that declare app families (presentation only) are a minor bump;
@@ -68,7 +94,7 @@ fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
 /// members.
 #[test]
 fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_card_lookup() {
-    check("github", "2.1.0", "2.6.0");
+    check("github", "2.1.0", "2.7.0");
     let w = check_upgrade("atlassian", "1.0.3", "1.7.0");
     assert_eq!(lookup_tools("atlassian", &w), ["update_content"]);
     for (id, fams) in [

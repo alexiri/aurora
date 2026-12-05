@@ -309,6 +309,70 @@ async fn simulate_connection_custom_grant_matches_gateway() {
     assert_eq!(v["candidates"].as_array().unwrap().len(), 0, "{v}");
 }
 
+/// A path a git tool and another tool both reach is refused in the simulator as the gateway
+/// refuses it, under a full grant of an app that lets untooled requests through one.
+#[tokio::test]
+async fn simulate_refuses_a_rest_path_that_ends_like_git_under_a_full_grant() {
+    let h = Harness::new().await;
+    let a = setup(&h).await;
+    let manifest = r#"package: { id: forge, version: 1.0.0, contract: 1, min_core: 0.1.0, publisher: acme, name: F }
+apps:
+  - about: { id: forge_app, name: Forge }
+    credentials: [ { name: api_token, secret: true } ]
+    connect:
+      - id: keys
+        kind: fields
+        fields: [ { name: api_token, label: T, type: secret, required: true } ]
+    tools:
+      read:
+        items:
+          - { id: get_contents, name: Contents, host: forge.test.example, path: "/contents/**", methods: [GET] }
+          - { id: git_fetch, name: Fetch, host: forge.test.example, path: "/**", methods: [GET, POST], git: fetch }
+      write:
+        items:
+          - { id: git_push, name: Push, host: forge.test.example, path: "/**", methods: [GET, POST], git: push }
+    hosts:
+      - match: { host: forge.test.example }
+        inject:
+          - bearer: "{credentials.api_token}"
+"#;
+    let v = a.upload_with(manifest, &[]).await;
+    let v = if v["status"] == "pending_approval" {
+        a.act(&v["id"], "approve").await.1
+    } else {
+        v
+    };
+    assert_eq!(v["status"], "active", "{v}");
+    let w = world(&h).await;
+    let conn = Uuid::now_v7();
+    sqlx::query("INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref, access) VALUES ($1,$2,NULL,'forge_app','forge','1.0.0','forge','active','x','write')")
+        .bind(conn).bind(w.org).execute(h.pool()).await.unwrap();
+    let (s, v) = w
+        .call(
+            Method::PUT,
+            &format!("/v1/agents/{}/grants/connections/{conn}", w.agent),
+            Some(json!({"mode": "full"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let v = w
+        .sim(
+            "GET",
+            "https://forge.test.example/contents/dir/git-upload-pack",
+            None,
+        )
+        .await;
+    assert_eq!(v["verdict"], "block", "{v}");
+    assert_eq!(v["app"]["tool_id"], Value::Null, "{v}");
+    for url in [
+        "https://forge.test.example/o/r.git/git-upload-pack",
+        "https://forge.test.example/anything",
+    ] {
+        let v = w.sim("GET", url, None).await;
+        assert_eq!(v["verdict"], "allow", "{url}: {v}");
+    }
+}
+
 #[tokio::test]
 async fn simulate_without_an_app_is_unchanged() {
     let h = Harness::new().await;

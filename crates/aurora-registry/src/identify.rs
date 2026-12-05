@@ -445,6 +445,24 @@ pub fn tags(
         write,
         // (P5-TOOLASK, C-1042) Only a write tool can default to Ask (the linter refuses the rest).
         ask_default: ask_default && write,
+        ambiguous: false,
+    }
+}
+
+/// The tags of a request of the app that selected no tool: whether that is because two tools
+/// could be it, which the evaluator refuses under every grant.
+pub fn unmatched_tags(
+    m: &AppMatch<'_>,
+    host: &str,
+    port: u16,
+    path: &str,
+    query: Option<&str>,
+    method: &str,
+) -> ToolTags {
+    let git = aurora_policy::git::classify(path, query);
+    ToolTags {
+        ambiguous: git_or_another(m.app, m.instance, host, port, path, method, git),
+        ..ToolTags::default()
     }
 }
 

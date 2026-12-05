@@ -632,7 +632,7 @@ apps:
         title: "create, change or delete a file in a repository"
         fields:
           - { label: Project, source: path, segment: 4 }
-          - { label: File, source: path, segment: 7 }
+          - { label: File, source: path, segment: 7, whole: true }
           - { label: Request, source: method, say: { POST: creates the file, PUT: changes the file, DELETE: deletes the file } }
           - { label: Branch, source: body, steps: [ { json: /branch } ], whole: true }
           - { label: Starts from branch, source: body, steps: [ { json: /start_branch } ], whole: true }

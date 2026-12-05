@@ -136,6 +136,28 @@ fn a_rest_path_that_ends_like_a_git_service_selects_no_tool() {
         ),
         None
     );
+    // Under the Enterprise API too, where no other tool reaches.
+    for (path, query, method) in [
+        ("/api/v3/users/x/git-upload-pack", None, "POST"),
+        (
+            "/api/v3/repos/o/r/info/refs",
+            Some("service=git-receive-pack"),
+            "GET",
+        ),
+    ] {
+        assert_eq!(
+            built_in_tool(
+                "github",
+                "github-ghes",
+                "ghes.example.org",
+                path,
+                query,
+                method
+            ),
+            None,
+            "{method} {path}"
+        );
+    }
     // The file itself is still read, and an ordinary file still written.
     assert_eq!(
         gl(&format!("{files}/setup.md"), None, "POST").as_deref(),

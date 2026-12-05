@@ -19,6 +19,15 @@ fn card(tool: &str, body: &Value) -> (ApprovalSummary, Option<Unshown>) {
 }
 
 fn card_of(method: &str, tool: &str, body: &Value) -> (ApprovalSummary, Option<Unshown>) {
+    card_at(method, tool, "/api/v4/projects/42/pipeline", body)
+}
+
+fn card_at(
+    method: &str,
+    tool: &str,
+    path: &str,
+    body: &Value,
+) -> (ApprovalSummary, Option<Unshown>) {
     let m = manifest();
     let approval = m.apps[0].approvals.get(tool).unwrap();
     let body = serde_json::to_vec(body).unwrap();
@@ -30,7 +39,7 @@ fn card_of(method: &str, tool: &str, body: &Value) -> (ApprovalSummary, Option<U
         method,
         host: "gitlab.com",
         base_path: None,
-        path: "/api/v4/projects/42/pipeline",
+        path,
         query: None,
         header: &header,
         body_prefix: &body,
@@ -38,7 +47,7 @@ fn card_of(method: &str, tool: &str, body: &Value) -> (ApprovalSummary, Option<U
         declared_hosts: &[],
         web_hosts: &[],
         injected_headers: &[],
-        raw_path: "/api/v4/projects/42/pipeline",
+        raw_path: path,
         lookups: aurora_summary::template::no_lookups(),
         hints: aurora_summary::template::no_hints(),
     };
@@ -237,13 +246,48 @@ fn a_commit_lists_each_file_with_its_size_and_no_content() {
         value(&s, "Files"),
         "create \"src/new.rs\": 2 lines, 18 bytes\n\
          update \"logo.png\": 1 line, 8 bytes, sent as base64\n\
-         move \"docs/new.md\" from \"docs/old.md\": no new content\n\
+         move \"docs/new.md\" from \"docs/old.md\": content unchanged\n\
          delete \"old.txt\"\n\
          chmod \"run.sh\": executable bit on\n\
          update \"a b\": 0 lines, 0 bytes, executable bit off, only if its last commit is \"abc123\""
     );
     assert_nowhere(&s, "SECRET");
     assert_nowhere(&s, &b64(b"SECRET-C"));
+}
+
+/// GitLab writes an empty file for a create or an update that sends no content: the card says
+/// so, and never that the file stays as it is.
+#[test]
+fn a_create_or_update_without_content_empties_the_file() {
+    let (s, why) = commit(json!([
+        { "action": "create", "file_path": "a" },
+        { "action": "update", "file_path": "b" },
+        { "action": "update", "file_path": "c", "content": null },
+        { "action": "move", "file_path": "e", "previous_path": "d", "content": null },
+    ]));
+    assert_eq!(why, None, "{s:?}");
+    assert_eq!(
+        value(&s, "Files"),
+        "create \"a\": empty file (no content sent)\n\
+         update \"b\": empty file (no content sent)\n\
+         update \"c\": empty file (no content sent)\n\
+         move \"e\" from \"d\": content unchanged"
+    );
+}
+
+/// A file's name is on its card to the end: a long one is not cut.
+#[test]
+fn a_long_file_name_is_whole_on_a_file_write() {
+    let name = format!("{}.sh", "a".repeat(400));
+    let path = format!("/api/v4/projects/42/repository/files/{name}");
+    let (s, why) = card_at(
+        "PUT",
+        "write_repository_file",
+        &path,
+        &json!({ "branch": "b", "commit_message": "m", "content": "x" }),
+    );
+    assert_eq!(why, None, "{s:?}");
+    assert_eq!(value(&s, "File"), name);
 }
 
 /// What changes what a commit is: the branch it starts from, a forced update and the author.

@@ -356,8 +356,8 @@ endpoint would answer `decrypt=true` with the contact points' settings and secre
 sent to it, for a service where one request header, parameter or kind of token turns an account
 into somebody else. Absent = nothing is refused (and no change to the package's snapshot hash).
 Built-in user: `gitlab` (1.13.0: the headers `Sudo`, `PRIVATE-TOKEN` and `Job-Token`, the
-parameters `sudo`, `private_token`, `access_token` and `job_token`, and the `sudo` scope; `26
-§Acting as another user`).
+parameters `sudo`, `private_token`, `access_token` and `job_token`, and the `sudo` scope; 1.14.0
+adds the header `Deploy-Token` and the parameter `feed_token`; `26 §Acting as another user`).
 
 ```yaml
     refuse:
@@ -837,7 +837,8 @@ room refuses the request, as a commit message does; any other member, kind or ty
 `commit_actions` (pointer to a list of `{action, file_path, previous_path?, content?, encoding?,
 last_commit_id?, execute_filemode?}`, a commit's file changes): one line each, the action (`create`, `update`,
 `move`, `delete`, `chmod`), the quoted path (`from` the previous one), the size of the new content in lines and
-bytes (decoded, with `sent as base64`) or `no new content`, the executable bit and the expected last commit;
+bytes (decoded, with `sent as base64`), or without content `empty file (no content sent)` for a create or an
+update and `content unchanged` for a move, the executable bit and the expected last commit;
 **the content itself is never on the card**; a list over `CARD_COMMIT_ACTIONS_MAX` is too long, and any other
 member, action, encoding or type, or base64 that does not decode, gives nothing. (FIX-341) `content_size`
 (`{ content: <pointer>, encoding: <pointer> }`): the same size words for one file's content, under the same
@@ -1124,8 +1125,11 @@ non-boolean values. Both flags are copied into the snapshot's `apps[].grants` (`
 A `git` tool is recognised by how a path ends, which a name in a REST path can copy
 (`…/repository/files/git-upload-pack`). So a request whose path ends like a git operation and that both a
 git tool of that operation and another tool of the app cover (host, path, method) **selects no tool**: it
-is neither. A tool may also take `except_path`, a path pattern inside `path` that it never matches (GitLab's
-git tools: `/api/**`).
+is neither. Such a request is not an ordinary untooled one: on the app's winning connection it is **blocked
+before any rule, under every grant** (`app_untooled_blocked`), whether or not the app sets
+`grants.block_untooled`, so no rule, ask default or body check of either tool is stepped around. A tool may
+also take `except_path`, a path pattern inside `path` that it never matches (the git tools of GitLab and
+GitHub Enterprise: `/api/**`).
 
 #### `library` (phase 4, P4-GSL, D-148, D-149, SEC-84; **ignored since P5-SKLIB-1, D-448**)
 

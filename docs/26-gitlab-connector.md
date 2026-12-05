@@ -660,7 +660,7 @@ push over HTTPS are tools. Aurora's own reads (probes, card lookups, token scope
 **No REST path passes for git (1.14.0).** Git tools are recognised by how a path ends, so
 `POST …/repository/files/git-upload-pack` used to be `git_fetch`, a read tool: a read grant could create that
 file, with no body check and no card. Now a path that ends like a git operation and that a git tool and
-another tool both cover selects no tool, so it is blocked under every grant (`09 §Git tools and paths that end
+another tool both cover selects no tool and is blocked under every grant, for every app (`09 §Git tools and paths that end
 like git`; a file named `git-upload-pack` or `git-receive-pack` cannot be written or read over the API: use
 git), and `git_fetch` and `git_push` carry `except_path: /api/**`, so nothing under GitLab's own routes is git
 (`api` is no group's name on GitLab).

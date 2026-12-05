@@ -361,6 +361,8 @@ fn allowlisted(p: &ScopePolicy, f: &RequestFacts) -> bool {
 /// the app" (docs/09), so a request outside them is blocked before any rule, hand-written
 /// `network` allow rules included. The manifest linter requires both flags together; this keeps a
 /// snapshot that carries `custom_only` alone (one built before that rule) just as strict.
+/// (FIX-341) A request two tools could be is blocked on every app's connection: sent as an
+/// untooled one it would step around the rules, ask and body check of both.
 fn blocks_untooled(f: &RequestFacts) -> bool {
     !f.connect_time
         && f.tool_id.is_none()
@@ -370,7 +372,7 @@ fn blocks_untooled(f: &RequestFacts) -> bool {
                 block_untooled,
                 custom_only,
                 ..
-            }) if block_untooled || custom_only
+            }) if block_untooled || custom_only || f.tool_tags.ambiguous
         )
 }
 

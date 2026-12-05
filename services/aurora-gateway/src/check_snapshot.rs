@@ -479,6 +479,27 @@ fn execute(
         c.connection.method.as_deref(),
     );
     let mut obs = json!({ "app": m.app.app_id, "tool": tool.map(|t| t.id.as_str()) });
+    // A request two tools could be is refused under every grant (the evaluator's own rule).
+    if tool.is_none()
+        && crate::apps::unmatched_tags(
+            &m,
+            &host,
+            port,
+            &app_path,
+            query.as_deref(),
+            method.as_str(),
+        )
+        .ambiguous
+    {
+        if let Some(o) = obs.as_object_mut() {
+            o.insert(
+                "refused".into(),
+                json!({ "code": "app_untooled_blocked",
+                        "message": "This request could be more than one operation of the app." }),
+            );
+        }
+        return Ok(obs);
+    }
     // (FIX-339) What the app is never sent, the gateway's own functions.
     if let Some(rules) = &m.app.refuse
         && let Some(err) = crate::decide::refuse::check_head(rules, &headers, query.as_deref())

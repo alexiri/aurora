@@ -850,7 +850,7 @@
     summary:
       title: "commit changes"
       fields:
-        Files: "update \"a.txt\": 2 lines, 8 bytes\ncreate \"logo.png\": 1 line, 5 bytes, sent as base64\nmove \"new.md\" from \"old.md\": no new content\ndelete \"gone.txt\"\nchmod \"run.sh\": executable bit on"
+        Files: "update \"a.txt\": 2 lines, 8 bytes\ncreate \"logo.png\": 1 line, 5 bytes, sent as base64\nmove \"new.md\" from \"old.md\": content unchanged\ndelete \"gone.txt\"\nchmod \"run.sh\": executable bit on"
 - name: "create_commit: where it starts, a forced update and the author are on the card"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

@@ -605,14 +605,22 @@ pub async fn run(
         app_id: r.matched.entry.app_id.clone(),
         tool_id: tool.map(|t| t.id.clone()),
     });
-    let tool_tags = tool
-        .zip(req_app.as_ref())
-        .map(|(t, r)| {
-            identify::tool_tags(
+    let tool_tags = req_app
+        .as_ref()
+        .map(|r| match tool {
+            Some(t) => identify::tool_tags(
                 r.matched.app,
                 t,
                 winner.filter(|c| c.app).map(|c| c.scopes.as_slice()),
-            )
+            ),
+            None => identify::unmatched_tags(
+                &r.matched,
+                &host,
+                port,
+                &r.app_path,
+                query.as_deref(),
+                &method,
+            ),
         })
         .unwrap_or_default();
     let facts = RequestFacts {

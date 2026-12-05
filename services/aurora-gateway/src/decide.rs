@@ -1604,17 +1604,25 @@ impl PolicyHandler {
             truncated,
             app_id: ctx.app_id.clone(),
             tool_id: ctx.tool_id.clone(),
-            tool_tags: tool
-                .zip(app_match.as_ref())
-                .map(|(t, m)| {
-                    apps::tool_tags(
+            tool_tags: app_match
+                .as_ref()
+                .map(|m| match tool {
+                    Some(t) => apps::tool_tags(
                         m.app,
                         t,
                         match &winner {
                             Some(Cand::App(c)) => Some(c.as_ref()),
                             _ => None,
                         },
-                    )
+                    ),
+                    None => apps::unmatched_tags(
+                        m,
+                        &host,
+                        port,
+                        &app_path,
+                        query.as_deref(),
+                        method.as_str(),
+                    ),
                 })
                 .unwrap_or_default(),
             winning_credential: winner.as_ref().map(Cand::credential),
