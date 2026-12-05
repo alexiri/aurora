@@ -71,10 +71,23 @@ pub fn claim_key(host: &str, path_prefix: Option<&str>) -> String {
 }
 
 pub fn rule_fingerprint(key: &str, r: &HostRule) -> String {
+    // Exhaustive, so that a new field of a rule does not compile until it is in the
+    // fingerprint (which conflict decisions and the upgrade comparison both go by).
+    let HostRule {
+        // In `key`.
+        matcher: _,
+        inject,
+        tenant,
+        rewrite_host,
+        finalize,
+        transform,
+        intercept,
+        passthrough,
+    } = r;
     let def = json!({
-        "inject": r.inject, "tenant": r.tenant, "rewrite_host": r.rewrite_host,
-        "finalize": r.finalize, "transform": r.transform,
-        "intercept": r.intercept, "passthrough": r.passthrough,
+        "inject": inject, "tenant": tenant, "rewrite_host": rewrite_host,
+        "finalize": finalize, "transform": transform,
+        "intercept": intercept, "passthrough": passthrough,
     });
     let mut h = Sha256::new();
     h.update(key.as_bytes());

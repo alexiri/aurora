@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! FIX-133/FIX-136 package versions: the shipped `github` and `indico` manifests changed after
 //! `github` 2.0.0 / `indico` 1.1.1 (verbatim copies in `tests/fixtures/previous/`). Each shipped
-//! version is higher than the previous, is a minor (not a major) upgrade, and widens nothing —
-//! so an instance that has the previous version active takes the new one through the built-in
-//! upgrade path automatically, without waiting for an administrator (09 §10, SEC-15). Where a
-//! version added card lookups (P6-CARD-2), the test says exactly which and that nothing else
-//! widens.
+//! version is higher than the previous, and each test says exactly what the step widens: most
+//! widen nothing; some add card lookups (P6-CARD-2); GitHub to 2.7.0 and Sentry to 2.x change
+//! what tools match (FIX-344). A shipped package activates by itself either way (D-381); the
+//! same step in an uploaded package that widens would wait for an administrator (09 §10,
+//! SEC-15).
 use aurora_registry::Manifest;
 use aurora_registry::diff::widens;
 use aurora_registry::manifest::parse_semver;
@@ -72,7 +72,7 @@ fn lookup_tools(id: &str, w: &[aurora_registry::diff::Widening]) -> Vec<String> 
 }
 
 #[test]
-fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
+fn github_2_0_0_upgrades_to_the_shipped_version_widening_only_the_enterprise_git_escape() {
     // 2.1.0 (FIX-133/136) is superseded by 2.2.0 (FIX-135); an install still on 2.0.0 takes the
     // shipped version the same way.
     check_github("2.0.0");
@@ -104,11 +104,11 @@ fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_reports_only_that_over_2
 }
 
 /// FIX-135 (D-242): the packages that declare app families (presentation only) are a minor bump;
-/// `github` widens nothing, and `atlassian` only the card lookup of the Data Center page update
-/// (P6-CARD-2). Every member of a family is in the package, and a family has the same name on all
-/// members.
+/// `github` widens only what [`check_github`] says, and `atlassian` only the card lookup of the
+/// Data Center page update (P6-CARD-2). Every member of a family is in the package, and a family
+/// has the same name on all members.
 #[test]
-fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_card_lookup() {
+fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_git_escape_and_a_lookup() {
     check_github("2.1.0");
     let w = check_upgrade("atlassian", "1.0.3", "1.7.0");
     assert_eq!(lookup_tools("atlassian", &w), ["update_content"]);
@@ -137,10 +137,12 @@ fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_card_look
 }
 
 /// FIX-134 (D-243): `sentry` 1.0.2 had four apps (sentry.io, US, DE, self-hosted); 2.0.0 is one
-/// app with two preset instances. Dropping apps is a major version, but it widens nothing (the
-/// hosts were all claimed by 1.0.2 already), and the shipped version takes over every old app.
+/// app with two preset instances. Dropping apps is a major version; it claims no new host (1.0.2
+/// claimed them all), widens the tools' hosts and a card lookup, and the shipped version takes
+/// over every old app.
 #[test]
-fn sentry_2_0_0_replaces_1_0_2_widening_only_the_card_lookup_and_takes_over_the_old_apps() {
+fn sentry_2_0_0_replaces_1_0_2_widening_the_tool_hosts_and_a_card_lookup_and_takes_over_the_old_apps()
+ {
     let old = read("tests/fixtures/previous/sentry-1.0.2.yaml");
     let new = read("../../plugins/builtin/sentry/plugin.yaml");
     assert_eq!(old.package.version, "1.0.2");

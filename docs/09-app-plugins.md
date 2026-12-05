@@ -1739,9 +1739,15 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
     same value is not one, nor is a row over a query or a form the tool now refuses outright), a
     `whole` row cut again (`card_cut`), `lookup_required` dropped (`card_required`).
   A tightening of a tool or card reports nothing; a changed host rule is reported either way.
-  Not compared: `about.web_hosts`, a card's title and link, an app's `token` and the
-  `oauth_clients` (beyond their token hosts and zones), and a connect method only one version
-  declares.
+  Not compared, so a change in any of these is not reported:
+  - an app's `about` (`web_hosts` included), `credentials`, `metadata` and `token`;
+  - the `oauth_clients`, beyond their token hosts and zones;
+  - a connect method only one version declares;
+  - a card's `title`, `link` and `summarize`;
+  - the `own_server` block, whose `inject` decides where credentials go;
+  - the `secret_link` block (a `mode` going from `fetch` to `send` loosens it);
+  - the `database` block;
+  - the `agent` block's text, `env` and `stubs`.
 - **Trust revocation**: revoking a key disables every package it signed; their
   connections stop injecting and show why; nothing is deleted.
 - **App ids and tool ids are immutable**; credential fields may only be added
