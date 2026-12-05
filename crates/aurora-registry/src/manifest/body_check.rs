@@ -275,6 +275,109 @@ impl BodyCheck {
         self.violation(body, truncated)
     }
 
+    /// Whether this check may accept a body that `was` refused (`json_only` is compared apart).
+    /// Anything not provably as strict counts: an upgrade that loosens is shown to an
+    /// administrator, and showing one too many costs a click.
+    #[must_use]
+    pub fn looser_than(&self, was: &BodyCheck) -> bool {
+        // Whether a body carrying `k` at all is refused here.
+        let refuses = |k: &String| {
+            self.refuse_keys.contains(k)
+                || (!self.allow_keys.is_empty() && !self.allow_keys.contains(k))
+        };
+        let within = |now: &[String], then: &[String]| now.iter().all(|k| then.contains(k));
+        let among = |value: Option<&serde_json::Value>,
+                     values: &[serde_json::Value],
+                     then_value: Option<&serde_json::Value>,
+                     then_values: &[serde_json::Value]| {
+            value
+                .into_iter()
+                .chain(values)
+                .all(|v| pinned(Some(v), then_value, then_values))
+        };
+        // A rule over a key's value when the body carries it: kept, or the key refused whole.
+        fn dropped<T>(
+            then: &BTreeMap<String, T>,
+            now: &BTreeMap<String, T>,
+            refuses: impl Fn(&String) -> bool,
+            kept: impl Fn(&T, &T) -> bool,
+        ) -> bool {
+            then.iter()
+                .any(|(k, t)| !refuses(k) && !now.get(k).is_some_and(|n| kept(t, n)))
+        }
+        // A rule that also requires the key: kept only as a rule.
+        let never = |_: &String| false;
+
+        (self.empty_ok && !was.empty_ok)
+            || was.refuse_keys.iter().any(|k| !refuses(k))
+            || (!was.allow_keys.is_empty()
+                && (self.allow_keys.is_empty() || !within(&self.allow_keys, &was.allow_keys)))
+            || dropped(&was.only_keys, &self.only_keys, refuses, |t, n| {
+                within(n, t)
+            })
+            || dropped(&was.entry_keys, &self.entry_keys, refuses, |t, n| {
+                within(n, t)
+            })
+            || dropped(&was.entry_value, &self.entry_value, refuses, |t, n| {
+                n.key == t.key && n.value == t.value && n.from <= t.from
+            })
+            || dropped(&was.kinds, &self.kinds, refuses, |t, n| {
+                n.iter().all(|k| {
+                    t.contains(k) || (*k == JsonKind::Integer && t.contains(&JsonKind::Number))
+                })
+            })
+            || dropped(&was.entry_at, &self.entry_at, refuses, |t, n| {
+                t.iter().all(|p| {
+                    n.iter().any(|q| {
+                        (q.at, &q.member, &q.key) == (p.at, &p.member, &p.key)
+                            && among(q.value.as_ref(), &q.values, p.value.as_ref(), &p.values)
+                    })
+                })
+            })
+            || dropped(&was.entry_member, &self.entry_member, refuses, |t, n| {
+                t.iter().all(|p| {
+                    n.iter().any(|q| {
+                        (q.at, &q.member) == (p.at, &p.member)
+                            && within(&q.keys, &p.keys)
+                            && p.value.as_ref().is_none_or(|pv| {
+                                q.value.as_ref().is_some_and(|qv| {
+                                    qv.key == pv.key
+                                        && among(
+                                            qv.value.as_ref(),
+                                            &qv.values,
+                                            pv.value.as_ref(),
+                                            &pv.values,
+                                        )
+                                })
+                            })
+                    })
+                })
+            })
+            || dropped(&was.exact_len, &self.exact_len, never, |t, n| t == n)
+            || dropped(&was.value, &self.value, never, |t, n| t == n)
+            || dropped(&was.entry_len, &self.entry_len, never, |t, n| {
+                t.iter().all(|p| n.contains(p))
+            })
+            || dropped(&was.entry_greater, &self.entry_greater, never, |t, n| {
+                t.iter().all(|p| n.contains(p))
+            })
+            || dropped(&was.entry_max_len, &self.entry_max_len, never, |t, n| {
+                t.iter().all(|p| {
+                    n.iter().any(|q| {
+                        (q.at, &q.member) == (p.at, &p.member)
+                            && q.max <= p.max
+                            && (p.optional || !q.optional)
+                    })
+                })
+            })
+            || (!was.one_of.is_empty()
+                && (self.one_of.is_empty()
+                    || self
+                        .one_of
+                        .iter()
+                        .any(|n| was.one_of.iter().all(|t| n.looser_than(t)))))
+    }
+
     /// Why the body violates the shape, in words shown to the agent (`None` = it may pass).
     #[must_use]
     pub fn violation(&self, body: &[u8], truncated: bool) -> Option<String> {

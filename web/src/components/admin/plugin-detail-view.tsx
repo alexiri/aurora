@@ -62,6 +62,26 @@ export function hostText(host: string): string {
   return host.replace(/\{instance\}/g, "your server's address");
 }
 
+/** Widening kinds whose `detail` is a whole sentence: shown without the kind's code in front. */
+const PLAIN_WIDENINGS = new Set([
+  "untooled",
+  "full_grants",
+  "new_app",
+  "new_tool",
+  "read_group",
+  "ask_default",
+  "body_check",
+  "query_check",
+  "json_only",
+  "projection",
+  "tool_reach",
+  "tool_escape",
+  "card_row",
+  "card_cut",
+  "card_required",
+  "refusal",
+]);
+
 function reconnectLine(n: number): string {
   return `${n} ${n === 1 ? "connection" : "connections"} will need reconnecting`;
 }
@@ -238,8 +258,13 @@ export function PluginReview({ plugin }: { plugin: PluginPackage }) {
           <h2 className="font-medium">Changes versus the previously approved version</h2>
           <ul className="list-disc pl-5">
             {plugin.widenings.map((w, i) => (
-              <li key={i}>
-                <strong>{w.kind}</strong>: {w.detail}
+              <li key={i} className="break-words">
+                {PLAIN_WIDENINGS.has(w.kind) ? null : (
+                  <>
+                    <strong>{w.kind}</strong>:{" "}
+                  </>
+                )}
+                {w.detail}
               </li>
             ))}
           </ul>

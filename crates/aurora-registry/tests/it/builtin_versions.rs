@@ -131,9 +131,23 @@ fn sentry_2_0_0_replaces_1_0_2_widening_only_the_card_lookup_and_takes_over_the_
     assert_eq!(old.package.version, "1.0.2");
     assert_eq!(new.package.version, "2.5.0");
     assert!(is_major_upgrade(&old.package.version, &new.package.version));
-    // (P6-CARD-2) Only the issue card's lookup widens.
-    let w = widens(&old, &new);
-    assert_eq!(lookup_tools("sentry", &w), ["update_issue"]);
+    // (P6-CARD-2) The issue card's lookup widens. (FIX-344) So does that every tool of `sentry`
+    // went from the host `sentry.io` to the app's registered servers.
+    let (moved, rest): (Vec<_>, Vec<_>) = widens(&old, &new)
+        .into_iter()
+        .partition(|w| matches!(w, aurora_registry::diff::Widening::ToolReach { .. }));
+    assert_eq!(lookup_tools("sentry", &rest), ["update_issue"]);
+    assert_eq!(moved.len(), 11);
+    for w in &moved {
+        let aurora_registry::diff::Widening::ToolReach { app, what, .. } = w else {
+            unreachable!()
+        };
+        assert_eq!(app, "sentry");
+        assert_eq!(
+            what,
+            "now serves whichever servers are registered for the app"
+        );
+    }
     let old_ids: Vec<&str> = old.apps.iter().map(|a| a.about.id.as_str()).collect();
     assert_eq!(
         old_ids,
@@ -214,11 +228,12 @@ fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
     let scopes = refuse.token_scopes.as_ref().expect("token scopes");
     assert_eq!(scopes.scopes, ["sudo"]);
     let old = read("tests/fixtures/previous/gitlab-1.12.0.yaml");
+    // Going back would also loosen tools and cards (FIX-344 reports those too).
     let dropped: Vec<String> = widens(&new, &old)
         .into_iter()
-        .map(|w| match w {
-            aurora_registry::diff::Widening::Refusal { what, .. } => what,
-            other => panic!("only refusals differ: {other:?}"),
+        .filter_map(|w| match w {
+            aurora_registry::diff::Widening::Refusal { what, .. } => Some(what),
+            _ => None,
         })
         .collect();
     assert_eq!(

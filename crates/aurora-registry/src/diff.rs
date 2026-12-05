@@ -6,6 +6,8 @@
 //! pattern, even if narrower, counts as new (conservative).
 use std::collections::BTreeSet;
 
+mod tools;
+
 use crate::claims::claim_key;
 use crate::manifest::{Hook, Manifest, UrlOrTemplate};
 
@@ -52,6 +54,90 @@ pub enum Widening {
     Refusal {
         app: String,
         what: String,
+    },
+    /// (FIX-344) The app no longer sets `grants.block_untooled`: requests that match no tool are
+    /// sent under a full grant.
+    Untooled {
+        app: String,
+    },
+    /// (FIX-344) The app no longer sets `grants.custom_only`: full access grants are allowed.
+    FullGrants {
+        app: String,
+    },
+    /// (FIX-344) A new app (not in the installed version) with its tools. A renamed app counts
+    /// as removed and added.
+    NewApp {
+        app: String,
+        read: usize,
+        write: usize,
+    },
+    /// (FIX-344) A new tool of an app the installed version has. A renamed tool is new.
+    NewTool {
+        app: String,
+        tool: String,
+        write: bool,
+    },
+    /// (FIX-344) A tool moved from the write group to the read group.
+    ReadGroup {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A tool the package asked about by default no longer does.
+    AskDefault {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A tool's body check is dropped, or accepts a body it refused.
+    BodyCheck {
+        app: String,
+        tool: String,
+        dropped: bool,
+    },
+    /// (FIX-344) A tool no longer refuses a query string.
+    QueryCheck {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A tool no longer requires its body to be sent as JSON.
+    JsonOnly {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A tool no longer keeps all of its answer's other members from the agent.
+    Projection {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A tool matches requests it did not before; `what` says how.
+    ToolReach {
+        app: String,
+        tool: String,
+        what: String,
+    },
+    /// (FIX-344) A tool with a check or an ask by default covers fewer requests (or is gone), so
+    /// the requests it left are no longer held to it.
+    ToolEscape {
+        app: String,
+        tool: String,
+        removed: bool,
+    },
+    /// (FIX-344) A row of a tool's approval card is gone or reads something else; `row` `None`
+    /// means the tool has no card of its own any more.
+    CardRow {
+        app: String,
+        tool: String,
+        row: Option<String>,
+    },
+    /// (FIX-344) A row the card showed whole is cut again.
+    CardCut {
+        app: String,
+        tool: String,
+        row: String,
+    },
+    /// (FIX-344) A card whose unverifiable lookup refused the request now only asks about it.
+    CardRequired {
+        app: String,
+        tool: String,
     },
 }
 
@@ -230,6 +316,12 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
     }
     for a in &new.apps {
         let Some(was) = old.apps.iter().find(|o| o.about.id == a.about.id) else {
+            let (read, write) = tools::counts(a);
+            out.push(Widening::NewApp {
+                app: a.about.id.clone(),
+                read,
+                write,
+            });
             continue;
         };
         out.extend(
@@ -240,6 +332,7 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
                     what,
                 }),
         );
+        tools::loosened(was, a, &mut out);
     }
     out.sort();
     out.dedup();

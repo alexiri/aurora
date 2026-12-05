@@ -1710,6 +1710,29 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
   (`version_downgrade`), or when the package id belongs to the built-in source and the
   version does not (`builtin_id_reserved`). Widening includes a new static token-endpoint
   host or `permissions.token_hosts` entry (SEC-17).
+- **A dropped protection or a wider tool is a widening too** (FIX-344, SEC-15). Apps and tools
+  are compared by id (a renamed tool is one removed and one added), and anything not provably as
+  strict counts. Each is one line of the review, with its `widenings[].kind`:
+  - the app: `block_untooled` dropped (`untooled`), `custom_only` dropped (`full_grants`), a
+    new app, with how many read and write tools it brings (`new_app`), and an entry of
+    `refuse` removed (`refusal`);
+  - a tool: new (`new_tool`, saying which group); moved from write to read (`read_group`); no
+    longer asking by default (`ask_default`); `body_check` dropped or accepting what it refused
+    (`body_check`), `json_only` dropped (`json_only`), `refuse_query` dropped (`query_check`); a
+    response `project` dropped or keeping more (`projection`);
+  - what a tool matches (`tool_reach`): another host, a path the old pattern does not cover, an
+    added method, an `except_path` dropped or excluding less, fewer `params` conditions, a
+    `graphql` or `git` kind dropped or changed, one more of the connect methods both versions
+    declare, or a place in the matching order ahead of a tool it may share requests with;
+  - a tool with a check, an ask by default, a projection or a required lookup that now covers
+    fewer requests or is gone (`tool_escape`), unless the app blocks untooled requests and no
+    other tool can take them;
+  - an approval card: a row removed or reading another value (`card_row`; a new label over the
+    same value is not one, nor is a row over a query or a form the tool now refuses outright), a
+    `whole` row cut again (`card_cut`), `lookup_required` dropped (`card_required`).
+  Tightening reports nothing. Not compared: the `hosts[]` stages other than their claims and
+  zones (an `inject` step such as `remove_header`, a `tenant` guard, `intercept`, `transform`,
+  `passthrough`), tool `scopes`, and `agent.default_blocklist`.
 - **Trust revocation**: revoking a key disables every package it signed; their
   connections stop injecting and show why; nothing is deleted.
 - **App ids and tool ids are immutable**; credential fields may only be added
@@ -1776,7 +1799,8 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
   workspace, nothing else), and a built-in or uploaded upgrade with N > 0 is held
   `pending_approval` (reason `converts_grants`) like `breaks_connections`, never auto-activated.
   Activation that introduces `block_untooled` converts nothing (the evaluator applies it at
-  once). A later version that drops either flag converts nothing back: custom grants stay custom.
+  once). A later version that drops either flag waits for approval as a widening (above) and
+  converts nothing back: custom grants stay custom.
 - (FIX-134, D-243) **Superseded apps of the same package.** The table also lists apps that became
   **preset instances** or the **registered instances** of another app of their own package
   (`sentry-us` → `sentry` on `us.sentry.io`, `sentry-de` → `sentry` on `de.sentry.io`,
