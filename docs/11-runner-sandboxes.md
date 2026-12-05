@@ -149,7 +149,9 @@ platform, not the kubelet, decides restarts) and a **Secret**
 - Pod spec: `automountServiceAccountToken: false`, `enableServiceLinks: false`,
 `dnsPolicy: None` with `dnsConfig.nameservers: ["127.0.0.1"]`, `hostAliases`
 for the gateway and runner Service ClusterIPs (looked up by the runner at
-spawn), securityContext `runAsUser/runAsGroup/fsGroup 1000`,
+spawn), securityContext `runAsUser/runAsGroup/fsGroup 1000` with
+`fsGroupChangePolicy: OnRootMismatch` (D-567: the kubelet re-owns the home volume only when its
+root does not match, in practice its first mount, instead of walking it on every start),
 `runAsNonRoot`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`,
 `seccompProfile: {type: Localhost, localhostProfile: aurora/sandbox-seccomp.json}` (the
 runtime default minus `ptrace` and `process_vm_readv/writev`, D-394/SEC-137; the chart's
