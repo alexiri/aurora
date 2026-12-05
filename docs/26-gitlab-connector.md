@@ -665,6 +665,25 @@ like git`; a file named `git-upload-pack` or `git-receive-pack` cannot be writte
 git), and `git_fetch` and `git_push` carry `except_path: /api/**`, so nothing under GitLab's own routes is git
 (`api` is no group's name on GitLab).
 
+**Request shapes checked on a real server (FIX-345, CE 19.5.9, 2026-12-05;
+`services/aurora-gateway/tests/it/card_gitlab_shapes_live.rs`, opt-in).**
+
+- A file is deleted, and a branch created from its `ref`, by a JSON body: the commit carries the body's message
+  and author, the branch starts where `ref` says.
+- GitLab drops **any** suffix (`.json`, `.txt`, `.zzz`, `%2Ejson`, …) from an issue's or merge request's number:
+  `PUT …/issues/7.json` edits issue 7 under `update_issue`, and its card shows `7.json`. A branch name and a file
+  path keep their suffix (`DELETE …/branches/main.json` never touches `main`).
+- `"content": null` makes an empty file in a commit action and in a direct file write; the gateway refuses it in a
+  file write (`tool_body_refused`). A file write with no `content` is refused by GitLab, as is a commit **update**
+  with the member left out (its card still says "empty file"); a **create** without it makes an empty file.
+- Quick actions run in comments, replies, new discussions and descriptions (`/assign`, `/label`, `/target_branch`;
+  `/approve` in the three comment writes), and `/tag` in a commit comment. **`/merge` never runs through Aurora:**
+  a comment needs `merge_request_diff_head_sha` beside it, which the gateway refuses, and replies and new
+  discussions don't run it even with it.
+- Asked directly, GitLab acts on `…/pipeline.json`, `…/notes.json` (issues and merge requests),
+  `…/branches.json` and `…/merge.json`; `…/repository/commits.json` answers `400 file is missing`. The gateway
+  refuses all of them.
+
 **The apply cards (P6-CARD-3, D-546, D-547, C-1247, SEC-189; P6-CARD-4, D-551; app 1.9.0).** What the paragraph below says of
 a card that cannot show the change is history: both apply tools now declare **context hints** (`project`,
 `merge_request`), two **lookups** and `lookup_required` (`06 §Context hints and lists`). The agent sends

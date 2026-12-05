@@ -32,14 +32,20 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
-struct Gitlab {
-    base: String,
-    admin: String,
-    http: reqwest::Client,
+pub(crate) struct Gitlab {
+    pub(crate) base: String,
+    pub(crate) admin: String,
+    pub(crate) http: reqwest::Client,
 }
 
 impl Gitlab {
-    async fn call(&self, token: &str, method: Method, path: &str, body: Option<Value>) -> Value {
+    pub(crate) async fn call(
+        &self,
+        token: &str,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Value {
         let mut r = self
             .http
             .request(method.clone(), format!("{}/api/v4{path}", self.base))
@@ -57,15 +63,15 @@ impl Gitlab {
         v
     }
 
-    async fn get(&self, token: &str, path: &str) -> Value {
+    pub(crate) async fn get(&self, token: &str, path: &str) -> Value {
         self.call(token, Method::GET, path, None).await
     }
 
-    async fn post(&self, token: &str, path: &str, body: Value) -> Value {
+    pub(crate) async fn post(&self, token: &str, path: &str, body: Value) -> Value {
         self.call(token, Method::POST, path, Some(body)).await
     }
 
-    async fn user(&self, name: &str) -> (u64, String) {
+    pub(crate) async fn user(&self, name: &str) -> (u64, String) {
         let user = self
             .post(
                 &self.admin,
@@ -341,11 +347,11 @@ fn snapshot() -> Value {
     v
 }
 
-struct Gw {
-    w: World,
-    proxy: SocketAddr,
-    up: String,
-    pool: sqlx::PgPool,
+pub(crate) struct Gw {
+    pub(crate) w: World,
+    pub(crate) proxy: SocketAddr,
+    pub(crate) up: String,
+    pub(crate) pool: sqlx::PgPool,
     log: Arc<RequestLog>,
     rows: Arc<crate::common::Capture>,
 }
@@ -353,6 +359,22 @@ struct Gw {
 /// A gateway whose agent holds a connection with `token`; `ask`: applying asks a person (else
 /// it is allowed, as at the Act level).
 async fn gateway(pool: sqlx::PgPool, base: &str, token: &str, ask: bool) -> Gw {
+    gateway_with(pool, base, token, |conn, ws| {
+        for (i, tool) in ["apply_suggestion", "apply_suggestions"].iter().enumerate() {
+            ws.derived.push(derived(&format!("d{i}"), conn, tool, ask));
+        }
+    })
+    .await
+}
+
+/// A gateway whose agent holds a connection with `token`, with the workspace policy `grant`
+/// writes for that connection's id (nothing else is allowed).
+pub(crate) async fn gateway_with(
+    pool: sqlx::PgPool,
+    base: &str,
+    token: &str,
+    grant: impl FnOnce(Uuid, &mut ScopePolicyRows),
+) -> Gw {
     let w = World {
         org: Uuid::now_v7(),
         ws: Uuid::now_v7(),
@@ -389,10 +411,7 @@ async fn gateway(pool: sqlx::PgPool, base: &str, token: &str, ask: bool) -> Gw {
         default_action: "block".into(),
         ..ScopePolicyRows::default()
     };
-    for (i, tool) in ["apply_suggestion", "apply_suggestions"].iter().enumerate() {
-        ws.derived
-            .push(derived(&format!("d{i}"), conn.id, tool, ask));
-    }
+    grant(conn.id, &mut ws);
     let src = Arc::new(Src {
         ws: Mutex::new(ws),
         conns: vec![conn],
