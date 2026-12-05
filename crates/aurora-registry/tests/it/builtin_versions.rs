@@ -83,8 +83,11 @@ const GITHUB_NEW_READS: &[&str] = &[
 const GITHUB_NEW_WRITES: &[&str] = &[
     "add_issue_labels",
     "cancel_workflow_run",
+    "create_commit_status",
     "create_pull_review",
     "create_pull_review_comment",
+    "create_release",
+    "dispatch_workflow",
     "git_lfs_force_unlock",
     "git_lfs_push",
     "remove_issue_label",

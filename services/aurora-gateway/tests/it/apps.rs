@@ -298,7 +298,12 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
     }
     if parts.uri.path().ends_with("/info/lfs/objects/batch") {
         if parts.uri.path().starts_with("/gh/") {
-            return Ok(github_lfs::batch_answer(&body));
+            let host = parts
+                .headers
+                .get("host")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default();
+            return Ok(github_lfs::batch_answer(host, parts.uri.path(), &body));
         }
         return Ok(gitlab_lfs::batch_answer(parts.uri.path(), &body));
     }

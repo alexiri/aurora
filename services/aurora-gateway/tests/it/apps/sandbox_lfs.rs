@@ -406,7 +406,7 @@ async fn sandbox_image_github_lfs_clones_and_pushes_without_a_credential_from_th
 
     // What a command printed under the traces: a batch answer, and no credential.
     let assert_clean = |traced: &str| {
-        assert!(traced.contains(r#""actions""#), "no batch answer: {traced}");
+        assert!(traced.contains(r#""objects""#), "no batch answer: {traced}");
         for needle in [
             GITHUB_ANSWER_SIGNATURE,
             GITHUB_ANSWER_REMOTE_AUTH,
@@ -454,7 +454,8 @@ async fn sandbox_image_github_lfs_clones_and_pushes_without_a_credential_from_th
     let pushed = sandbox.approving(push, db.pool(), ws, &mut seen).await;
     println!("{}", said(&pushed));
 
-    // A new object: asked about, and it does not upload, for the header it needs stays away.
+    // A new object: asked about once, and the push fails with a message that says why, for the
+    // header its upload needs stays away.
     let added = "another large file, pushed from the sandbox";
     sandbox
         .ok(&format!(
@@ -473,11 +474,16 @@ async fn sandbox_image_github_lfs_clones_and_pushes_without_a_credential_from_th
             }
         }
     };
+    println!("{}", said(&failed));
     assert!(!failed.status.success(), "{}", said(&failed));
-    assert!(seen.len() > before, "asked about nothing");
+    assert_eq!(seen.len(), before + 1, "one push, one approval");
+    assert!(
+        said(&failed).contains("cannot be uploaded"),
+        "{}",
+        said(&failed)
+    );
     assert_clean(&said(&failed));
     assert!(!server.has_lfs_object(added.as_bytes()), "uploaded");
-    println!("{}", said(&failed));
 
     // Locks, and a release by force asked about as its own tool.
     let locking = "cd demo && git lfs lock big.bin && git lfs locks && git lfs unlock big.bin \
@@ -508,8 +514,8 @@ async fn sandbox_image_github_lfs_clones_and_pushes_without_a_credential_from_th
         }
     }
     assert!(
-        requests.iter().any(|r| r.method == "PUT"),
-        "no upload tried"
+        requests.iter().all(|r| r.method != "PUT"),
+        "an upload was tried"
     );
 
     // No credential stays in the sandbox.

@@ -18,14 +18,26 @@ const REMOTE_AUTH: &str = "GHREMOTEAUTHTOKEN";
 const SIGNATURE: &str = "GHAWSSIGNATURE";
 
 /// The batch answer as GitHub shapes it: a signed address for a download, headers that hold a
-/// signature and a token for an upload and its confirmation. The download answer also carries
-/// what GitHub does not put there (a header, upload actions), which must not pass either.
-pub(super) fn batch_answer(body: &[u8]) -> Response<Full<Bytes>> {
+/// signature and a token for an upload and its confirmation, and a second object of an upload
+/// that the server already holds. The download answer also carries what GitHub does not put
+/// there (a header, upload actions), which must not pass either. For `own.git` the upload is on
+/// the server asked (`host`, as the request names it), as an Enterprise Server keeps objects.
+pub(super) fn batch_answer(host: &str, path: &str, body: &[u8]) -> Response<Full<Bytes>> {
     let upload = serde_json::from_slice::<Value>(body).is_ok_and(|v| v["operation"] == "upload");
-    let storage = "https://github-cloud.s3.amazonaws.com/alambic/media/1";
+    let own = path.contains("/own.git/");
+    let upload_at = if own {
+        format!("http://{host}/storage/lfs/16/objects/{OID}")
+    } else {
+        format!("https://github-cloud.s3.amazonaws.com/alambic/media/1/{OID}?actor_id=1")
+    };
+    let verify_at = if own {
+        format!("http://{host}/gh/own.git/info/lfs/objects/verify")
+    } else {
+        format!("https://lfs.github.com/gh/demo/objects/{OID}/verify")
+    };
     let remote = format!("RemoteAuth {REMOTE_AUTH}");
     let upload_actions = json!({
-        "href": format!("{storage}/{OID}?actor_id=1"),
+        "href": upload_at,
         "expires_in": 3600,
         "header": {
             "Authorization": format!("AWS4-HMAC-SHA256 Credential=AKIAFAKE,Signature={SIGNATURE}"),
@@ -34,7 +46,7 @@ pub(super) fn batch_answer(body: &[u8]) -> Response<Full<Bytes>> {
         }
     });
     let verify = json!({
-        "href": format!("https://lfs.github.com/gh/demo/objects/{OID}/verify"),
+        "href": verify_at,
         "header": {"Authorization": remote, "Accept": "application/vnd.git-lfs+json"}
     });
     let actions = if upload {
@@ -50,7 +62,11 @@ pub(super) fn batch_answer(body: &[u8]) -> Response<Full<Bytes>> {
             "verify": verify
         })
     };
-    let answer = json!({"objects": [{"oid": OID, "size": 5, "actions": actions}]});
+    let mut objects = vec![json!({"oid": OID, "size": 5, "actions": actions})];
+    if upload {
+        objects.push(json!({"oid": "held", "size": 1}));
+    }
+    let answer = json!({ "objects": objects });
     let mut r = Response::new(Full::new(Bytes::from(answer.to_string())));
     for (name, value) in [
         ("content-type", "application/vnd.git-lfs+json".to_owned()),
@@ -176,18 +192,49 @@ async fn github_lfs_an_upload_is_refused_to_a_read_grant_and_asked_of_an_asking_
     // No approval store in this harness: a request that must be asked about is not sent.
     assert_eq!(r.code(), "approval_store_unavailable", "{}", r.body);
     no_credential(&r);
-    // Once allowed, the answer still carries no header that holds a credential.
+}
+
+/// An object that could only be uploaded with a header the answer is passed on without is
+/// answered as an error of that object, once: a client does not try it again, so it asks for
+/// no further approval. An object the server already holds is answered as sent.
+#[tokio::test]
+async fn github_lfs_an_upload_that_needs_a_withheld_credential_is_answered_as_an_error() {
     let env = shipped_github(Grant::Full).await;
     let r = send_host_with(&env, "POST", "localhost", BATCH, LFS, UPLOAD).await;
     assert_eq!(r.status, 200, "{}", r.body);
     no_credential(&r);
-    assert_eq!(
-        serde_json::from_str::<Value>(&r.body).unwrap(),
-        json!({"objects": [{"oid": OID, "size": 5, "actions": {
-            "upload": {"href": format!("https://github-cloud.s3.amazonaws.com/alambic/media/1/{OID}?actor_id=1"),
-                       "expires_in": 3600, "header": {}},
-            "verify": {"href": format!("https://lfs.github.com/gh/demo/objects/{OID}/verify")}}}]})
+    assert!(!r.body.contains("github-cloud"), "{}", r.body);
+    assert!(!r.body.contains("lfs.github.com"), "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let objects = v["objects"].as_array().unwrap();
+    assert_eq!(objects[0]["oid"], OID);
+    assert!(objects[0].get("actions").is_none(), "{}", r.body);
+    assert_eq!(objects[0]["error"]["code"], 403, "{}", r.body);
+    let said = objects[0]["error"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("cannot be uploaded") && said.contains("Do not retry"),
+        "{said}"
     );
+    assert_eq!(objects[1], json!({"oid": "held", "size": 1}));
+
+    // An object the request's own server takes is left to be sent: the gateway adds the
+    // connection's credential there.
+    let own = "/gh/own.git/info/lfs/objects/batch";
+    let r = send_host_with(&env, "POST", "localhost", own, LFS, UPLOAD).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    no_credential(&r);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let upload = &v["objects"][0]["actions"]["upload"];
+    assert!(
+        upload["href"]
+            .as_str()
+            .unwrap()
+            .contains("/storage/lfs/16/objects/"),
+        "{}",
+        r.body
+    );
+    assert_eq!(upload["header"], json!({}), "{}", r.body);
+    assert!(v["objects"][0].get("error").is_none(), "{}", r.body);
 }
 
 #[tokio::test]
@@ -234,13 +281,13 @@ async fn github_untooled_requests_are_refused_under_a_full_grant() {
         ("GET", "/api/v3/repos/o/r/tarball/main", "", ""),
         ("GET", "/api/v3/meta", "", ""),
         ("DELETE", "/api/v3/repos/o/r", "", ""),
-        ("POST", "/api/v3/repos/o/r/releases", JSON, "{}"),
-        (
-            "POST",
-            "/api/v3/repos/o/r/actions/workflows/ci.yml/dispatches",
-            JSON,
-            "{}",
-        ),
+        ("PATCH", "/api/v3/repos/o/r/releases/1", JSON, "{}"),
+        ("DELETE", "/api/v3/repos/o/r/releases/1", "", ""),
+        ("POST", "/api/v3/repos/o/r/issues/7/assignees", JSON, "{}"),
+        ("PATCH", "/api/v3/repos/o/r/issues/comments/55", JSON, "{}"),
+        ("DELETE", "/api/v3/repos/o/r/issues/comments/55", "", ""),
+        ("POST", "/api/v3/user/repos", JSON, "{}"),
+        ("POST", "/api/v3/repos/o/r/forks", JSON, "{}"),
         ("GET", "/o/r/releases/download/v1/tool.tar.gz", "", ""),
         // A batch whose operation cannot be read is neither tool.
         ("POST", BATCH, LFS, r#"{"objects":[]}"#),
@@ -313,6 +360,17 @@ async fn github_new_reads_pass_a_read_grant_and_new_writes_do_not() {
         ),
         ("DELETE", "/api/v3/repos/o/r/issues/7/labels/a", ""),
         ("POST", "/api/v3/repos/o/r/actions/runs/8/cancel", ""),
+        (
+            "POST",
+            "/api/v3/repos/o/r/actions/workflows/ci.yml/dispatches",
+            r#"{"ref":"main"}"#,
+        ),
+        ("POST", "/api/v3/repos/o/r/releases", r#"{"tag_name":"v1"}"#),
+        (
+            "POST",
+            "/api/v3/repos/o/r/statuses/abc123",
+            r#"{"state":"success"}"#,
+        ),
     ] {
         let extra = if body.is_empty() { "" } else { JSON };
         let r = send_host_with(&env, method, "localhost", path, extra, body).await;
@@ -335,6 +393,21 @@ async fn github_added_writes_send_only_what_their_cards_show() {
         ("POST", "/api/v3/repos/o/r/actions/runs/8/rerun", ""),
         ("POST", "/api/v3/repos/o/r/actions/runs/8/cancel", ""),
         ("DELETE", "/api/v3/repos/o/r/issues/7/labels/a", ""),
+        (
+            "POST",
+            "/api/v3/repos/o/r/actions/workflows/ci.yml/dispatches",
+            r#"{"ref":"main","inputs":{"target":"staging"}}"#,
+        ),
+        (
+            "POST",
+            "/api/v3/repos/o/r/releases",
+            r#"{"tag_name":"v1","name":"One","draft":true}"#,
+        ),
+        (
+            "POST",
+            "/api/v3/repos/o/r/statuses/abc123",
+            r#"{"state":"success","context":"ci"}"#,
+        ),
     ] {
         let extra = if body.is_empty() { "" } else { JSON };
         let r = send_host_with(&env, method, "localhost", path, extra, body).await;
@@ -371,9 +444,75 @@ async fn github_added_writes_send_only_what_their_cards_show() {
             r#"{"enable_debug_logging":"yes"}"#,
             "tool_body_refused",
         ),
+        // A cancel shows no body, so none is sent.
+        (
+            "/api/v3/repos/o/r/actions/runs/8/cancel",
+            JSON,
+            "{}",
+            "tool_body_refused",
+        ),
+        (
+            "/api/v3/repos/o/r/actions/workflows/ci.yml/dispatches",
+            JSON,
+            r#"{"ref":"main","return_run_details":true}"#,
+            "tool_body_refused",
+        ),
+        (
+            "/api/v3/repos/o/r/releases?draft=false",
+            JSON,
+            r#"{"tag_name":"v1","draft":true}"#,
+            "tool_query_refused",
+        ),
+        (
+            "/api/v3/repos/o/r/releases",
+            JSON,
+            r#"{"tag_name":"v1","assets":[]}"#,
+            "tool_body_refused",
+        ),
+        (
+            "/api/v3/repos/o/r/statuses/abc123",
+            "Content-Type: application/x-www-form-urlencoded\r\n",
+            r#"{"state":"success"}"#,
+            "tool_body_refused",
+        ),
     ] {
         let r = send_host_with(&env, "POST", "localhost", path, extra, body).await;
         assert_eq!(r.status, 403, "{path}: {}", r.body);
         assert_eq!(r.code(), code, "{path}: {}", r.body);
+    }
+    // Nor does the removal of a label.
+    let path = "/api/v3/repos/o/r/issues/7/labels/a";
+    let r = send_host_with(
+        &env,
+        "DELETE",
+        "localhost",
+        path,
+        JSON,
+        r#"{"labels":["b"]}"#,
+    )
+    .await;
+    assert_eq!(r.code(), "tool_body_refused", "{}", r.body);
+}
+
+/// A path under the Enterprise API that ends like a git operation could be the git tool or an
+/// added write: it is neither, whatever the grant.
+#[tokio::test]
+async fn github_an_added_write_that_ends_like_git_is_refused() {
+    let env = shipped_github(Grant::Full).await;
+    for path in [
+        "/api/v3/repos/o/r/statuses/git-receive-pack",
+        "/api/v3/repos/o/r/actions/workflows/git-upload-pack",
+    ] {
+        let r = send_host_with(
+            &env,
+            "POST",
+            "localhost",
+            path,
+            JSON,
+            r#"{"state":"success"}"#,
+        )
+        .await;
+        assert_eq!(r.status, 403, "{path}: {}", r.body);
+        assert_eq!(reason(&r), "app_untooled_blocked", "{path}: {}", r.body);
     }
 }

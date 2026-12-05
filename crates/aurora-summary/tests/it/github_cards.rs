@@ -22,6 +22,19 @@ fn card(
     path: &str,
     body: &[u8],
 ) -> (ApprovalSummary, Option<Unshown>) {
+    card_logged(app, tool, method, path, path, body)
+}
+
+/// [`card`] of a request whose logged (redacted) path is `path` and whose path as received is
+/// `raw_path`.
+fn card_logged(
+    app: &str,
+    tool: &str,
+    method: &str,
+    path: &str,
+    raw_path: &str,
+    body: &[u8],
+) -> (ApprovalSummary, Option<Unshown>) {
     let m = manifest();
     let section = m.apps.iter().find(|a| a.about.id == app).unwrap();
     let approval = section
@@ -54,7 +67,7 @@ fn card(
         declared_hosts: &[],
         web_hosts: &[],
         injected_headers: &[],
-        raw_path: path,
+        raw_path,
         lookups: aurora_summary::template::no_lookups(),
         hints: aurora_summary::template::no_hints(),
     };
@@ -292,7 +305,208 @@ fn cases() -> Vec<Case> {
             Value::Null,
             &[("Run", "8")],
         ),
+        (
+            "dispatch_workflow",
+            "POST",
+            "actions/workflows/ci.yml/dispatches",
+            json!({"ref": "main", "inputs": {"target": "staging", "dry_run": false}}),
+            &[
+                ("Workflow", "ci.yml"),
+                ("Ref", "main"),
+                ("Inputs", "\"target\" = \"staging\"\n\"dry_run\" = false"),
+            ],
+        ),
+        (
+            "create_release",
+            "POST",
+            "releases",
+            json!({"tag_name": "v1.2.0", "target_commitish": "main", "name": "One two",
+                   "body": "Notes", "draft": false, "prerelease": true, "make_latest": "true",
+                   "generate_release_notes": false, "discussion_category_name": "News"}),
+            &[
+                ("Tag", "v1.2.0"),
+                ("Tag made from", "main"),
+                ("Name", "One two"),
+                ("Notes", "Notes"),
+                ("Draft", "false"),
+                ("Pre-release", "true"),
+                ("Mark as latest", "true"),
+                ("Add generated notes", "false"),
+                ("Discussion in", "News"),
+            ],
+        ),
+        (
+            "create_commit_status",
+            "POST",
+            "statuses/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            json!({"state": "success", "context": "ci/build", "description": "Passed",
+                   "target_url": "https://ci.example.org/runs/8"}),
+            &[
+                ("Commit", "6dcb09b5b57875f334f61aebed695e2e4193db5e"),
+                ("State", "success"),
+                ("Check", "ci/build"),
+                ("Description", "Passed"),
+                ("Links to", "https://ci.example.org/runs/8"),
+            ],
+        ),
     ]
+}
+
+/// The writes added to the GitHub apps: each card shows whatever the write sends, whole, or
+/// nobody is asked.
+#[test]
+fn every_member_an_added_github_write_may_send_is_a_whole_row_of_its_card() {
+    let m = manifest();
+    for section in &m.apps {
+        let app = &section.about.id;
+        for (tool, ..) in cases() {
+            let item = section
+                .tools
+                .iter()
+                .filter_map(|t| t.write.as_ref())
+                .flat_map(|g| &g.items)
+                .find(|t| t.id == tool)
+                .unwrap_or_else(|| panic!("{app} has no {tool}"));
+            assert!(item.refuse_query, "{app} {tool}");
+            let check = item
+                .body_check
+                .as_ref()
+                .unwrap_or_else(|| panic!("{app} {tool} sends any body"));
+            let approval = &section.approvals[tool];
+            for f in &approval.fields {
+                // A number in the address is digits; every other value is whole.
+                let number = f.label.ends_with("number")
+                    || matches!(
+                        f.label.as_str(),
+                        "Pull request" | "Issue" | "Run" | "Reply to comment"
+                    ) && !format!("{:?}", f.source).starts_with("Body");
+                assert!(f.whole || number, "{app} {tool}: `{}` can be cut", f.label);
+            }
+            if format!("{check:?}").contains("refuse_body: true") {
+                continue;
+            }
+            assert!(
+                check.json_only && !check.allow_keys.is_empty(),
+                "{app} {tool}"
+            );
+            for key in &check.allow_keys {
+                let read = approval
+                    .fields
+                    .iter()
+                    .any(|f| format!("{:?}", f.source).contains(&format!("\"/{key}")));
+                assert!(read, "{app} {tool}: `{key}` is sent and not shown");
+            }
+        }
+    }
+}
+
+/// A repository named like a token is still named: the logged path would redact it.
+#[test]
+fn an_added_github_write_names_the_repository_as_sent() {
+    let name = "billing-service-deployment-2026-production";
+    for (app, prefix) in [("github", ""), ("github-ghes", "/api/v3")] {
+        for (tool, method, rest, body, _) in cases() {
+            let bytes = if body.is_null() {
+                Vec::new()
+            } else {
+                serde_json::to_vec(&body).unwrap()
+            };
+            let raw = format!("{prefix}/repos/{name}/{name}/{rest}");
+            let logged = format!("{prefix}/repos/[redacted]/[redacted]/{rest}");
+            let (s, why) = card_logged(app, tool, method, &logged, &raw, &bytes);
+            assert_eq!(why, None, "{app} {tool}: {s:?}");
+            assert_eq!(
+                rows(&s)[..2],
+                [("Owner", name), ("Repository", name)],
+                "{app} {tool}"
+            );
+        }
+    }
+}
+
+/// GitHub reads a workflow's address by its leading digits (`123-lint.yml`, `+123` and `%31`
+/// are workflow 123), so a card never shows a name GitHub would read as another workflow:
+/// plain digits, or a name that starts with a letter, `_` or `.`, or nobody is asked.
+#[test]
+fn a_workflow_name_github_would_read_as_a_number_is_not_asked_about() {
+    for (app, prefix) in [("github", ""), ("github-ghes", "/api/v3")] {
+        let asked = |workflow: &str| {
+            let path = format!("{prefix}/repos/acme/web/actions/workflows/{workflow}/dispatches");
+            card(
+                app,
+                "dispatch_workflow",
+                "POST",
+                &path,
+                br#"{"ref":"main"}"#,
+            )
+            .1
+        };
+        for ok in [
+            "12079550",
+            "ci.yml",
+            "_nightly.yml",
+            ".hidden.yml",
+            "Deploy",
+        ] {
+            assert_eq!(asked(ok), None, "{app} {ok}");
+        }
+        for bad in [
+            "12079550-lint.yml",
+            "12079550.yml",
+            "12079550abc",
+            "012079550",
+            "+12079550",
+            "%2012079550",
+            "%31%32",
+            "12_079550",
+            "-1",
+        ] {
+            assert_eq!(
+                asked(bad),
+                Some(Unshown::Unread("Workflow".into())),
+                "{app} {bad}"
+            );
+        }
+    }
+}
+
+/// Inputs are shown one by one, each value whole; anything a line cannot say is not asked about.
+#[test]
+fn workflow_inputs_are_shown_whole_or_nobody_is_asked() {
+    let path = "/repos/acme/web/actions/workflows/ci.yml/dispatches";
+    let asked = |body: Value| {
+        let body = serde_json::to_vec(&body).unwrap();
+        card("github", "dispatch_workflow", "POST", path, &body)
+    };
+    let long = "x".repeat(600);
+    let (s, why) = asked(json!({"ref": "main", "inputs": {"notes": long}}));
+    assert_eq!(why, None, "{s:?}");
+    assert!(rows(&s).iter().any(|r| r.1.contains(&long)), "{s:?}");
+    // A value that would pass for another line stays inside its quotes.
+    let (s, why) = asked(json!({"ref": "main", "inputs": {"a": "1\"\n\"b\" = \"2"}}));
+    assert_eq!(why, None, "{s:?}");
+    assert!(
+        rows(&s)
+            .iter()
+            .any(|r| r.1.contains(r#""a" = "1\"\n\"b\" = \"2""#)),
+        "{s:?}"
+    );
+    let (s, why) = asked(json!({"ref": "main", "inputs": {}}));
+    assert_eq!(why, None, "{s:?}");
+    for bad in [
+        json!({"ref": "main", "inputs": {"a": {"b": "c"}}}),
+        json!({"ref": "main", "inputs": {"a": ["c"]}}),
+        json!({"ref": "main", "inputs": {"a": null}}),
+        json!({"ref": "main", "inputs": ["a"]}),
+        json!({"ref": "main", "inputs": "a=b"}),
+    ] {
+        let (_, why) = asked(bad.clone());
+        assert_eq!(why, Some(Unshown::Unread("Inputs".into())), "{bad}");
+    }
+    let many: serde_json::Map<String, Value> =
+        (0..101).map(|i| (format!("k{i}"), json!("v"))).collect();
+    let (_, why) = asked(json!({"ref": "main", "inputs": many}));
+    assert!(why.is_some());
 }
 
 #[test]

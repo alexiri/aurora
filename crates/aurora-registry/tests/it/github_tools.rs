@@ -288,6 +288,13 @@ const WRITES: &[(&str, &str, &str)] = &[
         "/repos/o/r/actions/runs/8/cancel",
         "cancel_workflow_run",
     ),
+    (
+        "POST",
+        "/repos/o/r/actions/workflows/ci.yml/dispatches",
+        "dispatch_workflow",
+    ),
+    ("POST", "/repos/o/r/releases", "create_release"),
+    ("POST", "/repos/o/r/statuses/abc123", "create_commit_status"),
 ];
 
 #[test]
@@ -329,9 +336,11 @@ fn github_requests_left_without_a_tool() {
             ("GET", "/repos/o/r/hooks"),
             ("GET", "/repos/o/r/tarball/main"),
             ("GET", "/repos/o/r/zipball/main"),
-            ("POST", "/repos/o/r/actions/workflows/ci.yml/dispatches"),
-            ("POST", "/repos/o/r/releases"),
-            ("POST", "/repos/o/r/statuses/abc123"),
+            ("PATCH", "/repos/o/r/releases/1"),
+            ("DELETE", "/repos/o/r/releases/1"),
+            ("GET", "/repos/o/r/statuses/abc123"),
+            ("POST", "/repos/o/r/issues/7/assignees"),
+            ("DELETE", "/repos/o/r/issues/comments/55"),
             ("POST", "/repos/o/r/forks"),
             ("POST", "/user/repos"),
             ("PATCH", "/repos/o/r/issues/comments/55"),
