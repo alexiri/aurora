@@ -293,7 +293,7 @@ apps:
         fields:
           - { label: Owner, source: path, segment: 2 }
           - { label: Repository, source: path, segment: 3 }
-          - { label: File, source: path, segment: 5 }
+          - { label: File, source: path_from, segment: 5, whole: true }
           - { label: Branch, source: body, steps: [ { json: /branch } ] }
           - { label: Message, source: body, steps: [ { json: /message } ], whole: true }
           - { label: Content, source: body, steps: [ { json: /content }, { base64: {} } ] }
@@ -554,7 +554,7 @@ apps:
         fields:
           - { label: Owner, source: path, segment: 4 }
           - { label: Repository, source: path, segment: 5 }
-          - { label: File, source: path, segment: 7 }
+          - { label: File, source: path_from, segment: 7, whole: true }
           - { label: Branch, source: body, steps: [ { json: /branch } ] }
           - { label: Message, source: body, steps: [ { json: /message } ], whole: true }
           - { label: Content, source: body, steps: [ { json: /content }, { base64: {} } ] }

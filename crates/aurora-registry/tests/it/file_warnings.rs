@@ -172,6 +172,19 @@ fn a_declaration_that_could_not_warn_is_refused() {
     );
 }
 
+/// A row that reads the path from a segment to its end shows all that the row of that one
+/// segment did; the other way round, or from another segment, something is no longer shown.
+#[test]
+fn a_path_row_that_reads_on_to_the_end_widens_nothing() {
+    let one = "- { label: File, source: path, segment: 3 }";
+    let on = "- { label: File, source: path_from, segment: 3, whole: true }";
+    assert_eq!(change(one, on), []);
+    let row = |w: &Widening| matches!(w, Widening::CardRow { row: Some(r), .. } if r == "File");
+    assert!(undo(one, on).iter().any(row), "{:?}", undo(one, on));
+    let other = "- { label: File, source: path_from, segment: 4 }";
+    assert!(change(one, other).iter().any(row));
+}
+
 /// A card keeps a fixed number of rows: an entry that could leave no row for a warning is
 /// refused.
 #[test]

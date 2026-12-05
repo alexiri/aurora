@@ -900,7 +900,11 @@ update and `content unchanged` for a move, the executable bit and the expected l
 member, action, encoding or type, or base64 that does not decode, gives nothing. (FIX-341) `content_size`
 (`{ content: <pointer>, encoding: <pointer> }`): the same size words for one file's content, under the same
 rules. (FIX-341) A field may also take `source: method` with `say: { <METHOD>: <words> }`: the request's
-method in those words (the method itself when none is listed). (FIX-343) `lfs_objects` (pointer to a list
+method in those words (the method itself when none is listed). (FIX-342) `source: path_from` (`segment`) is
+the path from that segment to its end, percent-decoded (as sent where that is not text) and, unlike `path`,
+never redacted: the file a contents route names. GitHub (2.8.0) shows it `whole` as the File row of
+`write_contents` on both apps. An upgrade from `path` to `path_from` of the same segment loses nothing.
+(FIX-343) `lfs_objects` (pointer to a list
 of `{oid, size}`): the number of Git LFS objects and their total size; an entry without a text `oid` and a
 whole `size` of 0 or more, or a total past 64 bits, gives nothing. Further sources: `repository` (the path
 up to its last segment named `<name>.git`), `tail_segment` (`tail`: the segment at the `{}` of that path

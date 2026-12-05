@@ -1506,6 +1506,7 @@ fn lookup_rules(
                     "a variable reads the request, not another lookup",
                 ),
                 Source::Method { .. }
+                | Source::PathFrom { .. }
                 | Source::Repository
                 | Source::TailSegment { .. }
                 | Source::Words { .. } => cx.v(
@@ -1692,6 +1693,7 @@ fn find_rules(
         }
         Source::Lookup { .. }
         | Source::Method { .. }
+        | Source::PathFrom { .. }
         | Source::Repository
         | Source::TailSegment { .. }
         | Source::Words { .. } => false,

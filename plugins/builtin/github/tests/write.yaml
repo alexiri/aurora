@@ -148,6 +148,7 @@
       title: "change a file in a repository"
       fields:
         Warning: "Changes CI configuration: this can run code with the project's CI secrets. File: \".github/workflows/ci.yml\""
+        File: ".github/workflows/ci.yml"
 - name: "write_contents: DELETE is the same write tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

@@ -18,6 +18,8 @@ struct Request<'a> {
     tool: &'a str,
     method: &'a str,
     path: &'a str,
+    /// The path as the gateway redacts it for logs and cards, where it differs.
+    redacted: Option<&'a str>,
     body: Value,
     lookups: LookupResults,
 }
@@ -40,7 +42,7 @@ fn render(r: &Request<'_>) -> (ApprovalSummary, Option<Unshown>) {
         method: r.method,
         host: "git.example.org",
         base_path: None,
-        path: r.path,
+        path: r.redacted.unwrap_or(r.path),
         query: None,
         header: &header,
         body_prefix: &body,
@@ -62,6 +64,7 @@ fn commit(actions: Value) -> (ApprovalSummary, Option<Unshown>) {
         tool: "create_commit",
         method: "POST",
         path: "/api/v4/projects/42/repository/commits",
+        redacted: None,
         body: json!({ "branch": "b", "commit_message": "m", "actions": actions }),
         lookups: LookupResults::new(),
     })
@@ -74,6 +77,7 @@ fn file_write(method: &str, file: &str) -> (ApprovalSummary, Option<Unshown>) {
         tool: "write_repository_file",
         method,
         path: &format!("/api/v4/projects/42/repository/files/{file}"),
+        redacted: None,
         body: json!({ "branch": "b", "commit_message": "m" }),
         lookups: LookupResults::new(),
     })
@@ -87,6 +91,7 @@ fn github(app: &str, method: &str, file: &str) -> (ApprovalSummary, Option<Unsho
         tool: "write_contents",
         method,
         path: &format!("{prefix}/repos/o/r/contents/{file}"),
+        redacted: None,
         body: json!({ "branch": "b", "message": "m", "content": "aGk=" }),
         lookups: LookupResults::new(),
     })
@@ -274,9 +279,65 @@ fn suggestions(tool: &str, files: &[&str]) -> (ApprovalSummary, Option<Unshown>)
         tool,
         method: "PUT",
         path,
+        redacted: None,
         body,
         lookups,
     })
+}
+
+fn file_row(s: &ApprovalSummary) -> &str {
+    let row = s.fields.iter().find(|f| f.label == "File");
+    row.map_or_else(|| panic!("no File row: {s:?}"), |f| f.value.as_str())
+}
+
+#[test]
+fn a_github_file_change_names_the_whole_path() {
+    for app in ["github", "github-ghes"] {
+        for (sent, shown) in [
+            (
+                ".github/workflows/deploy.yml",
+                ".github/workflows/deploy.yml",
+            ),
+            ("docs/a%20b/%5Bx%5D.md", "docs/a b/[x].md"),
+            ("README.md", "README.md"),
+        ] {
+            let (s, why) = github(app, "PUT", sent);
+            assert_eq!(why, None, "{s:?}");
+            assert_eq!(file_row(&s), shown, "{app}");
+        }
+        // Longer than a card line: a block, still to the end.
+        let long = format!("src/{}/end.rs", "d/".repeat(300));
+        let (s, why) = github(app, "DELETE", &long);
+        assert_eq!(why, None, "{s:?}");
+        assert_eq!(file_row(&s), long, "{app}");
+    }
+}
+
+/// A long name with a digit looks like a secret to the redaction of logged paths: the card
+/// still names the file that changes.
+#[test]
+fn a_github_file_name_is_not_redacted_off_its_card() {
+    let (s, why) = render(&Request {
+        package: "github",
+        app: "github",
+        tool: "write_contents",
+        method: "PUT",
+        path: "/repos/o/r/contents/ci/deploy-production-v2.config.yml",
+        redacted: Some("/repos/o/r/contents/ci/[redacted]"),
+        body: json!({ "branch": "b", "message": "m", "content": "aGk=" }),
+        lookups: LookupResults::new(),
+    });
+    assert_eq!(why, None, "{s:?}");
+    assert_eq!(file_row(&s), "ci/deploy-production-v2.config.yml");
+}
+
+#[test]
+fn a_github_path_too_long_to_show_whole_is_not_asked_about() {
+    for app in ["github", "github-ghes"] {
+        let (s, why) = github(app, "PUT", &format!("a/{}", "x".repeat(17 * 1024)));
+        assert_eq!(why, Some(Unshown::TooLong("File".into())), "{app}");
+        assert_eq!(file_row(&s), "not verified: too large", "{app}");
+    }
 }
 
 #[test]

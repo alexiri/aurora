@@ -80,6 +80,7 @@
       title: "change a file in a repository"
       fields:
         Warning: "Changes who must review. File: \".github/CODEOWNERS\""
+        File: ".github/CODEOWNERS"
 - name: "ghes create_ref"
   connection: { instance_host: github.example.com, credentials: { access_token: "tok-fixture-1" } }
   request:

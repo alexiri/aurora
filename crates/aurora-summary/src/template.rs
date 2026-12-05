@@ -1571,6 +1571,17 @@ fn path_segment(path: &str, n: usize) -> Option<&str> {
     path.split('/').nth(n).filter(|s| !s.is_empty())
 }
 
+/// (FIX-342) The path from segment `n` (counted as [`path_segment`] does) to its end,
+/// percent-decoded; as sent where the decoding is not text.
+fn path_from(path: &str, n: usize) -> String {
+    let rest: Vec<&str> = path.split('/').skip(n).collect();
+    let rest = rest.join("/");
+    match percent_decode_str(&rest).decode_utf8() {
+        Ok(decoded) => decoded.into_owned(),
+        Err(_) => rest,
+    }
+}
+
 /// What an urlencoded document (a query, a form body) says of one name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Reading {
@@ -1763,6 +1774,7 @@ pub fn header_forbidden(name: &str, injected: &[String]) -> bool {
 fn source_value(s: &Source, inp: &Input<'_>) -> Option<String> {
     match s {
         Source::Path { segment } => path_segment(inp.path, *segment as usize).map(str::to_owned),
+        Source::PathFrom { segment } => Some(path_from(inp.raw_path, *segment as usize)),
         Source::Query { name } => query_param(inp.query, name),
         Source::Header { name } => {
             if header_forbidden(name, inp.injected_headers) {

@@ -1216,6 +1216,11 @@ pub enum Source {
     Path {
         segment: u32,
     },
+    /// (FIX-342) The path from this segment to its end, percent-decoded and as the request has
+    /// it (a file's name is no secret): the file a contents route names.
+    PathFrom {
+        segment: u32,
+    },
     Query {
         name: String,
     },

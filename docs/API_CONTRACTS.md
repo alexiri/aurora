@@ -4598,7 +4598,8 @@ Rules: `05`, `06 §Card lookups`, `07 §Batching`, `09 §3.4 approvals`, `13 §5
 ## FIX-342: cards point out changes to CI and review configuration
 
 Rules: `09 §3.4 approvals`. **Manifest** (additive): `approvals.<tool>.file_warnings?: { files: FilePath[],
-marked: { kind, say, paths }[] }`; violation `card_file_warning_invalid`. **API:** a package's widenings gain
+marked: { kind, say, paths }[] }`; violation `card_file_warning_invalid`. A card field may read
+`source: path_from` (`segment`). **API:** a package's widenings gain
 the kind `card_warning`. GitLab app 1.16.0, GitHub app 2.8.0. No route, DTO shape, migration or database
 role change. A gateway that does not know the key refuses the snapshot and keeps the previous one.
 

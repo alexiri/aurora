@@ -558,6 +558,14 @@ fn never_sent(source: &Source, at: Option<&str>, now: Option<&ToolItem>) -> bool
     }
 }
 
+/// A row reading `now` shows everything one reading `was` did: the same value, or the path
+/// read on from the very segment to its end.
+fn shows_all_of(now: &Source, was: &Source) -> bool {
+    now == was
+        || matches!((now, was), (Source::PathFrom { segment: now }, Source::Path { segment: was })
+            if now == was)
+}
+
 fn card(
     app: &str,
     id: &str,
@@ -582,7 +590,7 @@ fn card(
             .fields
             .iter()
             .filter(|f| {
-                f.source == row.source
+                shows_all_of(&f.source, &row.source)
                     && f.at.as_deref().is_none_or(|new| {
                         row.at.as_deref().is_some_and(|was| tail_covers(new, was))
                     })
