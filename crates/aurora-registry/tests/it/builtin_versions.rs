@@ -27,9 +27,34 @@ fn check_github(previous: &str) {
         removed: false,
     };
     assert_eq!(
-        check_upgrade("github", previous, "2.7.0"),
+        check_upgrade("github", previous, "2.8.0"),
         [escape("git_fetch"), escape("git_push")]
     );
+}
+
+/// (FIX-342) 2.8.0 adds warnings to the file card, which widens nothing; going back would drop
+/// them, and that is reported.
+#[test]
+fn github_2_8_0_adds_file_warnings_and_replaces_2_7_0_without_widening() {
+    check("github", "2.7.0", "2.8.0");
+    let new = read("../../plugins/builtin/github/plugin.yaml");
+    let old = read("tests/fixtures/previous/github-2.7.0.yaml");
+    assert_eq!(lost_warnings(&widens(&new, &old)), 2 * 5);
+}
+
+/// (FIX-342) So does 1.16.0 on the four GitLab writes of files.
+#[test]
+fn gitlab_1_16_0_adds_file_warnings_and_replaces_1_15_0_without_widening() {
+    check("gitlab", "1.15.0", "1.16.0");
+    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    let old = read("tests/fixtures/previous/gitlab-1.15.0.yaml");
+    assert_eq!(lost_warnings(&widens(&new, &old)), 4 * 5);
+}
+
+fn lost_warnings(w: &[aurora_registry::diff::Widening]) -> usize {
+    w.iter()
+        .filter(|x| matches!(x, aurora_registry::diff::Widening::CardWarning { .. }))
+        .count()
 }
 
 fn check(id: &str, previous: &str, shipped: &str) {
@@ -223,7 +248,7 @@ fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening()
 /// What the shipped GitLab version widens of `previous`: the three Git LFS tools (new tools,
 /// FIX-344), and nothing else.
 fn adds_only_git_lfs(previous: &str) {
-    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.15.0")
+    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.16.0")
         .into_iter()
         .map(|w| match w {
             aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),

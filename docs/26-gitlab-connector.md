@@ -665,6 +665,11 @@ like git`; a file named `git-upload-pack` or `git-receive-pack` cannot be writte
 git), and `git_fetch` and `git_push` carry `except_path: /api/**`, so nothing under GitLab's own routes is git
 (`api` is no group's name on GitLab).
 
+**Cards point out CI and review files (app 1.16.0, FIX-342; `09 §3.4 approvals`, `file_warnings`).** A commit,
+a file write and an applied suggestion warn first when they change `.gitlab-ci.yml`, anything under
+`.gitlab/`, or `CODEOWNERS` (root, `docs/`, `.gitlab/`). A project's own CI configuration path is not read, and
+a `git push` or a merge carries no warning.
+
 **Git LFS (app 1.15.0, SEC-196, D-564; `09 §3.4 routes`).** Three tools, found by how the path ends below
 `<repository>.git` (never under `/api/`, and never with a `-` segment before it):
 

@@ -174,7 +174,10 @@ search, GraphQL queries, and `git clone` / `git fetch`.
 Changing things is a separate permission and is held for approval: creating and updating issues,
 commenting, creating and merging pull requests, creating, changing or deleting repository files,
 creating branches and tags, GraphQL mutations, and `git push`. The approval shows the repository,
-the item and, for JSON requests, the title or message.
+the item and, for JSON requests, the title or message. The approval of a file change warns first when it
+changes CI configuration (anything under `.github/workflows/` or `.github/actions/`) or who must review
+(`CODEOWNERS` at the root, in `docs/` or in `.github/`). A `git push` shows no files, so it carries no such
+warning, and neither does a merge or a GraphQL mutation.
 
 ## Skill libraries
 

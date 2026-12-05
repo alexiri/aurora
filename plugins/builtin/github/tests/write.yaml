@@ -135,6 +135,19 @@
     headers: { content-type: application/json }
     body: 'message=Update+readme&content=aGVsbG8%3D'
   expect: { tool: write_contents, refused: card_text_not_whole }
+- name: "write_contents: a change to a workflow is pointed out"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.github.com/repos/example/demo/contents/.github/workflows/ci.yml"
+    headers: { content-type: application/json }
+    body: '{"message":"Update workflow","content":"aGVsbG8=","branch":"feature-x"}'
+  expect:
+    tool: write_contents
+    summary:
+      title: "change a file in a repository"
+      fields:
+        Warning: "Changes CI configuration: this can run code with the project's CI secrets. File: \".github/workflows/ci.yml\""
 - name: "write_contents: DELETE is the same write tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

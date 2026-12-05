@@ -8,8 +8,9 @@ use aurora_policy::PathPattern;
 
 use super::Widening;
 use crate::manifest::{
-    AnswerLeaf, AnswerShape, App, Approval, BodyCheck, Decoder, Grants, INSTANCE_HOST, Source,
-    SummaryField, ToolItem, ToolRoute, WhenBody, tail_covers, tails_may_meet,
+    AnswerLeaf, AnswerShape, App, Approval, BodyCheck, Decoder, FileWarnings, Grants,
+    INSTANCE_HOST, MarkedFiles, Source, SummaryField, ToolItem, ToolRoute, WhenBody,
+    file_pattern_covers, tail_covers, tails_may_meet,
 };
 
 /// A tool of one version, with its group and its place in the order requests are matched in
@@ -378,6 +379,7 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             // `card`.
             fields: _,
             lookup_required: _,
+            file_warnings: _,
             // `widens`: lookups, and the hints they read by.
             lookups: _,
             hints: _,
@@ -400,6 +402,20 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             block_untooled: _,
         } = grants;
     };
+
+/// The same for a card's file warnings (`card`).
+const _: fn(&FileWarnings, &MarkedFiles) = |warnings, mark| {
+    let FileWarnings {
+        files: _,
+        marked: _,
+    } = warnings;
+    // `say` is words.
+    let MarkedFiles {
+        kind: _,
+        paths: _,
+        say: _,
+    } = mark;
+};
 
 /// The same for a tool's routes.
 const _: fn(&ToolRoute, &WhenBody, &AnswerShape) = |route, when, shape| {
@@ -594,6 +610,30 @@ fn card(
             app: app(),
             tool: tool(),
         });
+    }
+    let Some(warned) = &was.file_warnings else {
+        return;
+    };
+    for mark in &warned.marked {
+        for path in &mark.paths {
+            // Still warned about: every place the request named files is read, and a warning of
+            // the same kind takes every file the pattern did.
+            let kept = now.file_warnings.as_ref().is_some_and(|n| {
+                warned.files.iter().all(|at| n.files.contains(at))
+                    && n.marked
+                        .iter()
+                        .filter(|m| m.kind == mark.kind)
+                        .any(|m| m.paths.iter().any(|p| file_pattern_covers(p, path)))
+            });
+            if !kept {
+                out.push(Widening::CardWarning {
+                    app: app(),
+                    tool: tool(),
+                    kind: mark.kind.clone(),
+                    path: path.clone(),
+                });
+            }
+        }
     }
 }
 

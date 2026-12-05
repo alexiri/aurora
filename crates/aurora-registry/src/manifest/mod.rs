@@ -1,6 +1,7 @@
 //! Manifest model, strict parsing and sanitization (09 §3).
 mod body_check;
 mod client_path;
+mod file_warnings;
 pub mod lookup;
 mod model;
 pub mod refuse;
@@ -9,6 +10,7 @@ mod sanitize;
 
 pub use body_check::*;
 pub use client_path::*;
+pub use file_warnings::*;
 pub use model::*;
 pub use refuse::{Refuse, RefusedScopes};
 pub use route::*;

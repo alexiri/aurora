@@ -139,6 +139,14 @@ pub enum Widening {
         app: String,
         tool: String,
     },
+    /// (FIX-342) A card no longer warns about files it did: `path` is the pattern, `kind` what
+    /// the warning was about.
+    CardWarning {
+        app: String,
+        tool: String,
+        kind: String,
+        path: String,
+    },
     /// (FIX-344) A host rule both versions claim treats requests and credentials differently
     /// (`inject`, `tenant`, `rewrite_host`, `finalize`, `transform`, `intercept`,
     /// `passthrough`); `host` is the claim's host, with its path prefix if it has one.

@@ -7,6 +7,7 @@ mod app_skills_lint;
 mod app_skills_package;
 mod builtin_versions;
 mod family;
+mod file_warnings;
 mod find_lookups;
 mod gitlab_operations;
 mod grants_params;

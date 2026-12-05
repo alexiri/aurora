@@ -4595,6 +4595,13 @@ Rules: `05`, `06 §Card lookups`, `07 §Batching`, `09 §3.4 approvals`, `13 §5
   app 2.6.0. No migration, no database role change. A new API refuses an old dashboard's batch allow; an old API
   replica ignores `ids` during a rolling upgrade, so upgrade the API before relying on it.
 
+## FIX-342: cards point out changes to CI and review configuration
+
+Rules: `09 §3.4 approvals`. **Manifest** (additive): `approvals.<tool>.file_warnings?: { files: FilePath[],
+marked: { kind, say, paths }[] }`; violation `card_file_warning_invalid`. **API:** a package's widenings gain
+the kind `card_warning`. GitLab app 1.16.0, GitHub app 2.8.0. No route, DTO shape, migration or database
+role change. A gateway that does not know the key refuses the snapshot and keeps the previous one.
+
 ## FIX-334: arming a watch is synchronous and API-owned (D-556)
 
 Rules: `16 §W5`, `16 §W6`, `10 §Processes and watches`, `12 §Process manager`.

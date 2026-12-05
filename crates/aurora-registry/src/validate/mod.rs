@@ -906,6 +906,9 @@ fn app_rules(cx: &mut Ctx<'_>, clients: &BTreeSet<&str>, used: &mut BTreeSet<Hoo
             }
         }
         lookup_rules(a, &p, &injected, cx);
+        if let Some(w) = &a.file_warnings {
+            file_warning_rules(a, w, &p, cx);
+        }
         if let Some(l) = &a.link {
             cx.tmpl(l, Place::Link, &format!("{p}/link"), &[]);
             let raw = l.as_str();
@@ -1239,6 +1242,75 @@ fn send_mode_rules(app: &App, s: &SecretLink, cx: &mut Ctx<'_>) {
     }
 }
 
+/// The most rows an entry's fields put on a card: a field of a `find` lookup stands once for
+/// each value it may look for.
+fn declared_rows(a: &crate::manifest::Approval) -> usize {
+    let repeated = a
+        .fields
+        .iter()
+        .filter(|f| {
+            matches!(&f.source, Source::Lookup { lookup, .. }
+                if a.lookups.get(lookup).is_some_and(|l| l.find.is_some()))
+        })
+        .count();
+    a.fields.len() + repeated * (aurora_core::limits::CARD_FIND_VALUES_MAX - 1)
+}
+
+/// (FIX-342, `docs/09 §3.4 approvals`) A card's file warnings: places that name files, kinds
+/// with a sentence and usable patterns, and a row left for each kind beside the fields and
+/// the card's other warnings (the address's, the body's or form's, the hidden characters' and
+/// the unverified values').
+fn file_warning_rules(
+    a: &crate::manifest::Approval,
+    w: &crate::manifest::FileWarnings,
+    p: &str,
+    cx: &mut Ctx<'_>,
+) {
+    use crate::manifest::{FILE_WARNING_SAY_MAX, FilePath, valid_file_pattern};
+    const CODE: &str = "card_file_warning_invalid";
+    let p = format!("{p}/file_warnings");
+    let readable = |at: &FilePath| match at {
+        FilePath::Json(pointer) => pointer.starts_with('/'),
+        FilePath::Segment(n) | FilePath::SegmentsFrom(n) => *n > 0,
+        FilePath::LookedUp { lookup, take } => a
+            .lookups
+            .get(lookup)
+            .is_some_and(|l| l.take.contains_key(take)),
+    };
+    if w.files.is_empty() || !w.files.iter().all(readable) {
+        cx.v(
+            CODE,
+            &format!("{p}/files"),
+            "`files` names at least one place: a body pointer, a path segment from 1, or a take of a lookup",
+        );
+    }
+    let mut kinds = BTreeSet::new();
+    for (i, m) in w.marked.iter().enumerate() {
+        let say = m.say.trim();
+        if !kinds.insert(m.kind.as_str())
+            || m.kind.is_empty()
+            || say.is_empty()
+            || say.chars().count() > FILE_WARNING_SAY_MAX
+            || m.say.chars().any(char::is_control)
+            || m.paths.is_empty()
+            || !m.paths.iter().all(|x| valid_file_pattern(x))
+        {
+            cx.v(
+                CODE,
+                &format!("{p}/marked/{i}"),
+                "a kind of file has its own `kind`, a one-line `say` of at most 120 characters, and paths from the repository's root (a file or `folder/**`)",
+            );
+        }
+    }
+    if w.marked.is_empty() || declared_rows(a) + 4 + w.marked.len() > SUMMARY_FIELDS_MAX as usize {
+        cx.v(
+            CODE,
+            &format!("{p}/marked"),
+            "`marked` names at least one kind, and the card keeps a row for each beside its fields and warnings",
+        );
+    }
+}
+
 /// (P6-CARD-1, `docs/09 §3.4 approvals`) The lookups of one approval entry and the fields that
 /// read them. A lookup is a read the gateway makes with the held request's own connection, so the
 /// linter keeps it to: one `GET` path of the same host built from values that match an anchored,
@@ -1254,8 +1326,8 @@ fn lookup_rules(
         valid_take_pointer,
     };
     use aurora_core::limits::{
-        CARD_FIND_VALUES_MAX, CARD_HINT_DESCRIPTION_MAX, CARD_HINTS_MAX, CARD_LOOKUP_TAKES_MAX,
-        CARD_LOOKUP_VARS_MAX, CARD_LOOKUPS_MAX,
+        CARD_HINT_DESCRIPTION_MAX, CARD_HINTS_MAX, CARD_LOOKUP_TAKES_MAX, CARD_LOOKUP_VARS_MAX,
+        CARD_LOOKUPS_MAX,
     };
     // (P6-CARD-3) Context hints: declared, bounded, described, and used by a lookup.
     if a.hints.len() > CARD_HINTS_MAX {
@@ -1309,12 +1381,7 @@ fn lookup_rules(
             "at most one lookup of an entry has `find`",
         );
     }
-    let repeated = a
-        .fields
-        .iter()
-        .filter(|f| matches!(&f.source, Source::Lookup { lookup, .. } if finds.contains(lookup.as_str())))
-        .count();
-    let rows = a.fields.len() + repeated * (CARD_FIND_VALUES_MAX - 1);
+    let rows = declared_rows(a);
     let mut used: BTreeSet<(&str, &str)> = BTreeSet::new();
     for (j, f) in a.fields.iter().enumerate() {
         if let Some(h) = &f.heading {
