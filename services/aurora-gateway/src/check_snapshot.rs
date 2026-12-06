@@ -723,6 +723,17 @@ fn execute(
         })
         .collect();
 
+    // (P6-GL2-3) The update list of a push route, read as the live gateway reads it.
+    let push_list = identified
+        .filter(|i| i.route.is_some_and(|r| r.push_updates.is_some()))
+        .map(|_| {
+            crate::apps::read_push(
+                method.as_str(),
+                &param_headers,
+                body,
+                c.request.body_truncated,
+            )
+        });
     let hdr = |n: &str| {
         c.request
             .headers
@@ -757,7 +768,7 @@ fn execute(
             raw_path: &app_path,
             lookups: &none,
             hints: &hints,
-            push: None,
+            push: push_list.as_ref(),
         },
     );
     let (card_results, lookup_obs) = fixture_lookups(
@@ -811,7 +822,7 @@ fn execute(
             raw_path: &app_path,
             lookups: &card_results,
             hints: &hints,
-            push: None,
+            push: push_list.as_ref(),
         },
     ) && let Some(o) = obs.as_object_mut()
     {
@@ -841,7 +852,7 @@ fn execute(
             raw_path: &app_path,
             lookups: &card_results,
             hints: &hints,
-            push: None,
+            push: push_list.as_ref(),
         },
     );
     if let Some(o) = obs.as_object_mut() {

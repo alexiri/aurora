@@ -1,0 +1,57 @@
+package:
+  id: fixture-push
+  version: 1.0.0
+  contract: 1
+  min_core: 0.1.0
+  publisher: fixtures
+  name: Fixture Push
+  description: Phase 6 fixture, a push's update list picks the tool, Change code or Delete or overwrite
+apps:
+  - about:
+      id: forge-demo
+      name: Forge demo
+      description: A git host whose pushes are told apart by the branches and tags they change
+      category: testing
+      web_hosts: [git.forge.example.test]
+    credentials:
+      - { name: token, secret: true }
+    connect:
+      - id: api_key
+        kind: fields
+        fields:
+          - { name: token, label: Access token, type: secret, required: true }
+    hosts:
+      - match: { host: git.forge.example.test }
+        inject:
+          - bearer: "{credentials.token}"
+    grants: { block_untooled: true }
+    tools:
+      write:
+        items:
+          - id: change_code
+            name: Change code
+            description: Push commits to branches and create new tags
+            host: git.forge.example.test
+            path: "/**"
+            methods: [GET, POST]
+            routes:
+              - { id: push_plain, path: "/*/*/**", methods: [GET, POST], git: push, push_updates: plain }
+          - id: delete_or_overwrite
+            name: Delete or overwrite
+            description: Delete a branch or tag, or move a tag, and any push that cannot be read
+            host: git.forge.example.test
+            path: "/**"
+            methods: [POST]
+            routes:
+              - { id: push_destructive, path: "/*/*/**", methods: [POST], git: push, push_updates: destructive_or_unreadable }
+    approvals:
+      push_plain:
+        title: Change code
+        fields:
+          - { label: Repository, source: repository }
+          - { label: Branches and tags, source: push_updates }
+      push_destructive:
+        title: Delete or overwrite
+        fields:
+          - { label: Repository, source: repository }
+          - { label: Branches and tags, source: push_updates }
