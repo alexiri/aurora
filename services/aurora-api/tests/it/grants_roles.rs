@@ -12,9 +12,9 @@ use uuid::Uuid;
 
 pub(crate) const YAML: &str =
     include_str!("../../../../plugins/fixtures/fixture-fallbacks/plugin.yaml");
-const FALLBACK_TESTS: &[u8] =
+pub(crate) const FALLBACK_TESTS: &[u8] =
     include_bytes!("../../../../plugins/fixtures/fixture-fallbacks/tests/fallbacks.yaml");
-const SETUP_DOC: &[u8] =
+pub(crate) const SETUP_DOC: &[u8] =
     include_bytes!("../../../../plugins/fixtures/fixture-fallbacks/docs/setup.md");
 
 pub(crate) const HOST: &str = "api.store.example.test";
@@ -29,9 +29,9 @@ pub(crate) struct W {
 
 /// An organization with an owner, a workspace, one BYO agent and the fixture package installed.
 pub(crate) async fn world() -> W {
-    let h = Harness::new().await;
+    let w = world_without_package().await;
     {
-        let a = setup(&h).await;
+        let a = setup(&w.h).await;
         // The harness trusts the signing key as publisher `acme`.
         let yaml = YAML.replace("publisher: fixtures", "publisher: acme");
         a.install_with(
@@ -43,6 +43,12 @@ pub(crate) async fn world() -> W {
         )
         .await;
     }
+    w
+}
+
+/// The same world, nothing installed.
+pub(crate) async fn world_without_package() -> W {
+    let h = Harness::new().await;
     let org = h.org().await;
     let ws = h.workspace(org).await;
     let o = h.user("owner@x.io", false).await;

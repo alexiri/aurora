@@ -467,6 +467,8 @@ pub async fn load_scope_rows(
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ToolRuleRow {
     pub id: Uuid,
+    /// The rule as a person knows it: the same in the draft and the published generation.
+    pub logical_id: Uuid,
     pub generation_id: Uuid,
     pub generation_status: String,
     pub org_id: Uuid,
@@ -481,8 +483,8 @@ pub struct ToolRuleRow {
 /// `tools` list. Callers pick the targets of the app they convert.
 pub async fn rules_with_tools(conn: &mut sqlx::PgConnection) -> Result<Vec<ToolRuleRow>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT r.id, r.generation_id, g.status AS generation_status, g.org_id, g.workspace_id, \
-                r.name, r.enabled, r.action, r.targets \
+        "SELECT r.id, r.logical_id, r.generation_id, g.status AS generation_status, g.org_id, \
+                g.workspace_id, r.name, r.enabled, r.action, r.targets \
          FROM policy_rules r JOIN policy_generations g ON g.id = r.generation_id \
          WHERE g.status IN ('draft', 'published') AND r.targets::text LIKE '%\"tools\"%' \
          ORDER BY r.id",

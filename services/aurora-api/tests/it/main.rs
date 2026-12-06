@@ -75,6 +75,7 @@ mod governance;
 mod grants_apps;
 mod grants_bulk;
 mod grants_connections;
+mod grants_conversion;
 mod grants_custom_only;
 mod grants_roles;
 mod groups;

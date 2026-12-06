@@ -93,19 +93,21 @@ impl AppPlan {
     }
     #[must_use]
     pub fn rules_block_rewritten(&self) -> i64 {
-        count(
-            self.rules
-                .iter()
-                .filter(|r| r.kind == RuleKind::BlockRewritten),
-        )
+        self.rules_counted(|k| k == RuleKind::BlockRewritten)
     }
     #[must_use]
     pub fn rules_inert(&self) -> i64 {
-        count(
-            self.rules
-                .iter()
-                .filter(|r| r.kind != RuleKind::BlockRewritten),
-        )
+        self.rules_counted(|k| k != RuleKind::BlockRewritten)
+    }
+    /// Rules, not rows: a rule in the draft and the published generation is one rule.
+    fn rules_counted(&self, kind: impl Fn(RuleKind) -> bool) -> i64 {
+        let ids: BTreeSet<Uuid> = self
+            .rules
+            .iter()
+            .filter(|r| kind(r.kind))
+            .map(|r| r.rule.logical_id)
+            .collect();
+        count(ids.into_iter())
     }
     #[must_use]
     pub fn grants_asking_more(&self) -> i64 {
