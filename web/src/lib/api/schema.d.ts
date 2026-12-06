@@ -9253,6 +9253,11 @@ export interface components {
             oauth_clients: components["schemas"]["AppOauthClient"][];
             package_id: string;
             package_version: string;
+            /**
+             * @description (P6-GL2-4C, C-1259) The roles the active version declares, narrowest first; empty for an
+             *     app without roles. Declared data only: no grant or account data.
+             */
+            roles: components["schemas"]["AppRole"][];
             /** @description (P5-REFINE-6, C-1067) as on `AppSummary`: the connect journey's level step reads it. */
             send_only: boolean;
             /** @description (phase 4, P4-GSL) as on `AppSummary`. */
@@ -9356,6 +9361,14 @@ export interface components {
         AppRestrictions: {
             block_untooled: boolean;
             custom_only: boolean;
+        };
+        /** @description (P6-GL2-4C, C-1259) A role of an app (09 §3.4): a named set of tools, narrowest first. */
+        AppRole: {
+            description: string;
+            id: string;
+            name: string;
+            /** @description The tools the role lists (never routes). */
+            tools: string[];
         };
         /** @description An organization's request for an app to be made ready (C-1030). */
         AppSetupRequest: {
@@ -9674,6 +9687,11 @@ export interface components {
             fields: components["schemas"]["SummaryField"][];
             group?: string | null;
             link?: string | null;
+            /**
+             * @description (P6-GL2-4C, C-1264) The card is a raw card (a request no route describes). Display only;
+             *     an older approval has none and reads `false`.
+             */
+            raw?: boolean;
             /** @description `template` | `hook` | `generic` */
             source: string;
             text?: string | null;
@@ -10620,6 +10638,7 @@ export interface components {
             created_at: string;
             /** Format: uuid */
             id: string;
+            lowered_by_limit?: components["schemas"]["LoweredByLimit"] | null;
             mode: components["schemas"]["GrantMode"];
             role?: components["schemas"]["GrantRole"] | null;
             /** @description (P6-GL2-4A, C-1260) For `mode = role`: the role id and the Ask before changes choice; null otherwise. */
@@ -13457,6 +13476,12 @@ export interface components {
             from: string;
             to: string;
             workspace: components["schemas"]["LoweredWorkspaceRef"];
+        };
+        /** @description Who lowered a grant by a limit, and when. */
+        LoweredByLimit: {
+            /** Format: date-time */
+            at: string;
+            org_name: string;
         };
         LoweredWorkspaceRef: {
             /** Format: uuid */
@@ -16709,8 +16734,8 @@ export interface components {
              * @description Waiting approvals of the app's accounts that the activation expires.
              */
             approvals_expired?: number;
-            /** @description The tools (ids) that ask more than before, for the review's sentence. */
-            asking_more_tools?: string[];
+            /** @description The tools (id and name) that ask more than before, for the review's sentence. */
+            asking_more_tools?: components["schemas"]["ToolRef"][];
             /**
              * Format: int64
              * @description Live connections (`active`, `reauth_required`) of this app in every organization.
@@ -20228,6 +20253,11 @@ export interface components {
             layer: string;
             /** @description `internet_access` for a rule people wrote (the dashboard builds the address). */
             link?: string | null;
+        };
+        /** @description (P6-GL2-4C, C-1266) A tool of the new version by id and name. */
+        ToolRef: {
+            id: string;
+            name: string;
         };
         /** @description One route of a tool in the catalogue (information only). */
         ToolRouteInfo: {
