@@ -106,15 +106,42 @@ pub(crate) fn served_alike(
 pub(crate) fn read_tool_accepts(i: &apps::Identified<'_>, query: Option<&str>) -> bool {
     let (t, r) = (i.tool, i.route);
     // The route's checks hold beside the tool's, as on the request path.
-    !((t.refuse_query || r.is_some_and(|r| r.refuse_query))
-        && query.is_some_and(|q| !q.is_empty()))
-        && [
-            t.body_check.as_ref(),
-            r.and_then(|r| r.body_check.as_ref()),
-        ]
-        .into_iter()
-        .flatten()
-        .all(|bc| bc.violation(b"", false).is_none())
+    !((t.refuse_query || r.is_some_and(|r| r.refuse_query)) && query.is_some_and(|q| !q.is_empty()))
+        && [t.body_check.as_ref(), r.and_then(|r| r.body_check.as_ref())]
+            .into_iter()
+            .flatten()
+            .all(|bc| bc.violation(b"", false).is_none())
+}
+
+#[cfg(test)]
+mod route_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use aurora_registry::manifest::ToolItem;
+
+    /// The route's own query refusal and body check hold for a lookup beside the tool's.
+    #[test]
+    fn a_lookup_obeys_the_checks_of_the_route_it_would_take() {
+        let tool: ToolItem = serde_json::from_value(serde_json::json!({
+            "id": "t", "name": "t", "host": "h", "path": "/**", "methods": ["GET"],
+            "graphql": null, "git": null,
+            "routes": [
+                {"id": "open", "path": "/open"},
+                {"id": "noquery", "path": "/noquery", "refuse_query": true},
+                {"id": "shaped", "path": "/shaped", "body_check": {"refuse_keys": ["x"]}}
+            ]
+        }))
+        .unwrap();
+        let at = |n: usize| apps::Identified {
+            tool: &tool,
+            route: tool.routes.get(n),
+            route_id: tool.routes[n].id.as_deref().unwrap(),
+        };
+        assert!(read_tool_accepts(&at(0), Some("q=1")));
+        assert!(read_tool_accepts(&at(1), None));
+        assert!(!read_tool_accepts(&at(1), Some("q=1")));
+        assert!(!read_tool_accepts(&at(2), None));
+    }
 }
 
 fn slug(why: NotVerified) -> &'static str {
