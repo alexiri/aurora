@@ -157,10 +157,13 @@ for (const width of [1280, 390]) {
         await page.getByRole("button", { name: "I have saved it" }).click();
         // Nothing was copied, so the dialog asks first; leave anyway.
         await page.getByRole("button", { name: "Close anyway" }).click();
+        // The toast is raised as the page changes and stays 6 s (UNDO_TOAST_MS), counted from then. The agent's
+        // page can take seconds to open on a loaded runner, so the toast is checked first: after the slower
+        // checks below it may be gone for a reason that has nothing to do with the product.
+        await expect(page.getByTestId("undo-toast")).toContainText("Rex is ready");
         await expect(page).toHaveURL(/\/agents\/rex$/);
         await expect(page.getByRole("heading", { level: 1, name: "Rex" })).toBeVisible();
         await expect(page.getByTestId("secret-key")).toHaveCount(0);
-        await expect(page.getByTestId("undo-toast")).toContainText("Rex is ready");
 
         // The create request is the four steps, exactly: the skipped entry sends nothing, unchanged access levels
         // are left out, the library skills carry their commit, the webhook is not in the schedules.
