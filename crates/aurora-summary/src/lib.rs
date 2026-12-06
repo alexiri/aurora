@@ -255,10 +255,50 @@ pub fn generic(
     .clamp()
 }
 
+/// (FIX-361) The summary of a request whose tool has no card: titled in the tool's words
+/// (`title`, as a card's title reads: "look up people, groups and projects"), with no Method,
+/// Host or Path row (the card's request line shows them) and no body row for a request with no
+/// body. The query shows masked, as the generic summary shows it; a body is described as the
+/// generic summary describes it. Still `source: generic`.
+#[must_use]
+pub fn tool_only(
+    title: &str,
+    query: Option<&str>,
+    content_type: Option<&str>,
+    body_prefix: &[u8],
+    truncated: bool,
+) -> ApprovalSummary {
+    let mut s = generic("", "", "", query, content_type, body_prefix, truncated);
+    // Method, Host and Path are the first three rows of the generic summary.
+    s.fields.drain(..3.min(s.fields.len()));
+    if body_prefix.is_empty() && !truncated {
+        s.fields.retain(|f| f.label != "Body");
+    }
+    if let Some(q) = query.map(mask_query).filter(|q| !q.is_empty()) {
+        s.fields.insert(0, field("Query", q));
+    }
+    s.title = title.to_owned();
+    s.clamp()
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_tool_without_a_card_is_titled_in_its_words_with_no_request_rows() {
+        let s = tool_only("look up people", None, None, b"", false);
+        assert_eq!(s.title, "look up people");
+        assert!(s.fields.is_empty(), "{:?}", s.fields);
+        assert_eq!(s.source, SummarySource::Generic);
+        let q = tool_only("look up people", Some("search=bob"), None, b"", false);
+        assert_eq!(q.fields, vec![SummaryField::line("Query", "search=***")]);
+        let b = tool_only("look up people", None, Some("text/plain"), b"abc", false);
+        assert_eq!(b.fields.len(), 1);
+        assert_eq!(b.fields[0].label, "Body");
+    }
+
 
     #[test]
     fn json_values_are_redacted() {

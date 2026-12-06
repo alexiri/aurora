@@ -939,6 +939,10 @@ the 57 per-endpoint tools of 1.20.0 (32 read, 25 write) with **14 tools** and **
 `refuse.paths`, `connect_methods` on routes, the several-tools `replaces`), which is the protection. `grants.block_untooled: true` and `grants.refuse_format_suffix: true` stay: a
 request on the `{instance}` host outside `/api/v4` (web pages, `/api/graphql`) is still no route and is refused.
 
+**2.0.1 (FIX-361).** The skill script `ticket-mrs … <state>` filters the group search's answer by state too (the
+search takes none of its own), so `merged` lists merged merge requests only. Nothing else of the package changes:
+the same 14 tools, routes and roles.
+
 ### Where the lists come from
 
 - **GitLab's own description.** The manifest's `about.api_spec` pointed at `doc/api/openapi/openapi_v2.yaml`. That

@@ -137,8 +137,9 @@ export function splitWorkspaces<T extends { personal_of?: { id: string } | null 
 
 /** What an agent's access reads as in the lowering confirmation: a choice, "Custom", or nothing left (C-990). */
 export function loweredLabel(level: string, account?: { roles?: RoleInfo[] | null }): string {
-  // (P6-GL2-4B, C-1261) A role id reads as the role's name; an id the account no longer lists reads as "Custom", never as the id.
-  const role = rolesOf(account).find((r) => r.id === level);
+  // (P6-GL2-4B, C-1261) A role reads as the role's name. The limit preview sends the role's name (`from`/`to` of a role grant),
+  // an older answer its id; a role the account no longer lists reads as "Custom", never as the id.
+  const role = rolesOf(account).find((r) => r.id === level || r.name === level);
   if (role) return role.name;
   return level in LEVEL_LABEL ? LEVEL_LABEL[level as Level] : level === "none" ? "No access" : "Custom";
 }

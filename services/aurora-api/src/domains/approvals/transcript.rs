@@ -22,7 +22,8 @@ use sqlx::{Connection, PgConnection};
 pub enum Kind {
     Pending,
     Decided,
-    /// `reason`: `deadline` | `resume_window`.
+    /// `reason`: `deadline` | `resume_window` | `app_updated` (the app's update ended a waiting
+    /// approval).
     Expired(&'static str),
 }
 
@@ -178,9 +179,19 @@ pub async fn write_current(s: &AppState, id: uuid::Uuid) -> Result<(), ApiError>
     if row.conversation_id.is_none() {
         return Ok(());
     }
+    // (FIX-361) An approval the app's update expired says so (the stored reason), not `deadline`.
+    let app_updated = row.status == "expired"
+        && aurora_db::repo::gateway::approval_expired_reason(&s.pool, id)
+            .await?
+            .as_deref()
+            == Some("app_updated");
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
     // A decided row is preceded by its `approval.pending` when the listener saw only the decision.
     if let Some(kind) = kind_of(&row) {
+        let kind = match kind {
+            Kind::Expired(_) if app_updated => Kind::Expired("app_updated"),
+            k => k,
+        };
         if kind != Kind::Pending {
             write(s, &mut tx, &row, Kind::Pending, None).await?;
         }

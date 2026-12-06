@@ -101,6 +101,14 @@ calls=$(cat "$STUB_LOG")
 expect_has "ticket: list call" "call gitlab list_group_merge_requests group=42 search=ABC-123 state=all per_page=100 --all --raw" "$calls"
 expect_has "ticket: search call" "call gitlab search_group group=42 scope=merge_requests search=ABC-123 per_page=100 --all --raw" "$calls"
 expect_has "ticket: a state is passed on" "state=opened" "$("$TICKET" 42 ABC-123 opened >/dev/null; cat "$STUB_LOG")"
+# The state filters the group search's answer too (it takes no state of its own).
+merged=$("$TICKET" 42 ABC-123 merged)
+expect_has "ticket: merged keeps a merged merge request found by the search" $'merged\t9\t!5\tFix tests' "$merged"
+expect_lacks "ticket: merged leaves out an opened one" $'opened\t' "$merged"
+expect_lacks "ticket: merged leaves out a closed one" $'closed\t' "$merged"
+opened=$("$TICKET" 42 ABC-123 opened)
+expect_has "ticket: opened keeps the opened one" $'opened\t7\t!12' "$opened"
+expect_lacks "ticket: opened leaves out a merged one" $'merged\t' "$opened"
 for bad_args in "x ABC-123" "42 abc" "42 ABC-123 maybe" "42"; do
   # shellcheck disable=SC2086
   if "$TICKET" $bad_args >/dev/null 2>&1; then bad "ticket: refused '$bad_args'"; else ok "ticket: refused '$bad_args'"; fi

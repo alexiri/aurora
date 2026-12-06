@@ -205,6 +205,27 @@ pub fn response(err: &ApiError) -> Response<Body> {
     res
 }
 
+/// (FIX-361) Whether the path is one of the git smart-HTTP requests (the discovery and the two
+/// service calls): a `git` client shows a refusal's text and nothing of a JSON body.
+#[must_use]
+pub fn is_git_smart_path(path: &str) -> bool {
+    let p = path.trim_end_matches('/');
+    p.ends_with("/info/refs") || p.ends_with("/git-upload-pack") || p.ends_with("/git-receive-pack")
+}
+
+/// (FIX-361) [`response`] for a git smart-HTTP request: the same status and headers, and the
+/// envelope's message as `text/plain`, which `git` prints after "remote:" where a JSON body
+/// would only read "HTTP 403".
+pub fn git_response(err: &ApiError) -> Response<Body> {
+    let mut res = response(err);
+    *res.body_mut() = full_body(format!("{}\n", err.message()).into_bytes());
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    res
+}
+
 /// 503 `gateway_restarting` for a new `CONNECT` while the gateway drains (C-382).
 pub fn restarting_error() -> ApiError {
     ApiError::unavailable(

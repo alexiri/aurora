@@ -430,6 +430,9 @@ pub enum WarningCode {
     /// (phase 4, P4-GRP-1, SEC-71) the rule names a group that no longer exists and matches
     /// nobody (`details.group_id`).
     RuleNamesRemovedGroup,
+    /// (P6-GL2-4A) an allow or ask rule names tool ids the app's active version does not have
+    /// (`details.{rule_id, app_id, tool_ids}`): the ids match nothing.
+    AppToolInert,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]

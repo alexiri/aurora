@@ -176,6 +176,22 @@ describe("the limit by role (P6-GL2-4B, C-1261)", () => {
     expect(screen.getByText("Ask before changes")).toBeTruthy();
   });
 
+  it("(FIX-361) the preview sends a role's name, as the API does: the table says Maintainer, Contributor, never Custom", async () => {
+    routes["GET /v1/connections/c1/limit-preview"] = () =>
+      json(200, {
+        lowered: [{ agent: { id: "a1", name: "Daneel", handle: "daneel" }, workspace: { id: "w1", name: "Bob" }, from: "Maintainer", to: "Contributor" }],
+      });
+    wrap(<LimitControl account={roleAccount()} orgId="o1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Change the limit of AWS" }));
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.click(within(dlg).getByRole("radio", { name: /Contributor/ }));
+    await within(dlg).findByText("1 agent goes from Maintainer to Contributor");
+    const table = within(dlg).getByRole("table", { name: "Agents the lower limit changes" });
+    expect(table.textContent).toContain("Maintainer");
+    expect(table.textContent).toContain("Contributor");
+    expect(table.textContent).not.toContain("Custom");
+  });
+
   it("an id the account no longer lists reads as Custom, never as the id", () => {
     expect(loweringSentences([{ from: "gone_role", to: "reader" }], { roles: ROLES })).toEqual(["1 agent goes from Custom to Reader"]);
   });

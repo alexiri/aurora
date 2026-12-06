@@ -391,6 +391,84 @@ pub fn tools(a: &AppEntry) -> Vec<Tool> {
     out
 }
 
+/// (FIX-361, 14 §Approvals) The words of a family route's line: the path's own words, without
+/// the API prefix, the ids and the `**`. `/api/v4/projects/*/merge_requests/**` is "merge
+/// requests of a project"; a family that is the whole API is "the whole API".
+#[must_use]
+pub fn family_words(path: &str) -> String {
+    let mut scope = None;
+    let mut words: Vec<String> = Vec::new();
+    let mut segs = path.trim_matches('/').split('/').peekable();
+    while let Some(seg) = segs.next() {
+        match seg {
+            "api" | "v3" | "v4" | "*" | "**" | "-" | "" => {}
+            "projects" | "groups" | "repos" if scope.is_none() && segs.peek() == Some(&"*") => {
+                scope = Some(match seg {
+                    "projects" => "a project",
+                    "groups" => "a group",
+                    _ => "a repository",
+                });
+            }
+            other => words.push(other.replace(['_', '-'], " ")),
+        }
+    }
+    match (words.is_empty(), scope) {
+        (true, None) => "the whole API".to_owned(),
+        (true, Some(s)) => s.to_owned(),
+        (false, None) => words.join(" "),
+        (false, Some(s)) => format!("{} of {s}", words.join(" ")),
+    }
+}
+
+/// (FIX-361) A route without a card of its own says what it does in the words a person reads:
+/// the package operation's summary for that route (`operations`: route id to summary), else, for
+/// a family (a path that ends in `**`), "Anything else <app> adds under <the family's words>".
+/// A route with a card keeps its card title.
+pub fn describe_routes(app_name: &str, tools: &mut [Tool], operations: &HashMap<String, String>) {
+    for t in tools {
+        let tool_name = t.name.clone();
+        for r in &mut t.routes {
+            if r.summary != tool_name {
+                continue;
+            }
+            if let Some(s) = operations.get(&r.id) {
+                r.summary.clone_from(s);
+            } else if r.path.ends_with("/**") || r.path == "/**" {
+                r.summary = format!("Anything else {app_name} adds under {}", family_words(&r.path));
+            }
+        }
+    }
+}
+
+/// The operation summaries of the app's operations file by route id (an operation names its
+/// route in `route`, else its id is the route's id); empty without a file.
+async fn operation_summaries(state: &AppState, a: &AppEntry) -> HashMap<String, String> {
+    let Some(r) = a.agent.as_ref().and_then(|g| g.operations.as_ref()) else {
+        return HashMap::new();
+    };
+    let Ok(Some(bytes)) = aurora_db::repo::plugins::get_agent_blob(&state.pool, &r.sha256).await
+    else {
+        return HashMap::new();
+    };
+    let Ok(file) = aurora_registry::operations::parse(&bytes) else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::new();
+    for op in file.operations {
+        let key = op.route.unwrap_or(op.id);
+        out.entry(key).or_insert(op.summary);
+    }
+    out
+}
+
+/// [`tools`] with each route told in words ([`describe_routes`]).
+pub async fn described_tools(state: &AppState, a: &AppEntry) -> Vec<Tool> {
+    let mut t = tools(a);
+    let ops = operation_summaries(state, a).await;
+    describe_routes(&a.about.name, &mut t, &ops);
+    t
+}
+
 /// Package OAuth clients referenced by the app's oauth2 connect methods.
 fn oauth_clients(
     state: &AppState,
@@ -464,7 +542,7 @@ pub async fn detail(
         }),
         label_hint: a.about.label_hint.clone(),
         connect: a.connect.iter().map(method).collect(),
-        tools: tools(a),
+        tools: described_tools(state, a).await,
         roles: a
             .roles
             .iter()
@@ -504,5 +582,83 @@ pub async fn detail(
             label: i.label.clone(),
             default_host: i.default_host.clone(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod route_words_tests {
+    use super::*;
+
+    fn tool(name: &str, routes: &[(&str, &str, &str)]) -> Tool {
+        Tool {
+            id: "t".into(),
+            name: name.into(),
+            description: None,
+            group: "read".into(),
+            wildcard: false,
+            host: "h".into(),
+            path: "/**".into(),
+            methods: vec!["GET".into()],
+            connect_methods: vec![],
+            scopes: vec![],
+            graphql: None,
+            git: None,
+            approval: None,
+            default: "on".into(),
+            fallback: false,
+            routes: routes
+                .iter()
+                .map(|(id, summary, path)| ToolRouteInfo {
+                    id: (*id).into(),
+                    summary: (*summary).into(),
+                    methods: vec!["GET".into()],
+                    path: (*path).into(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn family_words_read_the_path() {
+        assert_eq!(
+            family_words("/api/v4/projects/*/merge_requests/**"),
+            "merge requests of a project"
+        );
+        assert_eq!(
+            family_words("/api/v4/groups/*/-/search/**"),
+            "search of a group"
+        );
+        assert_eq!(
+            family_words("/api/v3/repos/*/*/actions/runs/**"),
+            "actions runs of a repository"
+        );
+        assert_eq!(family_words("/api/v4/**"), "the whole API");
+        assert_eq!(family_words("/**"), "the whole API");
+    }
+
+    #[test]
+    fn a_route_without_a_card_says_what_it_does_and_a_card_title_stays() {
+        let mut ops = HashMap::new();
+        ops.insert("get_project".to_owned(), "One project".to_owned());
+        let mut t = vec![tool(
+            "Look up people",
+            &[
+                ("get_project", "Look up people", "/api/v4/projects/*"),
+                ("issues_project", "Look up people", "/api/v4/projects/*/issues/**"),
+                ("carded", "look up a user", "/api/v4/users/*"),
+                ("plain", "Look up people", "/api/v4/users"),
+            ],
+        )];
+        describe_routes("GitLab", &mut t, &ops);
+        let s: Vec<&str> = t[0].routes.iter().map(|r| r.summary.as_str()).collect();
+        assert_eq!(
+            s,
+            [
+                "One project",
+                "Anything else GitLab adds under issues of a project",
+                "look up a user",
+                "Look up people"
+            ]
+        );
     }
 }
