@@ -308,3 +308,29 @@ fn routes_added_moved_widened_and_narrowed_are_compared_per_route() {
             .any(|w| matches!(w, Widening::ToolEscape { tool, .. } if tool == "browse"))
     );
 }
+
+#[test]
+fn a_route_host_is_held_to_the_rules_of_a_tool_host() {
+    let route = "{ id: get_thing, path: \"/api/things/*\" }";
+    let with_host = |h: &str| {
+        with(
+            route,
+            &format!("{{ id: get_thing, path: \"/api/things/*\", host: \"{h}\" }}"),
+        )
+    };
+    assert!(
+        !codes(&with_host("store.example.org"))
+            .iter()
+            .any(|c| c.contains("host")),
+        "a covered host is fine"
+    );
+    for (host, code) in [
+        ("other.example.org", "tool_host_uncovered"),
+        ("bad host", "host_pattern_invalid"),
+        ("{connection}", "connection_placeholder_misuse"),
+        ("{instance}", "instance_placeholder_misuse"),
+    ] {
+        let found = codes(&with_host(host));
+        assert!(found.contains(&code), "{host}: {code}: {found:?}");
+    }
+}
