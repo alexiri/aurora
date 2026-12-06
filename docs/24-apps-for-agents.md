@@ -327,7 +327,9 @@ routes, and a vendor description of 1,300 to 2,000 operations each. The index is
   written with an optional segment (GitLab's `(-/)`) is expanded into the real paths before matching. Each
   generated entry carries the `route` that matched; its `tool` follows from it. Deterministic, sorted and
   stable, so CI regenerates it and fails on drift, as before (§10).
-- **A hand-kept overlay** (`agent/<app_id>/operations.overlay.json`, the same format as §3.5, merged by
+- **A hand-kept overlay** (kept beside the package, not in it: `<package dir>/overlay/operations.overlay.json`,
+  because a file under `agent/<app_id>/` other than the operations file is an ignored-file warning and would
+  be shipped; the same format as §3.5, merged by
   **method and path**) for the operations agents use most: the stable `id` (the description's own
   operation ids are generated names), a better one-line `summary`, parameter notes (`description`), the
   warning that a `/` inside a name cannot be sent as `%2F` (the gateway refuses it: use the numeric id), and
