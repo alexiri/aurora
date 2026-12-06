@@ -108,6 +108,15 @@ app_id, scope}` \| `secret{id, kind, scope}`), `injected` (= winning credential
 present), `is_llm_host`, `identity` (agent id, principals; from phase 2 also
 `speaker_user_id?`; phase 4, P4-GRP-1: `principals` also holds the speaker's group ids).
 
+(phase 6, P6-GITLAB2, D-572, D-573) **Tool and route.** The request facts carry both `tool_id?` and
+`route_id?`: the **tool** is what a person allows, is asked about or blocks, and the **route** is the one
+request shape inside it that matched (`09 §3.4 tools`). **Every rule, grant, "Always allow" and the access
+table work on tools; a route is never a rule target** and is not grantable. The route is evidence: it goes into
+the trace, the approval record, the request log and the card's title. An old-style tool (matching keys on the
+tool itself, no `routes`) is a tool with one route of the same id, so every existing rule, grant and log row
+reads as before. When a request matches no named route, the one **fallback** tool whose routes cover it
+(`fallback: true`, `09 §3.4`) is the request's tool, and its route is the fallback's route.
+
 ## Matching primitives
 
 - **Host patterns**: case-insensitive, no trailing dot. Either exact, or
@@ -343,6 +352,62 @@ Allowed in the account's actions table (a custom grant, which names the tool). T
 adds the trace entry `App default: asks first` (`package_default_ask`) and the effective view the
 reason "The app asks before this action." A dry run never holds, as for any ask.
 
+### A tool that is off by default, and one that always asks (phase 6, P6-GITLAB2, D-572, D-573, SEC-201, SEC-202, C-1262)
+
+Two more defaults a package can give a tool (`09 §3.4 tools`), the read-side mirror of the first and a
+stronger form of it.
+
+**`default: off`** (any group; in practice a read tool such as GitLab's "Other reads"). The tool is not
+covered by anything that allows a connection **as a whole**: a `connection`, `app_connections` or `app`
+target **without `tools`** (a `full` grant, the **Act** and **Ask before changes** levels, a hand-written
+rule with no tool list), a `network` allow, the Default Rule's allow, and a role that does not list the
+tool. For a request whose tool is `default: off`, those rules match nothing (they neither allow nor select
+the credential for injection, as for `custom_only`, above). **Only a rule whose target's `tools` names the
+tool allows it**: a custom grant's list, a role that lists it, the access table's Allowed or Asks you, a hand
+rule with a tool list. When no allow names it, the verdict is `block` after both scopes are evaluated
+(403 `blocked_by_policy`, `details.reason = "tool_default_off"`; trace entry `Off unless turned on`, reason
+`tool_default_off`, `via = default_off_blocked`; the effective view says "Off until someone turns it on."),
+and nothing is injected. A `default: off` tool is not an exception to anything else: block rules, limits,
+read-only connections, scopes and approvals apply to it as to any tool, and a read-only connection may use it
+when a rule names it (it is in the read group). Not at `CONNECT` time. The organization scope is evaluated the
+same way, so an organization's block still wins and an organization's allow that names the tool counts.
+
+**`approval: always`** (write group only; "Other changes"). Stronger than `approval: ask`: after both scopes
+are combined, **every verdict of allow becomes needs approval for this tool**, **including one made by a rule
+that names it** (a custom grant's allow list, **Always allow**, a hand rule with a tool list), and the
+`full`-grant and whole-connection allows. Only a **block** (either scope, a limit, the pre-rule checks)
+stays a block, and a rate limit and an ask rule are unchanged. The hold is the package's own, as for
+`approval: ask`: `rule_name` "This app asks before this action", `rule_logical_id` null, `asked_by.kind =
+"package"` with `always: true` (C-1262). **Always allow is never offered** (`can_always_allow` is false), and
+a `decision` with `always` for it is refused `422 always_not_available`; the access table offers **Asks you**
+and **Blocked** only, and an attempt to save Allowed is refused `422 tool_always_asks` (`details.tool_id`);
+a custom grant that lists the tool in `allow_tools` (a grant written before the tool had the default, or
+by hand) is compiled into the ask list and reads **Asks you**. A **parked** approval of such a tool is never
+a grant that lets a later request through unasked: the parking and resume rules (`§Park and resume`) apply
+unchanged, because each resume still consumes one specific approval. The simulator adds the trace entry `App
+always asks` (`package_always_ask`); a dry run never holds. A tool cannot carry both `approval: ask` and
+`approval: always` (one value, `09 §3.4`).
+
+**Where the pre-rule checks stand, in order** (each only tightens; none is overridden by a grant, rule or
+approval; none applies at `CONNECT` time). For a request whose winning credential is a connection of an app:
+1. **The app's refused paths** (`refuse.paths`, phase 6, P6-GITLAB2): the gateway refuses the request before any
+   route is tried (403 `blocked_by_policy`, `details.reason = "app_path_refused"`; reason `app_path_refused` in
+   the trace and request log). It is decided at identification (`06 §Per-request pipeline`, step 5) and does
+   not depend on the credential: it holds under every grant, rule and winning credential, a generic secret and
+   no credential included, for the app's hosts. It is the first refusal of the app, beside the refused
+   inputs of FIX-339.
+2. **A near miss** (phase 6, P6-GITLAB2): a request that a **named** (non-fallback) route would match but for its
+   hardening (a format suffix, a number segment that is not plain digits or has a leading zero, a refused query,
+   a refused body) has no tool and **does not reach a fallback tool**. It is refused as `block_untooled`
+   refuses (403 `blocked_by_policy`, `details.reason = "app_untooled_blocked"`), whether or not the app sets
+   `block_untooled`, with the route it nearly matched named in the trace (`near_route`). A query or body
+   refusal the route declares keeps its own code (`tool_query_refused`, `tool_body_refused`,
+   `request_input_refused`). An `except_path` hit is not a near miss. SEC-198.
+3. `block_untooled` (above), then the read-only connection check, then tool scopes: as before.
+
+The order is the same in the gateway, the effective view and the simulator, which share the identification
+function (`aurora-registry`, C-934).
+
 ### Why the Default Rule skips LLM hosts (phase 3, RFE-023, D-66)
 
 A Default Rule of `block` means "block every credentialed request that no rule
@@ -490,6 +555,7 @@ grant write, and the gateway is invalidated (`agent` scope).
 | Secret `S` | 1. `allow` target `secret{S}` |
 | Connection `C`, mode `full` | 1. `allow` target `connection{C}` (all tools, including future ones) |
 | Connection `C`, mode `custom` | 1. `allow` target `connection{C, tools: allow_tools}` (if non-empty) · 2. `allow + require_approval` target `connection{C, tools: ask_tools}` (if non-empty; phase 2, RFE-011a: carrying the grant's optional `ask_timeout_secs` as `approval_timeout_secs`) · 3. `block` target `connection{C}` (everything else, including requests with no matching tool) |
+| Connection `C`, mode `role` (phase 6, P6-GITLAB2, D-572, D-573) | 1. `allow` target `connection{C, tools: …}` · 2. `allow + require_approval` target `connection{C, tools: …}` · 3. `block` target `connection{C}`: lists below, *A role grant* |
 
 **App-level restrictions (phase 4, P4-GRANTS, D-123, SEC-67).** An app's manifest may
 declare `grants.custom_only` and `grants.block_untooled` (`09 §3.4 grants`). They are
@@ -512,6 +578,11 @@ facts of the approved manifest, copied into the snapshot, and apply **below** th
   override it, and it applies under every grant mode and to hand-written rules alike. It
   does not apply at CONNECT time (no credential is injected there) and does not affect
   requests to the same host without that connection as the winning credential.
+  (phase 6, P6-GITLAB2, D-572, D-573) An app with **fallback tools** (`09 §3.4`) leaves
+  few requests with no tool on its API host: what is neither a named route, nor a fallback's, nor refused by
+  name (`refuse.paths`) does not exist there. The flag stays set (the app's web pages and other hosts are still
+  untooled and blocked) and the **near-miss** check (`§A tool that is off by default, and one that always
+  asks`, check 2) refuses what a named route nearly matched, flag or not.
 - **Read-only connections** (phase 5, FIX-133, D-240, C-740). A connection's `access` is `read`
   or `write` (`03 §app_connections`; default `write`). For a request whose winning credential
   is a `read` connection, the scope verdict is `block` **before any rule is consulted**, like
@@ -546,7 +617,96 @@ ask_tools` (message: "detach instead"); a tool may not be in both lists; every
 tool id must exist in the app's current catalogue. **New catalogue tools
 arrive blocked** in custom grants (they are in neither list). Tools removed by
 a package upgrade remain in the lists, are flagged `inert` in the UI and match
-nothing.
+nothing. (phase 6, P6-GITLAB2, D-572, D-573) A tool with `approval: always` cannot be in `allow_tools`
+(422 `tool_always_asks`, `details.tool_id`); it may be in `ask_tools`. A `full` grant is
+every tool **except** those `default: off` (`§A tool that is off by default, and one that always asks`), and an
+`approval: ask` or `always` tool still asks as `§A package's default of Ask` says.
+
+### A role grant (phase 6, P6-GITLAB2, D-572, D-573, SEC-203, C-1260, C-1267)
+
+An app may declare **roles** (`roles: [{ id, name, description, tools }]`, `09 §3.4`): named sets of its
+**tools** (never routes), listed from the narrowest to the widest. A grant of a connection of such an app may be
+**`mode = role`**: `{ mode: "role", role_id, ask_changes: bool, allow_tools? }`. It is what the dashboard
+writes for the **Role** control and the **Ask before changes / Change without asking** choice beside it (D-344;
+Reader has no write tool and shows no choice). `role_id` names a role of the app's **active** version.
+`allow_tools` holds, for a role grant, only the **always allowed** exceptions of an Ask-before-changes role
+(tools of the role's write group that were moved from asked to allowed, by **Always allow** or by hand;
+never an `approval: always` tool); `ask_tools` is empty. No other tool list is stored: the role says the rest.
+
+**Compilation** (derived rules of the grant, identity = that agent; the same transaction as the grant write; `agent`
+invalidation). Let `R` be the role's tools, `Rr` those in the read group, `Rw` those in the write group, and `Q`
+the tools of `Rw` that carry `approval: ask` or `approval: always`:
+1. `allow` target `connection{C, tools: Rr ∪ (if ask_changes = false: Rw ∖ Q) ∪ allow_tools}` (if non-empty);
+2. `allow + require_approval` target `connection{C, tools: (Q ∪ (if ask_changes = true: Rw)) ∖ allow_tools}`
+   (if non-empty; an `approval: always` tool is never in `allow_tools`, so it is always here);
+3. `block` target `connection{C}`: everything else, including every tool the role does not list, every
+   `default: off` tool the role does not list, and requests with no tool.
+
+So a role compiles to **at most its tools** and never anything wider (`custom`'s rule 3 has the same effect);
+`default: off` tools are allowed only if the role lists them (**Other reads** is in no role); an `approval: ask` or
+`always` tool asks under either choice unless a person set an `ask` tool to Allowed (it is then in
+`allow_tools`, which an explicit allow may do, `§A package's default of Ask`; **Merge** asks under Change
+without asking by default); an `always` tool is held by the evaluator whatever the rules say
+(`§A tool that is off by default, and one that always asks`), so being listed in rule 2 is the compile-time
+twin of that check. The rule names carry the role ("<Role>: allowed", "<Role>: asks first") for the traces.
+
+**Limits.** A role grant on an **organization's account** is refused `422 above_account_limit` (with `who_can`
+and `details.limit_role_id` / `details.limit`) when the role is **above the account's `max_role_id`** (later in
+the app's role list), or when the choice exceeds the account's `limit_level` as for any grant: a role with a
+write tool under `read`, `ask_changes = false` under `ask` (C-980, C-990, C-1261). A saved role grant above a limit
+that was lowered afterwards is lowered with it (same transaction, audited with `via: "limit"`, as for levels): a
+role above the new maximum becomes the **widest role not above it**, keeping `ask_changes`, and its
+`allow_tools` drop to what that role lists. A limit that names a role the active version no longer has reads as
+the **narrowest** role. SEC-203.
+
+**Other validation (422).** `role_unknown` (`details: { role_id }`: no such role in the active version),
+`roles_not_supported` (the app declares no roles), `role_grant_invalid` (`allow_tools` names a tool outside the
+role's write group, an `approval: always` tool, or `ask_tools` is not empty). Creating or editing a role grant
+needs the same permission as any grant (`04 §Permission matrix`); an agent's proposal cannot ask for a role
+above what the person may give. `custom_only` (`full_grant_forbidden`) is unaffected: a role is never `full`.
+
+**Recompilation when a package version activates.** A role is a list in the manifest, so an activation that
+changes a role's tools, or an app's `default`/`approval` of a tool, recompiles every role grant of the app's
+connections in the activation transaction (derived rules rewritten, `agent` invalidation per grant, an
+`allow_tools` entry the role no longer lists dropped). A version in which **a role gains a tool** (or a new
+role is wider than before, or a tool a role lists loses `approval`, or a tool `default: off` becomes on) is a
+**widening of that package** and is reported as one (`Widening::RoleGainsTool { app, role, tool }` in the
+permission diff, `09 §10`, C-1267): an uploaded or addon version is held for an instance administrator like any
+widening, a built-in one activates by itself (D-381) and the audit row names the role changes. A role that
+**loses** a tool narrows the grants at activation, with no hold. A role removed from a version converts its
+grants to `custom` with the tools the role had that still exist (never more), audited `grant.converted_by_app`.
+
+**Conversion when a version changes tool ids** (GitLab 2.0.0 and GitHub 3.0.0 are the first; phase 6,
+P6-GITLAB2, D-572, D-573, SEC-202, C-1266). A major version that replaces one-tool-per-endpoint ids with
+capability tools converts every grant **and every rule made from one** in the same transaction as the
+activation (one audit row per converted grant or rule, `grant.converted_by_app`, with `grant: { from, to,
+tools }`). The mapping from an old tool id to a new tool is: the old id **is a route id** of the new tool, or it
+is listed in the new tool's `replaces`; an old id mapped to no new tool maps to nothing. Then:
+- a **`full`** grant stays `full` (it is now every tool except those `default: off`; `approval: ask` and `always`
+  tools ask, so **Merge** and **Delete or overwrite** ask first under a converted full grant, which they did not
+  before);
+- a **`custom`** grant: a new tool is **Allowed** (in `allow_tools`) if **every** old tool that maps to it was
+  Allowed; **Asks you** (in `ask_tools`) if at least one was Allowed or Asks you but not all were Allowed;
+  otherwise it is in neither list, blocked. **No tool becomes allowed unless every old tool that maps to it was allowed**; the routes of that tool that had no old tool (a family of reads, a newly named endpoint) **come with it**, and the activation review says so (`routes_added`, C-1266). A mixed line asks, and the
+  grant's `ask_timeout_secs` stays. A tool that is `approval: always` is never in `allow_tools` (it goes to
+  `ask_tools` when its old tools were Allowed or Asks you). A `default: off` tool is converted by the same law,
+  so a new tool whose old tools did not exist is blocked;
+- **"Always allow" rules** (the rule made by an Always allow answer, and the Allowed exceptions of an
+  Ask-before-changes grant): converted by the same law, which for a new tool made of several old ones means the
+  exception holds only when all of them were allowed;
+- **hand-written block rules** that name old tool ids are **rewritten**: the `tools` list becomes every new tool
+  that any of its old ids maps to (never fewer than it forbade; a mapped tool may now cover more routes), the
+  rule keeps its other fields, and the count shows in the activation review (`rules_block_rewritten`, C-1266;
+  audited `grant.converted_by_app`-style, one row per rule);
+- **hand-written allow and ask rules** that name old tool ids are **not** converted: they match nothing after the
+  upgrade and the warnings panel lists them (`app_tool_inert`, as for removed tools); a rule with other targets
+  is untouched;
+- **role grants** do not exist yet at that point (the first version with roles is the one converting), so
+  nothing converts to them: a person chooses a role afterwards.
+The activation is held `pending_approval` with reason `converts_grants` and the impact shows the counts (`09
+§10`, C-412, C-1266); the permissions review says that **Merge now asks first** under a full grant and under Change without asking.
+Applying a conversion twice does nothing (it is keyed on the grant's current tool ids). A failed activation
+leaves grants and audit rows untouched.
 
 **App blocklists** (manifest `agent.default_blocklist`): when a connection is
 created, a `blocklist` derived rule is created in the connection's scope:
@@ -564,6 +724,17 @@ prefixes, method set) of the group — enforced by the plugin validator. For a
 connection grant the UI offers per tool **allow / ask / block**; "full" is a
 separate mode.
 
+(phase 6, P6-GITLAB2, D-572, D-573) **Tools are capabilities, and a line can open.** The table lists the app's
+**tools** (GitLab: fourteen; GitHub: fifteen), each with one sentence; a line opens to list its **routes** in
+words ("Review: approve a merge request, withdraw an approval") for people who want the detail, read only, from
+the catalogue (`GET /v1/apps/{app}`, C-1259). The choices of a line are what its tool allows: **Allowed**,
+**Asks you**, **Blocked**; a tool with `approval: always` offers **Asks you** and **Blocked** only (no
+Allowed); a `default: off` tool reads **Off** until a person names it, and Allowed or Asks you turns it on
+(Blocked is the same as Off, written as Off). For an app that declares roles, **Role** is the first control and
+the choice **Ask before changes / Change without asking** the second (`14 §Access`): picking one writes a role
+grant (`§A role grant`); opening **Custom…** from a role converts the grant to a `custom` grant holding the role's
+tools as they are now (the person is told, and the role is gone from that grant until they pick it again).
+
 ### Effective views
 
 `GET /v1/agents/{agent}/effective[?speaker=<user_id>]` (phase 2, RFE-005: the
@@ -578,6 +749,19 @@ candidate credential in scope: whether it is selected, by which rule(s), and for
 combined decision with the org-only decision exposed as `org_ceiling` so the UI
 can explain locks. Computed by running the evaluator over synthetic request
 facts per tool (one per tool's first method/path example).
+
+(phase 6, P6-GITLAB2, D-572, D-573, C-1263) **Per tool, with its routes.** The unit stays the **tool** (a
+decision is a tool's: rules do not see routes). Each tool entry also lists its **routes** (`route_id`, a sentence,
+the methods and path pattern as technical detail), and the synthetic request is run **once per route**: the
+tool's `decision` is the one of its first route that no pre-rule check blocks, and a route whose own result
+differs (a route with `scopes` the account lacks, `§Grants and their compilation`, tool scopes) carries its own
+`decision` and `reason`, so no line says Allowed for something one of its routes cannot do. A **fallback**
+tool is evaluated on its family path (`/api/v4/**`) the same way. Two tool-level facts are reported: `default:
+"off"` for a tool outside every whole-connection allow (its `decision` reads `block` with the reason "Off until
+someone turns it on." unless a rule names it) and `approval: "ask" | "always"` (an `always` tool's `decision` is
+`ask` whatever allows it, with the reason "A person always decides this." and no way to make it Allowed). For
+an account with a role grant the view also says which role and choice produced each decision (`reason.layer =
+"role"`).
 
 ## Authoring
 
@@ -646,6 +830,28 @@ facts per tool (one per tool's first method/path example).
 
 **Trigger**: final verdict `needs_approval` (an *ask* tool or an explicit
 require-approval rule). The hold mechanics are in `06 §Approval holds`.
+
+### Tool and route on the approval; what "Always allow" covers (phase 6, P6-GITLAB2, D-572, D-573, SEC-201, C-1264, C-1265)
+
+- **The record names both.** An approval row has `tool_id` (what a person allows) and `route_id` (the request shape
+  inside it that matched; `03 §Planned changes`). The card's title comes from the **route's** card
+  (`approvals.<route id>`, `09 §3.4`); its subtitle says the tool in a person's words ("Comment", "Merge").
+  For a request that matched a **fallback** tool the card is the **raw card** (the method, the decoded path,
+  the query string and the body, each whole, titled "a GitLab request Aurora has no description for"); a request
+  that cannot be shown whole is refused instead of held (`06 §Approval holds`). The decision, the audit rows
+  (`approval.decided`) and the transcript events carry `tool_id` and `route_id`.
+- **Always allow names what it will cover.** Because a tool covers several routes, the card offers it with the
+  coverage written out: "Always allow: Comment — comments, discussions and replies on issues, merge requests
+  and commits" (the tool's name and its one-sentence description, which the catalogue carries, C-1265). It
+  moves **the tool** (not the route) from asked to allowed for that agent and account, as before
+  (C-982), and for a role grant it adds the tool to the grant's `allow_tools` (`§A role grant`). The other
+  waiting approvals it also approves (FIX-331) are the ones of the same tool, whatever their route; the
+  Approvals page lists each with its route's title before the person confirms.
+- **Never offered, as before, and in one more case:** a hold with no rule (a package default of Ask,
+  `asked_by.kind = "package"`), and now any hold of a tool with **`approval: always`** (`can_always_allow` false,
+  `asked_by.always = true`, `§A tool that is off by default, and one that always asks`). An `always`
+  decision is refused `422 always_not_available`. The chat-platform cards never offered it.
+- **The raw card of "Other changes"** says so in its title and, in the subtitle, that this tool always asks.
 
 ### Approval deadlines (phase 2, RFE-011a, D-56)
 
@@ -1369,3 +1575,9 @@ of unavailable apps are dropped; requests get `app_unavailable`).
   (the decider gets 503 `audit_unavailable`; the approval stays `pending`).
 - Every proxied request → `request_log` with the deciding rule's
   `logical_id` and denormalized `rule_name` (survives deletion).
+  (phase 6, P6-GITLAB2, D-572, D-573, C-1265) The row, the trace and the approval record name **both** `tool_id`
+  and `route_id` (`merge` / `merge_merge_request`); `route_id` is null for a request with no tool, and equals
+  `tool_id` for an old-style tool. Refusals before any rule add decisions and reasons to the log's list:
+  `app_path_refused` (`refuse.paths`), `tool_default_off`, `push_too_many_refs` (a held push only); a near miss is logged
+  `app_untooled_blocked` with the route it nearly matched in the trace only. A grant converted by a package
+  activation is audited `grant.converted_by_app`, as before, with the counts of `§A role grant`.

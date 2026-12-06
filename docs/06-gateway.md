@@ -759,6 +759,21 @@ minted.
    stays in the pipe. Record `truncated`. (FIX-331 review) When a hold could occur and the
    identified tool's card shows a body value `whole`, its card reads up to
    `APPROVAL_WHOLE_BODY_PEEK` (rules keep their own prefix; `§Card lookups`).
+   (phase 6, P6-GITLAB2, D-572, D-573, SEC-199, C-1268) **A push's update list.** For a request that may
+   match a route with `git: push` and `push_updates` (`09 §3.4`), the step also buffers the **body prefix of the
+   push**: the receive-pack **command list** (one pkt-line per branch or tag: old id, new id, name, and on the
+   first line the capabilities; then a flush; the pack follows), at most `PUSH_UPDATES_PREFIX_MAX` (64 KiB
+   **after decoding**; only an identity or `gzip` `Content-Encoding` is decoded, anything else is "cannot be read
+   for certain"). The gateway reads the list and **stops at the flush**: it never reads the pack. A signed push's
+   certificate (`push-cert`), push options and a line it cannot parse count as unreadable. The buffered bytes
+   are forwarded first and the rest streams; a list read for certain is the same list upstream will read, because
+   nothing is rewritten. **Classification reads the whole list** within `PUSH_UPDATES_PREFIX_MAX`: a list that does
+   not end inside it is unreadable (so the stricter route), however many commands it has. The number of commands
+   decides nothing here; it matters only when the push is **held** (`§Approval holds`, `push_too_many_refs`).
+   **The probe.** Git first sends a 4-byte body `0000` (a flush alone) to ask whether a large push will be
+   accepted: it is an **empty list read for certain**, so `no_delete`, and its card line reads "No branch or tag is
+   changed". The discovery `GET …/info/refs?service=git-receive-pack` also belongs to the `no_delete` route (it
+   has no body and changes nothing). A push on a connection with no `push_updates` route buffers nothing extra.
 5. **App and tool identification.** (Phase 5, D-231) On a registered instance
    host, first select the registration whose base path covers the path (longest
    wins; none → no instance candidate) and use the app path from here on
@@ -771,7 +786,40 @@ minted.
    `params` conditions evaluated on the query, the urlencoded body prefix of step 4 or
    `x-amz-target`, fail closed: an absent, repeated, conflicting, undecodable or truncated
    parameter means the tool does not match, `09 §3.4 tools`). Unmatched requests to an app
-   host have `tool = None`. (phase 4, P4-GRANTS) The step-4 body prefix is also buffered when a
+   host have `tool = None`.
+   (phase 6, P6-GITLAB2, D-572, D-573, SEC-198..SEC-200, C-1268) **Routes, refused paths, near misses and
+   fallbacks.** A tool has routes (`09 §3.4`); identification yields a **tool and a route** (`route_id`), in
+   this order, with the same normalised path and the same hardening everywhere:
+   1. **The app's refusals first.** The refused inputs (FIX-339) and then **`refuse.paths`** (`{ methods, path }`
+      entries of the app's `refuse` block): a request whose method and path match one is answered 403
+      `blocked_by_policy` with `details.reason = "app_path_refused"` and a message in plain words (below),
+      whatever the credential, whatever the grant, before any route is tried; no credential is selected and
+      nothing is injected. The match uses the path rules of `07 §Matching primitives` with the same hardening
+      as a route (a format suffix on the last segment, a number segment with a leading zero or a non-digit,
+      a trailing slash and the encodings step 3 refuses do not let a request escape it).
+   2. **Named routes** in declaration order (non-fallback tools): the **first** route that matches is the
+      request's route and its tool the request's tool. A route with `graphql_fields` matches a GraphQL
+      document only when the document was **read for certain** and holds exactly one operation whose
+      top-level selection is exactly one field, named in the list; several fields, several operations,
+      top-level fragments, or a document that cannot be read for certain match **no** named route. A route
+      with `push_updates` matches by the push's update list (`no_delete` a list read for certain with no
+      deletion, an all-zero new id being a deletion; `delete_or_unreadable` a list with any deletion **or one
+      that cannot be read for certain**): the same push never matches the milder route when it deletes or
+      cannot be read, whatever order the routes are declared in. The count of commands does not choose the
+      route: `push_too_many_refs` applies only when the push is held (`§Approval holds`).
+   3. **Near miss.** A request that no named route matched, but that one **would** match if its hardening
+      were ignored (a format suffix, a number segment that is not plain digits, a refused query or body; **not**
+      an `except_path` hit), is **refused and never passes to a fallback**: it gets `tool = None` with
+      `near_route` set, and is blocked as an untooled request (403 `blocked_by_policy`, `reason =
+      "app_untooled_blocked"`) whether or not the app sets `block_untooled`; a query or body refusal the
+      route declares keeps its code (`tool_query_refused`, `tool_body_refused`, `request_input_refused`).
+   4. **Fallback tools** (`fallback: true`), tried **last**, in declaration order, only for what no named route
+      could be: the first fallback route that matches (a family path such as `/api/v4/**`, a method) is the
+      request's tool and route. A GraphQL document that matched no named route goes to the app's fallback
+      write tool ("Other changes", which always asks) when the app has one: the fail-closed classifier already
+      counts what it cannot read as a mutation (`07 §Matching primitives`), so it is never read as a query.
+   The snapshot loader and the linter reject a fallback declared before a named tool of its group, so the order
+   here is the order of the manifest. A request that is none of these has `tool = None`. (phase 4, P4-GRANTS) The step-4 body prefix is also buffered when a
    `form`-`params` tool may match, and the app's `grants` flags (`custom_only`,
    `block_untooled`) are read from the snapshot for step 7 (`07 §Grants and their compilation`).
 6. **Credential selection (ids only, nothing decrypted).** Among the
@@ -995,6 +1043,39 @@ upstreams on random ports keep working.
    (`retry-after: 1`) and its approval marked `abandoned`.
 
 Decisions are written by the API (`07 §Approvals`); first decision wins.
+
+### The raw card, `always` holds and the push card (phase 6, P6-GITLAB2, D-572, D-573, SEC-199, SEC-201, C-1264, C-1268)
+
+- **The hold records both.** `INSERT INTO approvals` fills `tool_id` and `route_id` (`03 §approvals`); the card is
+  the **route's** (`approvals.<route id>`), and the request-log row of the hold carries the same pair.
+- **`approval: always` holds.** For a tool with the default `always` (`07 §A tool that is off by default, and one
+  that always asks`) every request the policy allows becomes `needs_approval`, **including** one a rule names;
+  the hold's `rule_name` is "This app asks before this action" and `rule_logical_id` is null; the approval is
+  created with `asked_by.always = true`, so Always allow is never offered for it. Parking applies unchanged
+  (each resume consumes one specific approval; a grant of an `always` tool never exists). On `approved` the
+  step-4 re-evaluation above holds the same: the request is released, not asked again, but a request that would
+  now be refused still is.
+- **The raw card** (`approvals.<route id>: { title, raw: true }`, `09 §3.4`): for a request no route describes
+  (a fallback route). The card shows, **each whole**, the method, the decoded path, the query string (names and
+  values: the person must see what is sent; a parameter that carries a token or names another user is refused
+  earlier, `09 §3.4 apps[].refuse`), and the body. The title is the route's, "a GitLab request Aurora has no description for". The body must be **none or
+  JSON read for certain** (one reading: no repeated member name anywhere, a content type that says JSON or
+  none, `identity` encoding, read in full within `APPROVAL_WHOLE_BODY_PEEK`); a form, multipart, binary or
+  compressed body, a body that does not fit the card's budget, or a body read in part is **refused instead of
+  held**: 403 `card_text_not_whole` (the text of a row that does not fit) or 403 `tool_body_refused` (a body
+  of a kind a raw card does not show), with a sentence for the agent (below); no approval is created, so
+  **uploads never go through "Other changes"**. Nothing is cut and nothing is summarised. Parking is
+  never offered: its digest would not cover what a person did not see; a raw hold is always held live.
+- **The push card** (`source: push_updates` on a `git: push` route, SEC-199). When the request reached the hold
+  through a push, the card lists **each branch and tag** the update list names, one row per ref: "created
+  <name>", "updated <name>" or "deleted <name>", then the repository and the account whole, and the fixed line "A
+  forced update looks like any update; no file is shown." A push whose list could not be read for certain is
+  the stricter route (`07`) and its card says "The branches of this push could not be read." (the same row,
+  no refs). A push that is **held** and whose card would list more than `CARD_PUSH_REFS_MAX` (50) refs is
+  **refused instead of held** (`push_too_many_refs`, as `CARD_COMMIT_ACTIONS_MAX` does for a commit's actions):
+  no approval is created, and nothing is cut. A push that is allowed without a hold goes through whatever its
+  size. The card shows ref names as the push sends them, as untrusted plain text, each
+  whole (a name too long for a row is refused with `card_text_not_whole`).
 
 ### Card lookups (phase 6, P6-CARD-1, D-546, D-547, C-1242..C-1245, SEC-188)
 
@@ -1220,6 +1301,7 @@ dashboard URL to fix the problem when one exists.
 | `manual_approval_denied` / `manual_approval_expired` | 403 | holds; (phase 5 (D-138, moved from phase 4), RFE-011b) also an identical retry within the deny cooldown of a denied parked approval | `approval_id`; for the cooldown also `cooldown_until` (C-820) |
 | `approval_parked` | 403 | (phase 5 (D-138, moved from phase 4), RFE-011b) the request needs an approval whose deadline is long: it was **not sent**, the agent should end its turn and will be messaged; carries `x-should-retry: false` | `approval_id`, `expires_at`, `resume_window_secs`, `manage_url` |
 | `approval_limit_reached` | 403 | (phase 5 (D-138, moved from phase 4), RFE-011b) the agent has too many parked approvals pending or created too many this hour (`x-should-retry: false`) | `limit`, `per` (`pending` \| `hour`, C-820) |
+| `push_too_many_refs` | 403 | (phase 6, P6-GITLAB2, D-572, D-573, SEC-199, C-1268) a **held** `git push` whose card would list more than `CARD_PUSH_REFS_MAX` (50) branches or tags: refused instead of held, never cut; an allowed push that is not held is not affected (`x-should-retry: false`) | `count`, `limit` |
 | `gateway_restarting` | 503 | shutdown during hold | — |
 | `approval_store_unavailable` | 503 | cannot persist hold | — |
 | `gateway_degraded` | 503 | (phase 3, RFE-014) database unreachable and the identity, host or credential value is not in cache (fail closed for new state); not for an invalid token | `reason` (`database_unavailable` \| `credential_store_unavailable`), `retry-after: 5` |
@@ -1251,6 +1333,38 @@ The guidance decision list for upstream 401/403 without injection, in order:
 
 Upstream responses are passed through unchanged when a credential *was*
 injected (the agent should see the real upstream error).
+
+**Texts for the routes and fallbacks of an app (phase 6, P6-GITLAB2, D-572, D-573, SEC-198..SEC-201, C-1268).**
+Written for the agent, in plain words, with no internal id, section or decision number (D-483); `<app>` is the
+app's name ("GitLab"), `<method> <path>` the request as sent. They are the `message` of the refusal; the
+`details` are those of the code they belong to.
+
+- **`blocked_by_policy`, `details.reason = "app_path_refused"`** (the app refuses this address by name;
+  `details`: `reason`, `method`, `path`, `app_id`): "<app> does not allow agents to use <method> <path>. That
+  address deals with access tokens and keys, secrets and settings, who may do what in a project or group, or
+  another API Aurora keeps closed. It stays a person's job: tell the person what you need done and let them do
+  it in <app>. Trying another spelling of the same address will not work."
+- **A near miss** (`app_untooled_blocked`, with `details.near_route` set to the route's name in words, never its
+  id): "<method> <path> looks like an operation <app> has, but it is written in a way Aurora does not pass on (an
+  extra ending such as `.json`, a number that is not plain digits, or a part that is not allowed). Write the
+  address exactly as the operation lists it (`aurora-agent search`) and try again."
+- **A hold on a request that has no description** (the **Other changes** tool): the agent is not told anything
+  while it waits; the answers are the usual ones, and for this tool each carries one more sentence.
+  `manual_approval_denied` / `manual_approval_expired` / `approval_parked`: "This request has no description in
+  Aurora, so a person has to read the raw request to decide, every time. If what you want has a named
+  operation, use it instead (`aurora-agent search <words>`): those are shown in plain words and a person can
+  allow them ahead of time."
+- **`tool_body_refused`, `card_text_not_whole`, and `request_input_refused` on such a request**: "A person has to
+  be able to read everything this request sends before it goes. This one has a part that cannot be shown whole
+  (a file or form upload, a compressed or very long body, or a body read two ways). Send it as a short JSON body
+  or use a named operation." (The existing field-level sentences stay where a card names the field.)
+- **`push_too_many_refs`**: "This push changes <count> branches or tags, and a person can be shown at most
+  <limit> before approving, so none of it was sent. Push fewer at once (one branch per push is the safest) and
+  try again." It is given only when the push would have been held. A push whose list could not be read for
+  certain is **not refused**: it is held as **Delete or overwrite**, with a card that says so, and the agent is told only what any hold says.
+- **A held push** says what the card shows (`manual_approval_denied` and the others keep their text): a refusal
+  of a push that deletes a branch or tag adds "This push deletes a branch or tag, which a person has to approve
+  each time."
 
 ## Caches and invalidation
 
@@ -1486,6 +1600,13 @@ apply only to what the trait changes:
     buffered rows can hold gigabytes, and an insert past Postgres's message limit
     loses the connection, which is retried for ever. The cuts apply to the log only,
     never to the decision.
+  - (phase 6, P6-GITLAB2, D-572, D-573, C-1265) **Tool and route.** Every row of a request that identified a tool
+    also records `route_id` (null with no tool; equal to `tool_id` for an old-style tool), so the log, the trace
+    and the approval say both ("Merge" / `merge_merge_request`); a request refused by `refuse.paths` has neither.
+    The decisions `app_path_refused`, `tool_default_off` and `push_too_many_refs` join the list below (`03
+    §request_log`); the metrics' `decision` label gains them, and `route_id` is **not** a metric label (the count
+    of routes is unbounded by design). The P6-FRICTION count of holds and refusals on a fallback tool, per
+    path, is read from `route_id` and `path`.
   - (FIX-308) **Decisions.** `request_log.decision` takes only the values of the
     one list, `RequestDecision` in `aurora-db`; the gateway cannot record another.
     A new one needs a variant there and a migration that adds it to the CHECK
