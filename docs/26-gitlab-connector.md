@@ -506,7 +506,7 @@ and `create_commit_comment` (`POST …/repository/commits/:sha/comments`, `note`
 `line_type`); reads: the discussions of a merge request (list, one), an issue's and a commit's
 discussions, a commit's comments and the merge request's diff versions (`GET …/versions`: the
 `base_commit_sha`, `start_commit_sha` and `head_commit_sha` a position's `base_sha`, `start_sha` and
-`head_sha` take). Resolving, editing or deleting a note, draft notes and unapproving are not in the app (approving is, since 1.18.0).
+`head_sha` take). Resolving, editing or deleting a note, and draft notes are not in the app (approving is, since 1.18.0, and withdrawing one's own approval, since 1.19.0).
 The app's skill `gitlab-line-comments` gives the working JSON. **(CE 19.5.9, all posted for real)** an
 added line is `new_line` alone, a removed one `old_line` alone, an unchanged one both (one of them for an
 unchanged line is refused); a line that is not in the diff is `400` with `line_code … must be a valid
@@ -535,7 +535,7 @@ rest), and `gitlab-suggestions` says when to post one.
 
 **Typed operations (the app 1.11.0, FIX-336, D-558).** The merge request workflow is called by name with
 `aurora-agent call gitlab <operation> name=value …`: `create_merge_request` (no `target_project_id`: the card
-names the project of the path), `update_merge_request`, `merge_merge_request`, `approve_merge_request`, `create_merge_request_note`,
+names the project of the path), `update_merge_request`, `merge_merge_request`, `approve_merge_request`, `unapprove_merge_request`, `create_merge_request_note`,
 `create_issue_note`, `update_issue`, `create_branch`, `delete_branch` (a name with `/` would need `%2F`, which
 the gateway refuses: delete such a branch over git), `create_pipeline` (`variables:=<JSON list>`),
 `cancel_pipeline`, `create_commit` (the whole body with `--body @file`: its actions are a list of objects), and
@@ -624,15 +624,23 @@ one member `sha` (approve only if that is the head commit; GitLab answers 409 ot
 It has no `approval:` default: the grant and the person's rules decide whether it asks, as for the merge. It
 approves as the connected account, and GitLab's own approval rules say who may. `approval_password` is refused
 (`tool_body_refused`): an agent never sends a person's password, so a project that requires re-authentication to
-approve refuses the agent (401). Unapproving and reading the approval state are not in the app. The skill
+approve refuses the agent (401). Reading the approval state is not in the app. The skill
 `gitlab-review-merge-request` approves only when asked, with nothing blocking, and with `sha` = the reviewed head.
 An upgrade from 1.17.0 reports exactly this one new write tool.
+
+**Withdrawing an approval (app 1.19.0, FIX-353, D-570).** `unapprove_merge_request` is
+`POST /api/v4/projects/:id/merge_requests/:iid/unapprove`: digits-only number, no query string and **no body at all**
+(`refuse_body`: not even `{}`, so `tool_body_refused`); the typed operation sends none. The card names the project and
+the merge request. It has no `approval:` default, as the approve. GitLab withdraws the connected account's own
+approval only and answers 404 when the account has not approved. The skill withdraws an approval when a blocker
+turns up after approving (for example in commits pushed after the review) and says why. An upgrade from 1.18.0
+reports exactly this one new write tool.
 
 **Write cards show everything the write sends (FIX-338, D-555; app 1.12.0).** `create_issue`,
 `update_issue`, `create_issue_note`, `create_merge_request`, `update_merge_request`, `merge_merge_request`,
 `approve_merge_request`, `create_merge_request_note`, `reply_merge_request_discussion`, `reply_issue_discussion`, `create_commit_comment`
 (`note`, `path`, `line` an integer, `line_type`; GitLab runs `/tag` in a commit comment) and `create_pipeline`
-take no query string and only a JSON body sent as
+(`unapprove_merge_request` takes no body at all) take no query string and only a JSON body sent as
 `application/json` (`tool_query_refused`, `tool_body_refused`, on every send, asked about or not), holding only
 the members their typed operations declare; `target_project_id`, `auto_merge`, `merge_when_pipeline_succeeds`,
 `milestone_id`, `confidential`, `internal`, pipeline `inputs` and every other member are refused. `assignee_ids`
@@ -682,11 +690,11 @@ a `git push` or a merge carries no warning.
 
 **Numbers are digits only (app 1.17.0, FIX-346; `09 §3.4`, `number_segments`).** GitLab drops any suffix
 from an issue's or a merge request's number (`PUT …/issues/1.json` edits issue 1; checked on CE 19.5.9), so
-the 19 tools whose address holds an issue, merge request or suggestion number take digits there and nothing
+the 20 tools whose address holds an issue, merge request or suggestion number take digits there and nothing
 else: `get_issue`, `list_issue_notes`, `list_issue_discussions`, `update_issue`, `create_issue_note`,
 `reply_issue_discussion`, `get_merge_request`, `get_merge_request_diffs`, `list_merge_request_notes`,
 `list_merge_request_discussions`, `get_merge_request_discussion`, `list_merge_request_versions`,
-`update_merge_request`, `merge_merge_request`, `approve_merge_request`, `create_merge_request_note`,
+`update_merge_request`, `merge_merge_request`, `approve_merge_request`, `unapprove_merge_request`, `create_merge_request_note`,
 `create_merge_request_discussion`, `reply_merge_request_discussion`, `apply_suggestion`. Anything else is no tool and is refused, under every
 grant and whatever credential wins, so a rule that names the tool still holds it. A number with a leading zero
 (`007`) is refused too. So is a format suffix on any other tool's address (`…/notes.json`,

@@ -281,12 +281,32 @@ const GITLAB_NUMBERED: [&str; 18] = [
 /// reports, as every earlier new tool did.
 #[test]
 fn gitlab_1_18_0_adds_approve_and_widens_nothing_else_of_1_17_0() {
-    let w = check_upgrade("gitlab", "1.17.0", "1.18.0");
+    let w = check_upgrade_to(
+        "gitlab",
+        "1.17.0",
+        "1.18.0",
+        "tests/fixtures/previous/gitlab-1.18.0.yaml",
+    );
     assert_eq!(
         w,
         [aurora_registry::diff::Widening::NewTool {
             app: "gitlab".to_owned(),
             tool: "approve_merge_request".to_owned(),
+            write: true,
+        }]
+    );
+}
+
+/// (FIX-353, D-570) 1.19.0 adds the write tool `unapprove_merge_request` and nothing else an
+/// upgrade reports.
+#[test]
+fn gitlab_1_19_0_adds_unapprove_and_widens_nothing_else_of_1_18_0() {
+    let w = check_upgrade("gitlab", "1.18.0", "1.19.0");
+    assert_eq!(
+        w,
+        [aurora_registry::diff::Widening::NewTool {
+            app: "gitlab".to_owned(),
+            tool: "unapprove_merge_request".to_owned(),
             write: true,
         }]
     );
@@ -319,8 +339,23 @@ fn check(id: &str, previous: &str, shipped: &str) {
 
 /// The shared checks of an upgrade; returns what it widens (the caller says what is allowed).
 fn check_upgrade(id: &str, previous: &str, shipped: &str) -> Vec<aurora_registry::diff::Widening> {
+    check_upgrade_to(
+        id,
+        previous,
+        shipped,
+        &format!("../../plugins/builtin/{id}/plugin.yaml"),
+    )
+}
+
+/// The same, to the manifest at `new_path` (a kept fixture when a step is not the shipped one).
+fn check_upgrade_to(
+    id: &str,
+    previous: &str,
+    shipped: &str,
+    new_path: &str,
+) -> Vec<aurora_registry::diff::Widening> {
     let old = read(&format!("tests/fixtures/previous/{id}-{previous}.yaml"));
-    let new = read(&format!("../../plugins/builtin/{id}/plugin.yaml"));
+    let new = read(new_path);
     assert_eq!(old.package.version, previous);
     assert_eq!(new.package.version, shipped, "{id}: shipped version");
     assert!(
@@ -498,9 +533,10 @@ fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening()
 }
 
 /// What the shipped GitLab version widens of `previous`: the three Git LFS tools (new tools,
-/// FIX-344) and, from 1.18.0, `approve_merge_request` (FIX-352), and nothing else.
+/// FIX-344), from 1.18.0 `approve_merge_request` (FIX-352) and from 1.19.0
+/// `unapprove_merge_request` (FIX-353), and nothing else.
 fn adds_only_git_lfs(previous: &str) {
-    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.18.0")
+    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.19.0")
         .into_iter()
         .map(|w| match w {
             aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
@@ -515,6 +551,7 @@ fn adds_only_git_lfs(previous: &str) {
             ("gitlab", "git_lfs_fetch", false),
             ("gitlab", "git_lfs_force_unlock", true),
             ("gitlab", "git_lfs_push", true),
+            ("gitlab", "unapprove_merge_request", true),
         ]
         .map(|(a, t, w)| (a.to_owned(), t.to_owned(), w))
     );

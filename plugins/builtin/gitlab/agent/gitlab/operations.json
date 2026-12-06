@@ -523,6 +523,18 @@
       "tool": "approve_merge_request"
     },
     {
+      "id": "unapprove_merge_request",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}/unapprove",
+      "summary": "Withdraw your approval of a merge request (a write)",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" }
+      ],
+      "tool": "unapprove_merge_request"
+    },
+    {
       "id": "list_merge_request_notes",
       "method": "GET",
       "path": "/api/v4/projects/{project}/merge_requests/{iid}/notes",

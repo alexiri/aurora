@@ -943,6 +943,13 @@ async fn the_gitlab_workflow_operations_are_called_by_name() {
             format!("{p}/merge_requests/3/approve"),
             json!({"sha": "abc123"}),
         ),
+        // Withdrawing an approval sends no body at all, not even `{}`.
+        (
+            vec!["unapprove_merge_request", "project=42", "iid=3"],
+            "POST",
+            format!("{p}/merge_requests/3/unapprove"),
+            Value::Null,
+        ),
         (
             vec![
                 "create_merge_request_note",
