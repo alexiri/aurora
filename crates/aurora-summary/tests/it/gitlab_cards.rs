@@ -242,6 +242,18 @@ fn an_approval_shows_the_merge_request_and_the_commit_it_is_for() {
     assert_eq!(value(&s, "Only if the branch is at (sha)"), "3f2a9c1d");
 }
 
+/// (FIX-353) Withdrawing an approval names the merge request and has nothing else to show.
+#[test]
+fn withdrawing_an_approval_shows_the_merge_request() {
+    let path = "/api/v4/projects/42/merge_requests/3/unapprove";
+    let (s, why) = card_at("POST", "unapprove_merge_request", path, &json!({}));
+    assert_eq!(why, None);
+    assert_eq!(s.title, "withdraw an approval of a merge request");
+    assert_eq!(value(&s, "Project"), "42");
+    assert_eq!(value(&s, "Merge request"), "3");
+    assert_eq!(s.fields.len(), 2);
+}
+
 fn b64(s: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(s)

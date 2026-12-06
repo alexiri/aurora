@@ -46,7 +46,7 @@ commit comments, pipelines, jobs and job logs, branches, commits, repository fil
 
 Changing things is a separate permission and is held for approval: creating or updating issues and
 merge requests, commenting, starting a discussion on a merge request (on a line, several lines or a
-file), replying in an issue or merge request discussion, commenting on a commit, merging, approving a merge request, running,
+file), replying in an issue or merge request discussion, commenting on a commit, merging, approving a merge request or withdrawing your approval, running,
 retrying or cancelling pipelines, creating or deleting branches, committing and changing files, and
 `git push`. These writes send one JSON body, and the approval shows what is in it; for a line comment it
 shows the file and the line or lines. For a commit or a file write it lists each file, what happens to it
@@ -57,8 +57,8 @@ when it changes CI configuration (`.gitlab-ci.yml` or anything under `.gitlab/`;
 configuration elsewhere gets no warning for that file) or who must review (`CODEOWNERS` at the root, in
 `docs/` or in `.gitlab/`). A `git push` shows no files, so it carries no such warning, and neither does a
 merge. A commit cannot start from another project. Resolving discussions, editing or
-deleting comments and withdrawing an approval are not available. An approval is made as the connected
-account; a project that asks for a password to approve refuses the agent.
+deleting comments are not available. An approval, and its withdrawal, is made as the connected
+account (it can withdraw only its own); a project that asks for a password to approve refuses the agent.
 
 Uploading Git LFS files, locking files and releasing the account's own locks is its own permission beside
 `git push`, held for approval the same way. The approval shows the repository, the number of objects and their

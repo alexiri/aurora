@@ -257,6 +257,36 @@ fn every_body_key_a_write_card_reads_is_a_field_of_its_operation() {
     );
 }
 
+/// (FIX-353) Withdrawing an approval is a typed write that sends nothing: no body fields, and a
+/// card that reads no body.
+#[test]
+fn withdrawing_an_approval_is_a_typed_write_without_a_body() {
+    let (m, snap) = snapshot();
+    let shipped = shipped_ops();
+    let mut unstated = shipped.clone();
+    for o in &mut unstated.operations {
+        o.tool = None;
+    }
+    let now = rendered(&m, &snap, &shipped);
+    let matched = rendered(&m, &snap, &unstated);
+    let id = "unapprove_merge_request";
+    let op = find(&now, id);
+    assert_eq!(op["source"], "package");
+    assert_eq!(op["tool"], id);
+    assert_eq!(op["method"], "POST");
+    assert_eq!(op["access"], json!({"A": "approval"}));
+    assert_eq!(find(&matched, id)["tool"], id);
+    assert!(tool_ids(&m, true).contains(id) && !tool_ids(&m, false).contains(id));
+    let o = shipped.operations.iter().find(|o| o.id == id).unwrap();
+    assert!(o.body.is_none(), "{id} declares a body");
+    let mut read = BTreeSet::new();
+    card_keys(
+        &serde_json::to_value(m.apps[0].approvals.get(id).expect("a card")).unwrap(),
+        &mut read,
+    );
+    assert!(read.is_empty(), "{read:?}");
+}
+
 /// (FIX-352) Approving a merge request is a typed write like the merge: the gateway picks its tool
 /// from the request, a grant that asks for writes asks for it, and its card reads only `sha`, a
 /// field the operation declares.

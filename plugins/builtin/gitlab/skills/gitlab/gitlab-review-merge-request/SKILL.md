@@ -40,6 +40,8 @@ good". Approving is not part of every review.
   in your answer.
 - Always send `sha`: the head commit you reviewed (`get_merge_request`, field `sha`). A commit pushed after your
   review is then not approved by you. If GitLab answers 409, the branch moved: read and review what changed first.
+- If you approved and then find something that should block the merge (for example in commits pushed after
+  your review), withdraw your approval (`unapprove_merge_request`) and say why in your answer.
 - Never approve a merge request that the connected account authored or pushed to.
 - Say in your answer that you approved. If GitLab refuses (for example 401 because the project asks for a password
   to approve), say so; you cannot approve it.
