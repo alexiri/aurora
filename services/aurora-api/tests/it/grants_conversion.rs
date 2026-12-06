@@ -11,7 +11,7 @@
 
 use crate::common::*;
 use crate::grants_roles::{FALLBACK_TESTS, SETUP_DOC, YAML as NEW_YAML};
-use crate::plugins_lifecycle::{Admin, setup};
+use crate::plugins_lifecycle::Admin;
 use http::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;

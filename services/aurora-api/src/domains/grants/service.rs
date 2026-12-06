@@ -1671,7 +1671,7 @@ fn lower_role(
         return None;
     }
     if custom {
-        let grant = (!(allow.is_empty() && ask.is_empty())).then(|| PutConnectionGrant {
+        let grant = (!(allow.is_empty() && ask.is_empty())).then_some(PutConnectionGrant {
             mode: GrantMode::Custom,
             allow_tools: allow,
             ask_tools: ask,
