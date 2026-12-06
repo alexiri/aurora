@@ -300,6 +300,76 @@ Rules (linter, violation codes `agent_operations_*`; the file is rejected as a w
   state it; it MUST exist in the app's catalogue (`agent_operations_tool`). Absent → the
   renderer computes it (§5.4).
 - Size: at most `AGENT_OPERATIONS_FILE_MAX`, UTF-8 text as §3.2.
+- (phase 6, P6-GITLAB2, D-572, D-573) **`route`** (optional): the id of a route of the app's catalogue
+  (`09 §3.4`), for an app whose tools have routes. A typed operation (one an agent calls by name) states the
+  route it is: its **tool** follows from it (the route's tool), so `tool` is then omitted, and if both are
+  stated the route must belong to that tool (`agent_operations_route`, also for an unknown route id). Absent,
+  the renderer computes the route as it computes the tool (§5.4) and takes the tool from it. A `route`
+  or a computed route that belongs to a **fallback** tool is refused (`agent_operations_fallback`: the escape
+  hatch is never advertised as an operation), and so is an operation whose method and path a `refuse.paths`
+  entry covers (`agent_operations_refused`). The field is a help for `aurora-agent` and the access words;
+  the **gateway names the route of every request itself** from the request, never from this file (SEC-91).
+  A package whose app has no routes states `tool` as before.
+
+### 3.6 Operations of an app whose tools are capabilities (phase 6, P6-GITLAB2, D-572, D-573, Q-P6-GL2-6)
+
+GitLab 2.0.0 and GitHub 3.0.0 (`26 §The GitLab app 2.0.0`, `28`) have 14 and 15 tools reaching hundreds of
+routes, and a vendor description of 1,300 to 2,000 operations each. The index is **not the whole API**:
+
+- **Generated from the vendor's description.** `aurora plugin import-openapi <file> --app <id> --manifest
+  <plugin.yaml> [--overlay <file>]` reads the description (**OpenAPI 3.x**: GitLab's `openapi_v3.yaml`, GitHub's
+  `github/rest-api-description` for github.com and the oldest supported GHES; no Swagger 2 and no conversion
+  step, the package's `api_spec` names the v3 file) and, with `--manifest`, keeps **only the operations that the
+  gateway's matcher (`aurora-registry`, the same function) assigns to a non-fallback route**: the families
+  (`GET …/merge_requests/**`) and the named routes. Everything else is left out: what a **fallback** tool would
+  catch (**Other reads**, **Other changes**), what `refuse.paths` covers, and what no route matches. Listing
+  what "Other changes" could reach would advertise the escape hatch as the normal way. A description path
+  written with an optional segment (GitLab's `(-/)`) is expanded into the real paths before matching. Each
+  generated entry carries the `route` that matched; its `tool` follows from it. Deterministic, sorted and
+  stable, so CI regenerates it and fails on drift, as before (§10).
+- **A hand-kept overlay** (`agent/<app_id>/operations.overlay.json`, the same format as §3.5, merged by
+  **method and path**) for the operations agents use most: the stable `id` (the description's own
+  operation ids are generated names), a better one-line `summary`, parameter notes (`description`), the
+  warning that a `/` inside a name cannot be sent as `%2F` (the gateway refuses it: use the numeric id), and
+  `project` or `items` where the generator cannot tell. An overlay entry wins field by field over the generated
+  one; an overlay entry that matches no generated operation is added (a typed write, a git route); one that
+  names a fallback route or a refused path is `agent_operations_fallback` / `agent_operations_refused`.
+- **Bounded.** The merged file is at most `AGENT_OPERATIONS_MAX` (2 000) operations and
+  `AGENT_OPERATIONS_FILE_MAX` (512 KiB): the import **fails with the counts** when it would exceed them
+  (never a silent cut), and the author narrows what the families cover or shortens the overlay. GitLab's
+  is about 176 reads, the typed writes and the overlay; GitHub's about 131 reads.
+- **Not in the index, by design:** a request that lands on a fallback tool still works for a person who allows
+  it, through `aurora-agent call … --path` (§10a), but no operation names it.
+
+**What an agent is told when it lands in a fallback.** The texts are the gateway's (`06 §Guidance responses`:
+plain words, no internal id, section or decision number, D-483); this file only fixes what an app **file**
+may say, so that the two agree:
+- **Other reads while Off** (a read that no named route covers, with no rule naming the tool): refused
+  `403 blocked_by_policy`, `details.reason = "tool_default_off"`; the text says: "<app> has this read, but it is
+  switched off for you: a person can turn it on in <Agent>'s access. If a named operation does what you need,
+  use it (`aurora-agent search <words>`)." The skills of the app say the same in one line and never tell an
+  agent to try another spelling of the address.
+- **Other changes** (a change that no named route describes): not refused; it is **held every time**, and the
+  hold's answers carry the sentence of `06`: "This request has no description in Aurora, so a person has to
+  read the raw request to decide, every time. If what you want has a named operation, use it instead
+  (`aurora-agent search <words>`): those are shown in plain words and a person can allow them ahead of
+  time." A body that cannot be shown whole (a file or form upload) is refused with the text of `06`
+  (`tool_body_refused`, `card_text_not_whole`): "Send it as a short JSON body or use a named operation."
+- **A refused address** (`app_path_refused`) and **a near miss** (`app_untooled_blocked`) have the texts of `06`;
+  an app's skills may link neither to the other.
+- `aurora-agent search` finds the named operations first, so an agent reaches **Other changes** only on purpose;
+  `tools.md` (§5.2) states both fallbacks' access in one line each.
+
+**App content that goes with the index.** The skills stay task-shaped (review a merge request, a failed
+pipeline, line comments, suggestions, a ticket's merge requests, LFS) and gain **scripts** in
+`skills/<app>/<skill>/scripts/` (executable, §3.2) for the several-call jobs, as the Grafana app has:
+for GitLab, **one command for everything needed to review a merge request** (the merge request, its diffs,
+its discussions and the last pipeline, in the review skill) and **one for a ticket's merge requests across a
+group** (the conventions skill; `list_group_merge_requests` and `search_group`); GitHub the same for a pull
+request. A script calls named operations through `aurora-agent call`; it is run by the agent in its own
+sandbox with its own access (§12, SEC-150), so a script step that lands on a tool the person has not allowed
+is asked or refused like any call, and the script says so in its output. Skills and scripts cite no internal
+section, ticket or decision id (D-483).
 
 ## 4. Ingest, storage, snapshot
 
@@ -404,6 +474,16 @@ workspace and organization policy can be stricter than this list, never looser.
   `allowed` only for a `full` grant of an app without `grants.block_untooled` (`09 §3.4 grants`).
   Built-in `microsoft-365` has it (D-504), so its agents see that section as `blocked` under every
   grant, and its skills say that mail goes out only through `send_mail`.
+- (phase 6, P6-GITLAB2, D-572, D-573) **An app whose tools have routes** (§3.6) lists **one line per tool**
+  (14 or 15), in catalogue order, with the tool's name and its one-sentence description and, after the
+  access, the routes in words only when the tool has at most four (otherwise "and N more operations: `aurora-agent
+  search`"); never the fallback routes. The last section is replaced by two lines, **Other reads** and **Other
+  changes**, each with its access. **Access** for a grant of `mode = role` (`07 §A role grant`) is computed as
+  the grant compiles: a tool of the role is `allowed` or `approval` as `ask_changes` and its `allow_tools`
+  say, a tool outside the role `blocked`; a `default: off` tool is `blocked` unless the grant names it; a tool
+  with `approval: always` is `approval` at best, never `allowed`, under every grant (a `full` grant included);
+  a tool with `approval: ask` is `approval` unless named in `allow_tools`. The header names the role: "Access
+  for A: Contributor, asks before changes". The advisory rule below holds as it does for every grant.
 - It is **not** the effective view (`07 §Effective views`): hand-written rules, conditions,
   rate limits and the speaker are not evaluated, because the effective view depends on who is
   speaking and policy publication does not resync homes. The header says so. The table can
@@ -472,6 +552,14 @@ the platform. Format `aurora.app-api/1`:
     `params`. (FIX-336) A tool with several methods also lists them all as `methods`, right after
     `method`; no other entry has that key. `aurora-agent` calls these only with an explicit
     `--path` (§10a).
+- (phase 6, P6-GITLAB2, D-572, D-573) **`route`**: every operation of an app whose tools have routes carries
+  `route` (the route id, or `null`) right after `tool`; `tool` is the route's tool, computed with the gateway's
+  own matcher (§3.5). The `catalogue` source lists **one entry per route** of a non-fallback tool that no package
+  operation maps to (a git route or a family has one entry with its path pattern, called with `--path`); a
+  **fallback tool has no entry** (§3.6). `untooled` stays and is `blocked` for these apps (an address outside
+  every route is refused); a new key **`fallbacks`** carries `{ "<tool id>": { "A": "<state>" } }` for Other
+  reads and Other changes, so `aurora-agent` can tell an agent that a request without an operation would be
+  switched off or held, in the words of §3.6. A reader that does not know `route` or `fallbacks` ignores them.
 - **`access`**: per account, the vocabulary and the grant-row rule of §5.2 applied to `tool`;
   an operation without a tool takes the `untooled` state. Advisory exactly as `tools.md` is
   (SEC-91).
@@ -685,6 +773,10 @@ index of a large API is the operations file, searched with `aurora-agent` (§10a
   writes **no** `operations.md` or `ops-<tag>.md` and no `guide:` entries: `aurora-agent search`
   and `describe` serve the index (§10a). The author reviews the skeleton (overlap order, `params`
   classifiers, which operations deserve a tool); the linter remains the authority.
+  (phase 6, P6-GITLAB2, D-572, D-573) For an app whose tools have routes, `--manifest <plugin.yaml>` and
+  `--overlay <file>` make the import **limited to what the named tools reach**, merged with the hand-kept
+  overlay, and checked against the limits (§3.6); `tool` and `route` come from the gateway's matcher
+  instead of the skeleton, and no catalogue skeleton is printed.
 
 ## 10a. `aurora-agent`: one command to search, describe and call (P5-GUIDE-6/7, D-296, D-297)
 

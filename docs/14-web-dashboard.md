@@ -2147,7 +2147,8 @@ structure for every level". Members don't see Manage, D-508(e).)
     carry a "Custom access only" badge; a conversion by an upgrade appears as a notice on the
     affected agent's Access tab ("Access for <app> was converted from full to custom by an
     app update"), and the plugin approval screen shows the "N agent grants will be converted"
-    banner next to the reconnect banner. Grants: connections (full / custom with allow/ask/block per
+    banner next to the reconnect banner (phase 6, P6-GITLAB2, D-572, D-573: for a version that renames or merges
+    tools the review also shows the conversion counts and the routes added, §17). Grants: connections (full / custom with allow/ask/block per
     tool, read/write groups, wildcard umbrellas only where valid, inert-tool
     flags; the editor is the shared `GrantForm`, also used by "Give agents access"), secrets, LLM keys; "effective" view with org-ceiling explanations.
     (phase 4, FIX-021, D-136; **no longer shown here since P5-POLISH-6, D-385**: Access has only the
@@ -3596,6 +3597,9 @@ No row shows a rule id, a host pattern or the word "secret".
   - **Change without asking**: "<Agent> may make changes on its own."
 
   Websites, AI keys and apps that can only read have no choice to make: the agent can use them or not.
+- (phase 6, P6-GITLAB2, D-572, D-573) **Apps that declare roles** (GitLab, GitHub) replace the three cards by
+  **Role** (Reader, Reviewer, Contributor, Maintainer) and, beside it, **Ask before changes / Change without
+  asking** (not shown for Reader); What exactly? has one line per tool and opens to its routes: §17.
 - **One setting, not two.** A workspace's account has no access setting of its own: each agent's access
   is the whole decision, and one save applies it (C-980). There is no separate "read-only connection" to
   keep in step, whether one agent uses the account or several.
@@ -3779,7 +3783,9 @@ most frequent thing a person does in Aurora. It must be quick to read and quick 
   - **Block**: the request is refused and the agent is told.
 
   A question asked by a rule (§Information architecture, Internet access) offers Allow once and Block,
-  with "Asked by the rule <name>".
+  with "Asked by the rule <name>". (phase 6, P6-GITLAB2, D-572, D-573) **Always allow** names the tool and what it
+  covers ("Always allow: Comment — comments, discussions and replies on issues, merge requests and commits") and is
+  not offered when the app always asks before the action; the raw request and the push have their own cards: §17.
 - **Where questions appear.**
   - **In the conversation**, as a card at the point where the agent paused, for people who can see that
     conversation. People who cannot answer see "Waiting for <names>".
@@ -4062,6 +4068,8 @@ keyboard-focusable labelled region that scrolls by itself (long lines scroll ins
 - An organization's account carries the limit on its row (§2). Only org owners and admins can change the
   limit, reconnect it, turn it off or remove it. Lowering the limit lowers the access of the agents above
   it, and the confirmation names how many ("3 agents go from Change without asking to Read only").
+  (phase 6, P6-GITLAB2, D-572, D-573) For an app with roles the limit is also **by role** ("Agents may at most:
+  Contributor"): §17.
 - Workspace owners see the organization's accounts in their own Accounts list and in the journey, marked
   "Shared by <org>". They can give them to their agents, within the limit, and cannot change them.
 - When **Connect** asks where to connect, it lists **For the whole organization** first, then the
@@ -4398,6 +4406,140 @@ higher role to fill a gap.
   each one's reason listed under the field. A 422 `space_closed` on adding shows the same sentence.
 - Test ids: `where-agents-answer`, `channel-limit`, `channel-list-<integration>`, `binding-closed`,
   `agent-effective-rules`.
+
+### 17. Roles, tools as capabilities and the raw request (phase 6, P6-GITLAB2, D-572, D-573, SEC-199..SEC-203, C-1259..C-1269)
+
+For an app that is written as **tools that are capabilities** (`09 §3.4`: GitLab 2.0.0 has 14, GitHub 3.0.0 has 15),
+the access screens of §2, §5, §8 and §11 change in the places below and nowhere else. An app **without roles** keeps
+the three choices of §2 exactly; an old-style app (one route per tool) keeps today's table. Every part is built from
+the existing primitives; nothing here adds a new one beyond a composition named in each bullet. Both themes, tokens
+only, no horizontal scroll at 390 px (the cards stack, the table becomes stacked rows). No screen shows a tool id, a
+route id, a role id or a rule id outside **Technical details**.
+
+- **Two controls, where access is set.** For an app whose catalogue says `roles` is not empty (`has_roles`, C-1259),
+  the **row** (§1), the **journey** (§3) and the **picker** (§1) show, in place of the three cards:
+  1. **Role**, a `ChoiceCards` (`ui/choice-cards`, legend "What <Agent> may do in <App>") with the app's roles in
+     the manifest's order, each with its name and its one sentence from the catalogue (`AppRole`): **Reader**
+     ("Read, change nothing."), **Reviewer**, **Contributor**, **Maintainer**. Recommended: **Reader**. The cards
+     are the ones `AccessChoice` (`components/accounts/access-choice.tsx`) draws, so the choice is one component
+     with two modes (`levels` and `roles`), not a second one.
+  2. Beside it (below it at 390 px), **When it changes something**, the existing choice of D-344 as a second
+     `ChoiceCards` of two cards, **Ask before changes** (recommended) and **Change without asking**, with the
+     sentences of §2. It is **not shown for Reader** (nothing to change; Reader is today's Read only) and appears
+     when a wider role is picked. The note under it says what the app asks about regardless: "Merge and Delete or
+     overwrite always ask first, and so does anything the app has no description for." (the tools of the role with
+     `approval`, named from the catalogue; for an app that has none, no note).
+  3. Saving writes one role grant (`PUT …/grants/connections/{conn}` with `mode: "role"`, `role_id`,
+     `ask_changes`, C-1260); the save bar and the confirmation sentence are those of §2 ("Saved"). The **Custom…**
+     link under the controls opens What exactly? (below); **choosing a table line there converts the grant to
+     Custom**: a `Notice` before the first change says "This turns Reviewer into Custom: the actions below are the
+     role's today, and the role is gone from this account until you pick it again.", and the save writes
+     `mode: "custom"` with the role's tools as they stand (`07 §A role grant`).
+  4. **Always allowed changes** (§2) work as before under a role with Ask before changes: "Always allowed:
+     Comment" with a remove button; they are the grant's `allow_tools` (C-1260, `AgentAccess.always_allowed`).
+  5. The row summary and the agent's summary sentence (§8) read the role: "It asks you before changing anything in
+     GitLab, as a Contributor." (Ask) / "It can change GitLab without asking, as a Contributor, except Merge."
+     (Act) / "It can read GitLab." (Reader). An agent in Custom keeps "has custom access".
+- **Roles above the limit.** A role above the organization's limit is not offered; the `AccessChoice` note reads
+  "Limited by <org>: at most <Role>" with who can change it (`WhoCan`), as for a level (§2).
+- **What exactly?: one line per tool.** The table (`actions-table.tsx`; it keeps `PermissionGroups`' grouping
+  Read, Write and the `Select` per row, `Badge` for the state, and stacks as rows on a phone through
+  `ResponsiveTable`) lists **the app's tools**: 14 lines for GitLab and 15 for GitHub, each with the tool's name,
+  its one-sentence `description` under it and the choice **Allowed · Asks you · Blocked**. A line opens (a `Fold`,
+  closed, "What it covers", `aria-expanded`) to **list its routes in plain words**, one line each, from
+  `routes[].summary` ("Approve a merge request", "Withdraw an approval"), and under **Technical details**
+  (`TechnicalDetails`) the methods and the path pattern of each route. A route with its own result (C-1263) says
+  so on its line: "Not allowed here: the account's token lacks the permission." with the reason in words.
+  Computed by the shared function (C-1263); read-only for people who may not change the access (§8).
+  - **A tool that is off by default** (`default: "off"`, "Other reads"): the line says **Off** (a `Badge`, the
+    state of Blocked, not red) with "Off until someone turns it on." The choice is **Off · Allowed · Asks you**;
+    choosing Allowed or Asks you names the tool in the grant's `allow_tools`/`ask_tools` and turns it on.
+    A role does not include it, so under a role it stays Off; turning it on converts the grant to Custom
+    (the same notice).
+  - **A tool that always asks** (`approval: "always"`, "Other changes"): the choice is **Asks you · Blocked**
+    only, no Allowed, and the line says "The app always asks before this action." with a `Badge` "Always asks";
+    Reader and Reviewer show it as Blocked. A role that lists it (Maintainer) shows Asks you under either
+    choice. A write of `allow_tools` with it is refused by the server (`tool_always_asks`); the control does not
+    offer it, so the refusal is only ever seen by an API client.
+  - **A tool that asks first by default** (`approval: "ask"`: Merge, Delete or overwrite) reads "Asks first (app
+    default)" as in §2 (P5-TOOLASK): Allowed is the override, also under Change without asking.
+  - Under **Ask before changes** a change line set to Allowed is the same as Always allow (§2).
+  - The note "Requests that are not in the tool list are always blocked" of `block_untooled` (§Access, phase 4)
+    is dropped for an app that has fallback tools: what no named tool covers now has two lines, **Other reads**
+    and **Other changes**. It stays for an app without them.
+- **Always allow names what it covers.** An approval card (§5) that can offer it says, on the button and in the
+  confirmation, "Always allow: Comment" with the line "Comments, discussions and replies on issues, merge
+  requests and commits." under it, from `always_allow.tool.name` and `always_allow.covers` (C-1265); the answer
+  toast uses `always_applied.covers`: "<Agent> will no longer ask before: comments, discussions and replies on
+  issues, merge requests and commits." The Approvals page lists the other waiting requests it would also approve,
+  each with its route's title (FIX-331), before the person confirms. **Not offered on a hold of a tool that always
+  asks** (`can_always_allow` false, `asked_by.always`): the card says "This app always asks before this action."
+  where Always allow would be, and offers Allow once and Block only. The chat cards never offered it.
+- **The raw request** (a hold of "Other changes"): the card is titled **"a GitLab request Aurora has no
+  description for"** (the subtitle "Other changes · always asks"), and its rows are `Method`, `Path`, `Query` and
+  `Body` (C-1264), **each whole**: Method and Path are untrusted plain text in a monospace value (the text style
+  the card's `dl` already has with `font-mono`, `break-all`), and Query and Body are `QuotedBlock`s
+  (`ui/quoted-block`: monospace, line breaks kept, labelled scrolling region, never markup, no tooltip, never
+  cut; "Show all N lines" only for height, as in §5 "Text a request proposes"). A request that cannot be shown whole
+  is never held (the agent is refused, `06`), so the card never has a "could not be shown" state. **Parking is
+  never offered** on it ("Answer later" is absent, and on a phone the card still has Allow once and Block
+  without a fold), and where the card is not shown whole (the chat card before it has loaded, the status rail)
+  the rule of §5 holds: **Read it all to decide** instead of Allow once.
+- **The push card** (a `git: push` hold, C-1264): the details are **one row per branch or tag**, "created
+  <name>", "updated <name>" or "deleted <name>" (a `deleted` row in the danger tone and the word, not the
+  colour alone), then the repository and the account whole, and the fixed line "A forced update looks like any
+  update; no file is shown." in the `text-ink-2` note style; a push whose list could not be read shows
+  "The branches of this push could not be read." and the title **Delete or overwrite**. A card with more than
+  50 refs never reaches a person (refused, `06`). Ref names are untrusted plain text, each whole, wrapping
+  (`break-all`) and never cut at 390 px.
+- **An organization's limit by role.** The organization's account row (§11) says "Agents may at most:
+  **Contributor**" for an app with roles (the level sentence of §2 for an app without), from `max_role_id`
+  (C-1261); **Change limit** opens the dialog of `limit-control.tsx`, which for such an app shows the **role**
+  cards (the same `ChoiceCards`, "Agents may at most:") and the ask limit as before. Saving first calls
+  `GET /v1/connections/{id}/limit-preview`; **lowering** it confirms in a sentence naming the effect ("3 agents go
+  from Maintainer to Contributor, and 1 from Change without asking to Ask before changes") and lists
+  `lowered[]` in a `ResponsiveTable` (agent, workspace, from, to) before **Lower the limit**. A saved role grant
+  above a limit lowered afterwards is lowered with it; the agent's Access tab then shows the notice "Lowered by
+  <org>'s limit" (existing wording, §2).
+- **The package activation review** (`plugin-detail-view.tsx`; C-1266, C-1267). A version whose tool ids differ
+  from the active one's shows a `Notice` (tone pending: a person has an action, D-384) **"Switching it on converts
+  access"**, then a `dl` of counts from `PluginImpact` for the app, each line only when it is more than 0:
+  - **Grants converted**: `grants_to_convert` ("12 agents' access to GitLab will be converted: 57 tools become 14").
+  - **Grants that ask more**: `grants_asking_more` ("5 of them will ask first where they did not"), followed by the
+    sentence **"Merge and Delete or overwrite now ask first, even where an agent changed without asking."**
+    (the tools named from `asking_more_tools`; for a version where it is none, the line and sentence are absent).
+  - **Rules from Always allow converted**: `rules_to_convert`.
+  - **Block rules rewritten**: `rules_block_rewritten` ("They block at least what they did").
+  - **Rules that stop matching**: `rules_inert` ("Rules you wrote that name old tools do nothing afterwards; they
+    are listed under Warnings") with a link to the policy warnings.
+  - **Routes added**: `routes_added` ("Some tools reach further: 9 requests that were not allowed before belong to
+    tools people have already allowed"), then the `widenings[]` of kind `route` and `role` (C-1266, C-1267) one
+    per line in words ("GitLab: Comment now also reaches replies on commits"). **Nothing becomes allowed that
+    was not** is stated once under the counts.
+  The approve button keeps its words (**Approve and convert**), the version is held `pending_approval` with
+  `status_reason = "converts_grants"` (§Administration, banner of `package_approval`), and the numbers are counts
+  only (`grant_workspaces` for the "who is affected" fold, never names). After approval the agent's Access tab shows
+  the notice "Access for <app> changed with an update" (C-1267) with the one line "Reviewer, as before" or "Custom,
+  converted: nothing is allowed that was not".
+- **Phone width (390 px).** The two role/ask controls and the limit dialog stack one card per row; the table is
+  `ResponsiveTable` stacked rows (name, description, choice); a route list is a plain list under the line; the raw
+  card's Path, Query and Body wrap or scroll **inside** their own region; the push card's rows wrap. A card's
+  buttons are never below a scrolled region longer than 60 % of the window (§5).
+- **Tests move with the UI** (every test that sees a changed control, text or route, in the same commit; no skip,
+  no loosening). Unit and component (`web/tests/`): `accounts.test.tsx` (access choice, row, summary),
+  `org-accounts.test.tsx` (limit control, role limit, lowering), `grant-form.test.tsx` and
+  `grant-editor.test.tsx` (the table: lines per tool, off, always, ask-by-default, Custom conversion),
+  `approvals.test.tsx`, `approval-card-chat.test.tsx`, `m5-approvals-chat.test.tsx` and
+  `parked-approvals.test.tsx` (Always allow wording and its absence on an `always` hold, the raw and push
+  cards, parking absent), `plugins-admin.test.tsx` (the conversion counts, the sentences), `agent-summary.test.ts`
+  (the role sentences), `credential-access.test.tsx` and `account-settings.test.tsx` where they render the
+  choices. End to end (`web/e2e/`): `agent-access.spec.ts`, `connect-access.spec.ts`, `connect-journey.spec.ts`,
+  `accounts.spec.ts`, `org-accounts.spec.ts`, `fix-277-reader.spec.ts`, `approvals-question.spec.ts`,
+  `grant-form.spec.ts`, `internet-access.spec.ts` (the simulator's route) and the axe and narrow-route suites
+  (`ws-accounts`, `agent-access`, `ws-connect-journey`, `ws-approvals` at 390 px, both themes). The reach rule
+  of the brief applies: run every test file that renders a changed component (`rg` its imports and test
+  ids), and new field readers (`role`, `max_role_id`, `routes`, `default`, `approval`, `always_allow`) **tolerate
+  their absence** (an old API answer, an app without roles) and render today's screen.
 
 ### Rules for every screen in this section
 
