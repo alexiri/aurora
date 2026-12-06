@@ -400,7 +400,12 @@ impl PolicyHandler {
                     let err = ApiError::new(
                         StatusCode::FORBIDDEN,
                         "manual_approval_expired",
-                        "No reviewer decided in time, so nothing was sent.",
+                        super::super::expired_sentence(
+                            holds,
+                            id,
+                            "No reviewer decided in time, so nothing was sent.",
+                        )
+                        .await,
                     )
                     .with_details(json!({ "approval_id": id }));
                     self.wh_refuse(ctx, &err, RequestDecision::ApprovalExpired)

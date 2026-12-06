@@ -1219,6 +1219,26 @@ struct Released<'a> {
     approval_id: Option<Uuid>,
 }
 
+/// What the agent is told when a hold expired: after an activation that changed the app's tools
+/// (C-1266) the request is to be sent again; otherwise `otherwise` (no reviewer decided in time).
+pub(crate) async fn expired_sentence(
+    holds: &Holds,
+    id: Uuid,
+    otherwise: &'static str,
+) -> &'static str {
+    let updated = repo::approval_expired_reason(&holds.pool, id)
+        .await
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("app_updated");
+    if updated {
+        "The app was updated while this waited; send the request again."
+    } else {
+        otherwise
+    }
+}
+
 /// The counter of a released request: its rule quotas were consumed once when the hold was
 /// created, so the second evaluation must neither be refused by that very count nor charge again.
 struct NoCount;
@@ -2291,22 +2311,17 @@ impl PolicyHandler {
                 }
                 HoldOutcome::Expired(id) => {
                     // (C-1266) An activation that changed the app's tools expired it.
-                    let updated = repo::approval_expired_reason(&holds.pool, id)
-                        .await
-                        .ok()
-                        .flatten()
-                        .as_deref()
-                        == Some("app_updated");
+                    let sentence = expired_sentence(
+                        holds,
+                        id,
+                        "No reviewer decided in time, so this request was not sent.",
+                    )
+                    .await;
                     let err = ApiError::new(
                         StatusCode::FORBIDDEN,
                         "manual_approval_expired",
                         format!(
-                            "{}{}",
-                            if updated {
-                                "The app was updated while this waited; send the request again."
-                            } else {
-                                "No reviewer decided in time, so this request was not sent."
-                            },
+                            "{sentence}{}",
                             if raw_card { RAW_CARD_SENTENCE } else { "" }
                         ),
                     )
@@ -3728,7 +3743,12 @@ impl DbSession {
                     let err = ApiError::new(
                         StatusCode::FORBIDDEN,
                         "manual_approval_expired",
-                        "No reviewer decided in time, so this statement was not sent.",
+                        expired_sentence(
+                            holds,
+                            id,
+                            "No reviewer decided in time, so this statement was not sent.",
+                        )
+                        .await,
                     )
                     .with_details(json!({ "approval_id": id }));
                     h.refuse(ctx, &err, RequestDecision::ApprovalExpired);

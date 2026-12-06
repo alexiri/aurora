@@ -366,7 +366,12 @@ impl PolicyHandler {
                     let err = ApiError::new(
                         StatusCode::FORBIDDEN,
                         "manual_approval_expired",
-                        "No reviewer decided in time, so the link was not read.",
+                        super::expired_sentence(
+                            holds,
+                            id,
+                            "No reviewer decided in time, so the link was not read.",
+                        )
+                        .await,
                     )
                     .with_details(json!({ "approval_id": id }));
                     return Outcome::Respond(self.refuse(
