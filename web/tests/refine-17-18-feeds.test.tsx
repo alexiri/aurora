@@ -156,6 +156,25 @@ describe("Manage › Overview: Needs you from the organization feed (#16, C-1080
     expect(within(account).getAllByRole("link")).toHaveLength(1);
   });
 
+  it("a tool problem: a row under Tool problems that opens its issue page; the title is plain text (FIX-357)", async () => {
+    const problem = {
+      ...common, id: "tool_problem:tp1", kind: "tool_problem", topic: "tool-problems", subject_id: "tp1", since: SINCE,
+      title: "**x** and <b>y</b> fail", detail: "2 agents · last seen 2026-12-05",
+      href: "/o/acme/tool-problems/tp1", decision: false, actors: [], actors_total: 0, can_decline: false,
+      action: { label: "Review", href: "/o/acme/tool-problems/tp1" },
+    };
+    mockFetch({
+      "GET /v1/orgs/o1/attention": feed([problem]),
+      "GET /v1/orgs/o1/invitations": () => json(200, { items: [], next_cursor: null }),
+    });
+    wrap(<NeedsYouOrg orgId="o1" orgSlug="acme" />);
+    const row = await screen.findByTestId("attention-item-tool_problem:tp1");
+    expect(row).toHaveTextContent("Tool problems · 2 agents · last seen 2026-12-05");
+    expect(row).toHaveTextContent("**x** and <b>y</b> fail");
+    expect(row.querySelector("b, strong")).toBeNull();
+    expect(within(row).getByRole("link", { name: `Review: ${problem.title}` })).toHaveAttribute("href", "/o/acme/tool-problems/tp1");
+  });
+
   it("nothing waits: no card", async () => {
     const calls = mockFetch({
       "GET /v1/orgs/o1/attention": feed([]),
@@ -192,6 +211,13 @@ describe("the organization's count on the Manage area (#17, G3, C-1082)", () => 
     expect(screen.queryByTestId("manage-attention-badge-people")).toBeNull();
     // The same menu is the phone's drawer: the entry says its number in words.
     expect(screen.getByRole("link", { name: "Chat platforms 2 need your attention" })).toBeInTheDocument();
+  });
+
+  it("Tool problems carries its own part (FIX-357)", async () => {
+    mockFetch(routes({ org_id: "o1", count: 4, topics: { "tool-problems": 4 } }));
+    wrap(<OrgNavList orgSlug="acme" pathname="/o/acme" />);
+    expect(await screen.findByTestId("manage-attention-badge-tool-problems")).toHaveTextContent("4");
+    expect(screen.getByRole("link", { name: "Tool problems 4 need your attention" })).toBeInTheDocument();
   });
 
   it("no badge when the API answers null (not an owner or admin) or zero", async () => {

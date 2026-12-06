@@ -93,6 +93,18 @@ pub fn org_reconnect(org: &str, connection: &str) -> String {
     format!("{}&reconnect={connection}", org_accounts(org))
 }
 
+/// One tool problem on the instance's dashboard (`web` `adminRoutes.toolProblem`).
+#[must_use]
+pub fn admin_tool_problem(issue: &str) -> String {
+    format!("/admin/tool-problems/{issue}")
+}
+
+/// One tool problem on an organization's own dashboard (`web` `orgRoutes.toolProblem`).
+#[must_use]
+pub fn org_tool_problem(org: &str, issue: &str) -> String {
+    format!("/o/{org}/tool-problems/{issue}")
+}
+
 /// The organization's Skills page, where waiting library updates are reviewed.
 #[must_use]
 pub fn org_skills(org: &str) -> String {

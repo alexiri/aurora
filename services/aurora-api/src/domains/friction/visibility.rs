@@ -219,6 +219,45 @@ async fn rows_of(
         .collect())
 }
 
+/// The filter of a dashboard as it opens: no search, no filter, quiet issues left out. The list
+/// starts from it, and so do the attention counts and items (C-1271): one definition.
+fn default_filter() -> IssueFilter {
+    IssueFilter {
+        quiet_after_days: Some(limits::FRICTION_QUIET_DAYS),
+        ..IssueFilter::default()
+    }
+}
+
+/// The number of issues in the Unresolved tab of the dashboard as it opens (the list's
+/// `counts.unresolved`), without reading any text.
+pub async fn unresolved_count(pool: &PgPool, viewer: Viewer) -> Result<i64, ApiError> {
+    let by_status = repo::status_counts(pool, viewer.org(), &default_filter()).await?;
+    Ok(by_status
+        .iter()
+        .filter(|(s, _)| s == "unresolved")
+        .map(|(_, n)| n)
+        .sum())
+}
+
+/// The first `limit` issues of that same Unresolved tab, most agents first (the list's default
+/// sort). Their figures are the viewer's own.
+pub async fn unresolved_issues(
+    pool: &PgPool,
+    viewer: Viewer,
+    limit: i64,
+) -> Result<Vec<IssueRow>, ApiError> {
+    Ok(repo::issue_page(
+        pool,
+        viewer.org(),
+        &default_filter(),
+        Some("unresolved"),
+        IssueSort::Agents,
+        limit,
+        0,
+    )
+    .await?)
+}
+
 /// The list of a dashboard: search, filters, tabs, sorting and counts.
 pub async fn list(
     pool: &PgPool,
@@ -272,7 +311,11 @@ pub async fn list(
         package: text(q.package),
         badge,
         known_issue,
-        quiet_after_days: (!include_quiet).then_some(limits::FRICTION_QUIET_DAYS),
+        quiet_after_days: if include_quiet {
+            None
+        } else {
+            default_filter().quiet_after_days
+        },
         id: None,
     };
     let by_status = repo::status_counts(pool, viewer.org(), &filter).await?;

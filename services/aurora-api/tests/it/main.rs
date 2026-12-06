@@ -156,6 +156,7 @@ mod telemetry_ingest;
 mod tenancy;
 mod terminal;
 mod timeline;
+mod tool_problems_attention;
 mod tool_problems_common;
 mod tool_problems_export;
 mod tool_problems_read;
