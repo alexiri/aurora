@@ -379,12 +379,29 @@ fn atlassian_1_8_0_adds_two_jira_dc_permission_reads_and_widens_nothing_else_of_
 }
 
 /// (FIX-359, D-581) Atlassian 1.9.0 refuses an address with a format suffix that a tool would
-/// take without it, on all four apps, and changes nothing else. Going forward reports nothing;
-/// going back to 1.8.0 reports the dropped refusal.
+/// take without it, on all four apps, and takes digits only for the page-id writes. Going
+/// forward the conservative diff reports exactly those two narrowed writes as escapes (an app
+/// without `block_untooled`; the gateway refuses any other id, see the gateway tests), nothing
+/// else; going back to 1.8.0 reports the dropped refusal.
 #[test]
 fn atlassian_1_9_0_refuses_format_suffixes_and_widens_nothing_of_1_8_0() {
-    let w = check_upgrade("atlassian", "1.8.0", "1.9.0");
-    assert!(w.is_empty(), "1.8.0 -> 1.9.0 widens: {w:?}");
+    let mut w = check_upgrade("atlassian", "1.8.0", "1.9.0");
+    w.sort();
+    assert_eq!(
+        w,
+        [
+            aurora_registry::diff::Widening::ToolEscape {
+                app: "confluence".to_owned(),
+                tool: "update_page".to_owned(),
+                removed: false,
+            },
+            aurora_registry::diff::Widening::ToolEscape {
+                app: "confluence-dc".to_owned(),
+                tool: "update_content".to_owned(),
+                removed: false,
+            },
+        ]
+    );
     let new = read("../../plugins/builtin/atlassian/plugin.yaml");
     let old = read("tests/fixtures/previous/atlassian-1.8.0.yaml");
     for app in ["jira", "confluence", "jira-dc", "confluence-dc"] {

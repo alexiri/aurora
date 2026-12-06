@@ -130,18 +130,22 @@
   expect:
     tool: update_content
     summary: { fields: { Current title: "<script>x</script> Page: 1", Page: "98765" } }
-- name: "dc update_content: a page id that is not a number sends no read"
+- name: "refused format suffix: a page id that is not plain digits selects no tool"
   connection: { instance_host: wiki.example.com, instance_app: confluence-dc, credentials: { access_token: "pat-fixture-1" } }
   request:
     method: PUT
     url: "https://wiki.example.com/rest/api/content/att98765"
     headers: { content-type: application/json }
     body: '{"type":"page","title":"X","version":{"number":3}}'
-  lookups: {}
-  expect:
-    tool: update_content
-    lookups: { page: { not_sent: true } }
-    summary: { fields: { Current title: "not verified: could not be read" } }
+  expect: { app: confluence-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "refused format suffix: an update sent to content/98765.json selects no tool"
+  connection: { instance_host: wiki.example.com, instance_app: confluence-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://wiki.example.com/rest/api/content/98765.json"
+    headers: { content-type: application/json }
+    body: '{"type":"page","title":"X","version":{"number":3}}'
+  expect: { app: confluence-dc, no_tool: true, refused: app_untooled_blocked }
 - name: "negative update_content: PATCH selects no tool on the registered host"
   connection: { instance_host: wiki.example.com, instance_app: confluence-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: PATCH, url: "https://wiki.example.com/rest/api/content/98765" }

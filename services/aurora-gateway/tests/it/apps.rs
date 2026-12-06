@@ -3333,9 +3333,124 @@ async fn jira_dc_a_format_suffix_is_refused_under_a_whole_connection_grant() {
         ("GET", "/rest/api/2/issue/DEMO-1"),
         ("GET", "/rest/api/2/project/AB.CD"),
         ("GET", "/rest/api/2/myself"),
+        // A key holds no dot: the issue tool takes this as it is (Jira acts on DEMO-1).
+        ("PUT", "/rest/api/2/issue/DEMO-1.json"),
     ] {
         let r = send_host_with(&env, method, "localhost", path, JSON, "{}").await;
         assert_eq!(r.status, 200, "{method} {path}: {}", r.body);
+    }
+}
+
+/// A Confluence page id is digits: under a whole connection grant (no `block_untooled`), any
+/// other id or a suffixed one is refused, never forwarded; the plain id is `update_content`'s.
+#[tokio::test]
+async fn confluence_dc_a_page_id_that_is_not_plain_digits_is_refused_under_a_whole_connection_grant()
+ {
+    let inst = Uuid::now_v7();
+    let (env, ..) = start(
+        shipped_atlassian_snapshot(),
+        &[("cd", r#"{"access_token":"WIKITOKEN"}"#)],
+        move |w| {
+            let mut c = conn(w, "confluence-dc", "cd", None);
+            c.instance_id = Some(inst);
+            let mut r = Rows::default();
+            r.ws.rules.push(allow_conn(&c, None));
+            r.conns.push(c);
+            r.instances
+                .push(instance_row_at(inst, "confluence-dc", "localhost", None));
+            r
+        },
+    )
+    .await;
+    const JSON: &str = "Content-Type: application/json\r\n";
+    for id in ["abc", "123x", "0123", "123.json", "123%2Ejson"] {
+        let path = format!("/rest/api/content/{id}");
+        let r = send_host_with(&env, "PUT", "localhost", &path, JSON, "{}").await;
+        assert_untooled(&r, &path);
+        assert!(!r.body.contains("WIKITOKEN"), "{path}: {}", r.body);
+    }
+    let r = send_host_with(
+        &env,
+        "PUT",
+        "localhost",
+        "/rest/api/content/123",
+        JSON,
+        "{}",
+    )
+    .await;
+    assert_eq!(r.status, 200, "plain id: {}", r.body);
+}
+
+/// The same with no connection to win (a generic secret on the host, or no credential and a
+/// hand rule that lets it through): a rule that names `update_content` blocks the plain id as the
+/// tool's, and the other ids are refused as no tool's.
+#[tokio::test]
+async fn confluence_dc_a_page_id_that_is_not_plain_digits_does_not_step_around_a_rule() {
+    for secret in [true, false] {
+        let inst = Uuid::now_v7();
+        let (env, ..) = start(
+            shipped_atlassian_snapshot(),
+            &[("s1", r#""SECRET""#)],
+            move |w| {
+                let mut r = Rows::default();
+                r.ws.rules.push(rule(
+                    "no edits",
+                    "block",
+                    json!([{"type": "app", "app_id": "confluence-dc",
+                            "tools": ["update_content"]}]),
+                    false,
+                ));
+                let through = if secret {
+                    let s = SecretMetaRow {
+                        id: Uuid::now_v7(),
+                        workspace_id: Some(w.ws),
+                        name: "gen".into(),
+                        kind: "generic".into(),
+                        llm_provider: None,
+                        llm_auth_mode: None,
+                        llm_endpoint_id: None,
+                        host_pattern: "localhost".into(),
+                        path_pattern: None,
+                        injection: json!({"kind": "bearer"}),
+                        value_ref: SecretRef::ext("mem", "s1", None, "1").unwrap().to_column(),
+                        value_version: 1,
+                        origin: None,
+                    };
+                    let through = json!([{"type": "secret", "id": s.id}]);
+                    r.secrets.push(s);
+                    through
+                } else {
+                    json!([{"type": "network", "host": "localhost"}])
+                };
+                r.ws.rules.push(rule("the host", "allow", through, false));
+                r.instances
+                    .push(instance_row_at(inst, "confluence-dc", "localhost", None));
+                r
+            },
+        )
+        .await;
+        const JSON: &str = "Content-Type: application/json\r\n";
+        for id in ["abc", "123x", "0123", "123.json"] {
+            let path = format!("/rest/api/content/{id}");
+            let r = send_host_with(&env, "PUT", "localhost", &path, JSON, "{}").await;
+            assert_untooled(&r, &format!("{secret} {path}"));
+        }
+        let r = send_host_with(
+            &env,
+            "PUT",
+            "localhost",
+            "/rest/api/content/123",
+            JSON,
+            "{}",
+        )
+        .await;
+        assert_eq!(r.status, 403, "{secret} plain: {}", r.body);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_ne!(
+            v["error"]["details"]["reason"], "app_untooled_blocked",
+            "{secret} plain: {}",
+            r.body
+        );
     }
 }
 
@@ -3388,21 +3503,31 @@ async fn jira_dc_a_format_suffix_does_not_step_around_a_rule_that_names_its_tool
         )
         .await;
         const JSON: &str = "Content-Type: application/json\r\n";
-        for (method, path) in [
-            ("POST", "/rest/api/2/issue"),
-            ("POST", "/rest/api/2/issue.json"),
-            ("POST", "/rest/api/2/issue/DEMO-1/comment"),
-            ("POST", "/rest/api/2/issue/DEMO-1/comment.json"),
-            ("PUT", "/rest/api/2/issue/DEMO-1"),
+        // The rule blocks the plain addresses of the tools it names; the suffixed ones are
+        // refused as no tool's. An issue key cannot hold a dot, so `issue/DEMO-1.json` is the
+        // issue tool's as it is: the rule that names edit_issue blocks it.
+        for (method, path, untooled) in [
+            ("POST", "/rest/api/2/issue", false),
+            ("POST", "/rest/api/2/issue.json", true),
+            ("POST", "/rest/api/2/issue/DEMO-1/comment", false),
+            ("POST", "/rest/api/2/issue/DEMO-1/comment.json", true),
+            ("PUT", "/rest/api/2/issue/DEMO-1", false),
+            ("PUT", "/rest/api/2/issue/DEMO-1.json", false),
         ] {
             let r = send_host_with(&env, method, "localhost", path, JSON, "{}").await;
-            assert_eq!(r.status, 403, "{secret} {method} {path}: {}", r.body);
-            assert_eq!(
-                r.code(),
-                "blocked_by_policy",
-                "{secret} {method} {path}: {}",
-                r.body
-            );
+            let what = format!("{secret} {method} {path}");
+            if untooled {
+                assert_untooled(&r, &what);
+            } else {
+                assert_eq!(r.status, 403, "{what}: {}", r.body);
+                assert_eq!(r.code(), "blocked_by_policy", "{what}: {}", r.body);
+                let v: Value = serde_json::from_str(&r.body).unwrap();
+                assert_ne!(
+                    v["error"]["details"]["reason"], "app_untooled_blocked",
+                    "{what}: {}",
+                    r.body
+                );
+            }
         }
         // Not a write of a tool the rule names: a read that the host rule lets through.
         let r = send_host(&env, "GET", "localhost", "/rest/api/2/issue/DEMO-1").await;

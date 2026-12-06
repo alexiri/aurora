@@ -56,3 +56,11 @@
     headers: { content-type: application/json }
     body: '{"spaceId":"1","title":"T","body":{"representation":"storage","value":"<p>x</p>"}}'
   expect: { app: confluence, no_tool: true, refused: app_untooled_blocked }
+- name: "refused format suffix: an update sent to pages/98765.json selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/confluence/site-fixture-1/wiki/api/v2/pages/98765.json"
+    headers: { content-type: application/json }
+    body: '{"id":"98765","status":"current","title":"T","body":{"representation":"storage","value":"<p>x</p>"},"version":{"number":3}}'
+  expect: { app: confluence, no_tool: true, refused: app_untooled_blocked }
