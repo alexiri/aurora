@@ -195,6 +195,9 @@ pub struct Approval {
     /// (P6-GL2-1, C-1264) The route of the tool the request took; the card is the route's.
     /// Display only: Always allow and rules name the tool.
     pub route_id: Option<String>,
+    /// (C-1264) `tool_id` read against the active version: the tool, and the route when the stored
+    /// id is a route id now; `null` for an id that is neither (shown as stored).
+    pub tool: Option<crate::domains::apps::dto::ResolvedTool>,
     /// (C-1264) The route in the card's words; `null` with no route, or one the active version
     /// no longer has.
     pub route: Option<ApprovalRoute>,
@@ -300,6 +303,7 @@ impl From<ApprovalRow> for Approval {
             app_id: r.app_id,
             tool_id: r.tool_id,
             route_id: r.route_id,
+            tool: None,
             route: None,
             tool_description: None,
             connection_id: r.connection_id,

@@ -65,7 +65,13 @@ pub async fn enrich(s: &AppState, chooser: Option<Uuid>, items: &mut [Approval])
                 name: c.label.clone(),
             });
         }
-        if let (Some(e), Some(tool)) = (entry, a.tool_id.as_deref())
+        if let (Some(e), Some(stored)) = (entry, a.tool_id.as_deref()) {
+            a.tool = apps::resolve_stored_tool(e, stored);
+        }
+        // A stored id that is a route id of the active version (a decided approval of an earlier
+        // version) is read as that route (C-1264); one that is neither stays as stored.
+        let resolved_tool = a.tool.as_ref().map(|r| r.id.clone());
+        if let (Some(e), Some(tool)) = (entry, resolved_tool.as_deref())
             && let Some(t) = apps::tools(e).into_iter().find(|t| t.id == tool)
         {
             a.tool_description.clone_from(&t.description);

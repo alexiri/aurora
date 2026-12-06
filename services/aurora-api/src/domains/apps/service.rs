@@ -285,6 +285,33 @@ fn method(c: &Connect) -> ConnectMethod {
     }
 }
 
+/// (C-1264) Read a stored `tool_id` (a log row, a decided approval) against the active version of
+/// the app: a tool of it, or a route id of one of its tools (every old tool id that still exists
+/// is one). Nothing is rewritten in history; an id that is neither resolves to `None`.
+#[must_use]
+pub fn resolve_stored_tool(a: &AppEntry, stored: &str) -> Option<super::dto::ResolvedTool> {
+    use super::dto::{ResolvedRoute, ResolvedTool};
+    let catalogue = tools(a);
+    if let Some(t) = catalogue.iter().find(|t| t.id == stored) {
+        return Some(ResolvedTool {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            route: None,
+        });
+    }
+    catalogue.into_iter().find_map(|t| {
+        let r = t.routes.iter().find(|r| r.id == stored)?;
+        Some(ResolvedTool {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            route: Some(ResolvedRoute {
+                id: r.id.clone(),
+                title: r.summary.clone(),
+            }),
+        })
+    })
+}
+
 pub fn tools(a: &AppEntry) -> Vec<Tool> {
     let mut out = Vec::new();
     let Some(t) = &a.tools else { return out };
