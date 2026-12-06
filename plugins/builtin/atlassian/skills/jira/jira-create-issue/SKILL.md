@@ -47,7 +47,10 @@ curl -s -X POST "$J/issue" -H 'content-type: application/json' -d '{
 - Optional fields are the same shape as above: `priority: {"name": "High"}`, `labels: ["a","b"]`,
   `assignee: {"accountId": "..."}` (the account id, not the e-mail), `parent: {"key": "ABC-1"}`.
 - A `400` names the missing or unknown field in `errors`: a project can require fields (for example
-  components or a custom field). Report that field to the person; do not guess a value.
+  components or a custom field). Report that field to the person; do not guess a value. "Field '...'
+  cannot be set. It is not on the appropriate screen, or unknown." on `summary`, `project` or
+  `issuetype`, or on every field, usually means the account may not create issues in that project (there
+  is no tool to check it here): tell the person and do not retry with other bodies.
 - Confirm project, type and summary with the person first. Create **once**; after an error or a
   timeout look the issue up (`GET $J/search/jql?jql=project=ABC AND summary~"..."` URL-encoded) before
   trying again.

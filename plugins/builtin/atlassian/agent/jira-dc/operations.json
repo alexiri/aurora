@@ -35,6 +35,35 @@
       "tool": "get_project"
     },
     {
+      "id": "get_my_permissions",
+      "method": "GET",
+      "path": "/rest/api/2/mypermissions",
+      "summary": "What the account may do in a project or issue; read permissions.CREATE_ISSUES.havePermission (or ADD_COMMENTS) for true or false",
+      "tags": ["account", "projects"],
+      "params": [
+        { "name": "projectKey", "in": "query", "type": "string", "description": "Project key such as ABC" },
+        { "name": "projectId", "in": "query", "type": "string", "description": "Numeric project id, instead of the key" },
+        { "name": "issueKey", "in": "query", "type": "string", "description": "Issue key such as ABC-123, for what the account may do on that issue" },
+        { "name": "issueId", "in": "query", "type": "string", "description": "Numeric issue id, instead of the key" }
+      ],
+      "tool": "get_my_permissions"
+    },
+    {
+      "id": "get_create_fields",
+      "method": "GET",
+      "path": "/rest/api/2/issue/createmeta/{projectIdOrKey}/issuetypes/{issueTypeId}",
+      "summary": "The fields settable when creating an issue of a type (fieldId, name, required); send every required: true field; more pages via startAt until isLast; an empty 400: no create permission or wrong id",
+      "tags": ["projects", "issues"],
+      "params": [
+        { "name": "projectIdOrKey", "in": "path", "required": true, "type": "string", "description": "Project key such as ABC, or its numeric id" },
+        { "name": "issueTypeId", "in": "path", "required": true, "type": "string", "description": "Issue type id from the project's issueTypes (see get_project)" },
+        { "name": "startAt", "in": "query", "type": "integer", "default": 0, "description": "Index of the first field returned; page by adding maxResults until isLast is true" },
+        { "name": "maxResults", "in": "query", "type": "integer", "default": 50, "description": "At most this many fields" }
+      ],
+      "items": "$.values",
+      "tool": "get_create_fields"
+    },
+    {
       "id": "search_issues",
       "method": "GET",
       "path": "/rest/api/2/search",

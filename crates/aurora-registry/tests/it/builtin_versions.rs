@@ -345,6 +345,29 @@ fn gitlab_1_20_0_adds_group_merge_requests_and_search_and_widens_nothing_else_of
     );
 }
 
+/// (FIX-358, D-580) Atlassian 1.8.0 adds the two Jira Data Center reads `get_my_permissions` and
+/// `get_create_fields` and nothing else an upgrade reports.
+#[test]
+fn atlassian_1_8_0_adds_two_jira_dc_permission_reads_and_widens_nothing_else_of_1_7_0() {
+    let mut w = check_upgrade("atlassian", "1.7.0", "1.8.0");
+    w.sort();
+    assert_eq!(
+        w,
+        [
+            aurora_registry::diff::Widening::NewTool {
+                app: "jira-dc".to_owned(),
+                tool: "get_create_fields".to_owned(),
+                write: false,
+            },
+            aurora_registry::diff::Widening::NewTool {
+                app: "jira-dc".to_owned(),
+                tool: "get_my_permissions".to_owned(),
+                write: false,
+            },
+        ]
+    );
+}
+
 #[test]
 fn gitlab_2_0_0_converts_from_1_20_0() {
     let old = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
@@ -558,7 +581,12 @@ fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_reports_only_that_over_2
 #[test]
 fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_git_escape_and_a_lookup() {
     check_github("2.1.0");
-    let w = check_upgrade("atlassian", "1.0.3", "1.7.0");
+    let w = check_upgrade_to(
+        "atlassian",
+        "1.0.3",
+        "1.7.0",
+        "tests/fixtures/previous/atlassian-1.7.0.yaml",
+    );
     assert_eq!(lookup_tools("atlassian", &w), ["update_content"]);
     for (id, fams) in [
         ("github", vec![("github", vec!["github", "github-ghes"])]),
