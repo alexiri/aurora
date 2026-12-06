@@ -1,0 +1,3 @@
+[{"iid": 12, "project_id": 7, "title": "ABC-123: speed up the loader", "description": "Refs ABC-123", "source_branch": "abc-123-loader", "state": "opened", "web_url": "https://gitlab.example/g/p/-/merge_requests/12"},
+ {"iid": 3, "project_id": 9, "title": "Docs for ABC-1234", "description": "unrelated ABC-1234", "source_branch": "docs", "state": "merged", "web_url": "https://gitlab.example/g/q/-/merge_requests/3"},
+ {"iid": 5, "project_id": 9, "title": "Fix tests", "description": "part of abc-123", "source_branch": "fix", "state": "merged", "web_url": "https://gitlab.example/g/q/-/merge_requests/5"}]

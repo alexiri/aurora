@@ -151,11 +151,23 @@ fn the_shipped_packages_serialize_routes_as_before() {
         "own_server_actions",
     ];
     let mut seen = 0;
-    for pkg in ["gitlab", "github"] {
-        let file = format!(
-            "{}/../../plugins/builtin/{pkg}/plugin.yaml",
-            env!("CARGO_MANIFEST_DIR")
-        );
+    // (GitLab 2.0.0 uses the newer keys: its last package without them is the 1.20.0 fixture.)
+    for (pkg, file) in [
+        (
+            "gitlab-1.20.0",
+            format!(
+                "{}/tests/fixtures/previous/gitlab-1.20.0.yaml",
+                env!("CARGO_MANIFEST_DIR")
+            ),
+        ),
+        (
+            "github",
+            format!(
+                "{}/../../plugins/builtin/github/plugin.yaml",
+                env!("CARGO_MANIFEST_DIR")
+            ),
+        ),
+    ] {
         let m = Manifest::parse(&std::fs::read_to_string(file).unwrap(), "9.9.9").unwrap();
         for a in &m.apps {
             let tools = a.tools.iter().flat_map(|t| [&t.read, &t.write]).flatten();

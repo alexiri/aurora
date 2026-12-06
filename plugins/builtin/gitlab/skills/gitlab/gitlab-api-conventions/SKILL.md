@@ -147,3 +147,29 @@ For a merge request, the ref is its head commit: `head_sha` when the message tha
 `--out <file>` writes the bytes as GitLab sent them; use it for a large or binary file, and read the part you
 need from the file. One call saves at most 64 MiB of an answer and says when it cut it. For work on the whole
 tree (searching many files, building, changing code) use git over HTTPS.
+
+### A preview shows part of a list
+
+`aurora-agent call` prints a short preview of an answer and saves the whole answer to a file; the preview of a
+list shows only its first entries. A folder of eleven files can print as three. Read the saved file (the path is
+printed with the preview) or add `--raw` to get the whole answer on standard output. A request without
+`per_page` returns 20 entries; GitLab says there are more pages in its `Link` header, and `--all` reads every
+page.
+
+## What a person is asked
+
+People allow GitLab by what an agent may do, not by request, and these are the words they see when a request
+waits for them:
+
+- **Change code** pushes branches and tags, commits and writes files, applies suggestions.
+- **Merge** merges a merge request. It asks first unless the person chose otherwise.
+- **Delete or overwrite** deletes branches, tags and files, and overwrites a branch or a tag by force. It asks
+  first. A push that deletes a branch, or moves a tag, belongs here too.
+- **Other reads** is off unless a person turned it on: reading something no other line of the list covers.
+- **Other changes** is any other write. A person is shown the raw request (method, address and body) and decides
+  on that; give a short reason with the request so they can.
+
+`aurora-agent search gitlab <words>` finds the operation that does something GitLab can do (for example
+`aurora-agent search gitlab create release`); `aurora-agent describe gitlab <operation>` shows its parameters.
+When no operation fits, a write you send as a plain request goes through Other changes, and may be refused if a
+person has not allowed it.

@@ -1,0 +1,4 @@
+[{"id": "d1", "individual_note": false, "notes": [{"id": 1, "system": false, "resolved": false, "author": {"username": "bob"}, "body": "Why not   cache this?\nThe loader runs often.", "position": {"new_path": "src/loader.rs", "old_path": "src/loader.rs", "new_line": 2, "old_line": null}}, {"id": 2, "system": false, "resolved": false, "author": {"username": "ann"}, "body": "Will do.", "position": {"new_path": "src/loader.rs", "new_line": 2}}]},
+ {"id": "d2", "individual_note": false, "notes": [{"id": 3, "system": false, "resolved": true, "author": {"username": "bob"}, "body": "Typo fixed, thanks", "position": null}]},
+ {"id": "d3", "individual_note": true, "notes": [{"id": 4, "system": false, "author": {"username": "ann"}, "body": "a plain comment"}]},
+ {"id": "d4", "individual_note": false, "notes": [{"id": 5, "system": true, "author": {"username": "ann"}, "body": "added 1 commit"}]}]

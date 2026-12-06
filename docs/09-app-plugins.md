@@ -494,7 +494,8 @@ of that kind, with ids, and the rule above (no matcher of the tool's own beside 
   credential) and `import_url` (which may hold a credential) to some accounts: without it that is a
   credential leak to the agent. Rules as for `answer_shape`: the whole answer is withheld (`502
   tool_response_unprojectable`) when it is over 1 MiB, not one JSON value, or repeats a dropped name in
-  one object; an error answer is withheld as for `project`; the request is sent without `Accept-Encoding`;
+  one object (an empty or whitespace-only successful answer, such as a 204 after a `DELETE`, has nothing to
+  drop and passes unchanged); an error answer is withheld as for `project`; the request is sent without `Accept-Encoding`;
   the response headers are reduced the same way (`Content-Type`, `Cache-Control`, `Date`, `X-Request-Id`);
   a lane that cannot apply it refuses a tool or route that declares it (`403 tool_projection_unsupported`).
   Both keys may be on one route: the shape first, then the drop. Linter: `answer_drop_invalid` (empty,

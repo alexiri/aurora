@@ -267,7 +267,7 @@ fn a_boolean_condition_that_changes_is_reported() {
 fn a_release_by_force_moved_into_a_tool_that_does_not_ask_is_reported() {
     let yaml = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../plugins/builtin/gitlab/plugin.yaml"
+        "/tests/fixtures/previous/gitlab-1.20.0.yaml"
     ))
     .unwrap();
     let old = parse(&yaml.replacen("min_core: 0.1.0", "min_core: 0.0.1", 1));

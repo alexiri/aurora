@@ -296,6 +296,12 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
             b"<html>RT</html>",
         ))));
     }
+    // A 204 with nothing in it, as after a DELETE: nothing to drop, so it passes as it is.
+    if parts.uri.path() == "/drop/empty" {
+        let mut r = Response::new(Full::new(Bytes::new()));
+        *r.status_mut() = http::StatusCode::NO_CONTENT;
+        return Ok(r);
+    }
     if parts.uri.path() == "/drop/404" {
         let mut r = Response::new(Full::new(Bytes::from_static(br#"{"runners_token":"RT"}"#)));
         *r.status_mut() = http::StatusCode::NOT_FOUND;
@@ -2574,7 +2580,21 @@ async fn gitlab_no_rest_path_passes_for_git() {
             ("GET", "/group/demo.git/info/refs?service=git-receive-pack"),
             ("POST", "/group/demo.git/git-receive-pack"),
         ] {
-            let r = send_host(&env, method, "localhost", path).await;
+            // The push carries the probe git sends first (`0000`): a list with no update in it,
+            // which is a plain push, not one that asks.
+            let r = if method == "POST" {
+                send_host_with(
+                    &env,
+                    method,
+                    "localhost",
+                    path,
+                    "Content-Type: application/x-git-receive-pack-request\r\n",
+                    "0000",
+                )
+                .await
+            } else {
+                send_host(&env, method, "localhost", path).await
+            };
             let want = if read_only { 403 } else { 200 };
             assert_eq!(r.status, want, "{read_only} {method} {path}: {}", r.body);
         }
@@ -2748,9 +2768,22 @@ async fn gitlab_under_a_base_path_takes_no_rest_path_for_git() {
             "/gitlab/group/demo.git/info/refs?service=git-upload-pack",
         ),
         ("POST", "/gitlab/group/demo.git/git-receive-pack"),
-        ("GET", "/gitlab/api/v4/projects/42"),
+        ("GET", "/gitlab/api/v4/user"),
     ] {
-        let r = send_host(&env, method, "localhost", path).await;
+        let r = if method == "POST" {
+            // The probe git sends first: a push with no update in it, not one that asks.
+            send_host_with(
+                &env,
+                method,
+                "localhost",
+                path,
+                "Content-Type: application/x-git-receive-pack-request\r\n",
+                "0000",
+            )
+            .await
+        } else {
+            send_host(&env, method, "localhost", path).await
+        };
         assert_eq!(r.status, 200, "{method} {path}: {}", r.body);
     }
 }
@@ -2878,7 +2911,18 @@ async fn gitlab_commits_and_file_writes_send_only_what_their_card_shows() {
     ] {
         let r = send_host_with(&env, method, "localhost", path, extra, body).await;
         assert_eq!(r.status, 403, "{method} {path} {extra} {body}: {}", r.body);
-        assert_eq!(r.code(), code, "{method} {path} {extra} {body}");
+        if extra == FORM && r.code() == "blocked_by_policy" {
+            // (2.0.0) A form body to a named write that has no route for it is a near miss:
+            // refused as a request no tool takes, never forwarded and never to a fallback.
+            let v: Value = serde_json::from_str(&r.body).unwrap();
+            assert_eq!(
+                v["error"]["details"]["reason"], "app_untooled_blocked",
+                "{method} {path} {body}: {}",
+                r.body
+            );
+        } else {
+            assert_eq!(r.code(), code, "{method} {path} {extra} {body}");
+        }
         assert!(!r.body.contains("GLTOKEN"), "{}", r.body);
     }
     for (method, path, body) in [
@@ -2886,7 +2930,7 @@ async fn gitlab_commits_and_file_writes_send_only_what_their_card_shows() {
         (
             "POST",
             commits,
-            r#"{"branch":"b","commit_message":"m","start_branch":"main","force":true,"author_name":"A","author_email":"a@example.org","actions":[{"action":"move","file_path":"b","previous_path":"a","last_commit_id":"abc","encoding":"text","execute_filemode":false}]}"#,
+            r#"{"branch":"b","commit_message":"m","start_branch":"main","author_name":"A","author_email":"a@example.org","actions":[{"action":"move","file_path":"b","previous_path":"a","last_commit_id":"abc","encoding":"text","execute_filemode":false}]}"#,
         ),
         (
             "PUT",
@@ -2905,6 +2949,11 @@ async fn gitlab_commits_and_file_writes_send_only_what_their_card_shows() {
         assert_eq!(r.status, 200, "{method} {path} {body}: {}", r.body);
         assert!(has_token(&r, "GLTOKEN"), "{method} {path}: {}", r.body);
     }
+    // A commit with `force: true` resets a branch that exists: Delete or overwrite's, which asks
+    // first (no approval store in this harness), so it is not sent.
+    let forced = r#"{"branch":"b","commit_message":"m","start_branch":"main","force":true,"actions":[{"action":"create","file_path":"a","content":"x"}]}"#;
+    let r = send_host_with(&env, "POST", "localhost", commits, JSON, forced).await;
+    assert_eq!(r.code(), "approval_store_unavailable", "{}", r.body);
 }
 
 /// A grant of the whole GitLab connection sends nothing that no tool names: a format suffix, a
@@ -2914,26 +2963,59 @@ async fn gitlab_commits_and_file_writes_send_only_what_their_card_shows() {
 async fn gitlab_full_grant_sends_nothing_outside_its_tools() {
     let env = shipped_gitlab().await;
     const JSON: &str = "Content-Type: application/json\r\n";
-    for (method, path) in [
-        ("POST", "/api/v4/projects/42/merge_requests/1/notes.json"),
-        ("POST", "/api/v4/projects/42/issues/7/notes.json"),
-        ("POST", "/api/v4/projects/42/repository/commits.json"),
-        ("POST", "/api/v4/projects/42/pipeline.json"),
-        ("POST", "/api/v4/users/5/impersonation_tokens"),
-        ("POST", "/api/v4/users/5/personal_access_tokens"),
-        ("POST", "/api/v4/projects/42/trigger/pipeline"),
-        ("POST", "/api/v4/projects/42/ref/main/trigger/pipeline"),
-        ("DELETE", "/api/v4/projects/42"),
-        ("GET", "/api/v4/projects/42/variables"),
-        ("POST", "/api/graphql"),
-        ("POST", "/group/demo.git/info/lfs/objects/batch"),
+    // (2.0.0) A path GitLab would serve as another endpoint is a near miss (untooled), a path
+    // the package names is refused by name.
+    for (method, path, reason) in [
+        (
+            "POST",
+            "/api/v4/projects/42/merge_requests/1/notes.json",
+            "app_untooled_blocked",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/issues/7/notes.json",
+            "app_untooled_blocked",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/repository/commits.json",
+            "app_untooled_blocked",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/pipeline.json",
+            "app_untooled_blocked",
+        ),
+        (
+            "POST",
+            "/api/v4/users/5/impersonation_tokens",
+            "app_path_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/users/5/personal_access_tokens",
+            "app_path_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/trigger/pipeline",
+            "app_path_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/ref/main/trigger/pipeline",
+            "app_path_refused",
+        ),
+        ("DELETE", "/api/v4/projects/42", "app_path_refused"),
+        ("GET", "/api/v4/projects/42/variables", "app_path_refused"),
+        ("POST", "/api/graphql", "app_path_refused"),
     ] {
         let r = send_host_with(&env, method, "localhost", path, JSON, r#"{"name":"x"}"#).await;
         assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
         assert_eq!(r.code(), "blocked_by_policy", "{method} {path}");
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(
-            v["error"]["details"]["reason"], "app_untooled_blocked",
+            v["error"]["details"]["reason"], reason,
             "{method} {path}: {}",
             r.body
         );
@@ -2956,9 +3038,36 @@ async fn gitlab_full_grant_sends_nothing_outside_its_tools() {
         ("POST", "/group/demo.git/git-receive-pack"),
         ("POST", "/api/v4/projects/42/pipelines/9/retry"),
     ] {
-        let r = send_host(&env, method, "localhost", path).await;
+        // The push carries the probe git sends first: a push with no update in it.
+        let r = if path.ends_with("git-receive-pack") {
+            send_host_with(
+                &env,
+                method,
+                "localhost",
+                path,
+                "Content-Type: application/x-git-receive-pack-request\r\n",
+                "0000",
+            )
+            .await
+        } else {
+            send_host(&env, method, "localhost", path).await
+        };
         assert_eq!(r.status, 200, "{method} {path}: {}", r.body);
     }
+    // The raw LFS batch of a write is Change code's, with the body its card reads: this one
+    // sends no `objects` and `operation`, so it is refused rather than sent.
+    let r = send_host_with(
+        &env,
+        "POST",
+        "localhost",
+        "/group/demo.git/info/lfs/objects/batch",
+        JSON,
+        r#"{"name":"x"}"#,
+    )
+    .await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_ne!(r.code(), "", "{}", r.body);
+    assert!(!r.body.contains("GLTOKEN"), "{}", r.body);
 }
 
 /// Refused because the address is no operation of the app.
@@ -3005,8 +3114,14 @@ async fn gitlab_takes_no_suffix_on_an_issue_merge_request_or_suggestion_number()
     ] {
         let path = format!("{p}/{rest}");
         let r = send_host_with(&env, method, "localhost", &path, JSON, r#"{"body":"x"}"#).await;
-        assert_untooled(&r, &format!("{method} {path}"));
-        assert!(!r.body.contains("GLTOKEN"), "{method} {path}: {}", r.body);
+        if method == "GET" {
+            // (2.0.0) A read family has no number check: a suffixed number reads the same
+            // thing under the same tool, which is nothing a card would show.
+            assert_eq!(r.status, 200, "{method} {path}: {}", r.body);
+        } else {
+            assert_untooled(&r, &format!("{method} {path}"));
+            assert!(!r.body.contains("GLTOKEN"), "{method} {path}: {}", r.body);
+        }
     }
     for path in [
         "/api/v4/suggestions/5.json/apply",
@@ -3014,10 +3129,17 @@ async fn gitlab_takes_no_suffix_on_an_issue_merge_request_or_suggestion_number()
         "/api/v4/suggestions/05/apply",
         "/api/v4/projects/42/issues/007",
         "/api/v4/projects/42/merge_requests/1/merge.json",
+    ] {
+        let r = send_host_with(&env, "PUT", "localhost", path, JSON, "{}").await;
+        assert_untooled(&r, path);
+    }
+    // These two are POST endpoints (a PUT of them is no GitLab route and reaches only the raw
+    // fallback, which asks).
+    for path in [
         "/api/v4/projects/42/merge_requests/1/approve.json",
         "/api/v4/projects/42/merge_requests/1/unapprove.json",
     ] {
-        let r = send_host_with(&env, "PUT", "localhost", path, JSON, "{}").await;
+        let r = send_host_with(&env, "POST", "localhost", path, JSON, "{}").await;
         assert_untooled(&r, path);
     }
     for (method, path, body) in [
@@ -3039,17 +3161,22 @@ async fn gitlab_takes_no_suffix_on_an_issue_merge_request_or_suggestion_number()
             r#"{"body":"x"}"#,
         ),
         ("PUT", "/api/v4/suggestions/5/apply", "{}"),
-        (
-            "DELETE",
-            "/api/v4/projects/42/repository/branches/main.json",
-            "",
-        ),
         ("GET", "/api/v4/projects/42/repository/files/main.json", ""),
     ] {
         let headers = if body.is_empty() { "" } else { JSON };
         let r = send_host_with(&env, method, "localhost", path, headers, body).await;
         assert_eq!(r.status, 200, "{method} {path}: {}", r.body);
     }
+    // A branch name that ends in `.json` is a branch name; deleting one is Delete or overwrite's,
+    // which asks first (no approval store in this harness).
+    let r = send_host(
+        &env,
+        "DELETE",
+        "localhost",
+        "/api/v4/projects/42/repository/branches/main.json",
+    )
+    .await;
+    assert_eq!(r.code(), "approval_store_unavailable", "{}", r.body);
 }
 
 /// With no connection to win (a generic secret on the host, or no credential and a hand rule
@@ -3080,7 +3207,7 @@ async fn gitlab_a_suffix_does_not_step_around_a_rule_that_names_its_tool() {
                 "no edits",
                 "block",
                 json!([{"type": "app", "app_id": "gitlab",
-                        "tools": ["update_issue", "merge_merge_request", "create_pipeline"]}]),
+                        "tools": ["change_issues", "merge", "run_pipelines"]}]),
                 false,
             ));
             let through = if secret {
@@ -3128,14 +3255,18 @@ async fn gitlab_a_suffix_does_not_step_around_a_rule_that_names_its_tool() {
             assert_eq!(r.code(), "blocked_by_policy", "{secret} {path}: {}", r.body);
         }
         // The host is let through otherwise, a branch name that ends in `.json` too.
-        for (method, rest) in [
-            ("GET", "issues/1"),
-            ("DELETE", "repository/branches/main.json"),
-        ] {
-            let path = format!("{p}/{rest}");
-            let r = send_host(&env, method, "localhost", &path).await;
-            assert_eq!(r.status, 200, "{secret} {path}: {}", r.body);
-        }
+        let r = send_host(&env, "GET", "localhost", &format!("{p}/issues/1")).await;
+        assert_eq!(r.status, 200, "{secret} issues/1: {}", r.body);
+        // Deleting a branch is Delete or overwrite's, which asks first (no store in this harness):
+        // it reached its tool, the rule that blocks the other three did not stop it.
+        let path = format!("{p}/repository/branches/main.json");
+        let r = send_host(&env, "DELETE", "localhost", &path).await;
+        assert_eq!(
+            r.code(),
+            "approval_store_unavailable",
+            "{secret} {path}: {}",
+            r.body
+        );
     }
 }
 
@@ -3230,7 +3361,6 @@ async fn gitlab_writes_send_only_what_their_card_shows() {
     }
     for (method, path, extra, body) in [
         ("POST", mr, JSON, ok),
-        ("PUT", "/api/v4/projects/42/merge_requests/3/merge", "", ""),
         (
             "POST",
             "/api/v4/projects/42/merge_requests/3/approve",
@@ -3249,16 +3379,30 @@ async fn gitlab_writes_send_only_what_their_card_shows() {
             "",
             "",
         ),
-        (
-            "PUT",
-            "/api/v4/projects/42/merge_requests/3/merge",
-            "Content-Type: Application/JSON; charset=utf-8\r\n",
-            r#"{"squash":true}"#,
-        ),
     ] {
         let r = send_host_with(&env, method, "localhost", path, extra, body).await;
         assert_eq!(r.status, 200, "{method} {path} {body}: {}", r.body);
         assert!(has_token(&r, "GLTOKEN"), "{method} {path}: {}", r.body);
+    }
+    // A merge is Merge's, which asks first (no approval store in this harness): not sent.
+    for (extra, body) in [
+        ("", ""),
+        (
+            "Content-Type: Application/JSON; charset=utf-8\r\n",
+            r#"{"squash":true}"#,
+        ),
+    ] {
+        let r = send_host_with(
+            &env,
+            "PUT",
+            "localhost",
+            "/api/v4/projects/42/merge_requests/3/merge",
+            extra,
+            body,
+        )
+        .await;
+        assert_eq!(r.code(), "approval_store_unavailable", "{}", r.body);
+        assert!(!r.body.contains("GLTOKEN"), "{}", r.body);
     }
 }
 

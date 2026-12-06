@@ -42,6 +42,11 @@ pub struct Operation {
     pub project: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
+    /// (P6-GL2-5, `docs/24 §3.5`) The route of the app's catalogue the operation is, for an app
+    /// whose tools have routes; its tool follows from it. Help for `aurora-agent` only: the
+    /// gateway names the route of every request itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -236,3 +236,13 @@ async fn answer_drop_removes_the_names_for_every_caller_and_withholds_what_it_ca
     let r = get(&env, "/drop/404", "").await;
     assert_eq!(r.code(), "tool_error_withheld", "{}", r.body);
 }
+
+/// A successful answer with nothing in it (a 204 after a DELETE) has nothing to drop: it reaches
+/// the caller as it is, not as an error reported after the change happened.
+#[tokio::test]
+async fn answer_drop_passes_an_empty_answer_unchanged() {
+    let env = store(None).await;
+    let r = get(&env, "/drop/empty", "").await;
+    assert_eq!(r.status, 204, "{}", r.body);
+    assert!(r.body.is_empty(), "{}", r.body);
+}

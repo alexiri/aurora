@@ -18,7 +18,8 @@ use aurora_core::limits::AGENT_SNIPPET_MAX;
 use aurora_core::sanitize::{fenced, inline};
 use aurora_policy::HostPattern;
 
-mod api_json;
+pub(crate) mod api_json;
+pub use api_json::{OperationScope, operation_scope};
 
 use crate::manifest::{GitKind, GraphqlKind, INSTANCE_HOST, ParamCondition, ParamSource, ToolItem};
 use crate::snapshot::{AppEntry, HostEntry};

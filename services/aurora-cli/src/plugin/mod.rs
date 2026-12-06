@@ -125,6 +125,13 @@ pub enum PluginCmd {
         /// The package directory (default: the current one).
         #[arg(long, default_value = ".")]
         dir: PathBuf,
+        /// (apps whose tools have routes) The package's `plugin.yaml`: keep only the operations
+        /// its named routes and read families reach (never a fallback tool or a refused path).
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        /// With `--manifest`: the hand-kept operations file merged by method and path.
+        #[arg(long)]
+        overlay: Option<PathBuf>,
     },
     /// Render the setup guide and permissions table.
     Docs {
@@ -180,7 +187,16 @@ pub fn run(cmd: PluginCmd) -> Result<i32> {
             app,
             host,
             dir,
-        } => openapi::import(&file, &app, host.as_deref(), &dir),
+            manifest,
+            overlay,
+        } => openapi::import(
+            &file,
+            &app,
+            host.as_deref(),
+            &dir,
+            manifest.as_deref(),
+            overlay.as_deref(),
+        ),
         PluginCmd::Docs { package, format } => cmds::docs(&package, &format),
     }
 }

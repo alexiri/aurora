@@ -169,6 +169,8 @@ struct Request {
 struct Expect {
     app: Option<String>,
     tool: Option<String>,
+    /// (P6-GL2-5) The route of the tool the request took (the tool's id for a tool without routes).
+    route: Option<String>,
     /// (P4-GRANTS, Q8) Expect the app to match but no catalogue tool (`tool = None`).
     #[serde(default)]
     no_tool: bool,
@@ -479,7 +481,11 @@ fn execute(
         c.connection.method.as_deref(),
     );
     let tool = identified.map(|i| i.tool);
-    let mut obs = json!({ "app": m.app.app_id, "tool": tool.map(|t| t.id.as_str()) });
+    let mut obs = json!({
+        "app": m.app.app_id,
+        "tool": tool.map(|t| t.id.as_str()),
+        "route": identified.map(|i| i.route_id),
+    });
     // (P6-GL2-2, SEC-198) An address the app refuses by name is refused before any tool.
     if aurora_registry::identify::refused_path(
         m.app,
@@ -776,7 +782,8 @@ fn execute(
         l,
         c,
         &m,
-        tool.map(|t| t.id.as_str()),
+        // The card is the route's (the tool's id for a tool without routes).
+        identified.map(|i| i.route_id),
         &LookupSite {
             planned,
             vars: &vars,
@@ -789,7 +796,7 @@ fn execute(
     );
     // (P6-CARD-1) A request whose card must be verified and cannot be is refused instead of
     // asked about, with the gateway's own sentence.
-    if let Some(a) = tool.and_then(|t| m.app.approvals.get(&t.id))
+    if let Some(a) = identified.and_then(|i| m.app.approvals.get(i.route_id))
         && a.lookup_required
         && template::any_unverified(a, &card_results)
         && let Some(o) = obs.as_object_mut()
@@ -1545,6 +1552,11 @@ fn compare(e: &Expect, o: &Value) -> Vec<String> {
         && got("tool") != Some(t)
     {
         f.push(format!("tool: expected `{t}`, got {:?}", got("tool")));
+    }
+    if let Some(r) = &e.route
+        && got("route") != Some(r)
+    {
+        f.push(format!("route: expected `{r}`, got {:?}", got("route")));
     }
     if e.no_tool && got("tool").is_some() {
         f.push(format!("tool: expected none, got {:?}", got("tool")));

@@ -321,7 +321,12 @@ fn gitlab_1_19_0_adds_unapprove_and_widens_nothing_else_of_1_18_0() {
 /// and nothing else an upgrade reports.
 #[test]
 fn gitlab_1_20_0_adds_group_merge_requests_and_search_and_widens_nothing_else_of_1_19_0() {
-    let mut w = check_upgrade("gitlab", "1.19.0", "1.20.0");
+    let mut w = check_upgrade_to(
+        "gitlab",
+        "1.19.0",
+        "1.20.0",
+        "tests/fixtures/previous/gitlab-1.20.0.yaml",
+    );
     w.sort();
     assert_eq!(
         w,
@@ -337,6 +342,109 @@ fn gitlab_1_20_0_adds_group_merge_requests_and_search_and_widens_nothing_else_of
                 write: false,
             },
         ]
+    );
+}
+
+#[test]
+fn gitlab_2_0_0_converts_from_1_20_0() {
+    let old = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
+    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    assert_eq!(new.package.version, "2.0.0");
+    use aurora_registry::diff::Widening as W;
+    let w = widens(&old, &new);
+    // Every tool of 2.0.0 is new to a 1.20.0 install (the grants are converted by the upgrade,
+    // not diffed): the 14 tools, the 4 roles, and the old tool ids that are now routes.
+    let new_tools: Vec<&str> = w
+        .iter()
+        .filter_map(|x| match x {
+            W::NewTool { tool, .. } => Some(tool.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(new_tools.len(), 14, "{new_tools:?}");
+    for t in [
+        "merge",
+        "delete_or_overwrite",
+        "other_changes",
+        "other_reads",
+    ] {
+        assert!(new_tools.contains(&t), "{t}");
+    }
+    let mut roles: Vec<&str> = w
+        .iter()
+        .filter_map(|x| match x {
+            W::RoleAdded { role, .. } => Some(role.as_str()),
+            _ => None,
+        })
+        .collect();
+    roles.sort_unstable();
+    assert_eq!(roles, ["contributor", "maintainer", "reader", "reviewer"]);
+    // The four 1.x tools whose requests are spread over routes of several tools, or are
+    // `replaces`, are reported as gone.
+    let mut gone: Vec<&str> = w
+        .iter()
+        .filter_map(|x| match x {
+            W::ToolEscape {
+                tool,
+                removed: true,
+                ..
+            } => Some(tool.as_str()),
+            _ => None,
+        })
+        .collect();
+    gone.sort_unstable();
+    assert_eq!(
+        gone,
+        ["create_commit", "git_lfs_fetch", "git_lfs_push", "git_push"]
+    );
+    // A route that took an old tool's id is reported with it; one that is new in 2.0.0 sits in
+    // a tool that is new, which is what `NewTool` says.
+    let routes: Vec<&str> = w
+        .iter()
+        .filter_map(|x| match x {
+            W::RouteAdded { route, from, .. } => {
+                assert_eq!(from.as_deref(), Some(route.as_str()));
+                Some(route.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    for taken in [
+        "merge_merge_request",
+        "delete_branch",
+        "git_lfs_force_unlock",
+    ] {
+        assert!(routes.contains(&taken), "{taken}");
+    }
+    let shipped: Vec<&str> = new.apps[0]
+        .tools
+        .iter()
+        .flat_map(|t| [&t.read, &t.write])
+        .flatten()
+        .flat_map(|g| &g.items)
+        .flat_map(|t| &t.routes)
+        .filter_map(|r| r.id.as_deref())
+        .collect();
+    assert_eq!(shipped.len(), 106);
+    for added in [
+        "create_issue_discussion",
+        "play_job",
+        "retry_job",
+        "cancel_job",
+        "delete_tag",
+        "create_tag",
+        "create_release",
+        "git_push_delete",
+        "create_commit_force",
+    ] {
+        assert!(shipped.contains(&added), "{added} is a route of 2.0.0");
+        assert!(!routes.contains(&added), "{added} is new, not a renamed id");
+    }
+    // Nothing else is reported: no hook, egress or reach widening.
+    assert_eq!(
+        w.len(),
+        14 + 4 + routes.len() + 4,
+        "unexpected widenings: {w:?}"
     );
 }
 
@@ -554,7 +662,7 @@ fn gitlab_1_12_0_shows_whole_writes_and_replaces_1_11_0_without_widening() {
 #[test]
 fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening() {
     adds_only_git_lfs("1.13.0");
-    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    let new = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
     assert!(new.apps.iter().all(|a| a.grants.block_untooled));
     // `full` stays a grant: it means every tool.
     assert!(new.apps.iter().all(|a| !a.grants.custom_only));
@@ -565,13 +673,18 @@ fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening()
 /// `unapprove_merge_request` (FIX-353), from 1.20.0 `list_group_merge_requests` and
 /// `search_group` (FIX-354), and nothing else.
 fn adds_only_git_lfs(previous: &str) {
-    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.20.0")
-        .into_iter()
-        .map(|w| match w {
-            aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
-            other => panic!("gitlab {previous} widens more than new tools: {other:?}"),
-        })
-        .collect();
+    let mut added: Vec<(String, String, bool)> = check_upgrade_to(
+        "gitlab",
+        previous,
+        "1.20.0",
+        "tests/fixtures/previous/gitlab-1.20.0.yaml",
+    )
+    .into_iter()
+    .map(|w| match w {
+        aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
+        other => panic!("gitlab {previous} widens more than new tools: {other:?}"),
+    })
+    .collect();
     added.sort();
     assert_eq!(
         added,
@@ -600,7 +713,7 @@ fn gitlab_1_15_0_adds_the_git_lfs_tools_and_widens_nothing_else_of_1_14_0() {
 #[test]
 fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
     adds_only_git_lfs("1.12.0");
-    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    let new = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
     let refuse = new.apps[0].refuse.as_ref().expect("gitlab refuses");
     assert_eq!(
         refuse.request_headers,

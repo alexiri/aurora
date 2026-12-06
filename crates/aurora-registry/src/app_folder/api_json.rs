@@ -10,10 +10,11 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{
-    AppAccount, GrantAccess, NAME_MAX, catalogue, letter, lost, tool_access, untooled_access,
+    Access, AppAccount, GrantAccess, NAME_MAX, catalogue, letter, lost, tool_access,
+    untooled_access,
 };
-use crate::identify::identify_tool_in;
-use crate::manifest::INSTANCE_HOST;
+use crate::identify::{Identified, identify_route_in, refused_path, routes};
+use crate::manifest::{INSTANCE_HOST, ToolDefaultApproval, ToolItem};
 use crate::operations::{Body, Field, Operation, OperationsFile, Pagination, Param, ParamType};
 use crate::snapshot::{AppEntry, HostEntry};
 
@@ -31,6 +32,11 @@ struct Doc {
     /// Kept one release so an older `aurora-agent` parses the file; always `[]` (C-1135).
     recipes: Vec<()>,
     untooled: BTreeMap<String, &'static str>,
+    /// (P6-GL2-5, `24 §3.5`) For an app whose tools have route ids: what a request that no named
+    /// route describes would meet, per fallback tool and account (`blocked` = switched off,
+    /// `approval` = held every time). Absent for any other app.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    fallbacks: BTreeMap<String, BTreeMap<String, &'static str>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     truncated: bool,
 }
@@ -77,6 +83,9 @@ struct OpOut {
     items: Option<String>,
     project: Option<Vec<String>>,
     tool: Option<String>,
+    /// (P6-GL2-5) The route id (or `null`) of an app whose tools have route ids; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route: Option<Option<String>>,
     access: BTreeMap<String, &'static str>,
     /// (C-911) The account letter an operation is bound to (a webhook), else `null`.
     account: Option<String>,
@@ -225,18 +234,28 @@ fn sole_static_host(app: &AppEntry) -> Option<String> {
 
 /// The catalogue tool the gateway's own matcher selects for the operation (C-652). The host is
 /// the operation's, else the first account's, else the app's default host, else its only host.
-fn computed_tool(app: &AppEntry, op: &Operation, account_host: Option<String>) -> Option<String> {
-    let instance = app.instances.is_some();
-    let host: String = match op.host.as_deref() {
+fn op_host(app: &AppEntry, op: &Operation, account_host: Option<String>) -> String {
+    match op.host.as_deref() {
         Some(h) if h != INSTANCE_HOST => h.to_owned(),
         _ => account_host
             .or_else(|| app.instances.as_ref().and_then(|i| i.default_host.clone()))
             .or_else(|| sole_static_host(app))
             .unwrap_or_default(),
-    };
-    identify_tool_in(
+    }
+}
+
+/// (P6-GL2-5) The route (and so the tool) the gateway's own matcher selects for the operation:
+/// the same function the gateway calls, on the operation's placeholder path. A fallback tool's
+/// route is a result like any other here; the callers decide what that means.
+pub(crate) fn computed_route<'a>(
+    app: &'a AppEntry,
+    op: &Operation,
+    account_host: Option<String>,
+) -> Option<Identified<'a>> {
+    let host = op_host(app, op, account_host);
+    identify_route_in(
         app,
-        instance,
+        app.instances.is_some(),
         &host,
         443,
         &placeholder_path(op),
@@ -247,18 +266,90 @@ fn computed_tool(app: &AppEntry, op: &Operation, account_host: Option<String>) -
         &[],
         None,
     )
-    .map(|t| t.id.clone())
 }
 
-/// The catalogue tool a package operation maps to: its own `tool`, else the matcher's choice.
+/// (P6-GL2-5) Whether an entry of the app's `refuse.paths` covers the operation (the gateway's
+/// own matcher): such an operation is never advertised.
+pub(crate) fn operation_refused(
+    app: &AppEntry,
+    op: &Operation,
+    account_host: Option<String>,
+) -> bool {
+    let host = op_host(app, op, account_host);
+    refused_path(
+        app,
+        app.instances.is_some(),
+        &host,
+        443,
+        &placeholder_path(op),
+        &op.method,
+    )
+    .is_some()
+}
+
+/// (P6-GL2-5, `24 §3.6`) Where the gateway's matcher puts an operation: the import keeps only
+/// [`OperationScope::Named`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperationScope {
+    /// A non-fallback route: its tool and route ids.
+    Named { tool: String, route: String },
+    /// Only a fallback tool would take it.
+    Fallback,
+    /// A `refuse.paths` entry covers it.
+    Refused,
+    /// No tool takes it.
+    Unmatched,
+}
+
+/// The scope of an operation on the app's first host (the gateway's own matcher).
+#[must_use]
+pub fn operation_scope(app: &AppEntry, op: &Operation) -> OperationScope {
+    if operation_refused(app, op, None) {
+        return OperationScope::Refused;
+    }
+    match computed_route(app, op, None) {
+        Some(i) if i.tool.fallback => OperationScope::Fallback,
+        Some(i) => OperationScope::Named {
+            tool: i.tool.id.clone(),
+            route: i.route_id.to_owned(),
+        },
+        None => OperationScope::Unmatched,
+    }
+}
+
+/// Whether the app's tools carry route ids (an app of the capability kind, `24 §3.5`): only
+/// then does `api.json` name routes.
+fn uses_route_ids(app: &AppEntry) -> bool {
+    routes(app).any(|r| r.route.is_some_and(|x| x.id.is_some()))
+}
+
+/// The catalogue tool a package operation maps to, and its route: its own `route` (whose tool it
+/// is), else its own `tool`, else the matcher's choice.
+fn operation_route_of(
+    app: &AppEntry,
+    op: &Operation,
+    account_host: Option<String>,
+) -> (Option<String>, Option<String>) {
+    if let Some(r) = &op.route {
+        let tool = routes(app).find(|x| x.id() == r).map(|x| x.tool.id.clone());
+        return (tool.or_else(|| op.tool.clone()), Some(r.clone()));
+    }
+    let computed = computed_route(app, op, account_host);
+    let route = computed.map(|i| i.route_id.to_owned());
+    (
+        op.tool
+            .clone()
+            .or_else(|| computed.map(|i| i.tool.id.clone())),
+        route,
+    )
+}
+
 fn operation_tool_of(
     app: &AppEntry,
     op: &Operation,
     account_host: Option<String>,
 ) -> Option<String> {
-    op.tool
-        .clone()
-        .or_else(|| computed_tool(app, op, account_host))
+    operation_route_of(app, op, account_host).0
 }
 
 /// (P6-FRIC-1A, C-1193) Whether `name` is an operation of this app: an operation id of the
@@ -283,6 +374,30 @@ pub(super) fn operation_tool(
         .chain(&write)
         .any(|t| t.id == name)
         .then(|| Some(name.to_owned()))
+}
+
+/// What a request on a fallback tool would meet: a tool that is `default: off` is covered by no
+/// whole-connection allow, one that is `approval: always` is held every time (`09 §3.4`).
+fn fallback_access(grant: &GrantAccess, t: &ToolItem, lost: bool) -> Access {
+    if lost {
+        return Access::Unavailable;
+    }
+    let named = |set: &std::collections::BTreeSet<String>| set.contains(&t.id);
+    let always = t.approval == Some(ToolDefaultApproval::Always);
+    match grant {
+        GrantAccess::Full if t.default.is_some() => Access::Blocked,
+        GrantAccess::Full if always => Access::Approval,
+        GrantAccess::Full => Access::Allowed,
+        GrantAccess::Custom { allow, ask } => {
+            if named(ask) || (always && named(allow)) {
+                Access::Approval
+            } else if named(allow) {
+                Access::Allowed
+            } else {
+                Access::Blocked
+            }
+        }
+    }
 }
 
 fn access_map(
@@ -448,6 +563,7 @@ fn webhook_operations(
             items: None,
             project: None,
             tool: Some(WEBHOOK_TOOL.to_owned()),
+            route: None,
             access,
             account: Some(letter.clone()),
             notes: Some(inline(&w.description, NOTES_MAX)).filter(|n| !n.is_empty()),
@@ -493,12 +609,23 @@ pub(super) fn render(
             .zip(&letters)
             .map(|(a, l)| (l.clone(), untooled_access(app, &a.access))),
     );
+    let routed = uses_route_ids(app);
     let mut ops: Vec<OpOut> = Vec::new();
     let mut mapped: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for op in operations.iter().flat_map(|o| &o.operations) {
-        let tool = operation_tool_of(app, op, accounts.iter().find_map(|a| a.host.clone()));
-        if let Some(t) = &tool {
-            mapped.insert(t.clone());
+        let (tool, route) =
+            operation_route_of(app, op, accounts.iter().find_map(|a| a.host.clone()));
+        // An app with route ids is listed by routes: a route no operation names gets an entry.
+        match (&route, routed) {
+            (Some(r), true) => {
+                mapped.insert(r.clone());
+            }
+            (_, false) => {
+                if let Some(t) = &tool {
+                    mapped.insert(t.clone());
+                }
+            }
+            _ => {}
         }
         let access = match &tool {
             Some(t) => access_of(t),
@@ -527,6 +654,7 @@ pub(super) fn render(
                     .collect()
             }),
             tool: tool.map(|t| inline(&t, 64)),
+            route: routed.then(|| route.map(|r| inline(&r, 64))),
             access,
             account: None,
             notes: None,
@@ -539,7 +667,46 @@ pub(super) fn render(
         mapped.insert(WEBHOOK_TOOL.to_owned());
     }
     ops.extend(webhook_ops);
-    for t in &tools {
+    if routed {
+        // One entry per route of a non-fallback tool that no operation names (a git route or a
+        // family: called with `--path`); a fallback tool has none (`24 §3.6`).
+        for r in routes(app).filter(|r| !r.tool.fallback && !mapped.contains(r.id())) {
+            let tail = r.route.and_then(|x| x.tail.as_deref());
+            let path = match (r.route.and_then(|x| x.path.as_deref()), tail) {
+                (Some(p), _) => p.to_owned(),
+                (None, Some(t)) => format!("/**/{t}"),
+                (None, None) => r.tool.path.clone(),
+            };
+            let methods = r.methods();
+            let host = r.host();
+            ops.push(OpOut {
+                id: inline(r.id(), 64),
+                method: methods
+                    .first()
+                    .map_or_else(|| "ANY".to_owned(), |m| inline(m, 16)),
+                methods: (methods.len() > 1)
+                    .then(|| methods.iter().map(|m| inline(m, 16)).collect()),
+                path: inline(&path, 400),
+                host: Some(host)
+                    .filter(|h| *h != INSTANCE_HOST && !h.contains('*'))
+                    .map(|h| inline(h, 253)),
+                summary: inline(&r.tool.name, SUMMARY_MAX),
+                tags: Vec::new(),
+                params: Vec::new(),
+                body: None,
+                pagination: None,
+                items: None,
+                project: None,
+                tool: Some(inline(&r.tool.id, 64)),
+                route: Some(Some(inline(r.id(), 64))),
+                access: access_of(&r.tool.id),
+                account: None,
+                notes: None,
+                source: "catalogue",
+            });
+        }
+    }
+    for t in tools.iter().filter(|_| !routed) {
         if mapped.contains(&t.id) {
             continue;
         }
@@ -563,12 +730,25 @@ pub(super) fn render(
             items: None,
             project: None,
             tool: Some(inline(&t.id, 64)),
+            route: None,
             access: access_of(&t.id),
             account: None,
             notes: None,
             source: "catalogue",
         });
     }
+    let fallbacks: BTreeMap<String, BTreeMap<String, &'static str>> = tools
+        .iter()
+        .filter(|t| routed && t.fallback)
+        .map(|t| {
+            let lost_t = lost(t, lost_hosts);
+            let states = accounts
+                .iter()
+                .zip(&letters)
+                .map(|(a, l)| (l.clone(), fallback_access(&a.access, t, lost_t).word()));
+            (inline(&t.id, 64), states.collect())
+        })
+        .collect();
     // (C-1135) `recipes` stays in the file, always empty, for an `aurora-agent` one release older.
     let recipes: Vec<()> = Vec::new();
     let mut doc = Doc {
@@ -628,6 +808,7 @@ pub(super) fn render(
         },
         recipes,
         untooled,
+        fallbacks,
         truncated: false,
     };
     // Drop order of 24 §5.4: parameter descriptions, then whole `params` of the largest tags,
