@@ -924,8 +924,8 @@ pub async fn always_allow_tool_in_tx(
     // Lock the grant: two answers to different approvals must not overwrite each other.
     let Some(old) = sqlx::query_as::<_, grants::ConnectionGrantRow>(
         "SELECT id, workspace_id, agent_id, connection_id, mode, allow_tools, ask_tools, \
-         ask_timeout_secs, created_at FROM grants WHERE agent_id = $1 AND connection_id = $2 \
-         FOR UPDATE",
+         ask_timeout_secs, role_id, ask_changes, created_at FROM grants \
+         WHERE agent_id = $1 AND connection_id = $2 FOR UPDATE",
     )
     .bind(agent_id)
     .bind(connection_id)
@@ -935,6 +935,56 @@ pub async fn always_allow_tool_in_tx(
     else {
         return Ok(None);
     };
+    if old.mode == "role" {
+        // (C-1265) A role grant: the TOOL joins the grant's always-allowed exceptions, never one
+        // the app always asks about, and only while the role's compiled rules still ask for it.
+        let conn = connections::get(&mut **tx, connection_id)
+            .await?
+            .ok_or_else(|| ApiError::not_found("Connection not found."))?;
+        let (tools, roles) = app_tools_and_roles(tx, &conn.app_id).await?;
+        if tools
+            .iter()
+            .any(|t| t.id == tool_id && t.approval.as_deref() == Some("always"))
+        {
+            return Err(ApiError::unprocessable(
+                "always_not_available",
+                "This app asks before every use of this tool, so it cannot be allowed ahead of time.",
+            ));
+        }
+        let (_, asked) = levels::grant_lists(
+            GrantMode::Role,
+            old.role_id.as_deref(),
+            old.ask_changes,
+            &old.allow_tools,
+            &old.ask_tools,
+            &tools,
+            &roles,
+        );
+        if !asked.iter().any(|t| t == tool_id) {
+            return Ok(None);
+        }
+        let mut allow = old.allow_tools.clone();
+        allow.push(tool_id.to_owned());
+        let w = write_connection_grant(
+            tx,
+            state,
+            &agent,
+            connection_id,
+            PutConnectionGrant {
+                mode: GrantMode::Role,
+                allow_tools: allow,
+                ask_tools: Vec::new(),
+                ask_timeout_secs: None,
+                role_id: old.role_id.clone(),
+                ask_changes: old.ask_changes,
+            },
+            Origin::Approval(approval_id),
+            AuditActor::from_caller(caller),
+            Some(caller.user_id),
+        )
+        .await?;
+        return Ok(Some(w));
+    }
     if old.mode != "custom" || !old.ask_tools.iter().any(|t| t == tool_id) {
         return Ok(None);
     }

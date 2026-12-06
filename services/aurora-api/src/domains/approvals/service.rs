@@ -153,13 +153,13 @@ async fn apply_always(
     )
     .await?
     .ok_or_else(|| always_not_available("The agent's access no longer asks about this change."))?;
-    let name = {
+    let (name, covers) = {
         let snap = crate::domains::plugins::registry::active_typed_on(tx).await?;
         snap.as_ref()
             .and_then(|sn| sn.app(&conn.app_id))
             .map(crate::domains::apps::service::tools)
             .and_then(|ts| ts.into_iter().find(|t| t.id == tool_id))
-            .map_or_else(|| tool_id.to_owned(), |t| t.name)
+            .map_or_else(|| (tool_id.to_owned(), None), |t| (t.name, t.description))
     };
     let others = approvals::approve_same_kind(
         tx,
@@ -180,6 +180,7 @@ async fn apply_always(
             name,
         },
         also_approved: u32::try_from(others.len()).unwrap_or(u32::MAX),
+        covers,
     };
     Ok((applied, others, written.event.into_iter().collect()))
 }

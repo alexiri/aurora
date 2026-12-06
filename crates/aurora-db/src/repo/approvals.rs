@@ -248,6 +248,10 @@ pub enum RuleOrigin {
         connection_id: Uuid,
         mode: String,
         ask_tools: Vec<String>,
+        /// (P6-GL2-4A) For a role grant: its always-allowed exceptions, the role and the choice.
+        allow_tools: Vec<String>,
+        role_id: Option<String>,
+        ask_changes: Option<bool>,
     },
     /// A policy rule of a workspace (`organization = false`) or of the organization.
     Rule { name: String, organization: bool },
@@ -267,22 +271,37 @@ pub async fn rule_origin(
         if kind != "grant" || ordinal != 1 {
             return Ok(None);
         }
-        let g: Option<(Uuid, Option<Uuid>, String, Vec<String>)> = sqlx::query_as(
-            "SELECT agent_id, connection_id, COALESCE(mode, 'full'), ask_tools \
+        #[allow(clippy::type_complexity)]
+        let g: Option<(
+            Uuid,
+            Option<Uuid>,
+            String,
+            Vec<String>,
+            Vec<String>,
+            Option<String>,
+            Option<bool>,
+        )> = sqlx::query_as(
+            "SELECT agent_id, connection_id, COALESCE(mode, 'full'), ask_tools, allow_tools, \
+                    role_id, ask_changes \
              FROM grants WHERE id = $1",
         )
         .bind(source)
         .fetch_optional(&mut *exec)
         .await?;
-        return Ok(g.and_then(|(agent_id, connection_id, mode, ask_tools)| {
-            connection_id.map(|connection_id| RuleOrigin::Access {
-                grant_id: source,
-                agent_id,
-                connection_id,
-                mode,
-                ask_tools,
-            })
-        }));
+        return Ok(g.and_then(
+            |(agent_id, connection_id, mode, ask_tools, allow_tools, role_id, ask_changes)| {
+                connection_id.map(|connection_id| RuleOrigin::Access {
+                    grant_id: source,
+                    agent_id,
+                    connection_id,
+                    mode,
+                    ask_tools,
+                    allow_tools,
+                    role_id,
+                    ask_changes,
+                })
+            },
+        ));
     }
     let r: Option<(String, Option<Uuid>)> = sqlx::query_as(
         "SELECT r.name, g.workspace_id FROM policy_rules r \
