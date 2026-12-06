@@ -2174,7 +2174,7 @@ lane has taken this number when the brief is placed, it takes the next free one 
 | known_issue_text, known_issue_by, known_issue_at | text null, uuid null FK→users (set null), timestamptz null | the published known issue (C-1205); migration `000302` | 6 (P6-FRIC-4) |
 
 #### Roles, routes and the account's role limit (phase 6, P6-GITLAB2, D-572, D-573, C-1260, C-1261, C-1264, C-1265, SEC-202, SEC-203)
-One migration, placed by P6-GL2-4 (and P6-GL2-1 for the log columns; the later brief takes the next free number and says so in its report), which
+One migration, placed by P6-GL2-4A (and P6-GL2-1 for the log columns; the later brief takes the next free number and says so in its report), which
 moves these rows into the level-3 sections above in the same commit. The gateway role's grants are unchanged apart from the two columns it already
 writes (`request_log` insert; `approvals` insert and status update): it gains no new table and reads no new column of `grants`
 or `app_connections` beyond what the snapshot already carries.

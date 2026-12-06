@@ -46,7 +46,7 @@ object, and `replaces` that maps one old id to several tools. The most routes a 
 | `read_code` | Read code | read | `replaces: [git_lfs_fetch]` | Reads a repository's files, README, commits, Git data, branches, tags, releases and comparisons; searches code and commits; clones and fetches over HTTPS; downloads Git LFS files. |
 | `read_workflows` | Read workflows and checks | read | | Reads Actions workflows, runs, jobs, logs and artifacts, and check runs and suites. |
 | `look_up` | Look up people, organizations and repositories | read | | Shows the connected account, users, organizations, repositories and their lists, repository and user searches, and the rate limit. |
-| `graphql_queries` | GraphQL queries | read | | Runs a read-only GraphQL query. It reads whatever the token can read, wider than the lists above, and the `gh` command needs it. |
+| `graphql_queries` | Read anything the account can read | read | | Lets the agent ask GitHub's query API (GraphQL) for anything the connected account can read, in one request. The `gh` command needs it. While this is allowed, the read lines above do not limit what the agent reads. |
 | `comment` | Comment | write | `replaces: [graphql_mutation]` | Comments on issues and pull requests, on lines of a pull request, and replies. |
 | `change_issues` | Change issues | write | `replaces: [graphql_mutation]` | Opens, edits and closes issues; adds and removes labels. |
 | `change_pull_requests` | Change pull requests | write | `replaces: [graphql_mutation]` | Opens, edits and closes pull requests; asks people to review. |
@@ -257,6 +257,15 @@ document read for certain as queries (every operation that could execute); a mis
 body, a subscription or any doubt is a mutation (`07`), so it can never reach this tool. A document that
 mutates through a query-shaped field does not exist in GraphQL. The route reads whatever the token reads, wider
 than the REST families; a person who wants less turns the tool off, and `gh` stops working with it.
+
+**What a person is told (D-574).** The tool is named for the decision, not the mechanism: **"Read anything the
+account can read"**; the word GraphQL is in its description and under Technical details only. Its line in the
+access table carries the sentence "While this is allowed, the read lines above do not limit what the agent
+reads", and the Reader role's description says "Reads everything the connected account can read; changes
+nothing", because that is what Reader is on GitHub. So the four read lines are a real limit only for a person
+who turns this one off (and gives up `gh`); the spec does not pretend otherwise. "Other reads" stays the REST
+remainder, off by default. Changes are not affected: every mutation is a named route of a write tool or "Other
+changes".
 
 ## The GraphQL mutations
 

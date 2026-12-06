@@ -265,6 +265,19 @@ Notes:
   and used: an app nobody has connected is shown as "Needs <App>, which isn't
   available here". An app id may appear in at most one entry. `tools` needs at
   least one tool in `allow ∪ ask`, and no tool may be in both.
+- (phase 6, P6-GITLAB2, D-572, D-573, D-574) **A role instead of a tool list.** For an app that
+  declares roles (GitLab from 2.0.0, GitHub from 3.0.0; `09 §3.4 roles`), an entry may carry
+  `role: <role id>` (`reader`, `reviewer`, `contributor`, `maintainer`) with `level: ask` or
+  `level: act` saying whether its changes ask first (`level: read` goes only with the narrowest
+  role). `role` and `tools` together are refused by the check. The suggestion becomes a role grant
+  (`07 §A role grant`); an organization's limit lowers it as it lowers any choice. A `role` the
+  installed version of the app does not have, and a `tools` split that names a tool the app does
+  not have (the per-endpoint ids of GitLab 1.x and GitHub 2.x after the upgrade), are **never
+  widened and never guessed**: the entry is offered as Read only with the note "This template's
+  detailed access no longer fits <App>; choose the access yourself", creating the agent still
+  works, and the template's page for publishers and admins shows the same note (the local
+  `aurora template check` cannot know an installation's apps: it checks the form only).
+  Tool ids in `tools` are the app's tools (what a person allows), not its routes.
 - `any_of` means "one of these apps": the person picks the one they use at
   creation. The first installed app is preselected.
 - `min_core` above the running Aurora marks the version "needs a newer

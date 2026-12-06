@@ -4540,6 +4540,18 @@ route id, a role id or a rule id outside **Technical details**.
   of the brief applies: run every test file that renders a changed component (`rg` its imports and test
   ids), and new field readers (`role`, `max_role_id`, `routes`, `default`, `approval`, `always_allow`) **tolerate
   their absence** (an old API answer, an app without roles) and render today's screen.
+- **The rule of this section (D-574; `09 §1` principle 9).** A person sees and sets **tools and roles**. A route
+  appears only inside an opened line ("What it covers", plain words) and under Technical details, read-only:
+  **no control, badge, state or button is per route**, and no tool, route, role or rule id shows outside
+  Technical details. A tool whose description says it lifts the limit of other lines (GitHub's "Read anything
+  the account can read", `28`) shows that sentence on its line, not folded.
+- **After a conversion (D-574, C-1264, C-1266).** The review also says how many waiting approvals will expire
+  (`approvals_expired`: "<n> requests that are waiting for an answer will expire; the agents can send them
+  again"). Rows written before it (approvals history, the request log, audit) show the route's title and its
+  tool's name where the API resolved the stored id, and the stored id under Technical details where it did
+  not; nothing reads "unknown". A template that suggests a role shows the role and its ask choice; one whose
+  detailed access no longer fits is offered as Read only with "This template's detailed access no longer fits
+  <App>; choose the access yourself" (`25 §apps`).
 
 ### Rules for every screen in this section
 

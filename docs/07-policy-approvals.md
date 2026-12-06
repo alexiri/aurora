@@ -706,7 +706,21 @@ by the law below, so a mixed or partly allowed old tool never allows more than i
   upgrade and the warnings panel lists them (`app_tool_inert`, as for removed tools); a rule with other targets
   is untouched;
 - **role grants** do not exist yet at that point (the first version with roles is the one converting), so
-  nothing converts to them: a person chooses a role afterwards.
+  nothing converts to them: a person chooses a role afterwards;
+- **approvals that are waiting** (D-574): every approval of that app's connections that is still pending or
+  parked when the version activates is **expired** in the activation transaction (the usual expired answer, with
+  the sentence "The app was updated while this waited; send the request again."). It was asked about under a
+  tool and a card of the old version; the request is identified again by the new version when the agent
+  repeats it, and asked about under the new tool. None is carried over, released or re-labelled. The review
+  shows the count (`approvals_expired`, C-1266);
+- **what was stored before** (the request log, decided approvals, audit rows, tool-problem evidence) keeps its
+  old `tool_id`. Every old tool id that still exists is a **route id** of the new version, so a reader that
+  finds a `tool_id` that is no tool of the app resolves it as a route and shows that route's title and its
+  tool's name (C-1264); an id that is neither is shown as stored. Nothing is rewritten in history;
+- **agent templates** (`25 §apps`): a template's `tools` split that names ids the app does not have (old
+  per-endpoint ids after this upgrade) is **not** converted and never widened: the entry is offered as Read
+  only with the note "This template's detailed access no longer fits <App>; choose the access yourself", and
+  the template check reports it. A template names a **role** instead (`25`).
 The activation is held `pending_approval` with reason `converts_grants` and the impact shows the counts (`09
 §10`, C-412, C-1266); the permissions review says that **Merge now asks first** under a full grant and under Change without asking.
 Applying a conversion twice does nothing (it is keyed on the grant's current tool ids). A failed activation

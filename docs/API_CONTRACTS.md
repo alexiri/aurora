@@ -4729,6 +4729,9 @@ not know a key refuses the package (`min_core`).
   events; amends C-982, C-983). `Approval` gains `route_id: string | null` (next to `tool_id`),
   `route: { id, title } | null` (`title` is the route's card title, or for a fallback tool the raw card's), and
   `sentence.action` reads from the **route's** card title when the package provides one, else the tool's name.
+  A stored `tool_id` that is no tool of the app's active version but is one of its route ids (every row written
+  before a conversion, D-574) is resolved as that route: `tool` is the route's tool, `route` the route; an id that
+  is neither is returned as stored with `tool: null`. The same for request-log rows (C-1265).
   `Approval.asked_by` of kind `package` gains `always: bool` (C-1262). `card` rows for the push card are the existing
   `ApprovalSummary` fields, one row per ref (`created|updated|deleted <name>`) and the fixed line; the raw card's
   rows are `Method`, `Path`, `Query` and `Body` (each whole, untrusted plain text; a body is a block). Nothing in
@@ -4756,7 +4759,8 @@ not know a key refuses the package (`min_core`).
   full grant, an `approval: always` tool), each with `by_app` and `grant_workspaces`, counts only; and per app
   `PluginImpactApp.asking_more_tools: [{ id, name }]` (the new version's tools that ask where the tools they replace
   did not, for the review's sentence "Merge and Delete or overwrite now ask first", `14 §17`; never agent or
-  workspace names). A version with
+  workspace names), and the count `approvals_expired: int` (approvals of the app's connections still pending or
+  parked at activation: expired in the same transaction, `07 §Conversion`, D-574). A version with
   `grants_to_convert > 0` is held `pending_approval` with `status_reason = "converts_grants"` (never auto-activated,
   built-ins included, C-412). `approve` converts in the activation transaction by the law of `07 §A role grant`
   (a tool is Allowed if all its old tools were, Asks you if at least one was Allowed or Asks you, blocked otherwise;

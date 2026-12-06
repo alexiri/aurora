@@ -29,6 +29,15 @@ Implements Proposal 01. **Apps are data; the core provides mechanisms.**
    visible reason; everything else keeps working.
 8. **Built-in apps use the same format and the same sandbox.** The core
    contains zero app-specific code.
+9. **A tool is something a person decides about; an endpoint is not one.**
+   (phase 6, P6-GITLAB2, D-572, D-574) A tool is named in a person's words for
+   what they allow, are asked about or block ("Comment", "Change code", "Merge").
+   One request shape is a **route** inside a tool (`§3.4 Tools as capabilities`):
+   it carries the path, the checks and the card, and nobody grants it. A package
+   that needs a new endpoint adds a route (or nothing, inside a read family),
+   not a tool; a new tool is a new decision for people and is reviewed as one.
+   Packages written before this keep one tool per endpoint until they are
+   redone; new built-in work does not add tools that way.
 
 ## 2. Package format
 
@@ -1098,13 +1107,12 @@ for push.
   `Content-Type` must be `application/x-git-receive-pack-request`. The list is pkt-lines: four hexadecimal
   digits giving the length including themselves, then the data; `0000` is the flush-pkt that ends the list.
   Nothing after that flush-pkt is read: not the push options that may follow it, not the pack.
-- **What is "read for certain".** All of: zero or more `shallow <id>` lines, then either **a command list**
+- **What is "read for certain".** All of: zero or more `shallow <id>` lines, then **a command list**
   (`old-id SP new-id SP name` per line, the first line followed by NUL and the capability list, the list
-  ended by a flush-pkt) or **a push certificate** (`push-cert` NUL capability-list LF, then the lines
-  `certificate version 0.1`, `pusher …`, `pushee …`, `nonce …`, any `push-option …`, an empty line, the
-  commands each ending in LF, the signature lines, `push-cert-end`, each pkt-line exactly as the
-  protocol writes it, with no command list also sent: the commands of the certificate are the ones used).
-  Ids are 40 or 64 lowercase hexadecimal digits, the two of a command and all commands alike; a **zero
+  ended by a flush-pkt). **A signed push is not read**: a list that starts with a push certificate
+  (`push-cert`) is unreadable, so a signed push takes the stricter route and its card says the branches could
+  not be read (D-574: one way to read the commands, not two; agents rarely sign pushes over HTTPS, and the
+  certificate's own form is one more thing to get wrong). Ids are 40 or 64 lowercase hexadecimal digits, the two of a command and all commands alike; a **zero
   id** is all zeros. A line is a **create** (old zero), a **delete** (new zero) or an **update**; both zero is
   not a command. A name starts with `refs/`, holds no control, bidirectional or format character, no NUL,
   is valid UTF-8 and fits whole on a card row. Capabilities are not interpreted (`report-status`, `atomic`,
@@ -1112,14 +1120,13 @@ for push.
   the server answers, not which refs a command names); a capability list that is not printable ASCII, that
   is longer than 1 KiB, or that sits after the first command, or a second NUL, makes the list
   unreadable. The exact body `0000` (what git sends to probe a large push before the real request) is a
-  list with no command: read for certain, nothing deleted. Signature lines are not verified or parsed
-  beyond being pkt-lines between the commands and `push-cert-end`; the server verifies them.
+  list with no command: read for certain, nothing deleted.
 - **`no_delete`** matches a list read for certain that holds **no delete**; the discovery request (nothing to
   read, nothing that changes a ref) is also this route's. **`delete_or_unreadable`** matches only the
   `POST`, and only a list with **any delete**, or one that is **not read for certain**: a
   `Content-Encoding` or `Content-Type` that is not the above, a list that does not end in a flush-pkt within
   `PUSH_UPDATES_PREFIX_MAX`, a pkt-line with a length under 4 or past 65520 or a `0001`/`0002` marker, a line
-  that is not a command, a push certificate the reader cannot follow to its end, a name that cannot be shown
+  that is not a command, a push certificate (a signed push), a name that cannot be shown
   whole. Doubt therefore is always the stricter tool, never the milder one.
 - **Too many refs.** Classification reads the whole list within `PUSH_UPDATES_PREFIX_MAX` (a longer one is
   unreadable, so `delete_or_unreadable`). A push that is **held** (its card would have to list more than
@@ -1164,7 +1171,9 @@ of the app, each once). A role names **tools, never routes**. A role lists every
 **ordered from the narrowest to the widest**, and each role's `tools` include every tool of the role
 before it (`role_not_nested`); so "above the organization's limit" (`max_role_id`) means later in the list,
 and a `max_role_id` naming a role the active version does not have reads as the narrowest role. A tool with `default: off` is in a role only if the role lists it. Linter: `role_duplicate_id`,
-`role_unknown_tool` (a tool the app does not have, or a route id), `role_empty`, `role_text_invalid` (control
+`role_unknown_tool` (a tool the app does not have, or a route id), `role_misses_tool` (D-574: a tool that is
+not a fallback and is in no role: the widest role lists every tool a person can decide about, so the roles
+cover the whole table and "Custom" is never the only way to a tool), `role_empty`, `role_text_invalid` (control
 characters, blank, over length), `roles_too_many`, `role_not_nested`. What a person gets from a role (the grant mode `role`,
 `ask_changes`, the organization's limit) is `07 §Grants`; the access table and the two controls are
 `14 §Access`. A version whose role gains a tool is a widening (`RoleGainsTool`, `§10`), held for a
@@ -1990,7 +1999,7 @@ if any of:
   `replaces_current_tool`; `answer_drop_invalid`; `graphql_fields_without_graphql`, `graphql_fields_invalid`;
   `push_updates_without_push`, `push_updates_gap`, `push_updates_overlap`, `push_updates_card_missing`,
   `card_source_route`; `raw_card_with_fields`, `raw_card_on_read`; `refuse_path_invalid`; roles
-  `role_duplicate_id`, `role_unknown_tool`, `role_empty`, `role_text_invalid`, `roles_too_many`, `role_not_nested`;
+  `role_duplicate_id`, `role_unknown_tool`, `role_misses_tool`, `role_empty`, `role_text_invalid`, `roles_too_many`, `role_not_nested`;
   `tool_approval_read` for `approval: always` on a `read` tool. The linter also proves what the order of
   tools promises: each fallback route is tested with its own first example against every non-fallback route
   of its group (the example must not match one, or the fallback would be a second spelling of it: reported as

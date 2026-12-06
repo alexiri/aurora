@@ -291,8 +291,12 @@ and GitHub 3.0.0 ship with it, not a later brief. The questions as they were ask
 - **P6-GL2-3** (Rust: gateway, `aurora-policy`, `aurora-summary`): a push's update list (§9): the card lists each
   branch and tag, a delete or an unreadable list is the stricter route, checked against real git clients. Opus
   security review.
-- **P6-GL2-4** (Rust API + web): grant conversion at activation, roles beside the two ask choices, the organization's
-  limit by role, the access table with routes under each line, what "Always allow" names. Tests move with the UI.
+- **P6-GL2-4A** (Rust API; split from P6-GL2-4 by the brief review, D-574): role grants, the organization's limit by
+  role, the conversion at activation (grants, exceptions, block rules; waiting approvals expired; stored history
+  read through route ids; agent templates name a role), what "Always allow" covers, the effective view per tool.
+  Opus security review.
+- **P6-GL2-4B** (web): the dashboard of `14 §17`: role beside the ask choice, one line per tool with its routes
+  read-only, the raw and push cards, the limit by role, the conversion review. Tests move with the UI.
 - **P6-GL2-5** (app): GitLab 2.0.0: tools, routes, refused paths, operations index and overlay, skills and scripts;
   every route and refusal, and pushes that create, update and delete, on a real GitLab CE.
 - **P6-GL2-6** (app + Rust): GitHub 3.0.0 for both apps, mutation classification by field name with the mutations
@@ -302,7 +306,16 @@ and GitHub 3.0.0 ship with it, not a later brief. The questions as they were ask
   with custom grants), and the operator's upgrade note.
 
 Order: 1 → 2 → 3 in one lane (the registry, the evaluator and the gateway: nothing else in those crates beside it),
-then 4 beside 5, then 6, 7 last.
+then 4A beside 5, then 4B and 6 (4B needs 4A's generated schema; 6 needs 4A and 5), 7 last.
+
+**Brief review (2026-12-06, D-574).** The owner asked for the briefs to be reviewed against the design's rule, "a
+tool is something a person decides about, and an API endpoint is not one". Each brief now states the rule and what
+it means there, with a test for it; the rule is principle 9 of `09 §1`. What the review changed: P6-GL2-4 split in
+two; a signed push is not read (always the stricter route); waiting approvals expire at a conversion; history
+resolves old tool ids as route ids; templates name a role and their old tool lists never widen; GitHub's query tool
+is named for the decision ("Read anything the account can read") and says that it lifts the limit of the read
+lines; every non-fallback tool is in the widest role (`role_misses_tool`); the import belongs to P6-GL2-5;
+handovers for templates and workspace skills.
 
 ## Numbers
 D-572 (the owner's acceptance of the design and the go for this proposal), D-573 (the answers). C, SEC and migration
