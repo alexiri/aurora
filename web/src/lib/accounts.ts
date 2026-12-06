@@ -136,7 +136,10 @@ export function splitWorkspaces<T extends { personal_of?: { id: string } | null 
 }
 
 /** What an agent's access reads as in the lowering confirmation: a choice, "Custom", or nothing left (C-990). */
-function loweredLabel(level: string): string {
+export function loweredLabel(level: string, account?: { roles?: RoleInfo[] | null }): string {
+  // (P6-GL2-4B, C-1261) A role id reads as the role's name; an id the account no longer lists reads as "Custom", never as the id.
+  const role = rolesOf(account).find((r) => r.id === level);
+  if (role) return role.name;
   return level in LEVEL_LABEL ? LEVEL_LABEL[level as Level] : level === "none" ? "No access" : "Custom";
 }
 
@@ -144,7 +147,7 @@ function loweredLabel(level: string): string {
  * The confirmation before a limit is lowered (C-937, C-990): one sentence per kind of change, "3 agents go from Change
  * without asking to Read only". An empty list says nothing changes.
  */
-export function loweringSentences(lowered: ReadonlyArray<{ from: string; to: string }>): string[] {
+export function loweringSentences(lowered: ReadonlyArray<{ from: string; to: string }>, account?: { roles?: RoleInfo[] | null }): string[] {
   const counts = new Map<string, { n: number; from: string; to: string }>();
   for (const l of lowered) {
     const key = `${l.from}>${l.to}`;
@@ -152,7 +155,7 @@ export function loweringSentences(lowered: ReadonlyArray<{ from: string; to: str
     if (c) c.n += 1;
     else counts.set(key, { n: 1, from: l.from, to: l.to });
   }
-  return [...counts.values()].map((c) => `${c.n} ${c.n === 1 ? "agent goes" : "agents go"} from ${loweredLabel(c.from)} to ${loweredLabel(c.to)}`);
+  return [...counts.values()].map((c) => `${c.n} ${c.n === 1 ? "agent goes" : "agents go"} from ${loweredLabel(c.from, account)} to ${loweredLabel(c.to, account)}`);
 }
 
 /** The agents that can use the account first-hand are the ones listed; "Not given" are the rest of an agent's view. */
