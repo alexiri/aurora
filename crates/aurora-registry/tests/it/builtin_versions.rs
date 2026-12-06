@@ -837,7 +837,12 @@ fn github_3_0_0_converts_from_2_9_0() {
             })
             .collect();
         assert_eq!(tools.len(), 15, "{app}: {tools:?}");
-        for t in ["merge", "delete_or_overwrite", "other_changes", "other_reads"] {
+        for t in [
+            "merge",
+            "delete_or_overwrite",
+            "other_changes",
+            "other_reads",
+        ] {
             assert!(tools.contains(&t), "{app}: {t}");
         }
         let mut roles: Vec<&str> = w
