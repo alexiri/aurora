@@ -282,6 +282,7 @@ export const ACCESS_LEVEL = {
   ask: { label: "Ask me first" },
   act: { label: "Go ahead" },
   custom: { label: "Custom" },
+  role: { label: "Role" },
   use: { label: "Use" },
 } satisfies LabelTable;
 

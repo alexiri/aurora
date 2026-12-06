@@ -42,6 +42,7 @@ export function entryText(entry: AgentAccess, account?: Pick<Account, "ref" | "l
     case "act":
       return `${entry.agent.name} · ${levelLabel(entry.level, account?.app?.send_only === true)}`;
     case "custom":
+    case "role": // the words of a role entry are P6-GL2-4B's
       return `${entry.agent.name} · Custom`;
     case "use":
       // A read-only app has no levels and the grant level `use`: the pill still says "Read only".
