@@ -1642,7 +1642,12 @@ address (`…/merge.json` merges as `…/merge` does). A request that selects no
 its last segment taken off (any `.…`, the dot also as `%2E`), is refused the same way, whatever credential wins.
 An address a tool takes as it is (a branch or file name with a dot) is that tool's. GitLab (1.17.0) sets it:
 its API takes `.json` after a route (some routes, the repository's among them, any extension), and its Rails
-routes (Git LFS) any extension. Absent = no change to the package's snapshot hash; an older gateway refuses a
+routes (Git LFS) any extension. (FIX-359, D-581) The four Atlassian apps set it too from 1.9.0: Jira Data Center
+10.3.28 drops `.json` from the end of an address (`POST …/issue.json` creates an issue, `…/comment.json` comments,
+`PUT …/issue/KEY.json` edits; `.xml` answers 406 and `%2Ejson` is a 404), and Confluence and both Cloud apps run on the
+same REST framework, so they could not be tested here and set it on that ground; on a server that keeps the suffix a
+suffixed address is a 404, so refusing it loses nothing. An address a tool takes as it is (an issue key or a project or
+space key with a dot) stays that tool's; they do not set `block_untooled`. Absent = no change to the package's snapshot hash; an older gateway refuses a
 snapshot with the key; an upgrade that drops it is reported (`refusal`). The linter (`tool_path_invalid`) refuses a position that
 is no `*` segment. Absent = no change to the package's snapshot hash; a gateway that does not know the key
 refuses the snapshot. It is a field of a tool, not path syntax: the patterns people write in rules are as

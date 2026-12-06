@@ -354,7 +354,12 @@ fn gitlab_1_20_0_adds_group_merge_requests_and_search_and_widens_nothing_else_of
 /// `get_create_fields` and nothing else an upgrade reports.
 #[test]
 fn atlassian_1_8_0_adds_two_jira_dc_permission_reads_and_widens_nothing_else_of_1_7_0() {
-    let mut w = check_upgrade("atlassian", "1.7.0", "1.8.0");
+    let mut w = check_upgrade_to(
+        "atlassian",
+        "1.7.0",
+        "1.8.0",
+        "tests/fixtures/previous/atlassian-1.8.0.yaml",
+    );
     w.sort();
     assert_eq!(
         w,
@@ -370,6 +375,47 @@ fn atlassian_1_8_0_adds_two_jira_dc_permission_reads_and_widens_nothing_else_of_
                 write: false,
             },
         ]
+    );
+}
+
+/// (FIX-359, D-581) Atlassian 1.9.0 refuses an address with a format suffix that a tool would
+/// take without it, on all four apps, and changes nothing else. Going forward reports nothing;
+/// going back to 1.8.0 reports the dropped refusal.
+#[test]
+fn atlassian_1_9_0_refuses_format_suffixes_and_widens_nothing_of_1_8_0() {
+    let w = check_upgrade("atlassian", "1.8.0", "1.9.0");
+    assert!(w.is_empty(), "1.8.0 -> 1.9.0 widens: {w:?}");
+    let new = read("../../plugins/builtin/atlassian/plugin.yaml");
+    let old = read("tests/fixtures/previous/atlassian-1.8.0.yaml");
+    for app in ["jira", "confluence", "jira-dc", "confluence-dc"] {
+        let flag = |m: &aurora_registry::Manifest| {
+            m.apps
+                .iter()
+                .find(|a| a.about.id == app)
+                .map(|a| a.grants.refuse_format_suffix)
+        };
+        assert_eq!(flag(&new), Some(true), "{app} 1.9.0");
+        assert_eq!(flag(&old), Some(false), "{app} 1.8.0");
+        // `block_untooled` stays off: only addresses a tool takes without the suffix are refused.
+        assert!(
+            new.apps
+                .iter()
+                .find(|a| a.about.id == app)
+                .is_some_and(|a| !a.grants.block_untooled),
+            "{app} must not block untooled requests"
+        );
+    }
+    let back = widens(&new, &old);
+    let refusals: Vec<_> = back
+        .iter()
+        .filter_map(|x| match x {
+            aurora_registry::diff::Widening::Refusal { what, .. } => Some(what.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        refusals, ["addresses of its tools with a format suffix"; 4],
+        "{back:?}"
     );
 }
 

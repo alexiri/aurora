@@ -61,3 +61,13 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/transitions" }
   expect: { app: jira }
+# Jira drops a format suffix from the end of an address (checked on Jira Data Center, whose
+# framework Jira Cloud shares): one a tool would take without it is refused (`refuse_format_suffix`).
+- name: "refused format suffix: an issue created at issue.json selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue.json"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"Fix"}}'
+  expect: { app: jira, no_tool: true, refused: app_untooled_blocked }

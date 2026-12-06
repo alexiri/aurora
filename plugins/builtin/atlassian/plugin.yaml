@@ -1,6 +1,6 @@
 package:
   id: atlassian
-  version: 1.8.0
+  version: 1.9.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -84,6 +84,11 @@ apps:
       stale_codes:
         - { status: 401 }
       reauth_codes: [invalid_grant]
+    # Jira drops a format suffix from the end of an address (checked on Jira Data Center 10.3,
+    # whose REST framework Jira Cloud shares): one a tool would take without it is refused whoever
+    # wins (`refuse_format_suffix`). On a server that keeps the suffix such an address is a 404.
+    grants:
+      refuse_format_suffix: true
     tools:
       read:
         items:
@@ -205,6 +210,10 @@ apps:
       stale_codes:
         - { status: 401 }
       reauth_codes: [invalid_grant]
+    # Confluence drops a format suffix from the end of an address as Jira does (same REST
+    # framework): one a tool would take without it is refused whoever wins (`refuse_format_suffix`).
+    grants:
+      refuse_format_suffix: true
     tools:
       read:
         items:
@@ -298,6 +307,13 @@ apps:
       - match: { host: "{instance}", path_prefix: /rest }
         inject:
           - bearer: "{credentials.access_token}"
+    # Jira drops a format suffix from the end of an address (checked on Jira Data Center 10.3:
+    # `/issue.json` creates an issue, `/comment.json` comments, `/issue/KEY.json` reads): one a
+    # tool would take without it is refused whoever wins (`refuse_format_suffix`). On a server that
+    # keeps the suffix such an address is a 404, so nothing is lost. A key or a name with a dot is
+    # the tool's own, as before.
+    grants:
+      refuse_format_suffix: true
     tools:
       read:
         items:
@@ -396,6 +412,10 @@ apps:
       - match: { host: "{instance}", path_prefix: /rest }
         inject:
           - bearer: "{credentials.access_token}"
+    # Confluence drops a format suffix from the end of an address as Jira does (same REST
+    # framework): one a tool would take without it is refused whoever wins (`refuse_format_suffix`).
+    grants:
+      refuse_format_suffix: true
     tools:
       read:
         items:

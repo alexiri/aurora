@@ -3273,6 +3273,143 @@ async fn gitlab_a_suffix_does_not_step_around_a_rule_that_names_its_tool() {
     }
 }
 
+/// The shipped Atlassian package's snapshot, the apps' agent files left out.
+fn shipped_atlassian_snapshot() -> Value {
+    let path = format!(
+        "{}/../../plugins/builtin/atlassian/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
+        .unwrap();
+    for a in &mut m.apps {
+        a.agent = None;
+    }
+    let p = aurora_registry::snapshot::ActivePackage {
+        manifest: m,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
+    serde_json::from_slice(&compiled.json).unwrap()
+}
+
+/// Jira drops a format suffix from the end of an address (`…/issue.json` creates an issue,
+/// `…/comment.json` comments), so under a whole grant of the connection such a write is refused
+/// like any address no tool names, while the plain addresses and a project key with a dot reach
+/// their tools.
+#[tokio::test]
+async fn jira_dc_a_format_suffix_is_refused_under_a_whole_connection_grant() {
+    let inst = Uuid::now_v7();
+    let (env, ..) = start(
+        shipped_atlassian_snapshot(),
+        &[("jd", r#"{"access_token":"JIRATOKEN"}"#)],
+        move |w| {
+            let mut c = conn(w, "jira-dc", "jd", None);
+            c.instance_id = Some(inst);
+            let mut r = Rows::default();
+            r.ws.rules.push(allow_conn(&c, None));
+            r.conns.push(c);
+            r.instances
+                .push(instance_row_at(inst, "jira-dc", "localhost", None));
+            r
+        },
+    )
+    .await;
+    const JSON: &str = "Content-Type: application/json\r\n";
+    for (method, path) in [
+        ("POST", "/rest/api/2/issue.json"),
+        ("POST", "/rest/api/2/issue%2Ejson"),
+        ("POST", "/rest/api/2/issue/DEMO-1/comment.json"),
+        ("POST", "/rest/api/2/issue/DEMO-1/transitions.json"),
+    ] {
+        let r = send_host_with(&env, method, "localhost", path, JSON, "{}").await;
+        assert_untooled(&r, &format!("{method} {path}"));
+        assert!(!r.body.contains("JIRATOKEN"), "{path}: {}", r.body);
+    }
+    for (method, path) in [
+        ("POST", "/rest/api/2/issue"),
+        ("POST", "/rest/api/2/issue/DEMO-1/comment"),
+        ("GET", "/rest/api/2/issue/DEMO-1"),
+        ("GET", "/rest/api/2/project/AB.CD"),
+        ("GET", "/rest/api/2/myself"),
+    ] {
+        let r = send_host_with(&env, method, "localhost", path, JSON, "{}").await;
+        assert_eq!(r.status, 200, "{method} {path}: {}", r.body);
+    }
+}
+
+/// With no connection to win (a generic secret on the host, or no credential and a hand rule
+/// that lets it through), a rule that names a Jira tool still holds an address Jira would read
+/// as that tool's: a format suffix is refused.
+#[tokio::test]
+async fn jira_dc_a_format_suffix_does_not_step_around_a_rule_that_names_its_tool() {
+    for secret in [true, false] {
+        let inst = Uuid::now_v7();
+        let (env, ..) = start(
+            shipped_atlassian_snapshot(),
+            &[("s1", r#""SECRET""#)],
+            move |w| {
+                let mut r = Rows::default();
+                r.ws.rules.push(rule(
+                    "no writes",
+                    "block",
+                    json!([{"type": "app", "app_id": "jira-dc",
+                            "tools": ["create_issue", "add_issue_comment", "edit_issue"]}]),
+                    false,
+                ));
+                let through = if secret {
+                    let s = SecretMetaRow {
+                        id: Uuid::now_v7(),
+                        workspace_id: Some(w.ws),
+                        name: "gen".into(),
+                        kind: "generic".into(),
+                        llm_provider: None,
+                        llm_auth_mode: None,
+                        llm_endpoint_id: None,
+                        host_pattern: "localhost".into(),
+                        path_pattern: None,
+                        injection: json!({"kind": "bearer"}),
+                        value_ref: SecretRef::ext("mem", "s1", None, "1").unwrap().to_column(),
+                        value_version: 1,
+                        origin: None,
+                    };
+                    let through = json!([{"type": "secret", "id": s.id}]);
+                    r.secrets.push(s);
+                    through
+                } else {
+                    json!([{"type": "network", "host": "localhost"}])
+                };
+                r.ws.rules.push(rule("the host", "allow", through, false));
+                r.instances
+                    .push(instance_row_at(inst, "jira-dc", "localhost", None));
+                r
+            },
+        )
+        .await;
+        const JSON: &str = "Content-Type: application/json\r\n";
+        for (method, path) in [
+            ("POST", "/rest/api/2/issue"),
+            ("POST", "/rest/api/2/issue.json"),
+            ("POST", "/rest/api/2/issue/DEMO-1/comment"),
+            ("POST", "/rest/api/2/issue/DEMO-1/comment.json"),
+            ("PUT", "/rest/api/2/issue/DEMO-1"),
+        ] {
+            let r = send_host_with(&env, method, "localhost", path, JSON, "{}").await;
+            assert_eq!(r.status, 403, "{secret} {method} {path}: {}", r.body);
+            assert_eq!(
+                r.code(),
+                "blocked_by_policy",
+                "{secret} {method} {path}: {}",
+                r.body
+            );
+        }
+        // Not a write of a tool the rule names: a read that the host rule lets through.
+        let r = send_host(&env, "GET", "localhost", "/rest/api/2/issue/DEMO-1").await;
+        assert_eq!(r.status, 200, "{secret} get_issue: {}", r.body);
+    }
+}
+
 /// (FIX-338) The shipped GitLab package on the live gateway: its issue, merge request, comment
 /// and pipeline writes send one JSON body with the members their card shows, whatever the grant
 /// allows: no form (nor a JSON body GitLab would read as one), no query, no other project.
