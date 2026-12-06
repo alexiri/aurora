@@ -182,6 +182,8 @@
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: DELETE, url: "https://jira.example.com/rest/api/2/mypermissions" }
   expect: { app: jira-dc, no_tool: true }
+# Atlassian does not refuse format suffixes today (no grants.refuse_format_suffix): this is today's
+# setting, not a guarantee.
 - name: "negative get_my_permissions: a format suffix selects no tool"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: GET, url: "https://jira.example.com/rest/api/2/mypermissions.json?projectKey=DEMO" }

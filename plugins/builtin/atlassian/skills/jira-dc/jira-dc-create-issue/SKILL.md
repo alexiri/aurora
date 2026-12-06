@@ -40,7 +40,7 @@ its name) may not create issues in ABC, that a Jira project administrator grants
 account to a project role such as Developer), and offer the issue text so someone else can file it. Browsing
 a project and commenting on it do not need this permission, so a project you can read may still refuse a
 create. If the check itself is refused or fails, say so and treat a missing create permission as the likely
-cause of any create error.
+cause of a "cannot be set" error on `summary`, `project` or `issuetype`, or on every field you sent.
 
 To see what the create screen of a type holds, and which fields are `required`:
 
@@ -80,7 +80,7 @@ aurora-agent call jira-dc create_issue --body @issue.json --out /tmp/aurora-agen
 
 ## 3. Comment on an existing issue
 
-Check first that the account may comment (`get_my_permissions projectKey=ABC`, read
+Check first that the account may comment (`get_my_permissions issueKey=ABC-1`, for that issue, since issue security can differ per issue; read
 `permissions.ADD_COMMENTS.havePermission`); when it is `false`, tell the person instead of trying.
 
 ```sh
