@@ -255,30 +255,20 @@ pub fn generic(
     .clamp()
 }
 
-/// (FIX-361) The summary of a request whose tool has no card: titled in the tool's words
-/// (`title`, as a card's title reads: "look up people, groups and projects"), with no Method,
-/// Host or Path row (the card's request line shows them) and no body row for a request with no
-/// body. The query shows masked, as the generic summary shows it; a body is described as the
-/// generic summary describes it. Still `source: generic`.
+/// (FIX-361) The summary of a request whose tool has no card: the generic summary, with Method,
+/// Host, Path (query masked) and body rows exactly as [`generic`] makes them (a chat card has no
+/// request line: these rows are what says what the request touches), changed in two things: the
+/// title is the tool's words (`title`, as a card's title reads: "look up people, groups and
+/// projects"), and there is no Body row for a request with no body and nothing cut. Still
+/// `source: generic`.
+/// `generic` is the request's generic summary; `no_body`: it has no body and nothing was cut.
 #[must_use]
-pub fn tool_only(
-    title: &str,
-    query: Option<&str>,
-    content_type: Option<&str>,
-    body_prefix: &[u8],
-    truncated: bool,
-) -> ApprovalSummary {
-    let mut s = generic("", "", "", query, content_type, body_prefix, truncated);
-    // Method, Host and Path are the first three rows of the generic summary.
-    s.fields.drain(..3.min(s.fields.len()));
-    if body_prefix.is_empty() && !truncated {
-        s.fields.retain(|f| f.label != "Body");
+pub fn tool_only(title: &str, mut generic: ApprovalSummary, no_body: bool) -> ApprovalSummary {
+    if no_body {
+        generic.fields.retain(|f| f.label != "Body");
     }
-    if let Some(q) = query.map(mask_query).filter(|q| !q.is_empty()) {
-        s.fields.insert(0, field("Query", q));
-    }
-    s.title = title.to_owned();
-    s.clamp()
+    generic.title = one_line(title, SUMMARY_TITLE_MAX);
+    generic
 }
 
 #[cfg(test)]
@@ -287,16 +277,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tool_without_a_card_is_titled_in_its_words_with_no_request_rows() {
-        let s = tool_only("look up people", None, None, b"", false);
+    fn a_tool_without_a_card_is_titled_in_its_words_and_keeps_the_request_rows() {
+        let g = generic(
+            "GET",
+            "g.example",
+            "/api/v4/projects/1",
+            Some("search=bob"),
+            None,
+            b"",
+            false,
+        );
+        let s = tool_only("look up people", g.clone(), true);
         assert_eq!(s.title, "look up people");
-        assert!(s.fields.is_empty(), "{:?}", s.fields);
+        let labels: Vec<&str> = s.fields.iter().map(|f| f.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Method", "Host", "Path"],
+            "no Body row without a body"
+        );
+        assert_eq!(s.fields[2].value, "/api/v4/projects/1?search=***");
         assert_eq!(s.source, SummarySource::Generic);
-        let q = tool_only("look up people", Some("search=bob"), None, b"", false);
-        assert_eq!(q.fields, vec![SummaryField::line("Query", "search=***")]);
-        let b = tool_only("look up people", None, Some("text/plain"), b"abc", false);
-        assert_eq!(b.fields.len(), 1);
-        assert_eq!(b.fields[0].label, "Body");
+        assert_eq!(s.fields[..3], g.fields[..3]);
+        let with = generic("POST", "h", "/p", None, Some("text/plain"), b"abc", false);
+        let b = tool_only("t", with, false);
+        assert_eq!(b.fields.last().unwrap().label, "Body");
+        let cut = generic("POST", "h", "/p", None, None, b"", true);
+        assert!(
+            tool_only("t", cut, false)
+                .fields
+                .iter()
+                .any(|f| f.label == "Body")
+        );
     }
 
     #[test]

@@ -394,7 +394,7 @@ pub fn build_summary(
         return with_input(l, m, r, |inp| template::summarize(a, inp));
     }
     // (FIX-361) A tool of the app that has no card (a read): the card is titled in the tool's
-    // words and shows no request rows (its request line is under it).
+    // words; its Method, Host and Path rows stay (a chat card has no request line).
     if let (Some(m), Some(tool)) = (app, tool_id)
         && let Some(name) = m.app.tools.as_ref().and_then(|t| {
             [&t.read, &t.write]
@@ -405,12 +405,19 @@ pub fn build_summary(
                 .map(|i| i.name.as_str())
         })
     {
-        return aurora_summary::tool_only(
-            &lowercase_first(name),
+        let generic = aurora_summary::generic(
+            r.method,
+            r.host,
+            r.path,
             r.query,
             r.content_type,
             r.body_prefix,
             r.truncated,
+        );
+        return aurora_summary::tool_only(
+            &lowercase_first(name),
+            generic,
+            r.body_prefix.is_empty() && !r.truncated,
         );
     }
     aurora_summary::generic(
