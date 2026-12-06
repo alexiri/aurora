@@ -272,7 +272,9 @@ Notes:
   role). `role` and `tools` together are refused by the check. The suggestion becomes a role grant
   (`07 §A role grant`); an organization's limit lowers it as it lowers any choice. A `role` the
   installed version of the app does not have, and a `tools` split that names a tool the app does
-  not have (the per-endpoint ids of GitLab 1.x and GitHub 2.x after the upgrade), are **never
+  not have (the per-endpoint ids of GitLab 1.x and GitHub 2.x after the upgrade; for an app that
+  declares no roles, a `tools` split naming a missing tool keeps its older behaviour: the missing
+  tools are cut and named, which only narrows), are **never
   widened and never guessed**: the entry is offered as Read only with the note "This template's
   detailed access no longer fits <App>; choose the access yourself", creating the agent still
   works, and the template's page for publishers and admins shows the same note (the local
