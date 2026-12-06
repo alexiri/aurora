@@ -928,6 +928,378 @@ attaches the agent's own account with its token (`13 §5.13`). The host's bound 
 - Group-level epics and work items (not delivered by design); a server with a lower token-lifetime
   maximum or without the rotate route; how the notes render (only the stored text was read).
 
+## The GitLab app 2.0.0 (P6-GITLAB2, D-572, D-573)
+
+(Phase 6, `docs/tasks/P6-GITLAB2.md`. The design is the proposal's; this section is the package it asks for, so
+that the app lane (P6-GL2-5) transcribes it. The manifest keys it uses (`routes` with ids, `fallback`,
+`default: off`, `approval: always`, `refuse.paths`, `push_updates`, `roles`, the raw card) are defined in
+`09 §3.4`; the grants and the conversion in `07 §Grants`; the push's update list in `06`.) GitLab 2.0.0 replaces
+the 57 per-endpoint tools of 1.20.0 (32 read, 25 write) with **14 tools** and **105 routes**. `min_core` is the
+release that brings those keys. `grants.block_untooled: true` and `grants.refuse_format_suffix: true` stay: a
+request on the `{instance}` host outside `/api/v4` (web pages, `/api/graphql`) is still no route and is refused.
+
+### Where the lists come from
+
+- **GitLab's own description.** The manifest's `about.api_spec` pointed at `doc/api/openapi/openapi_v2.yaml`. That
+  file now says on its first lines that it is deprecated and no longer updated; the same directory holds
+  `openapi_v3.yaml` (OpenAPI 3.0.0, generated from the API definitions, 19.7 when read on 2026-12-06, 1,970
+  operations under `/api/v4`). The families and refused paths below were derived from the v3 file (§Method). The
+  package sets `api_spec` to the v3 file, which also settles the Swagger 2 question of the proposal (§Operations).
+- **Method.** (1) Every operation of the description was listed by path and method and sorted by its first
+  segments. (2) A family is the set of paths under one prefix; its GET operations were read one by one. (3) Every
+  GET's success schema was walked, `$ref`s followed, for a member that holds a credential (`token`, `*_token`,
+  `secret`, `invite_token`, `import_url`, `password`, `signing_token`, `runners_token`, `value` of a variable). (4)
+  The result was matched against the patterns below by a script (`**` as 09 defines it: last segment, zero or more
+  segments; `*` one segment) to prove that no GET that returns such a member is in a named family. Of the 1,970
+  operations (the `(-/)` forms counted twice), with the patterns of this section: 176 sit in the four named read
+  families, 553 GETs reach "Other reads", 584 writes reach "Other changes", and 671 are refused by name (158 GET,
+  172 POST, 227 PUT, 13 PATCH, 101 DELETE). The totals are a check for the lane, not a promise: GitLab adds
+  endpoints.
+- **What the description does not say.** It lists the members an entity can have, not which of them a given
+  token sees (`runners_token` is "returned only for users with at least the Maintainer role"), nor the secrets
+  that live in a `value` or a `properties` object. Those were decided by name, below, and are the first thing the
+  CE check confirms (§To check).
+
+### The tools
+
+Ids are snake_case; the names are what people see. `default`, `approval` and `fallback` are the manifest keys of
+the same names. The group is the manifest's `read` / `write` list.
+
+| Tool id | Name | Group | Keys | What it is (the description line) |
+|---|---|---|---|---|
+| `read_issues_mrs` | Read issues and merge requests | read | | Reads issues, merge requests, their comments, discussions, diffs, versions, labels, milestones and searches in projects and groups, and your own lists and to-dos. |
+| `read_code` | Read code | read | `replaces: [git_lfs_fetch]` | Reads a repository's files, tree, commits, branches, tags, comparisons and releases; clones and fetches over HTTPS; downloads Git LFS files. |
+| `read_pipelines` | Read pipelines and jobs | read | | Reads pipelines, jobs, job logs, artifacts, environments and deployments. |
+| `look_up` | Look up people, groups and projects | read | | Shows the connected account, users, groups, projects and their members. |
+| `comment` | Comment | write | | Adds comments, starts discussions and replies on issues, merge requests and commits. |
+| `change_issues` | Change issues | write | | Opens, edits and closes issues. |
+| `change_merge_requests` | Change merge requests | write | | Opens, edits and closes merge requests. |
+| `review` | Review | write | | Approves a merge request and withdraws the approval. |
+| `change_code` | Change code | write | `replaces: [git_lfs_push]` | Pushes branches and tags over HTTPS, uploads Git LFS files, commits and writes files over the API, applies suggestions, creates branches. |
+| `run_pipelines` | Run pipelines | write | | Starts, retries and cancels pipelines; plays, retries and cancels jobs. |
+| `merge` | Merge | write | `approval: ask` | Merges a merge request. |
+| `delete_or_overwrite` | Delete or overwrite | write | `approval: ask`, `replaces: [git_push, create_commit]` | Deletes a branch or tag (over the API or by a push), commits with `force`, releases another person's file lock. |
+| `other_reads` | Other reads | read | `default: off`, `fallback: true` | Any other read under the GitLab API that is not refused. Off unless a rule names it. |
+| `other_changes` | Other changes | write | `approval: always`, `fallback: true` | Any other change under the GitLab API that is not refused. Always asks, with the raw request. |
+
+`replaces` lists old tool ids that are not a route id of the new tool but whose permission belongs in it: it is
+what makes the conversion of §The upgrade ask the right question for the two tools that split (`git_push`,
+`create_commit`) and the two old tools that became several routes (`git_lfs_fetch`, `git_lfs_push`). Declaration
+order is the table's order within each group, so the two fallbacks are the last of their group.
+
+### Roles
+
+Narrowest to widest; each holds every tool of the one before it (`09 §3.4`).
+
+| Role id | Name | Tools |
+|---|---|---|
+| `reader` | Reader | `read_issues_mrs`, `read_code`, `read_pipelines`, `look_up` |
+| `reviewer` | Reviewer | Reader + `comment`, `review` |
+| `contributor` | Contributor | Reviewer + `change_issues`, `change_merge_requests`, `change_code`, `run_pipelines` |
+| `maintainer` | Maintainer | Contributor + `merge`, `delete_or_overwrite`, `other_changes` |
+
+`other_reads` is in no role (a person names it). `merge` and `delete_or_overwrite` ask first and `other_changes`
+always asks, under either of the two ask choices.
+
+### Every route, and where each of today's tools went
+
+A route keeps the id of the 1.20.0 tool it comes from, so the cards (`approvals.<id>`), the typed operations and
+the request fixtures keep their names. "Named" read routes add no permission: the family after them takes the
+same requests; they exist for the operations index and the log. A request takes the first route that matches;
+named routes are declared before their family, and the family patterns of different tools do not overlap (the
+linter checks it, `09`).
+
+**Reads**
+
+| Old tool (1.20.0) = route id | New tool | Note |
+|---|---|---|
+| `list_issues`, `get_issue`, `list_issue_notes`, `list_issue_discussions`, `list_merge_requests`, `get_merge_request`, `get_merge_request_diffs`, `list_merge_request_notes`, `list_merge_request_discussions`, `get_merge_request_discussion`, `list_merge_request_versions`, `list_group_merge_requests`, `search_group`, `search_projects` | `read_issues_mrs` | named routes, unchanged paths |
+| `list_commit_comments`, `list_commit_discussions`, `list_repository_tree`, `get_repository_file`, `get_repository_file_raw`, `get_repository_blob_raw`, `list_branches`, `list_commits`, `git_fetch` | `read_code` | `git_fetch` unchanged (`git: fetch`, `except_path /api/**`) |
+| `git_lfs_fetch` (one tool of five tails) | `read_code`, five routes: `git_lfs_fetch_batch`, `git_lfs_fetch_object`, `git_lfs_fetch_object_dir`, `git_lfs_fetch_locks`, `git_lfs_fetch_locks_verify` | each keeps `path: "/**"`, `except_path: "/api/**"` as its outer bound and its tail, `when_body`, `refuse_query`, `body_check`, `answer_shape` as in 1.20.0; the old tool id is in `replaces` |
+| `list_pipelines`, `get_pipeline`, `list_pipeline_jobs`, `get_job_log` | `read_pipelines` | named |
+| `get_current_user`, `list_projects`, `get_project`, `list_groups` | `look_up` | also family routes (below); `list_projects`, `get_project` carry the answer reduction |
+
+**Writes** (`new` = a route 1.20.0 had no tool for)
+
+| Route id | Old tool | New tool | Matches | Body and number segment (unchanged unless `new`) |
+|---|---|---|---|---|
+| `create_issue_note` | same | `comment` | POST `…/issues/*/notes` | `[6]`; body `body` |
+| `create_issue_discussion` | new | `comment` | POST `…/issues/*/discussions` | `[6]`; json only, `refuse_query`, `allow_keys: [body]`; card as `create_issue_note` |
+| `reply_issue_discussion` | same | `comment` | POST `…/issues/*/discussions/*/notes` | `[6]` |
+| `create_merge_request_note` | same | `comment` | POST `…/merge_requests/*/notes` | `[6]` |
+| `create_merge_request_discussion` | same | `comment` | POST `…/merge_requests/*/discussions` | `[6]`; `position` keys as today |
+| `reply_merge_request_discussion` | same | `comment` | POST `…/merge_requests/*/discussions/*/notes` | `[6]` |
+| `create_commit_comment` | same | `comment` | POST `…/repository/commits/*/comments` | as today |
+| `create_issue` | same | `change_issues` | POST `…/issues` | as today |
+| `update_issue` | same | `change_issues` | PUT `…/issues/*` | `[6]` |
+| `create_merge_request` | same | `change_merge_requests` | POST `…/merge_requests` | as today (no `target_project_id`) |
+| `update_merge_request` | same | `change_merge_requests` | PUT `…/merge_requests/*` | `[6]` |
+| `approve_merge_request` | same | `review` | POST `…/merge_requests/*/approve` | `[6]`; `sha` only |
+| `unapprove_merge_request` | same | `review` | POST `…/merge_requests/*/unapprove` | `[6]`; no body |
+| `git_push` | same | `change_code` | `git: push`, GET and POST, `push_updates: no_delete` | §Pushes |
+| `git_lfs_push_batch`, `git_lfs_push_object`, `git_lfs_push_verify`, `git_lfs_push_lock`, `git_lfs_push_unlock` | `git_lfs_push` (five tails) | `change_code` | the five tails of 1.20.0, upload batch (`when_body operation = upload`), object `PUT`, verify, lock, unlock without force | each as in 1.20.0; the old card is split one per route (each keeps the fields its `at:` selected) |
+| `create_branch` | same | `change_code` | POST `…/repository/branches` | as today |
+| `create_commit` | same | `change_code` | POST `…/repository/commits`, `when_body: {member: force, value: false, or_absent: true}` | as today; the file warnings stay |
+| `write_repository_file` | same | `change_code` | POST, PUT, DELETE `…/repository/files/*` | as today (a file deleted by a commit is a commit) |
+| `apply_suggestion`, `apply_suggestions` | same | `change_code` | PUT `/api/v4/suggestions/*/apply`, `…/batch_apply` | as today, with the card's lookup of the merge request |
+| `create_pipeline` | same | `run_pipelines` | POST `…/pipeline` | as today |
+| `retry_pipeline`, `cancel_pipeline` | same | `run_pipelines` | POST `…/pipelines/*/retry`, `…/cancel` | as today |
+| `play_job` | new | `run_pipelines` | POST `…/jobs/*/play`, `[6]` | json only, empty ok, `refuse_query`, `allow_keys: [job_variables_attributes]`, `entry_keys: {job_variables_attributes: [key, value]}`; card: project, job, variables (the `variables` step on `/job_variables_attributes`) |
+| `retry_job`, `cancel_job` | new | `run_pipelines` | POST `…/jobs/*/retry`, `…/jobs/*/cancel`, `[6]` | `refuse_query`, `body_check: {refuse_body: true}`; card: project, job |
+| `merge_merge_request` | same | `merge` | PUT `…/merge_requests/*/merge` | `[6]`; as today |
+| `delete_branch` | same | `delete_or_overwrite` | DELETE `…/repository/branches/*` | as today |
+| `delete_tag` | new | `delete_or_overwrite` | DELETE `…/repository/tags/*` | as `delete_branch`; card: project, tag (segment 7) |
+| `create_commit_force` | new | `delete_or_overwrite` | POST `…/repository/commits`, `when_body: {member: force, value: true}` | the body check and card of `create_commit` (a YAML anchor), whose "Overwrites the branch's history" line shows `true` |
+| `git_push_delete` | new | `delete_or_overwrite` | `git: push`, POST, `push_updates: delete_or_unreadable` | §Pushes |
+| `git_lfs_force_unlock` | same | `delete_or_overwrite` | the force-unlock tail | as today |
+| `other_changes` | new | `other_changes` | POST, PUT, PATCH, DELETE `/api/v4/**` | raw card; §The raw fallbacks |
+
+A `force` that is neither `true` nor `false` (a string, `1`) picks neither commit route: the request is refused
+as `when_body` refuses it today, never sent to "Other changes".
+
+### Read families
+
+Every pattern is GET only, on the `{instance}` host. `*` is a project or group **numeric id** (an encoded `%2F`
+is refused as today) or an issue, merge request, job or pipeline number. A family has no `number_segments`: a
+suffixed number selects the same read tool, so no rule is stepped around (as `09` says of GitHub's reads); what
+must not slip past is a **refused** path, and those are matched before any tool.
+
+| Tool | Family routes (GET) | Derived from |
+|---|---|---|
+| `read_issues_mrs` | `/api/v4/projects/*/issues/**`, `…/merge_requests/**`, `…/labels/**`, `…/milestones/**`, `…/search/**`, `…/-/search/**`; the same six forms under `/api/v4/groups/*/` with `issues`, `merge_requests`, `labels`, `milestones` and `search` (a group has no deeper issue paths); `/api/v4/issues`, `/api/v4/issues/*`, `/api/v4/merge_requests`, `/api/v4/todos` | 97 operations of the description. The `-/` forms exist because the description writes `(-/)search` for the project and group searches. The issue and merge request families include events, award emoji, links, closes-issues, related merge requests, `approval_state`, `draft_notes`, `diffs`, `raw_diffs`, `versions`, `participants`, `time_stats` and `pipelines` of a merge request. |
+| `read_code` | `/api/v4/projects/*/repository/**`, `…/releases/**` | 40 operations: files (`files/*`, `…/raw`, `…/blame`), blobs, tree, branches, tags and their signatures, commits with their comments, discussions, diff, refs, statuses and merge requests, compare, merge base, changelog, contributors, archive; releases, their links and asset downloads. |
+| `read_pipelines` | `/api/v4/projects/*/pipelines/**`, `…/jobs/**`, `…/environments/**`, `…/deployments/**` | 21 operations: pipelines, bridges, test reports, jobs, job artifacts (`…/jobs/*/artifacts`, `…/artifacts/tree`, `…/artifacts/*` and by ref), job log (`…/trace`), environments, deployments with their merge requests. |
+| `look_up` | `/api/v4/user`, `/api/v4/users`, `/api/v4/users/*`, `/api/v4/groups`, `/api/v4/groups/*`, `/api/v4/groups/*/projects`, `…/subgroups`, `…/descendant_groups`, `…/members/**`, `/api/v4/projects`, `/api/v4/projects/*`, `/api/v4/projects/*/members/**` | the proposal's list; "those three only" means no `/users/*/…` sub-path |
+
+Routes ids of the families: `issues_project`, `merge_requests_project`, `labels_project`, `milestones_project`,
+`search_project`, `search_project_dash`, `issues_group`, `merge_requests_group`, `labels_group`,
+`milestones_group`, `search_group_family`, `search_group_dash`, `issues_account`, `issue_account`,
+`merge_requests_account`, `todos_account`; `repository_family`, `releases_family`; `pipelines_family`,
+`jobs_family`, `environments_family`, `deployments_family`; for `look_up`, `get_current_user`, `lookup_users`,
+`lookup_user`, `list_groups`, `lookup_group`, `group_projects`, `group_subgroups`, `group_descendants`,
+`group_members`, `list_projects`, `get_project`, `project_members`.
+
+**Answer reduction.** The description's project entity (`GET /projects`, `/projects/*`, `/groups/*/projects`,
+`/groups/*/projects/shared`, `/users/*/projects`, `/users/*/starred_projects`, `/users/*/contributed_projects`,
+`/projects/*/forks`) and the group detail (`GET /groups/*`, which embeds projects) carry **`runners_token`**
+("returned only for users with at least the Maintainer role") and **`import_url`**. These are the only GETs of the
+whole description whose answer holds a credential and that a person would still want. They are not refused;
+their routes drop the two members at every depth of the answer: `list_projects`, `get_project`,
+`lookup_group`, `group_projects`, and in "Other reads" the five paths named in the next paragraph. (09's
+`answer_shape` is an allow-list with an object at the top and cannot express this; see Open points of the spec
+batch.)
+
+**Other reads.** Declared last, two routes: `other_project_lists` (GET `/api/v4/groups/*/projects/shared`,
+`/api/v4/users/*/projects`, `/api/v4/users/*/starred_projects`, `/api/v4/users/*/contributed_projects`,
+`/api/v4/projects/*/forks`, with the answer reduction above) and `other_reads` (GET `/api/v4/**`). Both are in the
+one fallback tool; the near-miss rule keeps a refused or hardened request out of them.
+
+### What the read families would return that is a secret
+
+Walked on the description (method step 3). Only these GET paths return a credential-bearing member; each is
+refused or reduced:
+
+| GET | Member | Handled by |
+|---|---|---|
+| `/projects`, `/projects/*`, `/projects/*/forks`, `/users/*/projects`, `/users/*/starred_projects`, `/users/*/contributed_projects`, `/groups/*/projects`, `/groups/*/projects/shared` | `runners_token`, `import_url` | answer reduction |
+| `/groups/*` | `runners_token`, `import_url` | answer reduction |
+| `/projects/*/triggers`, `…/triggers/*` | `token` (a trigger token) | refused |
+| `/projects/*/invitations`, `/groups/*/invitations` | `invite_token` | refused |
+| `/application/settings` | several tokens and keys | refused (`/application/**`) |
+| `/projects/*/variables`, `/groups/*/variables`, `/projects/*/pipelines/*/variables`, `…/pipeline_schedules/*` | the variables' `value` (the description names them by their entity, not by token) | refused |
+| `/projects/*/hooks`, `/groups/*/hooks`, `/projects/*/integrations`, `/projects/*/services` | secret tokens, signing tokens and URLs with credentials in `properties` | refused |
+| `/projects/*/secure_files/*/download`, `/projects/*/terraform/state/*`, `/projects/*/export/download` | the file's, the state's or the export's content | refused |
+| `/projects/*/deploy_tokens`, `…/access_tokens`, `…/deploy_keys`, `/user/keys`, `/user/gpg_keys`, `/user/support_pin`, `/personal_access_tokens*`, `/users/*/impersonation_tokens` | identities and tokens | refused |
+| `/runners`, `/runners/all`, `/projects/*/runners`, `/groups/*/runners` | runner details | refused with the registration routes |
+| `/projects/*/issues/*/user_agent_detail`, `…/snippets/*/user_agent_detail` | an author's IP and browser (administrator only) | refused |
+
+Job artifacts (`…/jobs/*/artifacts`, `…/artifacts/tree`, `…/artifacts/*`) are allowed (D-573 and the task): an
+artifact holds what the job wrote. Their content is the person's own risk, as a repository file's is.
+
+### Refused by name (`refuse.paths`)
+
+Checked before any tool, under every grant and whatever credential wins, with the hardening of the tools (a
+format suffix, an odd number or a `%2E` does not escape it). Reason `app_path_refused`. `*` in a pattern is one
+segment; `**` is last. "All" is any method (an empty `methods`); "writes" is `[POST, PUT, PATCH, DELETE]`, so
+the read stays with "Look up" or "Other reads". There are **128 entries** (71 for all methods, 57 for writes).
+Patterns are under `/api/v4` unless a full path is given.
+
+1. **GraphQL** (all): `/api/graphql`, `/api/graphql/**`. 2 entries.
+2. **Tokens and identities** (all): `/personal_access_tokens/**`, `/user/personal_access_tokens/**`,
+   `/users/*/personal_access_tokens/**`, `/users/*/impersonation_tokens/**`, `/projects/*/access_tokens/**`,
+   `/groups/*/access_tokens/**`, `/projects/*/deploy_tokens/**`, `/groups/*/deploy_tokens/**`, `/deploy_tokens`,
+   `/deploy_keys/**`, `/projects/*/deploy_keys/**`, `/users/*/project_deploy_keys`, `/user/keys/**`,
+   `/user/gpg_keys/**`, `/users/*/keys/**`, `/users/*/gpg_keys/**`, `/keys/**`, `/applications/**`,
+   `/user/applications/**`, `/user/support_pin/**`, `/users/*/support_pin/**`,
+   `/projects/*/cluster_agents/*/tokens/**`, `/projects/*/service_accounts/**`, `/groups/*/service_accounts/**`,
+   `/service_accounts/**`, `/runner_controllers/**`, `/token_exchange/**`, and the job-token protocol: `/job`,
+   `/job/**`, `/jobs/**` (not `/projects/*/jobs/**`, a different path). 30 entries. (SSH and GPG public keys are
+   not secret; they are refused as the class the proposal names. See Open points.)
+3. **Instance administration** (all; an administrator's token only): `/admin/**`, `/application/**`,
+   `/features/**`, `/license/**`, `/hooks/**` (system hooks), `/ldap/**`, `/sidekiq/**`, `/geo/**`,
+   `/geo_nodes/**`, `/geo_sites/**`, `/usage_data/**`. 11 entries.
+4. **Secrets in settings** (all): `/projects/*/variables/**`, `/groups/*/variables/**`,
+   `/projects/*/pipelines/*/variables`, `/projects/*/pipeline_schedules/**`, `/projects/*/triggers/**`,
+   `/projects/*/trigger/**`, `/projects/*/ref/*/trigger/**`, `/projects/*/hooks/**`, `/groups/*/hooks/**`,
+   `/projects/*/integrations/**`, `/projects/*/services/**`, `/groups/*/integrations/**`, `/integrations/**`,
+   `/projects/*/secure_files/**`, `/runners/**`, `/projects/*/runners/**`, `/groups/*/runners/**`,
+   `/user/runners/**`, `/projects/*/terraform/**`, `/projects/*/invitations/**`, `/groups/*/invitations/**`,
+   `/projects/*/remote_mirrors/**`, `/projects/*/clusters/**`, `/groups/*/clusters/**`, `/projects/*/export/**`,
+   `/groups/*/export/**`, `/projects/*/issues/*/user_agent_detail`, `/projects/*/snippets/*/user_agent_detail`.
+   28 entries. (Pipeline schedules are refused whole, not only their variables: a schedule's detail carries them.
+   Terraform state, cluster certificates, remote mirror URLs and exports go beyond the proposal's list; see Open
+   points.)
+5. **Who may do what** (writes): members `/projects/*/members/**`, `/groups/*/members/**`,
+   `/projects/*/access_requests/**`, `/groups/*/access_requests/**`, `/projects/*/share/**`,
+   `/groups/*/share/**`, `/groups/*/shared_projects/**`, `/projects/*/import_project_members/**`,
+   `/groups/*/billable_members/**`, `/groups/*/ldap_group_links/**`, `/groups/*/ldap_sync`,
+   `/groups/*/saml_group_links/**`, `/groups/*/saml/**`, `/groups/*/scim/**`, `/groups/*/member_roles/**`,
+   `/groups/*/enterprise_users/**`; protection `/projects/*/protected_branches/**`,
+   `/groups/*/protected_branches/**`, `/projects/*/protected_tags/**`, `/projects/*/protected_environments/**`,
+   `/groups/*/protected_environments/**`; approvals `/projects/*/approval_rules/**`,
+   `/projects/*/approval_settings/**`, `/projects/*/approvals`, `/projects/*/merge_request_approval_setting`,
+   `/groups/*/approval_rules/**`, `/groups/*/merge_request_approval_setting`,
+   `/projects/*/merge_requests/*/approval_rules/**`, `/projects/*/external_status_checks/**`; rules
+   `/projects/*/push_rule`, `/groups/*/push_rule`, `/projects/*/job_token_scope/**`,
+   `/projects/*/security_settings`, `/groups/*/security_settings`; the project and group themselves
+   `/projects/*`, `/groups/*` (so PUT and DELETE; GET is "Look up", POST of `/projects/*` is no route),
+   `/projects/*/archive`, `/projects/*/unarchive`, `/projects/*/transfer`, `/projects/*/restore`,
+   `/groups/*/archive`, `/groups/*/unarchive`, `/groups/*/transfer`, `/groups/*/transfer_to_organization`,
+   `/groups/*/restore`, `/projects/*/mirror/**`, `/projects/*/housekeeping`; importing, exporting, forking
+   `/import/**`, `/bulk_imports/**`, `/projects/*/import/**`, `/projects/*/relation-imports`,
+   `/projects/*/export_relations/**`, `/groups/*/export_relations/**`, `/projects/*/fork`,
+   `/projects/*/fork/*`, `/offline_exports/**`, `/offline_imports/**`. 57 entries.
+
+The sudo header, the other token headers and the parameters of §Acting as another user stay in the existing
+`refuse` members; `refuse.paths` is beside them.
+
+What none of these names (editing labels, milestones, wikis, snippets, award emoji, a note, a discussion's
+resolved state, issue links, project creation, tags, releases, variables of a job) goes to "Other changes".
+
+### The raw fallbacks
+
+- `other_reads`: tool `default: off`, `fallback: true`, routes `other_project_lists` and `other_reads` above. A
+  person switches it on in the access table or a rule names it; a read-only connection may do so.
+- `other_changes`: `approval: always`, `fallback: true`, one route `other_changes`, `methods: [POST, PUT, PATCH,
+  DELETE]`, `path: /api/v4/**`, `refuse_query` **not** set (the raw card shows the query whole), `body_check:
+  {json_only: true, empty_ok: true}`. `approvals.other_changes: { title: "a GitLab request Aurora has no
+  description for", raw: true }`. A form, multipart, binary or compressed body is refused
+  (`tool_body_refused`); a body or path that does not fit the card is `card_text_not_whole`.
+  Uploads (avatars, files to a project, artifacts) therefore do not pass here.
+- The refusal and hold text for an agent says: what was sent has no description, a person sees the raw request,
+  and `aurora-agent search` finds a named operation if one exists (no internal references).
+
+### What stays as today, per route
+
+Stated once; the lane must not touch it: a write sends one JSON body and no query string (`refuse_query`,
+`body_check` with `json_only` and the member list, `kinds`, `entry_keys`, `only_keys`, `one_of` as in 1.20.0), its
+card shows every member it sends with `whole: true` or the request is refused; `number_segments` on every issue,
+merge request, job and suggestion number of a write (digits only, no leading zero); the near-miss rule (a
+suffixed, non-numeric or otherwise hardened request of a **named** route is refused, never passed to a fallback;
+FIX-341, FIX-346); `refuse_format_suffix` (GitLab drops a suffix at the end of an address); no `%2F`; a REST
+path cannot pass as git (`except_path: "/api/**"` on every git and LFS route, FIX-341); the CI and CODEOWNERS
+warnings of commits and file writes (`file_warnings`); the LFS answer shape (no `Authorization` header reaches an
+agent, FIX-343); `git_lfs_force_unlock` named by `force: true`; no `sudo`, no other token (FIX-339). The
+approvals "Always allow" label names what it covers (`07`).
+
+### Pushes
+
+`change_code` holds `git_push` (`git: push`, methods GET and POST, `push_updates: no_delete`); the GET (the
+advertisement of `git-receive-pack`) carries no update list and matches as "no deletion". `delete_or_overwrite`
+holds `git_push_delete` (`git: push`, method POST, `push_updates: delete_or_unreadable`): a list with a deletion
+or one the gateway cannot read for certain, also when it updates others (§9 of the proposal; `06`). The cards:
+
+```yaml
+git_push:
+  title: push code
+  fields:
+    - { label: Group or user, source: path, segment: 1 }
+    - { label: Branches and tags, source: push_updates }
+git_push_delete:
+  title: push code that deletes a branch or tag, or whose list could not be read
+  fields:
+    - { label: Group or user, source: path, segment: 1 }
+    - { label: Branches and tags, source: push_updates }
+```
+
+`source: push_updates` prints one line per ref ("created | updated | deleted <name>", at most 50) and the fixed
+line "A forced update looks like any update; no file is shown." For an unreadable list it prints that the
+branches could not be read.
+
+### Operations index
+
+- `api_spec` becomes `…/openapi_v3.yaml` (the v2 file is frozen and deprecated). The import reads OpenAPI 3, so
+  no Swagger 2 reader or conversion step is needed. Two things for the import in the brief: the description
+  writes `(-/)` in 3 path families (`/projects/{id}/(-/)search`, `…/search/semantic`, `/groups/{id}/(-/)search`,
+  group epics): expand each into the two real paths; and its operation ids are generated
+  (`getApiV4ProjectsIdIssues`), so the overlay names the operations.
+- **Kept as today (the overlay).** The 50 entries of `agent/gitlab/operations.json`, each with its `id`, summary and
+  notes, now naming its **route id** where it named a tool id (the ids are the old tool ids, so nothing changes
+  but the field; `24` fixes the field name). The new writes get entries: `create_issue_discussion`, `play_job`,
+  `retry_job`, `cancel_job`, `delete_tag`.
+- **Generated.** Everything else is imported from the description, limited to the operations whose path and method
+  match a named route or a read family of §Read families (about 176 reads), tagged with the tool that governs
+  them; never the "Other reads" or "Other changes" space, and never a refused path. The import skips any
+  operation under a refused pattern: the lane's check runs the same matcher as the gateway. Total under the
+  2,000-operation and 512 KiB limits (176 + the writes + the overlay).
+- Skills stay; the two scripts of the proposal (§6) are the app lane's.
+
+### The upgrade from 1.20.0
+
+Conversion at activation, by the rule of `07 §Grants` (a new tool is Allowed if every old tool that maps to it
+was Allowed, Asks you if at least one was Allowed or Asks you, otherwise not listed):
+
+| New tool | Old tools that map to it |
+|---|---|
+| `read_issues_mrs` | the 14 listed above |
+| `read_code` | the 9 listed above, and `git_lfs_fetch` |
+| `read_pipelines` | `list_pipelines`, `get_pipeline`, `list_pipeline_jobs`, `get_job_log` |
+| `look_up` | `get_current_user`, `list_projects`, `get_project`, `list_groups` |
+| `comment` | `create_issue_note`, `reply_issue_discussion`, `create_merge_request_note`, `create_merge_request_discussion`, `reply_merge_request_discussion`, `create_commit_comment` |
+| `change_issues` | `create_issue`, `update_issue` |
+| `change_merge_requests` | `create_merge_request`, `update_merge_request` |
+| `review` | `approve_merge_request`, `unapprove_merge_request` |
+| `change_code` | `git_push`, `git_lfs_push`, `create_branch`, `create_commit`, `write_repository_file`, `apply_suggestion`, `apply_suggestions` |
+| `run_pipelines` | `create_pipeline`, `retry_pipeline`, `cancel_pipeline` |
+| `merge` | `merge_merge_request` |
+| `delete_or_overwrite` | `delete_branch`, `git_lfs_force_unlock`, and by `replaces` `git_push`, `create_commit` |
+| `other_reads`, `other_changes` | none: not listed, so blocked (`other_reads` is off; `other_changes` always asks) |
+
+A **full** grant stays full (every tool except `default: off`; `other_changes` and `merge` ask). The "always
+allowed" exceptions under Ask before changes convert the same way. Hand-written rules that name an old id become
+inert and are listed by the warnings panel. **For people:** Merge asks first even under "Change without asking"
+(it did not before); a grant that allowed every old `change_code` tool but not `delete_branch` now asks for
+Delete or overwrite only when it allowed all four of its old tools. Nothing becomes allowed that was not; a
+mixed line asks. The upgrade is held with reason `converts_grants`, shows the counts, and the upgrade comparison
+reports routes added to a tool people already allow (`create_issue_discussion`, `play_job`, `retry_job`,
+`cancel_job`, `delete_tag`, `git_push_delete`, `create_commit_force`).
+
+### To check on a real GitLab CE in the app lane
+
+Everything below could not be verified from the description. Each is a CE run (D-519(i)), recorded in the
+release's evidence:
+
+1. `GET /projects/*` (and the lists) as a Maintainer: is `runners_token` present, on which versions we support;
+   the same for `import_url` and for `GET /groups/*`. Confirms the answer reduction is needed, not just allowed.
+2. Every refused path answers 403 `app_path_refused` for each method listed and also with `.json`, `%2E`, a
+   trailing slash, a double slash, an upper-case segment and a `/-/` form; and the Grape routes accept
+   `/projects/:id/-/search` and `/groups/:id/-/search` as the description says.
+3. Each family: one GET of every operation listed under it answers as the route table says; no GET under a
+   family returns a token (walk the real answers for `token`, `secret`, `password`, `key`, `value`).
+4. Whether `GET /projects/*/pipelines/*/variables` and `…/pipeline_schedules/*` return values to a maintainer
+   (they are refused either way).
+5. `play_job`'s body (`job_variables_attributes`), `retry_job`, `cancel_job`, `delete_tag`,
+   `create_issue_discussion` and `create_commit` with and without `force` as json bodies; whether a numeric string
+   for `force` is read as true.
+6. Pushes: create, update and delete of a branch and of a tag, a push of several refs, push options, a signed push
+   and an LFS push beside it, each classified as the table says, with the card lines.
+7. Path patterns with `**` zero segments (`/issues/**` also takes `/issues`), and that no GET is taken by two
+   families.
+8. The import of the v3 description: the `(-/)` expansion, operation count within the limits.
+9. Whether `/api/v4/personal_access_tokens/self` (used by the gateway's own sudo-scope probe) is exempt from
+   `refuse.paths` as it must be.
+10. The two answer-reduction routes of "Other reads": a list of projects of another user.
+
 ## Tests
 
 (`18 §GitLab connector`.) A stateful wiremock GitLab shaped like the answers recorded from CE 19.5.9

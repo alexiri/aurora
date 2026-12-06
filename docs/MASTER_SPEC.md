@@ -82,6 +82,7 @@ build from. It is not a description of an existing system.
 | 25 | [Agent templates](25-agent-templates.md) | How publishers keep agent templates in a git repository: the `aurora-templates.yaml` manifest, the template directory format, the reference CI and the `aurora template` CLI |
 | 26 | [GitLab connector](26-gitlab-connector.md) | Phase 6: an agent's own GitLab account as a channel (to-dos polled, replies in the discussion, quick actions neutralised, the token rotated) |
 | 27 | [Jira Data Center connector](27-jira-connector.md) | Phase 6: an agent's own Jira Data Center account as a channel (mentions and assignments polled, wiki-markup rendering, restricted answers) |
+| 28 | [GitHub app](28-github-app.md) | Phase 6 (P6-GITLAB2): the `github` and `github-ghes` apps 3.0.0 as tools that are capabilities: 15 tools, their routes and read families, the paths refused by name, the roles, the GraphQL queries tool and the map of GraphQL mutations to tools |
 | 90 | [Decision log](90-decisions.md) | Every deliberate departure from OneCLI and the proposals, with rationale |
 
 ## Phases at a glance
