@@ -375,6 +375,8 @@ pub async fn list_connection_grants(
                 allow_tools: r.allow_tools,
                 ask_tools: r.ask_tools,
                 ask_timeout_secs: r.ask_timeout_secs,
+                role_id: r.role_id,
+                ask_changes: r.ask_changes,
                 created_at: r.created_at,
             })
             .restricted(restr),
@@ -1090,6 +1092,7 @@ async fn write_connection_grant(
             &allow,
             &ask,
             ask_timeout,
+            None,
             by,
         )
         .await?;
@@ -1104,6 +1107,7 @@ async fn write_connection_grant(
             &allow,
             &ask,
             ask_timeout,
+            None,
             by,
         )
         .await?
@@ -1368,7 +1372,7 @@ pub async fn set_limit_in_tx(
     limit: levels::Level,
 ) -> Result<Vec<AuditEvent>, ApiError> {
     connections::lock_for_update(&mut **tx, conn.id).await?;
-    connections::set_limit(&mut **tx, conn.id, limit.as_str()).await?;
+    connections::set_limit(&mut **tx, conn.id, limit.as_str(), conn.max_role_id.as_deref()).await?;
     let tools = app_tools_of(tx, &conn.app_id).await?;
     let rows = grants::list_views_for_connection(&mut **tx, conn.id).await?;
     // Each agent lowered below revokes for itself: every conversation first, once.

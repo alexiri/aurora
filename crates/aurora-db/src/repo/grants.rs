@@ -116,6 +116,9 @@ pub struct ConnectionGrantViewRow {
     pub allow_tools: Vec<String>,
     pub ask_tools: Vec<String>,
     pub ask_timeout_secs: Option<i32>,
+    /// (P6-GL2-4A) Set only for `mode = 'role'`.
+    pub role_id: Option<String>,
+    pub ask_changes: Option<bool>,
     pub created_at: DateTime<Utc>,
     pub agent_name: String,
     pub workspace_name: String,
@@ -128,7 +131,7 @@ pub async fn list_views_for_connection<'e, E: PgExecutor<'e>>(
 ) -> Result<Vec<ConnectionGrantViewRow>, DbError> {
     Ok(sqlx::query_as(
         "SELECT g.id, g.workspace_id, g.agent_id, g.connection_id, g.mode, g.allow_tools, \
-                g.ask_tools, g.ask_timeout_secs, g.created_at, \
+                g.ask_tools, g.ask_timeout_secs, g.role_id, g.ask_changes, g.created_at, \
                 a.name AS agent_name, w.name AS workspace_name \
          FROM grants g JOIN agents a ON a.id = g.agent_id JOIN workspaces w ON w.id = g.workspace_id \
          WHERE g.connection_id = $1 ORDER BY g.created_at, g.id",
@@ -150,12 +153,13 @@ pub async fn insert_connection_grant_if_absent<'e, E: PgExecutor<'e>>(
     allow_tools: &[String],
     ask_tools: &[String],
     ask_timeout_secs: Option<i32>,
+    role: Option<(&str, bool)>,
     created_by: Option<Uuid>,
 ) -> Result<Option<ConnectionGrantRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "INSERT INTO grants (id, workspace_id, agent_id, connection_id, mode, allow_tools, ask_tools, \
-         created_by, ask_timeout_secs) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (agent_id, connection_id) DO NOTHING \
+         created_by, ask_timeout_secs, role_id, ask_changes) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (agent_id, connection_id) DO NOTHING \
          RETURNING {CONN_COLS}"
     )))
     .bind(Uuid::now_v7())
@@ -167,6 +171,8 @@ pub async fn insert_connection_grant_if_absent<'e, E: PgExecutor<'e>>(
     .bind(ask_tools)
     .bind(created_by)
     .bind(ask_timeout_secs)
+    .bind(role.map(|r| r.0))
+    .bind(role.map(|r| r.1))
     .fetch_optional(exec)
     .await?)
 }
@@ -228,11 +234,14 @@ pub struct ConnectionGrantRow {
     pub ask_tools: Vec<String>,
     /// (RFE-011a) hold deadline preference of the ask rule, seconds.
     pub ask_timeout_secs: Option<i32>,
+    /// (P6-GL2-4A) Set only for `mode = 'role'`.
+    pub role_id: Option<String>,
+    pub ask_changes: Option<bool>,
     pub created_at: DateTime<Utc>,
 }
 
 const CONN_COLS: &str = "id, workspace_id, agent_id, connection_id, mode, allow_tools, ask_tools, \
-     ask_timeout_secs, created_at";
+     ask_timeout_secs, role_id, ask_changes, created_at";
 
 /// Create or replace the `(agent, connection)` grant (mode and tool lists are overwritten).
 #[allow(clippy::too_many_arguments)]
@@ -245,15 +254,17 @@ pub async fn upsert_connection_grant<'e, E: PgExecutor<'e>>(
     allow_tools: &[String],
     ask_tools: &[String],
     ask_timeout_secs: Option<i32>,
+    role: Option<(&str, bool)>,
     created_by: Option<Uuid>,
 ) -> Result<ConnectionGrantRow, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "INSERT INTO grants (id, workspace_id, agent_id, connection_id, mode, allow_tools, ask_tools, \
-         created_by, ask_timeout_secs) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) \
+         created_by, ask_timeout_secs, role_id, ask_changes) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) \
          ON CONFLICT (agent_id, connection_id) DO UPDATE SET mode = EXCLUDED.mode, \
          allow_tools = EXCLUDED.allow_tools, ask_tools = EXCLUDED.ask_tools, \
-         ask_timeout_secs = EXCLUDED.ask_timeout_secs, updated_at = now() \
+         ask_timeout_secs = EXCLUDED.ask_timeout_secs, role_id = EXCLUDED.role_id, \
+         ask_changes = EXCLUDED.ask_changes, updated_at = now() \
          RETURNING {CONN_COLS}"
     )))
     .bind(Uuid::now_v7())
@@ -265,6 +276,8 @@ pub async fn upsert_connection_grant<'e, E: PgExecutor<'e>>(
     .bind(ask_tools)
     .bind(created_by)
     .bind(ask_timeout_secs)
+    .bind(role.map(|r| r.0))
+    .bind(role.map(|r| r.1))
     .fetch_one(exec)
     .await?)
 }
@@ -346,7 +359,8 @@ pub async fn convert_full_to_custom(
 ) -> Result<bool, DbError> {
     Ok(sqlx::query(
         "UPDATE grants SET mode = 'custom', allow_tools = $2, ask_tools = '{}', \
-         ask_timeout_secs = NULL, updated_at = now() WHERE id = $1 AND mode = 'full'",
+         ask_timeout_secs = NULL, role_id = NULL, ask_changes = NULL, updated_at = now() \
+         WHERE id = $1 AND mode = 'full'",
     )
     .bind(id)
     .bind(allow_tools)
@@ -413,6 +427,8 @@ pub struct AccountGrantRow {
     pub mode: Option<String>,
     pub allow_tools: Vec<String>,
     pub ask_tools: Vec<String>,
+    pub role_id: Option<String>,
+    pub ask_changes: Option<bool>,
 }
 
 /// Every grant of the agents of one workspace (`workspace = Some`) or of the whole organization
@@ -425,7 +441,7 @@ pub async fn list_account_grants<'e, E: PgExecutor<'e>>(
     Ok(sqlx::query_as(
         "SELECT g.connection_id, g.secret_id, g.agent_id, a.name AS agent_name, \
                 a.handle AS agent_handle, g.workspace_id, w.name AS workspace_name, \
-                g.mode, g.allow_tools, g.ask_tools \
+                g.mode, g.allow_tools, g.ask_tools, g.role_id, g.ask_changes \
          FROM grants g JOIN agents a ON a.id = g.agent_id JOIN workspaces w ON w.id = g.workspace_id \
          WHERE a.org_id = $1 AND ($2::uuid IS NULL OR g.workspace_id = $2) \
          ORDER BY g.created_at, g.id",

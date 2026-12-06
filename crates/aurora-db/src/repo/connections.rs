@@ -29,6 +29,9 @@ pub struct ConnectionRow {
     /// (P5-UX-11, C-990) `read` | `ask` | `act`: the limit of an organization's account; null for
     /// a workspace's account.
     pub limit_level: Option<String>,
+    /// (P6-GL2-4A, C-1261) The widest role an agent may be given on an organization's account of an
+    /// app with roles; null = no role limit.
+    pub max_role_id: Option<String>,
     /// The registered self-hosted instance (D-74); null for `default_host` and other apps.
     pub instance_id: Option<Uuid>,
     pub instance_host: Option<String>,
@@ -64,7 +67,7 @@ pub struct ConnectionRow {
 
 const SELECT: &str = "SELECT c.id, c.org_id, c.workspace_id, c.app_id, c.package_id, c.app_version, \
     c.label, c.status, c.status_reason, c.scopes, c.requested_scopes, c.metadata, c.tenant_host, c.oauth_client_id, \
-    c.connect_method, c.access, c.limit_level, c.instance_id, ai.host AS instance_host, ai.base_path AS instance_base_path, ai.label AS instance_label, \
+    c.connect_method, c.access, c.limit_level, c.max_role_id, c.instance_id, ai.host AS instance_host, ai.base_path AS instance_base_path, ai.label AS instance_label, \
     c.credentials_expires_at, c.connected_by, u.display_name AS connected_by_name, c.last_used_at, \
     c.last_check_at, c.last_check_result, c.last_ok_at, c.last_error_at, c.last_error, c.last_test_at, c.last_test_result, c.token_expires_at, c.token_renewal, c.token_renewal_reason, \
     (SELECT max(CASE WHEN i.config->>'rotate_days_before' ~ '^[0-9]{1,3}$' \
@@ -346,14 +349,16 @@ pub async fn set_limit<'e, E: PgExecutor<'e>>(
     exec: E,
     id: Uuid,
     limit: &str,
+    max_role_id: Option<&str>,
 ) -> Result<bool, DbError> {
     Ok(sqlx::query(
-        "UPDATE app_connections SET limit_level = $2, \
+        "UPDATE app_connections SET limit_level = $2, max_role_id = $3, \
          access = CASE WHEN $2 = 'read' THEN 'read' ELSE 'write' END, updated_at = now() \
          WHERE id = $1 AND workspace_id IS NULL",
     )
     .bind(id)
     .bind(limit)
+    .bind(max_role_id)
     .execute(exec)
     .await?
     .rows_affected()

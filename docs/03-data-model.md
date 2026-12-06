@@ -418,6 +418,7 @@ Audit writes are best-effort and never fail the action (logged on failure). (pha
 | last_test_at | timestamptz null | the last **Test** (C-943); never written by the gateway's use path |
 | last_test_result | text null CHECK in (`ok`,`rejected`,`unreachable`,`unexpected`) | what Test said; shown as "Test passed … ago", never as the account working |
 | limit_level | text null CHECK in (`read`,`ask`,`act`) | (phase 5, P5-UX-11, D-353, C-990) the limit of an organization's account: no agent's access may exceed it. Set only for organization scope (`workspace_id IS NULL`), null otherwise; migration `20261201000251_app_connections_limit_level.sql` fills it from `access` (`read` → `read`, `write` → `act`). `access` stays in step (`read` for `read`, `write` otherwise) and keeps being what the gateway enforces |
+| max_role_id | text null | (phase 6, P6-GL2-4A, D-572, C-1261; migration `20261201000314_role_grants.sql`) next to `limit_level`: the widest **role** an agent may be given on an organization's account of an app that declares roles. Set only for organization scope (`workspace_id IS NULL`, CHECK), null = no role limit beyond `limit_level`. Not a foreign key; a value that the active version's roles no longer contain is read as the **narrowest** role. The role limit is enforced by the API when a grant is written, and lowering it lowers the grants above it in the same transaction; `access` and `limit_level` keep being what the gateway enforces |
 | config | jsonb null CHECK (`config IS NULL OR jsonb_typeof(config) = 'object'`) | (phase 5, P5-WEBHOOK-2, D-320, C-909; migration `20261201000243_app_connections_config.sql`) the core-owned configuration of a send-mode secret-link connection (an outgoing webhook): the `WebhookConfig` of `aurora-webhook` (template, slots, headers, method, signing flag, `rate`, preset id). Non-null only for such a connection; **holds no secret**: the URL, the secret values and the signing secret are sealed in the credential JSON (`credential_keys` lists `url`, `secret_values`, `signing_secret` by name). The API enforces ≤ `WEBHOOK_CONFIG_MAX` (32 KiB). The gateway reads it under its table-level `SELECT`, with the org's `settings.outgoing_webhooks` (`{ enabled, per_minute_max, per_day_max }`), at every send. A reconnect without a configuration keeps it |
 | token_expires_at | timestamptz null | (phase 6, P6-PINGS, D-519(b), C-1187; migration `20261201000297_connection_token_expiry.sql`) the expiry of a pasted token as the platform reports it: reported by the connector of a presence the connection backs (`POST /v1/connector/presence-report`) and set by every rotation write-back. Not the OAuth `credentials_expires_at` (which drives the gateway's refresh and stays untouched) |
 | token_renewal | text null CHECK in (`automatic`,`manual`) | (phase 6, C-1187) whether the connector renews the token itself; null = not known |
@@ -632,9 +633,11 @@ Shapes of `Identity`, `Target`, `Condition`: `07 §Rule anatomy`.
 | agent_id | uuid FK→agents (cascade) | |
 | connection_id | uuid null FK→app_connections (cascade) | exactly one of connection_id / secret_id |
 | secret_id | uuid null FK→secrets (cascade) | |
-| mode | text CHECK in (`full`,`custom`) null | connections only |
-| allow_tools | text[] not null default `{}` | custom mode |
+| mode | text CHECK in (`full`,`custom`,`role`) null | connections only. `role` (phase 6, P6-GITLAB2, D-572; migration `20261201000314_role_grants.sql`): for `role`, `allow_tools` holds only the always-allowed exceptions of an Ask-before-changes role (tools of the role's write group, never one with `approval: always`) and `ask_tools` is `{}`; the compiled rules are in `07 §A role grant` |
+| allow_tools | text[] not null default `{}` | custom mode; the exceptions of a role grant |
 | ask_tools | text[] not null default `{}` | custom mode |
+| role_id | text null | (phase 6, P6-GL2-4A, C-1260) the id of a role in the app's `roles` (`09 §3.4`); not a foreign key (roles live in the manifest). Not null if and only if `mode = 'role'` (CHECK `grants_role_ck`). The tools it names are read from the snapshot at compile time, so an activation that changes a role recompiles the grant (`07`) |
+| ask_changes | bool null | for `role`: `true` = **Ask before changes**, `false` = **Change without asking** (D-344); null for other modes (same CHECK). No effect for a role without write tools |
 | ask_timeout_secs | int null | (phase 2, RFE-011a) custom connection grants with `ask_tools`; compiled into the derived ask rule as `approval_timeout_secs` (CHECK 60…604800 since P4-011B-2; the instance maximum in force is checked at authoring) |
 | created_by | uuid null FK→users (set null) | |
 | unique | (agent_id, connection_id), (agent_id, secret_id) | |
@@ -2181,21 +2184,7 @@ moves these rows into the level-3 sections above in the same commit. The gateway
 writes (`request_log` insert; `approvals` insert and status update): it gains no new table and reads no new column of `grants`
 or `app_connections` beyond what the snapshot already carries.
 
-**`grants`**: changed and added columns.
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| mode | (existing CHECK in (`full`,`custom`)) | gains **`role`** (connections only). For `role`, `allow_tools` holds only the always-allowed exceptions of an Ask-before-changes role (tools of the role's write group, never one with `approval: always`) and `ask_tools` is `{}`; the compiled rules are in `07 §A role grant` | 6 (P6-GITLAB2, D-572) |
-| role_id | text null | the id of a role in the app's `roles` (`09 §3.4`); not a foreign key (roles live in the manifest). Not null if and only if `mode = 'role'` (CHECK). The tools it names are read from the snapshot at compile time, so an activation that changes a role recompiles the grant (`07`) | 6 (P6-GITLAB2, D-572) |
-| ask_changes | bool null | for `role`: `true` = **Ask before changes**, `false` = **Change without asking** (D-344); null for other modes (CHECK: not null iff `mode = 'role'`). No effect for a role without write tools | 6 (P6-GITLAB2, D-573) |
-
-The existing CHECK that a custom grant has at least one tool does not apply to a role grant; a role grant is valid with both lists empty. The unique
-`(agent_id, connection_id)` is unchanged. `derived_rules.source_kind = 'grant'` rows of a role grant are rewritten on every activation of a
-package version that changes the app's roles or tool defaults, in the activation transaction.
-
-**`app_connections`**: added column.
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| max_role_id | text null | next to `limit_level` (C-990): the widest **role** an agent may be given on an organization's account of an app that declares roles (C-1261). Set only for organization scope (`workspace_id IS NULL`) and only when the app has roles, null otherwise (null = no role limit beyond `limit_level`). Not a foreign key; a value that the active version's roles no longer contain is read as the **narrowest** role. `access` and `limit_level` stay as they are and keep being what the gateway enforces for read and write; the role limit is enforced by the API when a grant is written, and lowering it lowers the grants above it in the same transaction | 6 (P6-GITLAB2, D-572) |
+(Landed, P6-GL2-4A: `grants.role_id`, `grants.ask_changes`, the `role` mode and `app_connections.max_role_id` are in the `grants` and `app_connections` tables above, migration `20261201000314_role_grants.sql`. A role grant is valid with both tool lists empty; its derived rules are rewritten on every activation of a package version that changes the app's roles or tool defaults, in the activation transaction.)
 
 **`request_log`** (the partitioned parent) and **`approvals`**: added column.
 | Planned column | Type | Notes | Phase |
