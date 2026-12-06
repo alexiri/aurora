@@ -6,7 +6,8 @@
   request: { method: GET, url: "https://api.github.com/installation/repositories?per_page=50" }
   expect:
     app: github
-    tool: list_installation_repos
+    tool: look_up
+    route: list_installation_repos
     upstream: { url: "https://api.github.com/installation/repositories?per_page=50", headers: { authorization: "Bearer tok-fixture-1" } }
 - name: "negative list_installation_repos: DELETE selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
@@ -19,12 +20,13 @@
     url: "https://api.github.com/installation/repositories"
     headers: { authorization: "Bearer agent-guess" }
   expect:
-    tool: list_installation_repos
+    tool: look_up
+    route: list_installation_repos
     upstream: { headers: { authorization: "Bearer tok-fixture-1" } }
 - name: "github app: get_repo"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo" }
-  expect: { app: github, tool: get_repo }
+  expect: { app: github, tool: look_up, route: get_repo }
 - name: "github app: negative get_repo: an unknown sub-resource selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/collaborators" }
@@ -32,7 +34,7 @@
 - name: "github app: list_issues"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/issues?state=open" }
-  expect: { app: github, tool: list_issues }
+  expect: { app: github, tool: read_issues_pulls, route: list_issues }
 - name: "github app: negative list_issues: DELETE selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/issues" }
@@ -40,7 +42,7 @@
 - name: "github app: get_issue"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/issues/7" }
-  expect: { app: github, tool: get_issue }
+  expect: { app: github, tool: read_issues_pulls, route: get_issue }
 - name: "github app: negative get_issue: DELETE selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/issues/7" }
@@ -48,7 +50,7 @@
 - name: "github app: list_issue_comments"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/issues/7/comments" }
-  expect: { app: github, tool: list_issue_comments }
+  expect: { app: github, tool: read_issues_pulls, route: list_issue_comments }
 - name: "github app: negative list_issue_comments: DELETE selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/issues/7/comments" }
@@ -56,7 +58,7 @@
 - name: "github app: list_pulls"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/pulls?state=open" }
-  expect: { app: github, tool: list_pulls }
+  expect: { app: github, tool: read_issues_pulls, route: list_pulls }
 - name: "github app: negative list_pulls: DELETE selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/pulls" }
@@ -64,7 +66,7 @@
 - name: "github app: get_pull"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/pulls/12" }
-  expect: { app: github, tool: get_pull }
+  expect: { app: github, tool: read_issues_pulls, route: get_pull }
 - name: "github app: negative get_pull: DELETE selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/pulls/12" }
@@ -72,7 +74,7 @@
 - name: "github app: list_pull_files"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/pulls/12/files" }
-  expect: { app: github, tool: list_pull_files }
+  expect: { app: github, tool: read_issues_pulls, route: list_pull_files }
 - name: "github app: negative list_pull_files: DELETE selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/pulls/12/files" }
@@ -80,11 +82,11 @@
 - name: "github app: get_contents: a file in a subdirectory"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/contents/src/lib/main.rs?ref=main" }
-  expect: { app: github, tool: get_contents }
+  expect: { app: github, tool: read_code, route: get_contents }
 - name: "github app: get_contents: the repository root"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/contents" }
-  expect: { app: github, tool: get_contents }
+  expect: { app: github, tool: read_code, route: get_contents }
 - name: "github app: negative get_contents: PATCH selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://api.github.com/repos/example/demo/contents/README.md" }
@@ -92,7 +94,7 @@
 - name: "github app: list_commits"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/commits?sha=main" }
-  expect: { app: github, tool: list_commits }
+  expect: { app: github, tool: read_code, route: list_commits }
 - name: "github app: negative list_commits: DELETE selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/commits" }
@@ -100,7 +102,7 @@
 - name: "github app: search_issues"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/search/issues?q=repo%3Aexample%2Fdemo+is%3Aopen" }
-  expect: { app: github, tool: search_issues }
+  expect: { app: github, tool: read_issues_pulls, route: search_issues }
 - name: "github app: negative search_issues: POST selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/search/issues" }
@@ -108,7 +110,7 @@
 - name: "github app: search_code"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/search/code?q=addClass+repo%3Aexample%2Fdemo" }
-  expect: { app: github, tool: search_code }
+  expect: { app: github, tool: read_code, route: search_code }
 - name: "github app: negative search_code: POST selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/search/code" }
@@ -122,7 +124,8 @@
     body: '{"query":"query Repo { repository(owner: \"example\", name: \"demo\") { id } }","operationName":"Repo"}'
   expect:
     app: github
-    tool: graphql_query
+    tool: graphql_queries
+    route: graphql_query
     upstream: { headers: { authorization: "Bearer tok-fixture-1" } }
 - name: "github app: negative graphql_query: a mutation does not select the read tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
@@ -145,7 +148,8 @@
   request: { method: GET, url: "https://github.com/example/demo.git/info/refs?service=git-upload-pack" }
   expect:
     app: github
-    tool: git_fetch
+    tool: read_code
+    route: git_fetch
     upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } }
 - name: "github app: negative git_fetch: a web page on github.com is not a git operation"
   connection: { method: github_app, credentials: { access_token: "tok-git-1" } }
@@ -175,4 +179,4 @@
 - name: "method filter: get_authenticated_user is a tool of a personal-token connection"
   connection: { method: token, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/user" }
-  expect: { app: github, tool: get_authenticated_user }
+  expect: { app: github, tool: look_up, route: get_authenticated_user }

@@ -73,12 +73,13 @@
 - name: "negative git_lfs_push: a release by force"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/locks/17/unlock", headers: { content-type: application/vnd.git-lfs+json }, body: '{"force":true}' }
-  expect: { app: github, tool: git_lfs_force_unlock }
+  expect: { app: github, tool: delete_or_overwrite, route: git_lfs_force_unlock }
 - name: "git_lfs_force_unlock: releasing a lock by force"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/locks/17/unlock", headers: { content-type: application/vnd.git-lfs+json }, body: '{"force":true,"ref":{"name":"refs/heads/main"}}' }
   expect:
-    tool: git_lfs_force_unlock
+    tool: delete_or_overwrite
+    route: git_lfs_force_unlock
     summary: { title: "release a file lock by force", fields: { "Repository": "example/demo.git", "Lock": "17", "Breaks another person's lock": "true", "Ref": "refs/heads/main" } }
 - name: "negative git_lfs_force_unlock: a release without force"
   connection: { credentials: { access_token: "tok-fixture-1" } }
