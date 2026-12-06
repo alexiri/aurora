@@ -77,6 +77,17 @@ that an administrator reviews and approves before anyone can use it.
 
 Every new workspace also starts with a general-purpose agent, **Daneel**, ready to chat.
 
+Each of them asks before it changes something, in the chat where the work is happening:
+
+<p align="center">
+  <a href="docs/design/readme/mattermost-room.png"><img src="docs/design/readme/mattermost-room.png" alt="In Mattermost, Daneel is asked for a room in building 31 and asks for approval to book 31/S-023; the card lists the room, the start and end, and the reason, with Allow once and Block." width="32%"></a>
+  <a href="docs/design/readme/mattermost-merge-request.png"><img src="docs/design/readme/mattermost-merge-request.png" alt="In Mattermost, The Fixer asks for approval to create a merge request; the card lists the project, the title and the two branches, with Allow once and Block." width="32%"></a>
+  <a href="docs/design/readme/mattermost-jira.png"><img src="docs/design/readme/mattermost-jira.png" alt="In Mattermost, NightManager reports a growing batch queue and asks for approval to create a Jira issue; the card lists the project, the type, the summary and the description, with Allow once and Block." width="32%"></a>
+</p>
+<p align="center">
+  <sub>Daneel books a meeting room, The Fixer opens a merge request, NightManager files a Jira issue. Example data; click a picture to see it full size.</sub>
+</p>
+
 ## What is in the box
 
 | Area | What you get |
