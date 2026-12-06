@@ -2966,6 +2966,9 @@ async fn gitlab_takes_no_suffix_on_an_issue_merge_request_or_suggestion_number()
         ("PUT", "merge_requests/1.json"),
         ("GET", "merge_requests/1.atom"),
         ("PUT", "merge_requests/1.json/merge"),
+        ("POST", "merge_requests/1.json/approve"),
+        ("POST", "merge_requests/1x/approve"),
+        ("POST", "merge_requests/007/approve"),
         ("POST", "issues/1.json/notes"),
         ("POST", "merge_requests/1.json/notes"),
         ("POST", "merge_requests/1.json/discussions"),
@@ -2985,6 +2988,7 @@ async fn gitlab_takes_no_suffix_on_an_issue_merge_request_or_suggestion_number()
         "/api/v4/suggestions/05/apply",
         "/api/v4/projects/42/issues/007",
         "/api/v4/projects/42/merge_requests/1/merge.json",
+        "/api/v4/projects/42/merge_requests/1/approve.json",
     ] {
         let r = send_host_with(&env, "PUT", "localhost", path, JSON, "{}").await;
         assert_untooled(&r, path);
@@ -3140,6 +3144,28 @@ async fn gitlab_writes_send_only_what_their_card_shows() {
             r#"{"auto_merge":true}"#,
             "tool_body_refused",
         ),
+        // An approval sends the connected account's own token, never a person's password.
+        (
+            "POST",
+            "/api/v4/projects/42/merge_requests/3/approve",
+            JSON,
+            r#"{"sha":"abc","approval_password":"x"}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/merge_requests/3/approve",
+            FORM,
+            "sha=abc",
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/merge_requests/3/approve?sha=abc",
+            JSON,
+            "{}",
+            "tool_query_refused",
+        ),
     ] {
         let r = send_host_with(&env, method, "localhost", path, extra, body).await;
         assert_eq!(r.status, 403, "{method} {path} {extra} {body}: {}", r.body);
@@ -3149,6 +3175,18 @@ async fn gitlab_writes_send_only_what_their_card_shows() {
     for (method, path, extra, body) in [
         ("POST", mr, JSON, ok),
         ("PUT", "/api/v4/projects/42/merge_requests/3/merge", "", ""),
+        (
+            "POST",
+            "/api/v4/projects/42/merge_requests/3/approve",
+            "",
+            "",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/merge_requests/3/approve",
+            JSON,
+            r#"{"sha":"abc123"}"#,
+        ),
         (
             "PUT",
             "/api/v4/projects/42/merge_requests/3/merge",

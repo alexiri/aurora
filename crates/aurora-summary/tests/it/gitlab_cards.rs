@@ -193,6 +193,11 @@ fn a_text_too_long_for_a_card_is_not_asked_about() {
             "Squash commit message",
         ),
         ("create_merge_request", "labels", "Labels"),
+        (
+            "approve_merge_request",
+            "sha",
+            "Only if the branch is at (sha)",
+        ),
     ] {
         for text in ["x\n".repeat(201), "x".repeat(17 * 1024)] {
             let (_, why) = card(tool, &json!({ member: text }));
@@ -218,6 +223,23 @@ fn a_list_shows_every_item() {
         let (_, why) = card("update_merge_request", &json!({ "assignee_ids": bad }));
         assert_eq!(why, Some(Unshown::Unread("Assignee ids".into())), "{bad}");
     }
+}
+
+/// (FIX-352) An approval's card names the merge request and shows the head commit it is for.
+#[test]
+fn an_approval_shows_the_merge_request_and_the_commit_it_is_for() {
+    let path = "/api/v4/projects/42/merge_requests/3/approve";
+    let (s, why) = card_at(
+        "POST",
+        "approve_merge_request",
+        path,
+        &json!({ "sha": "3f2a9c1d" }),
+    );
+    assert_eq!(why, None);
+    assert_eq!(s.title, "approve a merge request");
+    assert_eq!(value(&s, "Project"), "42");
+    assert_eq!(value(&s, "Merge request"), "3");
+    assert_eq!(value(&s, "Only if the branch is at (sha)"), "3f2a9c1d");
 }
 
 fn b64(s: &[u8]) -> String {

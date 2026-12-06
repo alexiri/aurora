@@ -256,3 +256,39 @@ fn every_body_key_a_write_card_reads_is_a_field_of_its_operation() {
             .all(|f| f.name != "target_project_id")
     );
 }
+
+/// (FIX-352) Approving a merge request is a typed write like the merge: the gateway picks its tool
+/// from the request, a grant that asks for writes asks for it, and its card reads only `sha`, a
+/// field the operation declares.
+#[test]
+fn approving_a_merge_request_is_a_typed_write_with_its_own_card() {
+    let (m, snap) = snapshot();
+    let shipped = shipped_ops();
+    let mut unstated = shipped.clone();
+    for o in &mut unstated.operations {
+        o.tool = None;
+    }
+    let now = rendered(&m, &snap, &shipped);
+    let matched = rendered(&m, &snap, &unstated);
+    let id = "approve_merge_request";
+    let op = find(&now, id);
+    assert_eq!(op["source"], "package");
+    assert_eq!(op["tool"], id);
+    assert_eq!(op["method"], "POST");
+    assert_eq!(op["access"], json!({"A": "approval"}));
+    assert_eq!(find(&matched, id)["tool"], id);
+    assert!(tool_ids(&m, true).contains(id) && !tool_ids(&m, false).contains(id));
+    let o = shipped.operations.iter().find(|o| o.id == id).unwrap();
+    let declared: BTreeSet<&str> = o
+        .body
+        .iter()
+        .flat_map(|b| b.fields.iter().map(|f| f.name.as_str()))
+        .collect();
+    assert_eq!(declared, BTreeSet::from(["sha"]));
+    let mut read = BTreeSet::new();
+    card_keys(
+        &serde_json::to_value(m.apps[0].approvals.get(id).expect("a card")).unwrap(),
+        &mut read,
+    );
+    assert_eq!(read, BTreeSet::from(["sha".to_owned()]));
+}

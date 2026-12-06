@@ -938,6 +938,12 @@ async fn the_gitlab_workflow_operations_are_called_by_name() {
                    "squash": true, "should_remove_source_branch": true, "sha": "abc123"}),
         ),
         (
+            vec!["approve_merge_request", "project=42", "iid=3", "sha=abc123"],
+            "POST",
+            format!("{p}/merge_requests/3/approve"),
+            json!({"sha": "abc123"}),
+        ),
+        (
             vec![
                 "create_merge_request_note",
                 "project=42",

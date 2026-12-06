@@ -31,7 +31,21 @@ description, labels or reviewers. `$P` is the project's numeric id and `<iid>` t
 Each comment is a write and may wait for a person's approval; that is expected. Past about ten line comments, put
 the rest in your answer.
 
-## 3. Pipeline facts
+## 3. Approving
+
+Approve (`approve_merge_request`) only when the person asked for it, for example "review and approve if it looks
+good". Approving is not part of every review.
+
+- Approve only when your review found nothing that should block the merge. Otherwise do not approve, and say why
+  in your answer.
+- Always send `sha`: the head commit you reviewed (`get_merge_request`, field `sha`). A commit pushed after your
+  review is then not approved by you. If GitLab answers 409, the branch moved: read and review what changed first.
+- Never approve a merge request that the connected account authored or pushed to.
+- Say in your answer that you approved. If GitLab refuses (for example 401 because the project asks for a password
+  to approve), say so; you cannot approve it.
+- Do not merge unless you were asked to.
+
+## 4. Pipeline facts
 
 Say what ran, what failed and why (job name, the error line), and what was skipped. If you did not look, say so.
 
