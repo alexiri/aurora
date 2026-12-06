@@ -171,9 +171,7 @@ built. There are no versioned releases of the server yet.
 
 ## Where it comes from
 
-Aurora follows the design of [OneCLI](https://onecli.sh) and rebuilds it in Rust, with apps as signed
-packages and chat platforms as separate connector services. The decision log records each deliberate
-difference.
+Aurora was inspired by [OneCLI](https://onecli.sh).
 
 ## License
 
