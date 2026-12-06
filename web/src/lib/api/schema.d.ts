@@ -9517,6 +9517,11 @@ export interface components {
             resume_expires_at?: string | null;
             /** @description `ready` | `consumed` | `expired` | `revoked`; only for approved parked approvals. */
             resume_state?: string | null;
+            /**
+             * @description (P6-GL2-1, C-1264) The route of the tool the request took; the card is the route's.
+             *     Display only: Always allow and rules name the tool.
+             */
+            route_id?: string | null;
             /** Format: uuid */
             rule_logical_id?: string | null;
             rule_name?: string | null;
@@ -9525,6 +9530,8 @@ export interface components {
             /** @description `pending` | `approved` | `denied` | `expired` | `abandoned` */
             status: string;
             summary: components["schemas"]["ApprovalSummary"];
+            /** @description (P6-GL2-1) The tool's description, for the Always allow text; filled with the app. */
+            tool_description?: string | null;
             tool_id?: string | null;
             /** Format: uuid */
             turn_id?: string | null;
@@ -14794,6 +14801,11 @@ export interface components {
                 resume_expires_at?: string | null;
                 /** @description `ready` | `consumed` | `expired` | `revoked`; only for approved parked approvals. */
                 resume_state?: string | null;
+                /**
+                 * @description (P6-GL2-1, C-1264) The route of the tool the request took; the card is the route's.
+                 *     Display only: Always allow and rules name the tool.
+                 */
+                route_id?: string | null;
                 /** Format: uuid */
                 rule_logical_id?: string | null;
                 rule_name?: string | null;
@@ -14802,6 +14814,8 @@ export interface components {
                 /** @description `pending` | `approved` | `denied` | `expired` | `abandoned` */
                 status: string;
                 summary: components["schemas"]["ApprovalSummary"];
+                /** @description (P6-GL2-1) The tool's description, for the Always allow text; filled with the app. */
+                tool_description?: string | null;
                 tool_id?: string | null;
                 /** Format: uuid */
                 turn_id?: string | null;
@@ -18550,6 +18564,11 @@ export interface components {
         /** @description (FIX-159, C-930) What the request was recognized as. */
         SimApp: {
             app_id: string;
+            /**
+             * @description (P6-GL2-1) The route of that tool the request took (the tool's id for a tool without
+             *     routes). Evidence only: rules and grants name the tool.
+             */
+            route_id?: string | null;
             /** @description The catalogue tool the request matched; null when none did. */
             tool_id?: string | null;
         };
@@ -19596,7 +19615,14 @@ export interface components {
             approval?: string | null;
             /** @description (FIX-123, D-214) Connect method ids the tool works with; empty = every method. */
             connect_methods: string[];
+            /** @description (P6-GL2-1, C-1259) The tool's default decision: `on` for now. */
+            default: string;
             description?: string | null;
+            /**
+             * @description (P6-GL2-1, C-1259) Whether the tool takes the requests no other tool does; constant
+             *     `false` until fallbacks exist.
+             */
+            fallback: boolean;
             /** @description `push` | `fetch`. */
             git?: string | null;
             /** @description `query` | `mutation`. */
@@ -19608,6 +19634,12 @@ export interface components {
             methods: string[];
             name: string;
             path: string;
+            /**
+             * @description (P6-GL2-1, C-1259) The request shapes the tool covers ("What it covers"); read-only
+             *     information, never something a rule or grant names. A tool without routes has one,
+             *     with its own id.
+             */
+            routes: components["schemas"]["ToolRouteInfo"][];
             /** @description (FIX-136, D-241) Scope ids (any of) the tool needs; empty = no requirement. */
             scopes: string[];
             wildcard: boolean;
@@ -19987,6 +20019,14 @@ export interface components {
             layer: string;
             /** @description `internet_access` for a rule people wrote (the dashboard builds the address). */
             link?: string | null;
+        };
+        /** @description One route of a tool in the catalogue (information only). */
+        ToolRouteInfo: {
+            id: string;
+            methods: string[];
+            path: string;
+            /** @description The route's card title, else the tool's name. */
+            summary: string;
         };
         TraceEntry: {
             matched: boolean;

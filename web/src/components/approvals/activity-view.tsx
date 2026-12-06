@@ -43,12 +43,15 @@ const DECISIONS = [
   "tool_query_refused",
   "tool_scope_missing",
   "app_untooled_blocked",
+  "app_path_refused",
+  "tool_default_off",
+  "push_too_many_refs",
   "read_only_connection",
   "error",
 ];
 
 /** Refusals whose name doesn't end in `_denied` or `_refused`. */
-const REFUSALS = ["blocked", "rate_limited", "eval_read_only", "tool_scope_missing", "app_untooled_blocked", "read_only_connection"];
+const REFUSALS = ["blocked", "rate_limited", "eval_read_only", "tool_scope_missing", "app_untooled_blocked", "tool_default_off", "push_too_many_refs", "read_only_connection"];
 
 export function decisionTone(d: string): "accent" | "neutral" | "danger" {
   if (d === "allow" || d === "approved") return "accent";
