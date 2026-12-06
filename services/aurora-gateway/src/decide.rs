@@ -2314,6 +2314,12 @@ impl PolicyHandler {
         // readable, so the request asks for no compressed encoding (an upstream that compresses
         // anyway is withheld, never streamed unchecked). Removed before injection, so no
         // signature covers the header.
+        // (P6-GL2-2, SEC-204) An `answer_drop` of the route, else of the tool: the shape first,
+        // then the drop.
+        let drop_names: Vec<String> = route
+            .and_then(|r| r.answer_drop.clone())
+            .or_else(|| tool.and_then(|t| t.answer_drop.clone()))
+            .unwrap_or_default();
         let answer = route
             .and_then(|r| {
                 Some(AnswerFilter::Shape(Box::new(
@@ -2325,6 +2331,7 @@ impl PolicyHandler {
                             host: host.clone(),
                             port,
                         },
+                        drop: drop_names.clone(),
                     },
                 )))
             })
@@ -2333,7 +2340,8 @@ impl PolicyHandler {
                     .and_then(|r| r.project.clone())
                     .or_else(|| tool.and_then(|t| t.project.clone()))
                     .map(AnswerFilter::Project)
-            });
+            })
+            .or_else(|| (!drop_names.is_empty()).then(|| AnswerFilter::Drop(drop_names.clone())));
         if answer.is_some() {
             headers.remove("accept-encoding");
         }

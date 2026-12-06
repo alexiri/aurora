@@ -96,6 +96,9 @@ pub enum AnswerFilter {
     /// A route's `answer_shape`: the only parts, at every depth, of the JSON answer (and what
     /// of it is answered as an error, `own_server_actions`).
     Shape(Box<aurora_registry::manifest::Reduction>),
+    /// (P6-GL2-2, SEC-204) An `answer_drop`: the members of these names, removed at every depth
+    /// of the JSON answer; everything else as the server sent it.
+    Drop(Vec<String>),
 }
 
 /// Post-response hook (pipeline steps 14-15): guidance replacement and request log.

@@ -175,6 +175,78 @@ fn a_graphql_field_route_takes_only_a_document_read_for_certain_and_the_catch_al
     }
 }
 
+/// (P6-GL2-2, docs/09 §9) The snapshot carries roles, refused paths, raw cards and the tool keys,
+/// in declaration order, and an app without them carries none of the keys.
+#[test]
+fn the_snapshot_emits_the_new_keys_in_declaration_order_and_only_when_declared() {
+    let y = BASE.replacen(
+        "    approvals:",
+        "    roles:\n      - { id: reader, name: Reader, description: Read, tools: [read_things] }\n      - { id: changer, name: Changer, description: Change, tools: [read_things, merge] }\n    approvals:",
+        1,
+    );
+    let p = ActivePackage {
+        manifest: manifest(&y),
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let json: serde_json::Value =
+        serde_json::from_slice(&compile(&[p], &[], &[], 1).unwrap().json).unwrap();
+    let app = &json["apps"][0];
+    assert_eq!(app["roles"][0]["id"], "reader");
+    assert_eq!(app["roles"][1]["id"], "changer");
+    assert_eq!(app["refuse"]["paths"][0]["path"], "/api/v4/settings/**");
+    assert_eq!(app["refuse"]["paths"][1]["path"], "/api/v4/keys/*");
+    assert_eq!(app["approvals"]["other_changes"]["raw"], true);
+    let reads = &app["tools"]["read"]["items"][1];
+    assert_eq!((reads["default"].as_str(), reads["fallback"].as_bool()), (Some("off"), Some(true)));
+    assert_eq!(app["tools"]["write"]["items"][1]["approval"], "always");
+    // Nothing of it for a package that declares none.
+    let plain = Manifest::parse(
+        &BASE
+            .replace("            default: off\n", "")
+            .replace("            fallback: true\n", "")
+            .replace("            approval: always\n", "")
+            .replace("      other_changes: { title: A request with no description, raw: true }\n", "")
+            .replace("    refuse:\n      paths:\n        - { methods: [POST, PUT, PATCH, DELETE], path: \"/api/v4/settings/**\" }\n        - { methods: [GET], path: \"/api/v4/keys/*\" }\n        - { methods: [POST], path: \"/api/v4/tokens/*/revoke\" }\n", ""),
+        "0.1.0",
+    )
+    .unwrap();
+    let p = ActivePackage {
+        manifest: plain,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let text = String::from_utf8(compile(&[p], &[], &[], 1).unwrap().json).unwrap();
+    for key in ["\"roles\"", "\"paths\"", "\"raw\"", "\"fallback\"", "\"replaces\"", "\"default\":\"off\""] {
+        assert!(!text.contains(key), "{key}");
+    }
+}
+
+#[test]
+fn answer_drop_removes_the_names_at_every_depth_and_withholds_what_it_cannot_read() {
+    use aurora_registry::manifest::drop_members;
+    let names = vec!["runners_token".to_owned(), "import_url".to_owned()];
+    let run = |s: &str| drop_members(s.as_bytes(), &names).map(|b| String::from_utf8(b).unwrap());
+    assert_eq!(
+        run(r#"{"id":1,"runners_token":"x","p":{"import_url":"u","k":[{"runners_token":"y","n":2}]}}"#).as_deref(),
+        Some(r#"{"id":1,"p":{"k":[{"n":2}]}}"#)
+    );
+    // A top-level array, and a name that is only a part of another name.
+    assert_eq!(
+        run(r#"[{"runners_token":"x","a":1},{"a":2,"my_import_url":3}]"#).as_deref(),
+        Some(r#"[{"a":1},{"a":2,"my_import_url":3}]"#)
+    );
+    // A repeated dropped name, anywhere, is withheld (one reading would be dropped, one not).
+    assert_eq!(run(r#"{"a":{"import_url":"u","import_url":"v"}}"#), None);
+    assert_eq!(run(r#"[{"runners_token":1,"runners_token":2}]"#), None);
+    // Not one JSON value.
+    assert_eq!(run(r#"{"a":1} {"b":2}"#), None);
+    assert_eq!(run("not json"), None);
+    assert_eq!(run(""), None);
+}
+
 #[test]
 fn a_named_route_beats_the_fallback_that_is_declared_after_it() {
     let snap = snapshot(&manifest(BASE));
