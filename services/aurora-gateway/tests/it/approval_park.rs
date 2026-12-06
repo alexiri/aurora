@@ -1055,6 +1055,15 @@ async fn a_raw_card_hold_shows_the_request_and_is_never_parked() {
             .code(),
         "approval_parked"
     );
+    // The ordinary card is not a raw card.
+    let ordinary: Value = sqlx::query_scalar("SELECT summary FROM approvals LIMIT 1")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert!(
+        ordinary["raw"].as_bool().is_none_or(|b| !b),
+        "an ordinary card is not raw: {ordinary}"
+    );
     let db = aurora_testkit::TestDb::new().await;
     let env = Arc::new(
         start(
@@ -1085,6 +1094,7 @@ async fn a_raw_card_hold_shows_the_request_and_is_never_parked() {
             .await
             .unwrap();
     assert!(!parked, "a raw-card hold is never parked");
+    assert_eq!(summary["raw"], json!(true), "the stored card says it is raw");
     assert_eq!(title.as_deref(), Some("A request with no description"));
     let rows: Vec<(String, String)> = summary["fields"]
         .as_array()

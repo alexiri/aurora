@@ -3703,6 +3703,7 @@ impl DbSession {
                 link: None,
                 group: None,
                 source: aurora_summary::SummarySource::Generic,
+                raw: false,
             }
             .clamp();
             let outcome = holds

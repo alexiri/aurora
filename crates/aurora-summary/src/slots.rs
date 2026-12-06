@@ -43,6 +43,7 @@ pub fn summary<'a>(
         link: None,
         group: None,
         source: SummarySource::Template,
+        raw: false,
     }
 }
 

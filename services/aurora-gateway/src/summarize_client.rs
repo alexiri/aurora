@@ -187,6 +187,7 @@ impl Summarizer for HttpSummarizer {
             link: out.link,
             group: out.group,
             source: SummarySource::Hook,
+            raw: false,
         }
         .clamp();
         (!s.title.is_empty()).then_some(s)

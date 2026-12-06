@@ -305,6 +305,7 @@ impl PolicyHandler {
                 link: None,
                 group: None,
                 source: aurora_summary::SummarySource::Generic,
+                raw: false,
             }
             .clamp();
             let (recorded, outcome) = holds

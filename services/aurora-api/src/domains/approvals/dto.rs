@@ -36,6 +36,10 @@ pub struct ApprovalSummary {
     pub group: Option<String>,
     /// `template` | `hook` | `generic`
     pub source: String,
+    /// (P6-GL2-4C, C-1264) The card is a raw card (a request no route describes). Display only;
+    /// an older approval has none and reads `false`.
+    #[serde(default)]
+    pub raw: bool,
 }
 
 impl Approval {
@@ -260,6 +264,7 @@ impl From<ApprovalRow> for Approval {
             link: None,
             group: None,
             source: "generic".to_owned(),
+            raw: false,
         });
         let action = if summary.source == "generic" {
             format!("send a {} request to {}", r.method, r.host)

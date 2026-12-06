@@ -73,6 +73,10 @@ pub struct ApprovalSummary {
     pub link: Option<String>,
     pub group: Option<String>,
     pub source: SummarySource,
+    /// (P6-GL2-4C, C-1264) The card is a raw card (a request no route describes). Display only;
+    /// an older stored card has none and reads `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raw: bool,
 }
 
 impl ApprovalSummary {
@@ -119,6 +123,7 @@ impl ApprovalSummary {
             link,
             group: self.group.map(|g| one_line(&g, LABEL_MAX)),
             source: self.source,
+            raw: self.raw,
         }
     }
 }
@@ -245,6 +250,7 @@ pub fn generic(
         link: None,
         group: None,
         source: SummarySource::Generic,
+        raw: false,
     }
     .clamp()
 }
@@ -393,6 +399,7 @@ mod tests {
             link: Some("javascript:alert(1)".into()),
             group: None,
             source: SummarySource::Hook,
+            raw: false,
         }
         .clamp();
         assert!(s.title.chars().count() <= SUMMARY_TITLE_MAX);
