@@ -195,7 +195,13 @@ impl PathPattern {
 
     fn matches_with(&self, path: &str, fold: bool) -> bool {
         let Some(segs) = &self.segs else { return false };
-        let same = |a: &str, b: &str| if fold { a.eq_ignore_ascii_case(b) } else { a == b };
+        let same = |a: &str, b: &str| {
+            if fold {
+                a.eq_ignore_ascii_case(b)
+            } else {
+                a == b
+            }
+        };
         let parts = split(path);
         let mut i = 0;
         for (k, seg) in segs.iter().enumerate() {
