@@ -852,12 +852,15 @@ jobs:
           provenance: mode=max
           sbom: true
 
-  # ---- P6-TPL: the `aurora` CLI as a release binary, so template repositories can run
-  # `aurora template check/pack/list` in their own CI (docs/25-agent-templates.md §Publishing a version).
-  # Version tags only, and only after every check above has passed. The tag must equal the workspace
-  # version (`aurora --version`). A published CLI is never replaced: a rerun that finds the release fails.
-  # Tag `cli-v<version>` (not `v*`, which also publishes the images). Download URL:
+  # ---- P6-TPL, FIX-351: the `aurora` CLI and `aurora-gateway` as release binaries, so template repositories
+  # can run `aurora template check/pack/list` and addon repositories `aurora plugin test/build/validate/sign`
+  # (which runs `aurora-gateway check-snapshot`) in their own CI (docs/25-agent-templates.md §The CLI,
+  # docs/22-addon-repos.md). Version tags only, and only after every check above has passed. The tag must equal
+  # the workspace version (`aurora --version`, `aurora-gateway --version`). A published release is never
+  # replaced: a rerun that finds the release fails. Tag `cli-v<version>` (not `v*`, which also publishes the
+  # images). Download URLs (each with a `.sha256` next to it):
   # https://github.com/<owner>/aurora/releases/download/cli-v<version>/aurora-linux-x86_64
+  # https://github.com/<owner>/aurora/releases/download/cli-v<version>/aurora-gateway-linux-x86_64
   cli-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
     needs: [rust-lint, rust-deny, rust-build, rust-test, e2e-gateway, gated-suites, e2e-hosted, web, guards]
@@ -871,15 +874,16 @@ jobs:
         with: { targets: wasm32-wasip2 }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: cli-release, cache-on-failure: true }
-      - name: Build the CLI
-        run: cargo build --release --locked -p aurora-cli
-      - name: Tag matches the binary's version
+      - name: Build the CLI and the gateway
+        run: cargo build --release --locked -p aurora-cli -p aurora-gateway
+      - name: Tag matches the binaries' version
         run: |
           set -eu
           have="$(target/release/aurora --version | awk '{print $2}')"
+          gw="$(target/release/aurora-gateway --version | awk '{print $2}')"
           want="${GITHUB_REF_NAME#cli-v}"
-          if [ "$have" != "$want" ]; then
-            echo "::error::tag $GITHUB_REF_NAME, but the binary reports version $have: raise [workspace.package] version in Cargo.toml first"
+          if [ "$have" != "$want" ] || [ "$gw" != "$want" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, but aurora reports version $have and aurora-gateway $gw: raise [workspace.package] version in Cargo.toml first"
             exit 1
           fi
       - name: Smoke test (the template commands work on a template)
@@ -894,7 +898,18 @@ jobs:
           target/release/aurora template check "$d/t"
           target/release/aurora template pack "$d/t" -o "$d/t.zip"
           target/release/aurora template check "$d/t.zip"
-      - name: Publish the release asset
+      - name: Smoke test (the plugin commands work with the release gateway)
+        run: |
+          set -eu
+          d="$(mktemp -d)"
+          export AURORA_GATEWAY_BIN="$PWD/target/release/aurora-gateway"
+          # the scaffold is a valid package with `tests/basic.yaml` (the fixtures under plugins/fixtures
+          # have no icon, so none of them builds as a package)
+          target/release/aurora plugin new demo --dir "$d"
+          target/release/aurora plugin test "$d/demo"
+          target/release/aurora plugin build "$d/demo" --out "$d/demo.aurora-plugin"
+          target/release/aurora plugin validate "$d/demo.aurora-plugin" --allow-unsigned
+      - name: Publish the release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -905,8 +920,12 @@ jobs:
           fi
           mkdir -p dist
           cp target/release/aurora dist/aurora-linux-x86_64
-          (cd dist && sha256sum aurora-linux-x86_64 > aurora-linux-x86_64.sha256)
+          cp target/release/aurora-gateway dist/aurora-gateway-linux-x86_64
+          (cd dist && sha256sum aurora-linux-x86_64 > aurora-linux-x86_64.sha256 \
+            && sha256sum aurora-gateway-linux-x86_64 > aurora-gateway-linux-x86_64.sha256)
           flags=""
           case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/aurora-linux-x86_64 dist/aurora-linux-x86_64.sha256 \
+          gh release create "$GITHUB_REF_NAME" \
+            dist/aurora-linux-x86_64 dist/aurora-linux-x86_64.sha256 \
+            dist/aurora-gateway-linux-x86_64 dist/aurora-gateway-linux-x86_64.sha256 \
             --verify-tag --title "Aurora $GITHUB_REF_NAME" --generate-notes $flags

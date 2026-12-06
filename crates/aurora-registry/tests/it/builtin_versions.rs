@@ -277,7 +277,7 @@ const GITLAB_NUMBERED: [&str; 18] = [
     "update_merge_request",
 ];
 
-/// (FIX-352, D-568) 1.18.0 adds the write tool `approve_merge_request` and nothing else an upgrade
+/// (FIX-352, D-569) 1.18.0 adds the write tool `approve_merge_request` and nothing else an upgrade
 /// reports, as every earlier new tool did.
 #[test]
 fn gitlab_1_18_0_adds_approve_and_widens_nothing_else_of_1_17_0() {

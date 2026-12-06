@@ -618,7 +618,7 @@ message does not fit the card (beside the proposed texts, for an apply), or whos
 certain (a commit body over 256 KiB, a message given twice, a JSON body that is not JSON), is refused
 `403 card_text_not_whole`; a larger change is split into several commits.
 
-**Approving (app 1.18.0, FIX-352, D-568).** `approve_merge_request` is `POST /api/v4/projects/:id/merge_requests/:iid/approve`,
+**Approving (app 1.18.0, FIX-352, D-569).** `approve_merge_request` is `POST /api/v4/projects/:id/merge_requests/:iid/approve`,
 a write with the checks of `merge_merge_request`: digits-only number, no query string, a JSON body only (or none), its
 one member `sha` (approve only if that is the head commit; GitLab answers 409 otherwise) shown whole on the card.
 It has no `approval:` default: the grant and the person's rules decide whether it asks, as for the merge. It
