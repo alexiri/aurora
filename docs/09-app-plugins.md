@@ -984,7 +984,9 @@ roles:
   `params` and the rest directly on it and no `routes`, is a tool with one route whose id is the tool's id.
   It is emitted exactly as before in the snapshot and its card is `approvals.<tool id>`. Every app that does
   not use `routes` for its own purposes, and the FIX-343 `tail` routes, work unchanged; a route of a
-  `routes` tool that omits `id` is `route_id_missing`.
+  `routes` tool that omits `id` is `route_id_missing`, except a `tail`-only route in a package that uses
+  none of the keys of this section (the FIX-343 routes of GitLab 1.x and GitHub 2.x): its id is the tool's
+  id, so those packages keep their versions until GitLab 2.0.0 and GitHub 3.0.0 give every route an id.
 
 **Matching order.** (1) `refuse.paths` and the rest of `refuse` (below), before any tool. (2) The
 **non-fallback tools**, `read` then `write`, in declaration order, each tool's routes in declaration order:
@@ -1090,7 +1092,8 @@ for push.
 
 - **What is read.** Only the **update list**: the `POST` body's first bytes, at most `PUSH_UPDATES_PREFIX_MAX`
   (64 KiB) **after decoding** the `Content-Encoding` (none, `identity`, `gzip` or `x-gzip`; any other
-  encoding, or several, makes the list unreadable; a gzip stream is inflated only as far as that limit).
+  encoding, or several, makes the list unreadable; a gzip stream is inflated only as far as that limit, and
+  one whose buffered bytes end before the list's flush is unreadable, so it takes the stricter route).
   The request is forwarded unchanged: the gateway buffers the prefix, as for `params`. The body's
   `Content-Type` must be `application/x-git-receive-pack-request`. The list is pkt-lines: four hexadecimal
   digits giving the length including themselves, then the data; `0000` is the flush-pkt that ends the list.
