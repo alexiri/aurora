@@ -100,7 +100,11 @@ impl Computed {
                         } else {
                             0
                         };
-                        a.asking_more_tools = p.asking_more_tools();
+                        a.asking_more_tools = p
+                            .asking_more_tools()
+                            .into_iter()
+                            .map(|(id, name)| super::dto::ToolRef { id, name })
+                            .collect();
                     }
                     a
                 })
