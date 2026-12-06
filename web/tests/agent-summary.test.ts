@@ -251,4 +251,13 @@ describe("(P6-GL2-4B) a role in the summary", () => {
     expect(sum([a as Account]).join(" ")).toContain("asks you before changing anything in GitLab.");
     expect(sum([a as Account]).join(" ")).not.toContain("contributor");
   });
+
+  it("(P6-GL2-4C) a role that changes without asking says which of its tools still ask, by name; with no names it says nothing of them", () => {
+    const acc = withRole("maintainer", false);
+    const input = { agent: "Daneel", agentId: ME, internet: OPEN };
+    expect(agentSummary({ ...input, accounts: [acc], asking: new Map([[acc.ref.id, ["Merge"]]]) })).toContain("It can change GitLab without asking, as a Maintainer, except Merge.");
+    expect(agentSummary({ ...input, accounts: [acc], asking: new Map([[acc.ref.id, ["Merge", "Delete or overwrite"]]]) })).toContain("It can change GitLab without asking, as a Maintainer, except Merge and Delete or overwrite.");
+    expect(agentSummary({ ...input, accounts: [acc], asking: new Map() })).toContain("It can change GitLab without asking, as a Maintainer.");
+    expect(agentSummary({ ...input, accounts: [acc] })).toContain("It can change GitLab without asking, as a Maintainer.");
+  });
 });

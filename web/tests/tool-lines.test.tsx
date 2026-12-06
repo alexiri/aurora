@@ -89,7 +89,10 @@ const open = async (entry: AgentAccess) => {
     </QueryClientProvider>,
   );
   fireEvent.change((await screen.findAllByRole("combobox"))[0]!, { target: { value: "__exactly" } });
-  return screen.findByRole("region", { name: /What Daneel can do in GitLab/ });
+  const region = await screen.findByRole("region", { name: /What Daneel can do in GitLab/ });
+  // The table is there once its lines are (the lines load after the region opens).
+  await within(region).findAllByLabelText(/: what happens$/);
+  return region;
 };
 const choice = (dlg: HTMLElement, name: string) => within(dlg).getByLabelText(`${name}: what happens`) as HTMLSelectElement;
 const options = (s: HTMLSelectElement) => Array.from(s.options).map((o) => o.textContent);
