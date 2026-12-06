@@ -262,6 +262,99 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
     }
 }
 
+/// (P6-GL2-3, SEC-199) The rules of `push_updates` and of the card source of that name: only a
+/// `git: push` route declares one; the push routes of one host, if any declares it, are exactly
+/// two (one of each kind) so no push is without a tool and none has two; each such route's card
+/// shows the update list; the source is only for a push route.
+fn push_rules(app: &App, base: &str, out: &mut Vec<Violation>) {
+    use crate::manifest::{GitKind, PushUpdatesKind};
+    let mut hosts: BTreeMap<String, Vec<Option<PushUpdatesKind>>> = BTreeMap::new();
+    for (g, j, t) in tools_of(app) {
+        for (i, r) in t.routes_effective().enumerate() {
+            let at = format!("{base}/tools/{g}/items/{j}/routes/{i}");
+            let push = r.git() == Some(GitKind::Push);
+            if let Some(kind) = r.push_updates() {
+                if !push {
+                    out.push(Violation::new(
+                        "push_updates_without_push",
+                        format!("{at}/push_updates"),
+                        format!("route `{}`: `push_updates` goes with `git: push`", r.id()),
+                    ));
+                    continue;
+                }
+                let shows = app.approvals.get(r.id()).is_some_and(|a| {
+                    a.fields
+                        .iter()
+                        .any(|f| matches!(f.source, Source::PushUpdates))
+                });
+                if !shows {
+                    out.push(Violation::new(
+                        "push_updates_card_missing",
+                        format!("{base}/approvals/{}", r.id()),
+                        format!(
+                            "route `{}`: its card needs a field with `source: push_updates`",
+                            r.id()
+                        ),
+                    ));
+                }
+                let _ = kind;
+            }
+            if push {
+                hosts
+                    .entry(r.host().to_ascii_lowercase())
+                    .or_default()
+                    .push(r.push_updates());
+            }
+        }
+    }
+    for (host, kinds) in &hosts {
+        if kinds.iter().all(Option::is_none) {
+            continue;
+        }
+        let plain = kinds
+            .iter()
+            .filter(|k| **k == Some(PushUpdatesKind::Plain))
+            .count();
+        let strict = kinds
+            .iter()
+            .filter(|k| **k == Some(PushUpdatesKind::DestructiveOrUnreadable))
+            .count();
+        if plain + strict < kinds.len() || plain > 1 || strict > 1 {
+            out.push(Violation::new(
+                "push_updates_overlap",
+                base.to_owned(),
+                format!("host `{host}`: its `git: push` routes are exactly two with `push_updates`, one of each kind"),
+            ));
+        } else if plain == 0 || strict == 0 {
+            out.push(Violation::new(
+                "push_updates_gap",
+                base.to_owned(),
+                format!("host `{host}`: a `push_updates` route needs the other kind too, or some pushes have no tool"),
+            ));
+        }
+    }
+    for (k, a) in &app.approvals {
+        if !a
+            .fields
+            .iter()
+            .any(|f| matches!(f.source, Source::PushUpdates))
+        {
+            continue;
+        }
+        let is_push = tools_of(app).any(|(_, _, t)| {
+            t.routes_effective()
+                .any(|r| r.id() == k && r.git() == Some(GitKind::Push))
+        });
+        if !is_push {
+            out.push(Violation::new(
+                "card_source_route",
+                format!("{base}/approvals/{k}"),
+                "`source: push_updates` is for the card of a `git: push` route",
+            ));
+        }
+    }
+}
+
 /// The app's tools with `routes`, and its card fields that name a path's end.
 pub fn app_rules(app: &App, base: &str, out: &mut Vec<Violation>) {
     if let Some(t) = &app.tools {
@@ -288,6 +381,7 @@ pub fn app_rules(app: &App, base: &str, out: &mut Vec<Violation>) {
             }
         }
     }
+    push_rules(app, base, out);
     for (k, a) in &app.approvals {
         for (j, f) in a.fields.iter().enumerate() {
             let p = format!("{base}/approvals/{k}/fields/{j}");

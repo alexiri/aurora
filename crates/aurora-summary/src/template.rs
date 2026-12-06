@@ -2066,6 +2066,8 @@ fn source_value(s: &Source, inp: &Input<'_>) -> Option<String> {
         // The repository and object names are no secrets, however long: the approver reads
         // them as they are sent.
         Source::Repository => repository(inp.raw_path),
+        // Built by `summarize` from the update list the gateway read.
+        Source::PushUpdates => None,
         Source::TailSegment {
             tail,
             name_or_number,
