@@ -118,20 +118,50 @@ async fn tool_problem_count(s: &AppState, viewer: Viewer) -> Result<i64, ApiErro
 
 /// One item per issue of that same tab, as plain text: a title, the agents and the last report's
 /// date, a link to the level's issue page. Nothing of any report.
+///
+/// The items are the first [`FEED_LIMIT`]; `hidden` is how many more the tab holds, which the
+/// feed's `count` still counts (C-1082: a feed's count is the counts value).
 pub(crate) async fn tool_problem_items(
     s: &AppState,
     viewer: Viewer,
     slug: Option<&str>,
-) -> Result<Vec<AttentionItem>, ApiError> {
+) -> Result<ToolProblemItems, ApiError> {
+    tool_problem_items_at(s, viewer, slug, FEED_LIMIT).await
+}
+
+/// The items of one level's tool problems, cut after `limit`, and how many the cut left out.
+#[derive(Debug)]
+pub struct ToolProblemItems {
+    pub items: Vec<AttentionItem>,
+    pub hidden: i64,
+}
+
+/// [`tool_problem_items`] with the cut given (so a test need not file hundreds of issues).
+pub async fn tool_problem_items_at(
+    s: &AppState,
+    viewer: Viewer,
+    slug: Option<&str>,
+    limit: i64,
+) -> Result<ToolProblemItems, ApiError> {
     if !tool_problems_on(s) {
-        return Ok(Vec::new());
+        return Ok(ToolProblemItems {
+            items: Vec::new(),
+            hidden: 0,
+        });
     }
     let level = match viewer {
         Viewer::Instance => AttentionLevel::Administration,
         Viewer::Organization(_) => AttentionLevel::Organization,
     };
-    let rows = visibility::unresolved_issues(&s.pool, viewer, FEED_LIMIT).await?;
-    Ok(rows
+    let rows = visibility::unresolved_issues(&s.pool, viewer, limit).await?;
+    // Only when the cut may have left some out is the whole number asked for.
+    let hidden = if i64::try_from(rows.len()).unwrap_or(i64::MAX) >= limit {
+        let total = visibility::unresolved_count(&s.pool, viewer).await?;
+        (total - i64::try_from(rows.len()).unwrap_or(i64::MAX)).max(0)
+    } else {
+        0
+    };
+    let items = rows
         .into_iter()
         .map(|r| {
             let id = r.id.to_string();
@@ -156,12 +186,19 @@ pub(crate) async fn tool_problem_items(
             )
             .action("Review", href)
         })
-        .collect())
+        .collect();
+    Ok(ToolProblemItems { items, hidden })
 }
 
-pub fn list_of(mut items: Vec<AttentionItem>, done: bool) -> AttentionList {
+pub fn list_of(items: Vec<AttentionItem>, done: bool) -> AttentionList {
+    list_with_hidden(items, done, 0)
+}
+
+/// [`list_of`] for a feed whose items were cut: `count` still counts the `hidden` ones, so it
+/// is the counts endpoint's number whatever the cut (C-1082, C-1271).
+pub fn list_with_hidden(mut items: Vec<AttentionItem>, done: bool, hidden: i64) -> AttentionList {
     sort(&mut items, done);
-    let count = count_of(&items);
+    let count = count_of(&items) + hidden;
     AttentionList { items, count }
 }
 
@@ -541,10 +578,13 @@ pub async fn org_feed(
     let slug = contacts::slugs(&s.pool, org, None)
         .await?
         .map(|(slug, _)| slug);
+    let mut hidden = 0;
     if let Some(slug) = slug.as_deref() {
-        items.extend(tool_problem_items(s, Viewer::Organization(org), Some(slug)).await?);
+        let tp = tool_problem_items(s, Viewer::Organization(org), Some(slug)).await?;
+        hidden = tp.hidden;
+        items.extend(tp.items);
     }
-    Ok(list_of(items, done))
+    Ok(list_with_hidden(items, done, hidden))
 }
 
 /// The Administration level's request items (the rest of `GET /admin/attention` is C-1022's).
@@ -1158,7 +1198,10 @@ pub async fn counts(
     org: Option<Uuid>,
     ws: Option<Uuid>,
 ) -> Result<AttentionCounts, ApiError> {
-    let administration = if c.is_session() && c.is_instance_admin {
+    // A rail that asks for a workspace alone never reads Administration (the web's polls: the
+    // workspace's, 30 s), so it is not computed for it.
+    let workspace_only = ws.is_some() && org.is_none();
+    let administration = if c.is_session() && c.is_instance_admin && !workspace_only {
         let (count, topics) = admin_topics(s).await?;
         Some(LevelCount { count, topics })
     } else {
