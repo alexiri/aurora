@@ -1,0 +1,120 @@
+# What no named route is: the two fallback tools. A read is Other reads (off until a person names
+# it), a change is Other changes (held every time, with the raw request). The near misses of a
+# named route never fall here.
+- name: "other_reads: a read no route names (the project lists of a group's shared projects)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/projects/shared" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "other_reads: a read of another user's projects"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/users/5/projects" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "other_changes: a change no route names is held with the raw request"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/1/labels"
+    headers: { content-type: application/json }
+    body: '{"name":"bug","color":"#ff0000"}'
+  expect:
+    app: gitlab
+    tool: other_changes
+    route: other_changes
+    summary: { title: "a GitLab request Aurora has no description for", fields: { Method: "POST", Path: "/api/v4/projects/1/labels" } }
+- name: "other_changes: a change with a query string is held, the query shown whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/labels?name=bug&color=%23ff0000" }
+  expect: { app: gitlab, tool: other_changes, route: other_changes }
+- name: "other_changes: a delete without a body"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/1/labels/9" }
+  expect: { app: gitlab, tool: other_changes, route: other_changes }
+- name: "other_changes: a PATCH"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PATCH
+    url: "https://gitlab.com/api/v4/projects/1/labels/9"
+    headers: { content-type: application/json }
+    body: '{"color":"#00ff00"}'
+  expect: { app: gitlab, tool: other_changes, route: other_changes }
+- name: "other_changes: a form body cannot be shown whole and is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/1/labels"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "name=bug"
+  expect: { tool: other_changes, route: other_changes, refused: tool_body_refused }
+- name: "other_changes: an upload is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/1/uploads"
+    headers: { content-type: "multipart/form-data; boundary=xx" }
+    body: "--xx\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nhello\r\n--xx--\r\n"
+  expect: { tool: other_changes, route: other_changes, refused: tool_body_refused }
+- name: "other_changes: a body that is not JSON is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/1/labels/9"
+    headers: { content-type: application/json }
+    body: "color=red"
+  expect: { refused: request_input_refused }
+# A near miss of a named route is refused, never sent to the fallback.
+- name: "near miss: a comment on issue 1x is refused, not Other changes"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues/1x/notes"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  expect: { refused: app_untooled_blocked }
+- name: "near miss: a merge with a suffix is refused, not Other changes"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge.json" }
+  expect: { refused: app_untooled_blocked }
+- name: "near miss: a merge of 007 is refused, not Other changes"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/projects/42/merge_requests/007/merge" }
+  expect: { refused: app_untooled_blocked }
+- name: "near miss: a merge of 1%2E5 is refused, not Other changes"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/projects/42/merge_requests/1%2E5/merge" }
+  expect: { refused: app_untooled_blocked }
+- name: "near miss: a branch delete with a suffix on the number-less path stays Delete or overwrite"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/42/repository/branches/release.json" }
+  expect: { app: gitlab, tool: delete_or_overwrite, route: delete_branch }
+- name: "force: a commit with force false is Change code"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits"
+    headers: { content-type: application/json }
+    body: '{"branch":"b","commit_message":"m","force":false,"actions":[{"action":"create","file_path":"a","content":"x"}]}'
+  expect: { app: gitlab, tool: change_code, route: create_commit }
+- name: "force: a commit with force true is Delete or overwrite"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits"
+    headers: { content-type: application/json }
+    body: '{"branch":"b","commit_message":"m","force":true,"actions":[{"action":"create","file_path":"a","content":"x"}]}'
+  expect: { app: gitlab, tool: delete_or_overwrite, route: create_commit_force }
+- name: "force: a force of 1 is neither, refused and never Other changes"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits"
+    headers: { content-type: application/json }
+    body: '{"branch":"b","commit_message":"m","force":1,"actions":[{"action":"create","file_path":"a","content":"x"}]}'
+  expect: { refused: app_untooled_blocked }
+- name: "force: a force of the text true is neither, refused and never Other changes"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits"
+    headers: { content-type: application/json }
+    body: '{"branch":"b","commit_message":"m","force":"true","actions":[{"action":"create","file_path":"a","content":"x"}]}'
+  expect: { refused: app_untooled_blocked }
