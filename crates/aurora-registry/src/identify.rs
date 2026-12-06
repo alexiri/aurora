@@ -468,8 +468,8 @@ pub fn refused_path<'a>(
                 .is_none_or(|h| host_serves(app, h, host, port, instance))
             && {
                 let pat = aurora_policy::PathPattern::lenient(&e.path);
-                // (SEC-198) The literal segments compare without case: GitHub routes
-                // `…/HOOKS` as it does `…/hooks`, so a spelling in capitals must not escape.
+                // (SEC-198) The literal segments compare without case: some services route
+                // `…/HOOKS` as they do `…/hooks`, so a spelling in capitals must not escape.
                 pat.matches_ignore_case(path)
                     || (app.grants.refuse_format_suffix
                         && without_suffix(path).any(|bare| pat.matches_ignore_case(bare)))
