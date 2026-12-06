@@ -159,7 +159,7 @@ export function TranscriptView({
           const away = dist > el.clientHeight;
           setLeftAt((cur) => (away ? (cur ?? lastSeqRef.current) : null));
         }}
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3 py-4 md:px-5">
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3 py-4 md:px-5 md:pt-9">
         {nothing && empty ? <div className="my-auto">{empty}</div> : null}
         {rows.map((r) => {
           switch (r.kind) {
