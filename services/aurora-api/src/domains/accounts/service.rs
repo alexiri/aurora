@@ -4,8 +4,8 @@
 
 use super::dto::{
     Account, AccountAgent, AccountApp, AccountCan, AccountKind, AccountRef, AccountRefType,
-    AccountWorkspace, AccountsQuery, AgentAccess, AgentAccessLevel, AlwaysAllowed, CustomChoice,
-    HealthState, PersonName,
+    AccountRole, AccountWorkspace, AccountsQuery, AgentAccess, AgentAccessLevel, AlwaysAllowed,
+    CustomChoice, HealthState, PersonName,
 };
 use super::health;
 use crate::app::AppState;
@@ -113,6 +113,8 @@ fn check_query(q: &AccountsQuery) -> Result<(), ApiError> {
 struct Row {
     account: Account,
     tools: Vec<Tool>,
+    /// The app's roles (all of them, for reading a saved role grant).
+    roles: Vec<aurora_registry::manifest::Role>,
     limit: Option<Level>,
 }
 
@@ -364,6 +366,8 @@ fn connection_row(
 ) -> Row {
     let entry = snap.and_then(|s| s.app(&c.app_id));
     let tools = entry.map(apps::tools).unwrap_or_default();
+    let roles: &[aurora_registry::manifest::Role] =
+        entry.map(|a| a.roles.as_slice()).unwrap_or_default();
     let custom_only = entry.is_some_and(|a| a.grants.custom_only);
     let org_account = c.workspace_id.is_none();
     let limit = (org_account && tools.iter().any(|t| t.group != "read"))
@@ -409,6 +413,25 @@ fn connection_row(
         .to_owned(),
         limit,
         levels: levels::levels_for(&tools, custom_only, limit),
+        roles: {
+            // Cut by the account's role limit (an unknown limit is the narrowest role).
+            let defs = levels::role_defs(roles);
+            let cap = aurora_policy::convert::role_cap(
+                &defs,
+                org_account.then_some(c.max_role_id.as_deref()).flatten(),
+            );
+            roles
+                .iter()
+                .take(cap.map_or(0, |i| i + 1))
+                .map(|r| AccountRole {
+                    id: r.id.clone(),
+                    name: r.name.clone(),
+                    description: r.description.clone(),
+                    tools: r.tools.clone(),
+                })
+                .collect()
+        },
+        max_role_id: org_account.then(|| c.max_role_id.clone()).flatten(),
         health,
         // Why a turned-off account is off, and (FIX-339) why a refused token is no longer used.
         status_reason: c.status_reason.clone().filter(|r| {
@@ -430,6 +453,7 @@ fn connection_row(
     Row {
         account,
         tools,
+        roles: roles.to_vec(),
         limit,
     }
 }
@@ -458,6 +482,8 @@ fn secret_row(
             .to_owned(),
             limit: None,
             levels: Vec::new(),
+            roles: Vec::new(),
+            max_role_id: None,
             health: health::health(
                 None,
                 health::Recorded {
@@ -516,6 +542,7 @@ fn secret_row(
             }),
         },
         tools: Vec::new(),
+        roles: Vec::new(),
         limit: None,
     }
 }
@@ -553,9 +580,34 @@ fn agent_access(g: &AccountGrantRow, r: &Row) -> AgentAccess {
         level: AgentAccessLevel::Use,
         always_allowed: None,
         custom: None,
+        role_id: None,
+        ask_changes: None,
         model: None,
     };
     if r.account.levels.is_empty() || g.connection_id.is_none() {
+        return a;
+    }
+    // (P6-GL2-4A) A role grant reads as its role and choice; the always-allowed exceptions are
+    // what its stored list holds.
+    if g.mode.as_deref() == Some("role") {
+        a.level = AgentAccessLevel::Role;
+        a.role_id = g.role_id.clone();
+        a.ask_changes = g.ask_changes;
+        if !g.allow_tools.is_empty() {
+            a.always_allowed = Some(
+                g.allow_tools
+                    .iter()
+                    .map(|id| AlwaysAllowed {
+                        tool_id: id.clone(),
+                        name: r
+                            .tools
+                            .iter()
+                            .find(|t| &t.id == id)
+                            .map_or_else(|| id.clone(), |t| t.name.clone()),
+                    })
+                    .collect(),
+            );
+        }
         return a;
     }
     let full = g.mode.as_deref() == Some("full");

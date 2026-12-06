@@ -1503,8 +1503,9 @@ pub struct LoweredAgent {
     pub agent_handle: String,
     pub workspace_id: Uuid,
     pub workspace_name: String,
-    pub from: &'static str,
-    pub to: &'static str,
+    /// A level, `custom`, or a role's name (a role grant).
+    pub from: String,
+    pub to: String,
     /// `None` = the grant is removed.
     pub grant: Option<PutConnectionGrant>,
 }
@@ -1526,28 +1527,35 @@ fn choice_label(
 fn plan_lowering(
     rows: Vec<grants::ConnectionGrantViewRow>,
     limit: levels::Level,
+    max_role_id: Option<&str>,
     tools: &[crate::domains::apps::dto::Tool],
+    roles: &[aurora_registry::manifest::Role],
 ) -> Vec<LoweredAgent> {
     rows.into_iter()
         .filter_map(|g| {
-            let full = g.mode == "full";
-            let (nf, allow, ask) =
-                levels::lowered_grant(limit, full, &g.allow_tools, &g.ask_tools, tools)?;
-            let from = choice_label(full, &g.allow_tools, &g.ask_tools, tools);
-            let (to, grant) = if allow.is_empty() && ask.is_empty() {
-                ("none", None)
+            let (from, to, grant) = if g.mode == "role" {
+                lower_role(&g, limit, max_role_id, tools, roles)?
             } else {
-                (
-                    choice_label(nf, &allow, &ask, tools),
-                    Some(PutConnectionGrant {
-                        mode: GrantMode::Custom,
-                        allow_tools: allow,
-                        ask_tools: ask,
-                        ask_timeout_secs: None,
-                        role_id: None,
-                        ask_changes: None,
-                    }),
-                )
+                let full = g.mode == "full";
+                let (nf, allow, ask) =
+                    levels::lowered_grant(limit, full, &g.allow_tools, &g.ask_tools, tools)?;
+                let from = choice_label(full, &g.allow_tools, &g.ask_tools, tools);
+                if allow.is_empty() && ask.is_empty() {
+                    (from.to_owned(), "none".to_owned(), None)
+                } else {
+                    (
+                        from.to_owned(),
+                        choice_label(nf, &allow, &ask, tools).to_owned(),
+                        Some(PutConnectionGrant {
+                            mode: GrantMode::Custom,
+                            allow_tools: allow,
+                            ask_tools: ask,
+                            ask_timeout_secs: None,
+                            role_id: None,
+                            ask_changes: None,
+                        }),
+                    )
+                }
             };
             Some(LoweredAgent {
                 agent_id: g.agent_id,
@@ -1563,16 +1571,125 @@ fn plan_lowering(
         .collect()
 }
 
-async fn app_tools_of(
+/// (C-1261, SEC-203) A role grant under a lowered limit: a role above the maximum becomes the
+/// widest role not above it (its exceptions cut to what that role lists); a choice above the
+/// level limit becomes Ask before changes, and when the role still has a change under `read`,
+/// a custom grant of the read tools. `None` when the grant fits. A role the version no longer
+/// has compiles to nothing, so there is nothing to lower and it is never replaced by another.
+fn lower_role(
+    g: &grants::ConnectionGrantViewRow,
+    limit: levels::Level,
+    max_role_id: Option<&str>,
+    tools: &[crate::domains::apps::dto::Tool],
+    roles: &[aurora_registry::manifest::Role],
+) -> Option<(String, String, Option<PutConnectionGrant>)> {
+    let defs = levels::role_defs(roles);
+    let infos = levels::tool_infos(tools);
+    let role = roles
+        .iter()
+        .find(|r| Some(r.id.as_str()) == g.role_id.as_deref())?;
+    let mut to = role;
+    let mut exceptions = g.allow_tools.clone();
+    let mut ask_changes = g.ask_changes.unwrap_or(true);
+    let mut changed = false;
+    if let Some((id, kept)) =
+        aurora_policy::convert::lower_role_grant(&defs, &role.id, &exceptions, max_role_id, &infos)
+    {
+        to = roles.iter().find(|r| r.id == id)?;
+        exceptions = kept;
+        changed = true;
+    }
+    let compile = |role: &aurora_registry::manifest::Role, ask_changes: bool, exc: &[String]| {
+        aurora_policy::convert::compile_role(&role.tools, ask_changes, exc, &infos)
+    };
+    let (mut allow, mut ask) = compile(to, ask_changes, &exceptions);
+    let mut custom = false;
+    if levels::exceeds_limit(limit, false, &allow, &ask, tools) {
+        changed = true;
+        if ask_changes {
+            // Already asking: only `read` can still be exceeded, by a role's change tools.
+        } else {
+            ask_changes = true;
+            (allow, ask) = compile(to, ask_changes, &exceptions);
+        }
+        if levels::exceeds_limit(limit, false, &allow, &ask, tools) {
+            let (_, a, k) = levels::lowered_grant(limit, false, &allow, &ask, tools)?;
+            (allow, ask, custom) = (a, k, true);
+        }
+    }
+    if !changed {
+        return None;
+    }
+    if custom {
+        let grant = (!(allow.is_empty() && ask.is_empty())).then(|| PutConnectionGrant {
+            mode: GrantMode::Custom,
+            allow_tools: allow,
+            ask_tools: ask,
+            ask_timeout_secs: None,
+            role_id: None,
+            ask_changes: None,
+        });
+        let to = if grant.is_some() { "custom" } else { "none" };
+        return Some((role.name.clone(), to.to_owned(), grant));
+    }
+    Some((
+        role.name.clone(),
+        to.name.clone(),
+        Some(PutConnectionGrant {
+            mode: GrantMode::Role,
+            allow_tools: exceptions,
+            ask_tools: Vec::new(),
+            ask_timeout_secs: None,
+            role_id: Some(to.id.clone()),
+            ask_changes: Some(ask_changes),
+        }),
+    ))
+}
+
+async fn app_tools_and_roles(
     tx_or_pool: &mut sqlx::PgConnection,
     app_id: &str,
-) -> Result<Vec<crate::domains::apps::dto::Tool>, ApiError> {
+) -> Result<
+    (
+        Vec<crate::domains::apps::dto::Tool>,
+        Vec<aurora_registry::manifest::Role>,
+    ),
+    ApiError,
+> {
     let snap = crate::domains::plugins::registry::active_typed_on(tx_or_pool).await?;
-    Ok(snap
+    let entry = snap.as_ref().and_then(|s| s.app(app_id));
+    Ok((
+        entry.map(apps::tools).unwrap_or_default(),
+        entry.map(|a| a.roles.clone()).unwrap_or_default(),
+    ))
+}
+
+/// (C-1261) The role limit of an organization's account must name a role of the app's active
+/// version (`422 roles_not_supported` / `role_unknown`).
+pub async fn check_max_role(
+    state: &AppState,
+    conn: &connections::ConnectionRow,
+    role_id: &str,
+) -> Result<(), ApiError> {
+    let snap = apps::snapshot(state).await?;
+    let roles = snap
         .as_ref()
-        .and_then(|s| s.app(app_id))
-        .map(apps::tools)
-        .unwrap_or_default())
+        .and_then(|s| s.app(&conn.app_id))
+        .map(|a| a.roles.as_slice())
+        .unwrap_or_default();
+    if roles.is_empty() {
+        return Err(
+            ApiError::unprocessable("roles_not_supported", "This app has no roles.")
+                .with_details(json!({"app_id": conn.app_id})),
+        );
+    }
+    if !roles.iter().any(|r| r.id == role_id) {
+        return Err(
+            ApiError::unprocessable("role_unknown", "The app has no such role.")
+                .with_details(json!({"role_id": role_id})),
+        );
+    }
+    Ok(())
 }
 
 /// `GET /connections/{id}/limit-preview?limit=`: who a lower limit would change (C-990). Reads
@@ -1581,11 +1698,12 @@ pub async fn limit_preview(
     state: &AppState,
     conn: &connections::ConnectionRow,
     limit: levels::Level,
+    max_role_id: Option<&str>,
 ) -> Result<Vec<LoweredAgent>, ApiError> {
     let mut c = state.pool.acquire().await.map_err(DbError::from)?;
-    let tools = app_tools_of(&mut c, &conn.app_id).await?;
+    let (tools, roles) = app_tools_and_roles(&mut c, &conn.app_id).await?;
     let rows = grants::list_views_for_connection(&mut *c, conn.id).await?;
-    let mut plan = plan_lowering(rows, limit, &tools);
+    let mut plan = plan_lowering(rows, limit, max_role_id, &tools, &roles);
     for l in &mut plan {
         if let Some(a) = agents::get(&mut *c, l.agent_id).await? {
             l.agent_handle = a.handle;
@@ -1603,21 +1721,16 @@ pub async fn set_limit_in_tx(
     caller: &Caller,
     conn: &connections::ConnectionRow,
     limit: levels::Level,
+    max_role_id: Option<&str>,
 ) -> Result<Vec<AuditEvent>, ApiError> {
     connections::lock_for_update(&mut **tx, conn.id).await?;
-    connections::set_limit(
-        &mut **tx,
-        conn.id,
-        limit.as_str(),
-        conn.max_role_id.as_deref(),
-    )
-    .await?;
-    let tools = app_tools_of(tx, &conn.app_id).await?;
+    connections::set_limit(&mut **tx, conn.id, limit.as_str(), max_role_id).await?;
+    let (tools, roles) = app_tools_and_roles(tx, &conn.app_id).await?;
     let rows = grants::list_views_for_connection(&mut **tx, conn.id).await?;
     // Each agent lowered below revokes for itself: every conversation first, once.
     approvals::lock_connection_revocations(tx, &[conn.id]).await?;
     let mut events = Vec::new();
-    for l in plan_lowering(rows, limit, &tools) {
+    for l in plan_lowering(rows, limit, max_role_id, &tools, &roles) {
         let agent = agents::get(&mut **tx, l.agent_id)
             .await?
             .ok_or_else(|| ApiError::not_found("Agent not found."))?;

@@ -279,6 +279,23 @@ pub async fn patch(
         }
         .filter(|l| *l != current_limit)
     };
+    // (P6-GL2-4A, C-1261, SEC-203) The role limit of an organization's account.
+    let new_max_role: Option<Option<String>> = match &req.max_role_id {
+        None => None,
+        Some(v) => {
+            if row.workspace_id.is_some() {
+                return Err(ApiError::invalid_field(
+                    "Invalid role limit.",
+                    "/max_role_id",
+                    "only an organization's account has a limit",
+                ));
+            }
+            if let Some(m) = v {
+                crate::domains::grants::service::check_max_role(state, row, m).await?;
+            }
+            (v != &row.max_role_id).then(|| v.clone())
+        }
+    };
     if new_limit == Some(levels::Level::Act) {
         let snap = registry::active_typed(state).await?;
         if snap
@@ -337,11 +354,21 @@ pub async fn patch(
     };
     let mut tx = crate::audit::begin(state).await?;
     repo::update(&mut *tx, row.id, label, status, access, scopes).await?;
-    let lowered_events = match new_limit {
-        Some(l) => {
-            crate::domains::grants::service::set_limit_in_tx(&mut tx, state, caller, row, l).await?
-        }
-        None => Vec::new(),
+    let lowered_events = if new_limit.is_some() || new_max_role.is_some() {
+        let max_role = new_max_role
+            .as_ref()
+            .map_or(row.max_role_id.as_deref(), |m| m.as_deref());
+        crate::domains::grants::service::set_limit_in_tx(
+            &mut tx,
+            state,
+            caller,
+            row,
+            new_limit.unwrap_or(current_limit),
+            max_role,
+        )
+        .await?
+    } else {
+        Vec::new()
     };
     if status == Some("disabled") {
         // (FIX-084) A held request that would use this credential must not be released.
@@ -367,6 +394,8 @@ pub async fn patch(
             "scopes_edited": scopes.is_some(),
             "from_limit": new_limit.map(|_| current_limit.as_str()),
             "to_limit": new_limit.map(levels::Level::as_str),
+            "from_max_role_id": new_max_role.as_ref().map(|_| row.max_role_id.clone()),
+            "to_max_role_id": new_max_role,
             "agents_lowered": lowered_events.len()}),
     );
     let mut events = vec![ev];
