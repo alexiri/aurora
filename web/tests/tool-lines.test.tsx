@@ -147,10 +147,7 @@ describe("the table: one line per tool", () => {
   });
 
   it("an answer without default, approval or routes (an older API) is today's table", async () => {
-    const old = TOOLS.map((t) => {
-      const { default: _d, approval: _a, routes: _r, fallback: _f, ...rest } = t as Record<string, unknown>;
-      return rest as unknown as Tool;
-    });
+    const old = TOOLS.map((t) => ({ id: t.id, name: t.name, group: t.group, host: t.host, path: t.path, methods: t.methods, connect_methods: [], scopes: [], wildcard: false, description: t.description }) as unknown as Tool);
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: Request | string | URL) => {
