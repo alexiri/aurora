@@ -53,10 +53,18 @@ fn a_tool_scope_is_missing_only_when_both_sides_are_known() {
 
 /// The snapshot of one built-in package.
 fn built_in(package: &str) -> Snapshot {
-    let file = format!(
-        "{}/../../plugins/builtin/{package}/plugin.yaml",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    // A kept earlier version (`gitlab-1.20.0`) is read from the fixtures: the older mechanisms
+    // (FIX-341, FIX-343) are proved on the package that carried them.
+    let file = match package.split_once('-').filter(|(_, v)| v.contains('.')) {
+        Some((id, version)) => format!(
+            "{}/tests/fixtures/previous/{id}-{version}.yaml",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+        None => format!(
+            "{}/../../plugins/builtin/{package}/plugin.yaml",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    };
     let mut m = Manifest::parse(&std::fs::read_to_string(&file).unwrap(), "9.9.9").unwrap();
     for a in &mut m.apps {
         a.agent = None;
@@ -163,12 +171,12 @@ fn a_suffixed_number_selects_no_tool_and_is_refused_whoever_wins() {
         ("/api/v4/suggestions/5.json/apply".to_owned(), "PUT"),
     ] {
         assert_eq!(
-            built_in_tool("gitlab", "gitlab", "gitlab.com", &path, None, method),
+            built_in_tool("gitlab-1.20.0", "gitlab", "gitlab.com", &path, None, method),
             None,
             "{method} {path}"
         );
         assert!(
-            unmatched_is_refused("gitlab", "gitlab", "gitlab.com", &path, None, method),
+            unmatched_is_refused("gitlab-1.20.0", "gitlab", "gitlab.com", &path, None, method),
             "{method} {path}"
         );
     }
@@ -178,7 +186,7 @@ fn a_suffixed_number_selects_no_tool_and_is_refused_whoever_wins() {
         ("/api/v4/projects/42/issues/1.json", "PATCH"),
     ] {
         assert!(
-            !unmatched_is_refused("gitlab", "gitlab", "gitlab.com", path, None, method),
+            !unmatched_is_refused("gitlab-1.20.0", "gitlab", "gitlab.com", path, None, method),
             "{method} {path}"
         );
     }
@@ -205,12 +213,12 @@ fn a_format_suffix_on_a_tool_address_is_refused_whoever_wins() {
     ] {
         let path = format!("{p}/{rest}");
         assert_eq!(
-            built_in_tool("gitlab", "gitlab", "gitlab.com", &path, None, method),
+            built_in_tool("gitlab-1.20.0", "gitlab", "gitlab.com", &path, None, method),
             None,
             "{method} {path}"
         );
         assert!(
-            unmatched_is_refused("gitlab", "gitlab", "gitlab.com", &path, None, method),
+            unmatched_is_refused("gitlab-1.20.0", "gitlab", "gitlab.com", &path, None, method),
             "{method} {path}"
         );
     }
@@ -221,7 +229,7 @@ fn a_format_suffix_on_a_tool_address_is_refused_whoever_wins() {
         ("/group/demo.git/git-receive-pack.json", None, "POST"),
     ] {
         assert!(
-            unmatched_is_refused("gitlab", "gitlab", "gitlab.com", path, query, method),
+            unmatched_is_refused("gitlab-1.20.0", "gitlab", "gitlab.com", path, query, method),
             "{method} {path}"
         );
     }
@@ -229,7 +237,7 @@ fn a_format_suffix_on_a_tool_address_is_refused_whoever_wins() {
     // tool would take the others either.
     assert_eq!(
         built_in_tool(
-            "gitlab",
+            "gitlab-1.20.0",
             "gitlab",
             "gitlab.com",
             "/api/v4/projects/42/repository/branches/main.json",
@@ -246,7 +254,7 @@ fn a_format_suffix_on_a_tool_address_is_refused_whoever_wins() {
     ] {
         let path = format!("{p}/{rest}");
         assert!(
-            !unmatched_is_refused("gitlab", "gitlab", "gitlab.com", &path, None, method),
+            !unmatched_is_refused("gitlab-1.20.0", "gitlab", "gitlab.com", &path, None, method),
             "{method} {path}"
         );
     }
@@ -266,7 +274,7 @@ fn a_format_suffix_on_a_tool_address_is_refused_whoever_wins() {
 #[test]
 fn a_rest_path_that_ends_like_a_git_service_selects_no_tool() {
     let gl = |path: &str, query: Option<&str>, method: &str| {
-        built_in_tool("gitlab", "gitlab", "gitlab.com", path, query, method)
+        built_in_tool("gitlab-1.20.0", "gitlab", "gitlab.com", path, query, method)
     };
     let files = "/api/v4/projects/42/repository/files";
     for (path, query, method) in [
@@ -334,8 +342,8 @@ fn a_rest_path_that_ends_like_a_git_service_selects_no_tool() {
 #[test]
 fn git_over_https_still_selects_the_git_tools() {
     for (package, app, host) in [
-        ("gitlab", "gitlab", "gitlab.com"),
-        ("gitlab", "gitlab", "gitlab.example.org"),
+        ("gitlab-1.20.0", "gitlab", "gitlab.com"),
+        ("gitlab-1.20.0", "gitlab", "gitlab.example.org"),
         ("github", "github", "github.com"),
         ("github", "github-ghes", "ghes.example.org"),
     ] {
@@ -368,7 +376,7 @@ fn git_over_https_still_selects_the_git_tools() {
     // A GitLab project in subgroups.
     assert_eq!(
         built_in_tool(
-            "gitlab",
+            "gitlab-1.20.0",
             "gitlab",
             "gitlab.com",
             "/a/b/c/demo.git/git-upload-pack",
@@ -387,7 +395,7 @@ fn git_over_https_still_selects_the_git_tools() {
 fn gitlab_lfs_requests_select_the_lfs_tools() {
     let gl = |path: &str, method: &str, body: &str| {
         built_in_tool_of(
-            "gitlab",
+            "gitlab-1.20.0",
             "gitlab",
             "gitlab.com",
             path,
@@ -456,7 +464,7 @@ fn gitlab_lfs_requests_select_the_lfs_tools() {
 fn gitlab_lfs_a_release_by_force_is_its_own_tool() {
     let unlock = |body: &str| {
         built_in_tool_of(
-            "gitlab",
+            "gitlab-1.20.0",
             "gitlab",
             "gitlab.com",
             "/g/demo.git/info/lfs/locks/7/unlock",
@@ -497,7 +505,7 @@ fn gitlab_lfs_a_release_by_force_is_its_own_tool() {
 #[test]
 fn a_path_under_a_dash_segment_is_no_git_tool() {
     for (package, app, host) in [
-        ("gitlab", "gitlab", "gitlab.com"),
+        ("gitlab-1.20.0", "gitlab", "gitlab.com"),
         ("github", "github", "github.com"),
     ] {
         for (path, query, method) in [

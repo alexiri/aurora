@@ -321,7 +321,12 @@ fn gitlab_1_19_0_adds_unapprove_and_widens_nothing_else_of_1_18_0() {
 /// and nothing else an upgrade reports.
 #[test]
 fn gitlab_1_20_0_adds_group_merge_requests_and_search_and_widens_nothing_else_of_1_19_0() {
-    let mut w = check_upgrade("gitlab", "1.19.0", "1.20.0");
+    let mut w = check_upgrade_to(
+        "gitlab",
+        "1.19.0",
+        "1.20.0",
+        "tests/fixtures/previous/gitlab-1.20.0.yaml",
+    );
     w.sort();
     assert_eq!(
         w,
@@ -554,7 +559,7 @@ fn gitlab_1_12_0_shows_whole_writes_and_replaces_1_11_0_without_widening() {
 #[test]
 fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening() {
     adds_only_git_lfs("1.13.0");
-    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    let new = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
     assert!(new.apps.iter().all(|a| a.grants.block_untooled));
     // `full` stays a grant: it means every tool.
     assert!(new.apps.iter().all(|a| !a.grants.custom_only));
@@ -565,13 +570,18 @@ fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening()
 /// `unapprove_merge_request` (FIX-353), from 1.20.0 `list_group_merge_requests` and
 /// `search_group` (FIX-354), and nothing else.
 fn adds_only_git_lfs(previous: &str) {
-    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.20.0")
-        .into_iter()
-        .map(|w| match w {
-            aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
-            other => panic!("gitlab {previous} widens more than new tools: {other:?}"),
-        })
-        .collect();
+    let mut added: Vec<(String, String, bool)> = check_upgrade_to(
+        "gitlab",
+        previous,
+        "1.20.0",
+        "tests/fixtures/previous/gitlab-1.20.0.yaml",
+    )
+    .into_iter()
+    .map(|w| match w {
+        aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
+        other => panic!("gitlab {previous} widens more than new tools: {other:?}"),
+    })
+    .collect();
     added.sort();
     assert_eq!(
         added,
@@ -600,7 +610,7 @@ fn gitlab_1_15_0_adds_the_git_lfs_tools_and_widens_nothing_else_of_1_14_0() {
 #[test]
 fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
     adds_only_git_lfs("1.12.0");
-    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    let new = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
     let refuse = new.apps[0].refuse.as_ref().expect("gitlab refuses");
     assert_eq!(
         refuse.request_headers,
