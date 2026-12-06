@@ -13,7 +13,7 @@ import { ChoiceCards } from "@/components/ui/choice-cards";
 import { ArrowLeftIcon, CheckIcon } from "@/components/ui/icons";
 import { ErrorNotice, Notice } from "@/components/ui/notice";
 import { Stepper } from "@/components/ui/stepper";
-import { defaultRolePick, hasRoles, isNarrowestRole, levelLabel, LEVEL_ORDER, preselectAgents, roleBody, roleName, type RolePick } from "@/lib/accounts";
+import { defaultRolePick, hasRoles, isNarrowestRole, levelLabel, LEVEL_ORDER, preselectAgents, roleBody, roleName, type RoleInfo, type RolePick } from "@/lib/accounts";
 import { savedButText } from "@/lib/account-health";
 import { accountKeys, useAccounts, usePutAccess, useTestAccount, type Account, type Level } from "@/lib/api/accounts";
 import { appDisplayName, productName } from "@/lib/api/app-name";
@@ -178,7 +178,15 @@ export function ConnectJourney({
   const app: AppDetail | undefined = detail.data;
   const levels: Level[] = target ? LEVEL_ORDER.filter((l) => target.levels.includes(l)) : app ? levelsForApp(app) : [];
   const effective: Level = levels.includes(level) ? level : (levels[0] ?? "read");
-  const rolePicked: RolePick | null = target && hasRoles(target) ? (rolePick ?? defaultRolePick(target)) : null;
+  // (P6-GL2-4C, C-1259) The roles are the account's (cut by its limit) or, for a new account, the app's own.
+  const roleSource: { roles: RoleInfo[] } = { roles: target ? (target.roles ?? []) : (app?.roles ?? []) };
+  const rolePicked: RolePick | null = hasRoles(roleSource) ? (rolePick ?? defaultRolePick(roleSource)) : null;
+  // A new account of an app with roles is made with no access, then given the role (the connect call carries levels only).
+  const roleForNew = !target && rolePicked ? rolePicked : null;
+  const roleWritesIn = (p: RolePick | null): boolean => {
+    const r = p ? roleSource.roles.find((x) => x.id === p.roleId) : undefined;
+    return !!r && r.tools.some((id) => app?.tools.find((t) => t.id === id)?.group === "write");
+  };
   // (D-419) The Outgoing webhook only sends: its levels are "ask" and "act", worded for sends.
   const sendOnly = (target ? target.app?.send_only : app?.send_only) === true;
 
@@ -279,16 +287,33 @@ export function ConnectJourney({
   const agentKey = agentIds.join(",");
   const hasLevels = levels.length > 0;
   const customOnly = app?.app_restrictions?.custom_only === true;
-  const finishSignIn = (r: SignInResult) => {
+  const finishSignIn = (r: SignInResult) => void finishAccount(r);
+  const finishAccount = async (r: SignInResult) => {
     if (replacing && replacing !== r.accountId) deleteConnection.mutate(replacing);
     setReplacing(null);
+    // (P6-GL2-4C) The role of a new account is given now that the account exists; a refusal is shown on Done and retried there.
+    let roleGiven: string[] | null = null;
+    let roleFailed: string | null = null;
+    if (roleForNew && agentIds.length > 0 && !r.grantFailed) {
+      roleGiven = [];
+      for (const id of agentIds) {
+        try {
+          await put.mutateAsync({ agentId: id, connectionId: r.accountId, body: roleBody(roleSource, roleForNew) });
+          roleGiven.push(id);
+        } catch (err) {
+          roleFailed = (err as { code?: string } | null)?.code ?? "internal_error";
+          break;
+        }
+      }
+    }
     refresh();
     setDone({
       accountId: r.accountId,
       name: appName,
       kind: "connection",
-      granted: r.granted.length > 0 ? r.granted : r.grantFailed ? [] : agentKey ? agentKey.split(",") : [],
-      grantFailed: r.grantFailed,
+      granted: roleGiven ? roleGiven : r.granted.length > 0 ? r.granted : r.grantFailed ? [] : agentKey ? agentKey.split(",") : [],
+      grantFailed: roleFailed ?? r.grantFailed,
+      role: roleForNew && !roleFailed ? { name: roleName(roleSource, roleForNew.roleId), ask: roleForNew.ask, narrowest: isNarrowestRole(roleSource, roleForNew.roleId) } : null,
       missing: r.missing,
       // A one-level app (no write tools) is read only; the Done line says so (B5). Custom-only apps have no single level.
       level: hasLevels ? effective : customOnly ? null : "read",
@@ -313,7 +338,7 @@ export function ConnectJourney({
     setBusy(true);
     setError(null);
     try {
-      for (const id of agentIds) await put.mutateAsync({ agentId: id, connectionId: done.accountId, body: rolePicked && target && done.accountId === target.ref.id ? roleBody(target, rolePicked) : { level: done.level ?? "read" } });
+      for (const id of agentIds) await put.mutateAsync({ agentId: id, connectionId: done.accountId, body: rolePicked && (roleForNew || (target && done.accountId === target.ref.id)) ? roleBody(roleSource, rolePicked) : { level: done.level ?? "read" } });
       setDone({ ...done, granted: agentIds, grantFailed: null });
     } catch (err) {
       setError(err);
@@ -410,7 +435,7 @@ export function ConnectJourney({
       <div className="space-y-3">
         <p className="text-sm font-medium text-ink">What may {agentWord || "the agent"} do {sendOnly ? "with" : "in"} {appName}?</p>
         <AccessChoice
-          account={{ levels, limit: target?.limit, app: target?.app, managed_by: target?.managed_by, roles: target?.roles, max_role_id: target?.max_role_id }}
+          account={{ levels, limit: target?.limit, app: target?.app, managed_by: target?.managed_by, roles: roleSource.roles, max_role_id: target?.max_role_id }}
           agentName={who}
           orgName={orgRecord.data?.name}
           sendOnly={sendOnly}
@@ -473,8 +498,9 @@ export function ConnectJourney({
         plan={plan.data}
         workspaceId={workspaceId}
         orgId={orgId}
-        level={levels.length > 0 ? effective : null}
-        agentIds={agentIds}
+        // A role's account is made first and given the role after (see finishAccount); its scopes follow whether the role changes anything.
+        level={roleForNew ? (roleWritesIn(roleForNew) ? "act" : "read") : levels.length > 0 ? effective : null}
+        agentIds={roleForNew ? [] : agentIds}
         agentName={agent?.name ?? chosenAgents[0]?.name}
         fixedInstanceId={choice.kind === "app" ? choice.instanceId : undefined}
         onChooseDeployment={(members) => {
