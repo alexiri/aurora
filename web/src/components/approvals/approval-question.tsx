@@ -34,6 +34,15 @@ export function Sentence({ a }: { a: Approval }) {
   );
 }
 
+/** "comments, discussions and replies" -> "Comments, discussions and replies": what a tool covers, to start a sentence. */
+export const sentenceCase = (s: string): string => (s.length > 0 ? s[0]!.toUpperCase() + s.slice(1).replace(/\.$/, "") : s);
+
+/** "Always allow: Comment" when the server names the tool the allowance would cover (C-1265); "Always allow" otherwise. */
+export function alwaysLabel(a: Pick<Approval, "always_allow">): string {
+  const name = a.always_allow?.tool?.name;
+  return name ? `Always allow: ${name}` : "Always allow";
+}
+
 const RULE_LINK_CLASS = "font-medium text-link underline";
 
 /**
@@ -162,9 +171,21 @@ export function ApprovalQuestion({ approval: a, now, onDecide, pending, message,
             Allow once
           </Button>
           {a.can_always_allow ? (
-            <Button className="col-span-2 order-last min-h-11 sm:order-none sm:col-auto sm:min-h-10" size={compact ? "default" : "lg"} variant="outline" disabled={pending} onClick={() => onDecide("approve", true)}>
-              Always allow
-            </Button>
+            <div className="col-span-2 order-last space-y-1 sm:order-none sm:col-auto">
+              <Button className="min-h-11 w-full sm:min-h-10 sm:w-auto" size={compact ? "default" : "lg"} variant="outline" disabled={pending} onClick={() => onDecide("approve", true)}>
+                {alwaysLabel(a)}
+              </Button>
+              {a.always_allow?.covers ? (
+                <p className="text-xs text-ink-2" data-testid="always-covers">
+                  {sentenceCase(a.always_allow.covers)}.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {!a.can_always_allow && a.asked_by && "always" in a.asked_by && a.asked_by.always === true ? (
+            <span className="col-span-2 order-last text-xs text-ink-2 sm:order-none sm:col-auto" data-testid="always-asks">
+              This app always asks before this action.
+            </span>
           ) : null}
           <Button data-approval-key="block" className="min-h-11 sm:min-h-10" size={compact ? "default" : "lg"} variant="outline" disabled={pending} onClick={() => onDecide("deny")}>
             Block
@@ -200,12 +221,21 @@ export function ApprovalQuestion({ approval: a, now, onDecide, pending, message,
  * What Always allow did, in the words of the board: "Daneel will no longer ask before creating issues in Linear.
  * Change this on Daneel's Access tab." with the number of other requests it let through.
  */
-export function AlwaysAllowedNote({ agentName, agentHandle, action, appName, alsoApproved, org, ws, className }: { agentName: string; agentHandle?: string; action: string; appName?: string; alsoApproved: number; org: string; ws: string; className?: string }) {
+export function AlwaysAllowedNote({ agentName, agentHandle, action, appName, alsoApproved, org, ws, className, covers }: { agentName: string; agentHandle?: string; action: string; appName?: string; alsoApproved: number; org: string; ws: string; className?: string; covers?: string | null }) {
   const accessHref = agentHandle ? wsRoutes(org, ws).agent(agentHandle, { tab: "access" }) : wsRoutes(org, ws).accounts();
   return (
     <p className={cn("text-sm text-ink-2", className)} data-testid="always-allowed">
-      {agentName} will no longer ask before it wants to {action}
-      {appName ? ` in ${appName}` : ""}.
+      {covers ? (
+        // (C-1265) What the allowance covers is the tool's: "will no longer ask before: comments, discussions and replies …".
+        <>
+          {agentName} will no longer ask before: {covers.replace(/\.$/, "")}.
+        </>
+      ) : (
+        <>
+          {agentName} will no longer ask before it wants to {action}
+          {appName ? ` in ${appName}` : ""}.
+        </>
+      )}
       {alsoApproved > 0 ? ` ${alsoApproved} other waiting ${alsoApproved === 1 ? "request" : "requests"} of the same kind went ahead too.` : ""} Change this on{" "}
       <Link href={accessHref} className="font-medium text-link underline">
         {agentName}&apos;s Apps &amp; access tab

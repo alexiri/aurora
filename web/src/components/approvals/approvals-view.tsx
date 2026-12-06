@@ -38,7 +38,8 @@ import { cn } from "@/lib/utils";
 
 import { useAgents } from "@/lib/api/queries";
 import { ApprovalExample } from "./approval-example";
-import { AlwaysAllowedNote, ApprovalQuestion } from "./approval-question";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { AlwaysAllowedNote, alwaysLabel, ApprovalQuestion, sentenceCase } from "./approval-question";
 import { OwnSendApprovals } from "./own-send-approvals";
 import { personName } from "@/lib/workspace-name";
 import { ParkedChip, ResumeBadge } from "./parked";
@@ -164,17 +165,28 @@ function PendingTab({ wsId }: { wsId: string }) {
   const params = useParams<{ org?: string; ws?: string }>();
   const agentLabel = useAgentLabel(wsId);
   // What Always allow just did (C-982): "Daneel will no longer ask before …", kept until the next answer.
-  const [always, setAlways] = useState<{ approval: Approval; also: number } | null>(null);
+  const [always, setAlways] = useState<{ approval: Approval; also: number; covers?: string | null } | null>(null);
+  // (P6-GL2-4B, FIX-331, D-555) Before Always allow is confirmed, the other waiting requests it would also approve, each with its route's title.
+  const [confirmAlways, setConfirmAlways] = useState<{ approval: Approval; others: Approval[] } | null>(null);
+  const sameTool = (x: Approval, a: Approval) => (x.tool?.id ?? x.tool_id ?? null) === (a.tool?.id ?? a.tool_id ?? null);
 
-  function onDecide(a: Approval, decision: Decision, wantsAlways = false) {
+  function onDecide(a: Approval, decision: Decision, wantsAlways = false, confirmed = false) {
     const id = a.id;
+    // (FIX-331, D-555) Always allow may let through other waiting requests: only ones this page shows, of the same agent, account and tool.
+    const others = wantsAlways
+      ? (q.data?.items ?? []).filter((x) => x.id !== id && x.agent?.id === a.agent?.id && x.connection_id === a.connection_id && sameTool(x, a))
+      : [];
+    if (wantsAlways && !confirmed && others.length > 0) {
+      setConfirmAlways({ approval: a, others });
+      return;
+    }
     setMessages((m) => ({ ...m, [id]: "" }));
-    // (FIX-331, D-555) Always allow may let through other waiting requests: only ones this page shows.
-    const alsoIds = wantsAlways ? (q.data?.items ?? []).filter((x) => x.id !== id && x.agent?.id === a.agent?.id).map((x) => x.id) : undefined;
+    const alsoIds = wantsAlways ? others.map((x) => x.id) : undefined;
     decide.mutate(
       { id, decision, always: wantsAlways, alsoIds },
       {
-        onSuccess: (done) => setAlways(wantsAlways && done.always_applied ? { approval: a, also: done.always_applied.also_approved } : null),
+        onSuccess: (done) =>
+          setAlways(wantsAlways && done.always_applied ? { approval: a, also: done.always_applied.also_approved, covers: done.always_applied.covers } : null),
         onError: (err) =>
           setMessages((m) => ({
             ...m,
@@ -218,10 +230,36 @@ function PendingTab({ wsId }: { wsId: string }) {
             action={always.approval.sentence.action}
             appName={always.approval.sentence.app?.name}
             alsoApproved={always.also}
+            covers={always.covers}
             org={params?.org ?? ""}
             ws={params?.ws ?? ""}
           />
         </section>
+      ) : null}
+      {confirmAlways ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(o) => (o ? undefined : setConfirmAlways(null))}
+          title={alwaysLabel(confirmAlways.approval)}
+          description={
+            confirmAlways.approval.always_allow?.covers
+              ? `${sentenceCase(confirmAlways.approval.always_allow.covers)}. These other waiting requests go ahead too:`
+              : "These other waiting requests go ahead too:"
+          }
+          confirmLabel={alwaysLabel(confirmAlways.approval)}
+          busy={decide.isPending}
+          onConfirm={() => {
+            const c = confirmAlways;
+            setConfirmAlways(null);
+            onDecide(c.approval, "approve", true, true);
+          }}
+        >
+          <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-2" aria-label="Also approved">
+            {confirmAlways.others.map((x) => (
+              <li key={x.id}>{x.route?.title ?? x.tool?.name ?? x.sentence.action}</li>
+            ))}
+          </ul>
+        </ConfirmDialog>
       ) : null}
       {q.data.truncated ? <MoreNotShown what="pending approvals" narrow="Decide the ones shown; the rest appear as these are decided." /> : null}
       {total === 0 ? (

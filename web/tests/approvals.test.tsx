@@ -221,8 +221,48 @@ describe("approvals", () => {
     routes["POST /v1/approvals/a1/decision"] = () => json(200, mk("a1", { status: "approved" }));
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Always allow" }));
+    // (P6-GL2-4B) The other waiting requests it would also approve are listed, each with its title, before it is confirmed.
+    const dlg = await screen.findByRole("dialog");
+    expect(within(within(dlg).getByRole("list", { name: "Also approved" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Send a22"]);
+    expect(calls.find((c) => c.key === "POST /v1/approvals/a1/decision")).toBeUndefined();
+    fireEvent.click(within(dlg).getByRole("button", { name: "Always allow" }));
     await waitFor(() =>
       expect(calls.find((c) => c.key === "POST /v1/approvals/a1/decision")?.body).toEqual({ decision: "approve", always: true, also_ids: ["a22"] }),
     );
+  });
+
+  it("(P6-GL2-4B, C-1265) Always allow names the tool and what it covers; the answer says what is no longer asked", async () => {
+    const q = mk("a1", {
+      can_always_allow: true,
+      always_allow: { tool: { id: "comment", name: "Comment" }, covers: "comments, discussions and replies on issues, merge requests and commits" },
+      asked_by: { kind: "access", agent_id: "ag1", connection_id: "c1", tool_id: "comment" },
+    });
+    routes["GET /v1/workspaces/w1/approvals"] = () => json(200, { items: [q], next_cursor: null });
+    routes["POST /v1/approvals/a1/decision"] = () =>
+      json(200, { ...q, status: "approved", always_applied: { tool: { id: "comment", name: "Comment" }, also_approved: 0, covers: "comments, discussions and replies on issues, merge requests and commits" } });
+    show();
+    expect(await screen.findByTestId("always-covers")).toHaveTextContent("Comments, discussions and replies on issues, merge requests and commits.");
+    fireEvent.click(screen.getByRole("button", { name: "Always allow: Comment" }));
+    const note = await screen.findByTestId("always-allowed");
+    expect(note.textContent).toContain("Bot will no longer ask before: comments, discussions and replies on issues, merge requests and commits.");
+  });
+
+  it("(P6-GL2-4B) a tool that always asks says so where Always allow would be, and offers Allow once and Block only", async () => {
+    const q = mk("a1", { can_always_allow: false, asked_by: { kind: "access", agent_id: "ag1", connection_id: "c1", tool_id: "x", always: true } });
+    routes["GET /v1/workspaces/w1/approvals"] = () => json(200, { items: [q], next_cursor: null });
+    show();
+    expect(await screen.findByTestId("always-asks")).toHaveTextContent("This app always asks before this action.");
+    expect(screen.queryByRole("button", { name: /Always allow/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Answer later/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Block" })).toBeInTheDocument();
+  });
+
+  it("(P6-GL2-4B) an answer without always_allow, covers or asked_by.always reads as before", async () => {
+    routes["GET /v1/workspaces/w1/approvals"] = () => json(200, { items: [mk("a1", { can_always_allow: true })], next_cursor: null });
+    show();
+    expect(await screen.findByRole("button", { name: "Always allow" })).toBeInTheDocument();
+    expect(screen.queryByTestId("always-covers")).toBeNull();
+    expect(screen.queryByTestId("always-asks")).toBeNull();
   });
 });
