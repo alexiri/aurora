@@ -239,7 +239,7 @@ describe("PluginReview", () => {
         routes_added: 9,
         tools_converted: 57,
         approvals_expired: 3,
-        by_app: [{ app_id: "gitlab", connections: 2, needing_reauth: 0, grants_to_convert: 12, grant_workspaces: 4, asking_more_tools: ["merge", "other_changes"] }],
+        by_app: [{ app_id: "gitlab", connections: 2, needing_reauth: 0, grants_to_convert: 12, grant_workspaces: 4, asking_more_tools: [{ id: "merge", name: "Merge" }, { id: "delete_or_overwrite", name: "Delete or overwrite" }] }],
       },
     };
     mockFetch(() => json(200, { ...conv, status: "active", connections_reauth: 0 }));
@@ -248,7 +248,7 @@ describe("PluginReview", () => {
     expect(review).toHaveTextContent("Switching it on converts access");
     expect(screen.getByTestId("conversion-grants")).toHaveTextContent("12 agents' access will be converted, in 4 workspaces.");
     expect(screen.getByTestId("conversion-asking")).toHaveTextContent("5 of them will ask first where they did not.");
-    expect(screen.getByTestId("conversion-asking")).toHaveTextContent("Some tools now ask first, even where an agent changed without asking.");
+    expect(screen.getByTestId("conversion-asking")).toHaveTextContent("Merge and Delete or overwrite now ask first, even where an agent changed without asking.");
     expect(screen.getByTestId("conversion-block")).toHaveTextContent("They block at least what they did.");
     expect(screen.getByTestId("conversion-inert")).toHaveTextContent("do nothing afterwards; they are listed under Warnings");
     expect(screen.getByTestId("conversion-routes")).toHaveTextContent("9 requests that were not allowed before belong to tools people have already allowed");
@@ -270,6 +270,21 @@ describe("PluginReview", () => {
     expect(screen.getByRole("status", { name: "Grant conversion" })).toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "Access conversion" })).toBeNull();
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("(P6-GL2-4C) tools that ask first are named; a bare id reads as its own name and an answer without the list says nothing of tools", () => {
+    const withTools = (asking?: unknown[]): PluginPackage =>
+      ({
+        ...plugin,
+        impact: { major_upgrade: false, from_version: "1.20.0", connections_total: 1, connections_needing_reauth: 0, grants_to_convert: 2, grants_asking_more: 2, by_app: [{ app_id: "gitlab", connections: 1, needing_reauth: 0, grants_to_convert: 2, ...(asking ? { asking_more_tools: asking } : {}) }] },
+      }) as unknown as PluginPackage;
+    mockFetch(() => json(200, plugin));
+    const first = wrap(<PluginReview plugin={withTools(["merge"])} />);
+    expect(screen.getByTestId("conversion-asking")).toHaveTextContent("merge now asks first");
+    first.unmount();
+    wrap(<PluginReview plugin={withTools()} />);
+    expect(screen.getByTestId("conversion-asking")).toHaveTextContent("2 of them will ask first where they did not.");
+    expect(screen.getByTestId("conversion-asking")).not.toHaveTextContent("now ask");
   });
 
   it("shows no impact banner or section for a non-major version", () => {

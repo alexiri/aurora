@@ -124,7 +124,7 @@ for (const scheme of ["light", "dark"] as const) {
       const pkgId = id(710);
       const pkg = { id: pkgId, package_id: "gitlab", version: "2.0.0", contract: 1, publisher: "aurora", digest: "d".repeat(64), signer: { kind: "unsigned" }, source: "builtin", origin: "aurora", summary: null, reaches: [], reaches_more: 0, apps: [{ app_id: "gitlab", name: "GitLab" }], status: "pending_approval", status_reason: "converts_grants", violations: [], host_claims: [], permissions: { hooks: [], egress: {}, context: [] },
         widenings: [{ kind: "route", detail: "GitLab: Comment now also reaches replies on commits" }], approved_by: null, approved_at: null, created_at: "2026-01-01T00:00:00Z",
-        impact: { major_upgrade: false, from_version: "1.20.0", connections_total: 2, connections_needing_reauth: 0, grants_to_convert: 12, grants_asking_more: 5, rules_block_rewritten: 2, rules_inert: 1, routes_added: 9, tools_converted: 57, approvals_expired: 3, by_app: [{ app_id: "gitlab", connections: 2, needing_reauth: 0, grants_to_convert: 12, grant_workspaces: 4, asking_more_tools: ["merge"] }] } };
+        impact: { major_upgrade: false, from_version: "1.20.0", connections_total: 2, connections_needing_reauth: 0, grants_to_convert: 12, grants_asking_more: 5, rules_block_rewritten: 2, rules_inert: 1, routes_added: 9, tools_converted: 57, approvals_expired: 3, by_app: [{ app_id: "gitlab", connections: 2, needing_reauth: 0, grants_to_convert: 12, grant_workspaces: 4, asking_more_tools: [{ id: "merge", name: "Merge" }, { id: "delete_or_overwrite", name: "Delete or overwrite" }] }] } };
       await mockApi(page);
       await page.route("**/v1/**", async (r) => {
         const p = new URL(r.request().url()).pathname;
