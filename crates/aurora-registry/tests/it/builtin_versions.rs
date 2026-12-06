@@ -498,7 +498,7 @@ fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening()
 }
 
 /// What the shipped GitLab version widens of `previous`: the three Git LFS tools (new tools,
-/// FIX-344), and nothing else.
+/// FIX-344) and, from 1.18.0, `approve_merge_request` (FIX-352), and nothing else.
 fn adds_only_git_lfs(previous: &str) {
     let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.18.0")
         .into_iter()
