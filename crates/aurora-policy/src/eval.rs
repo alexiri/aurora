@@ -648,7 +648,14 @@ pub fn evaluate(
     };
     let default_off_block = facts.tool_tags.default_off
         && !facts.connect_time
-        && matches!(verdict, Verdict::Allow | Verdict::NeedsApproval)
+        && matches!(
+            verdict,
+            Verdict::Allow
+                | Verdict::NeedsApproval
+                | Verdict::Block {
+                    reason: BlockReason::DefaultDenied
+                }
+        )
         && !rule_allowed(&o)
         && !rule_allowed(&w);
     let (verdict, decided_by) = if default_off_block {

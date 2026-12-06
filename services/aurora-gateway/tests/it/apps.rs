@@ -112,6 +112,8 @@ const EVAL_CTX: &str = "auc_eval";
 /// (FIX-290) a boot credential with the `browser` capability (the open lane).
 const BROWSER: &str = "aub_browser";
 
+/// (P6-GL2-2) Refused paths, the near-miss rule, fallbacks, default off, always, answer_drop.
+mod fallbacks;
 /// Git LFS and untooled requests on the shipped GitHub package.
 mod github_lfs;
 /// Git LFS on the shipped GitLab package.
@@ -277,6 +279,25 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
         return Ok(Response::new(Full::new(Bytes::from_static(
             CONTACT_POINTS.as_bytes(),
         ))));
+    }
+    // (P6-GL2-2) `answer_drop`: members a caller must never see, at depth and in a list.
+    if parts.uri.path() == "/drop/ok" {
+        return Ok(Response::new(Full::new(Bytes::from_static(
+            br#"{"id":1,"runners_token":"RT","p":{"import_url":"https://u:pw@x","k":[{"runners_token":"RT","n":2}]}}"#,
+        ))));
+    }
+    if parts.uri.path() == "/drop/dup" {
+        return Ok(Response::new(Full::new(Bytes::from_static(
+            br#"{"id":1,"runners_token":"RT","runners_token":"x"}"#,
+        ))));
+    }
+    if parts.uri.path() == "/drop/html" {
+        return Ok(Response::new(Full::new(Bytes::from_static(b"<html>RT</html>"))));
+    }
+    if parts.uri.path() == "/drop/404" {
+        let mut r = Response::new(Full::new(Bytes::from_static(br#"{"runners_token":"RT"}"#)));
+        *r.status_mut() = http::StatusCode::NOT_FOUND;
+        return Ok(r);
     }
     if parts.uri.path() == "/cpsbad" {
         return Ok(Response::new(Full::new(Bytes::from_static(
