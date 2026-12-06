@@ -82,6 +82,7 @@ mod groups;
 mod groups_idp;
 mod harness_selection;
 mod home_app_skills;
+mod home_builtin_api_json;
 mod home_checksum;
 mod home_render_inputs;
 mod hosted;
