@@ -4747,8 +4747,11 @@ not know a key refuses the package (`min_core`).
   amends C-340, C-412, C-413, C-1032). `PluginImpact` gains, for a version whose tool ids differ from the active
   one's: `tools_converted: { from: int, to: int }` per app in `PluginImpactApp`, and the counts
   `grants_to_convert` (existing, now also **custom** grants of apps whose tools were renamed or merged),
-  `rules_to_convert` (rules made by Always allow), `rules_inert` (hand-written rules naming ids that map to no new
-  tool: they match nothing afterwards and are listed in the warnings panel), `grants_asking_more: int` (grants
+  `rules_to_convert` (rules made by Always allow), `rules_block_rewritten` (hand-written **block** rules naming old ids: rewritten to
+  block every new tool any of their ids maps to, never loosening them), `rules_inert` (hand-written **allow or ask**
+  rules naming old ids: they match nothing afterwards and are listed in the warnings panel), `routes_added: int`
+  (routes of a converted tool that had no old tool and come with it, so the review says a tool now reaches
+  further), `grants_asking_more: int` (grants
   where a tool of the new version asks where the old did not: **Merge** and **Delete or overwrite** under a converted
   full grant, an `approval: always` tool), each with `by_app` and `grant_workspaces`, counts only. A version with
   `grants_to_convert > 0` is held `pending_approval` with `status_reason = "converts_grants"` (never auto-activated,
@@ -4757,7 +4760,8 @@ not know a key refuses the package (`min_core`).
   full grants stay full; `always` tools never Allowed), one `grant.converted_by_app` row per grant or rule with
   `metadata: { grant_id | rule_id, connection_id, app_id, package_id, version, from: { mode, tools: int },
   to: { mode, allowed: int, asks: int, blocked: int } }`, and the `plugin.approve` row's `grants_converted`,
-  `rules_converted`, `rules_inert`. `GET /v1/agents/{agent}/grants` `converted_by_app` (C-413) keeps its shape and also
+  `rules_converted`, `rules_block_rewritten`, `rules_inert`. The law: no tool becomes allowed unless every old tool
+  that maps to it was allowed; its routes that had no old tool come with it. `GET /v1/agents/{agent}/grants` `converted_by_app` (C-413) keeps its shape and also
   lists converted rules by connection. The route-level upgrade comparison (`aurora-registry` diff) adds permission
   diff kinds: `Widening::RouteAdded { app, tool, route }` for a route added to a tool people may already allow
   (including one that moves in from a fallback tool), carried in `widenings[]` as `{ kind: "route", detail: "<app>:
@@ -4774,15 +4778,18 @@ not know a key refuses the package (`min_core`).
   "Access for <app> changed with an update".
 - C-1268 **Gateway refusals, texts and the push** (`06 §Per-request pipeline` steps 4 and 5, `§Approval holds`,
   `§Guidance responses`). New codes and reasons: `403 blocked_by_policy` with `details.reason` `app_path_refused`
-  (`details`: `reason`, `method`, `path`, `app_id`) and `tool_default_off`; `403 push_too_many_refs` (`details:
+  (`details`: `reason`, `method`, `path`, `app_id`) and `tool_default_off`; `403 push_too_many_refs` (a held push only; `details:
   { count, limit }`, `x-should-retry: false`; `CARD_PUSH_REFS_MAX` 50); a near miss is `403 blocked_by_policy`
   `app_untooled_blocked` with `details.near_route` (the route's name in words); `403 card_text_not_whole` and `403
   tool_body_refused` for a raw card's body that does not fit or is not JSON. The `message` texts are agent-facing
   plain words with no internal id (D-483, `06 §Guidance responses`). **The push's update list:** read from the body
   prefix of a request that may match a `git: push` route with `push_updates`, at most `PUSH_UPDATES_PREFIX_MAX`
   (64 KiB after decoding; identity or `gzip` only); a list with a deletion, or one not read for certain, selects the
-  `delete_or_unreadable` route (**Delete or overwrite**), never the `no_delete` one; more than 50 commands is
-  refused. Constants live in `02 §Limits`. No `/v1` route changes; the gateway answers the agent.
+  `delete_or_unreadable` route (**Delete or overwrite**), never the `no_delete` one; the whole list is read within
+  the limit (longer is unreadable). The probe body `0000` is an empty list read for certain (`no_delete`, card line
+  "No branch or tag is changed"), as is `GET …/info/refs?service=git-receive-pack`. `push_too_many_refs` applies
+  only to a push that is **held** with more than 50 refs on its card; an allowed push that is not held goes through.
+  Constants live in `02 §Limits`. No `/v1` route changes; the gateway answers the agent.
 - C-1269 **The simulator names the route** (`POST /v1/workspaces/{ws}/policy/simulate`; amends C-350, C-1043). The
   request may carry a `body` and `content_type` as today; `Simulation` gains `route_id: string | null` next to the
   tool, `near_route: string | null`, `fallback: bool`, and the trace reasons of C-1262 and `app_path_refused`; the

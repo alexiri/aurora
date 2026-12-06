@@ -687,16 +687,20 @@ is listed in the new tool's `replaces`; an old id mapped to no new tool maps to 
   before);
 - a **`custom`** grant: a new tool is **Allowed** (in `allow_tools`) if **every** old tool that maps to it was
   Allowed; **Asks you** (in `ask_tools`) if at least one was Allowed or Asks you but not all were Allowed;
-  otherwise it is in neither list, blocked. **Nothing becomes allowed that was not**, a mixed line asks, and the
+  otherwise it is in neither list, blocked. **No tool becomes allowed unless every old tool that maps to it was allowed**; the routes of that tool that had no old tool (a family of reads, a newly named endpoint) **come with it**, and the activation review says so (`routes_added`, C-1266). A mixed line asks, and the
   grant's `ask_timeout_secs` stays. A tool that is `approval: always` is never in `allow_tools` (it goes to
   `ask_tools` when its old tools were Allowed or Asks you). A `default: off` tool is converted by the same law,
   so a new tool whose old tools did not exist is blocked;
 - **"Always allow" rules** (the rule made by an Always allow answer, and the Allowed exceptions of an
   Ask-before-changes grant): converted by the same law, which for a new tool made of several old ones means the
   exception holds only when all of them were allowed;
-- **hand-written rules** that name old tool ids are **not** converted: they match nothing after the upgrade
-  and the warnings panel lists them (`app_tool_inert`, as for removed tools); a rule with other targets is
-  untouched;
+- **hand-written block rules** that name old tool ids are **rewritten**: the `tools` list becomes every new tool
+  that any of its old ids maps to (never fewer than it forbade; a mapped tool may now cover more routes), the
+  rule keeps its other fields, and the count shows in the activation review (`rules_block_rewritten`, C-1266;
+  audited `grant.converted_by_app`-style, one row per rule);
+- **hand-written allow and ask rules** that name old tool ids are **not** converted: they match nothing after the
+  upgrade and the warnings panel lists them (`app_tool_inert`, as for removed tools); a rule with other targets
+  is untouched;
 - **role grants** do not exist yet at that point (the first version with roles is the one converting), so
   nothing converts to them: a person chooses a role afterwards.
 The activation is held `pending_approval` with reason `converts_grants` and the impact shows the counts (`09
@@ -1574,6 +1578,6 @@ of unavailable apps are dropped; requests get `app_unavailable`).
   (phase 6, P6-GITLAB2, D-572, D-573, C-1265) The row, the trace and the approval record name **both** `tool_id`
   and `route_id` (`merge` / `merge_merge_request`); `route_id` is null for a request with no tool, and equals
   `tool_id` for an old-style tool. Refusals before any rule add decisions and reasons to the log's list:
-  `app_path_refused` (`refuse.paths`), `tool_default_off`, `push_too_many_refs`; a near miss is logged
+  `app_path_refused` (`refuse.paths`), `tool_default_off`, `push_too_many_refs` (a held push only); a near miss is logged
   `app_untooled_blocked` with the route it nearly matched in the trace only. A grant converted by a package
   activation is audited `grant.converted_by_app`, as before, with the counts of `§A role grant`.

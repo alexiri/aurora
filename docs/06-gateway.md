@@ -767,8 +767,13 @@ minted.
    for certain"). The gateway reads the list and **stops at the flush**: it never reads the pack. A signed push's
    certificate (`push-cert`), push options and a line it cannot parse count as unreadable. The buffered bytes
    are forwarded first and the rest streams; a list read for certain is the same list upstream will read, because
-   nothing is rewritten. More than `CARD_PUSH_REFS_MAX` (50) commands is refused (`push_too_many_refs`), not cut.
-   A push on a connection with no `push_updates` route buffers nothing extra.
+   nothing is rewritten. **Classification reads the whole list** within `PUSH_UPDATES_PREFIX_MAX`: a list that does
+   not end inside it is unreadable (so the stricter route), however many commands it has. The number of commands
+   decides nothing here; it matters only when the push is **held** (`§Approval holds`, `push_too_many_refs`).
+   **The probe.** Git first sends a 4-byte body `0000` (a flush alone) to ask whether a large push will be
+   accepted: it is an **empty list read for certain**, so `no_delete`, and its card line reads "No branch or tag is
+   changed". The discovery `GET …/info/refs?service=git-receive-pack` also belongs to the `no_delete` route (it
+   has no body and changes nothing). A push on a connection with no `push_updates` route buffers nothing extra.
 5. **App and tool identification.** (Phase 5, D-231) On a registered instance
    host, first select the registration whose base path covers the path (longest
    wins; none → no instance candidate) and use the app path from here on
@@ -800,8 +805,8 @@ minted.
       with `push_updates` matches by the push's update list (`no_delete` a list read for certain with no
       deletion, an all-zero new id being a deletion; `delete_or_unreadable` a list with any deletion **or one
       that cannot be read for certain**): the same push never matches the milder route when it deletes or
-      cannot be read, whatever order the routes are declared in. A list of more than 50 commands is refused,
-      403 `push_too_many_refs`, before either route is chosen.
+      cannot be read, whatever order the routes are declared in. The count of commands does not choose the
+      route: `push_too_many_refs` applies only when the push is held (`§Approval holds`).
    3. **Near miss.** A request that no named route matched, but that one **would** match if its hardening
       were ignored (a format suffix, a number segment that is not plain digits, a refused query or body; **not**
       an `except_path` hit), is **refused and never passes to a fallback**: it gets `tool = None` with
@@ -1066,8 +1071,10 @@ Decisions are written by the API (`07 §Approvals`); first decision wins.
   <name>", "updated <name>" or "deleted <name>", then the repository and the account whole, and the fixed line "A
   forced update looks like any update; no file is shown." A push whose list could not be read for certain is
   the stricter route (`07`) and its card says "The branches of this push could not be read." (the same row,
-  no refs). A list of more than `CARD_PUSH_REFS_MAX` (50) refs is refused before it reaches a hold
-  (`push_too_many_refs`). The card shows ref names as the push sends them, as untrusted plain text, each
+  no refs). A push that is **held** and whose card would list more than `CARD_PUSH_REFS_MAX` (50) refs is
+  **refused instead of held** (`push_too_many_refs`, as `CARD_COMMIT_ACTIONS_MAX` does for a commit's actions):
+  no approval is created, and nothing is cut. A push that is allowed without a hold goes through whatever its
+  size. The card shows ref names as the push sends them, as untrusted plain text, each
   whole (a name too long for a row is refused with `card_text_not_whole`).
 
 ### Card lookups (phase 6, P6-CARD-1, D-546, D-547, C-1242..C-1245, SEC-188)
@@ -1294,7 +1301,7 @@ dashboard URL to fix the problem when one exists.
 | `manual_approval_denied` / `manual_approval_expired` | 403 | holds; (phase 5 (D-138, moved from phase 4), RFE-011b) also an identical retry within the deny cooldown of a denied parked approval | `approval_id`; for the cooldown also `cooldown_until` (C-820) |
 | `approval_parked` | 403 | (phase 5 (D-138, moved from phase 4), RFE-011b) the request needs an approval whose deadline is long: it was **not sent**, the agent should end its turn and will be messaged; carries `x-should-retry: false` | `approval_id`, `expires_at`, `resume_window_secs`, `manage_url` |
 | `approval_limit_reached` | 403 | (phase 5 (D-138, moved from phase 4), RFE-011b) the agent has too many parked approvals pending or created too many this hour (`x-should-retry: false`) | `limit`, `per` (`pending` \| `hour`, C-820) |
-| `push_too_many_refs` | 403 | (phase 6, P6-GITLAB2, D-572, D-573, SEC-199, C-1268) a `git push` that names more than `CARD_PUSH_REFS_MAX` (50) branches or tags: refused before any hold, never cut (`x-should-retry: false`) | `count`, `limit` |
+| `push_too_many_refs` | 403 | (phase 6, P6-GITLAB2, D-572, D-573, SEC-199, C-1268) a **held** `git push` whose card would list more than `CARD_PUSH_REFS_MAX` (50) branches or tags: refused instead of held, never cut; an allowed push that is not held is not affected (`x-should-retry: false`) | `count`, `limit` |
 | `gateway_restarting` | 503 | shutdown during hold | — |
 | `approval_store_unavailable` | 503 | cannot persist hold | — |
 | `gateway_degraded` | 503 | (phase 3, RFE-014) database unreachable and the identity, host or credential value is not in cache (fail closed for new state); not for an invalid token | `reason` (`database_unavailable` \| `credential_store_unavailable`), `retry-after: 5` |
@@ -1353,8 +1360,8 @@ app's name ("GitLab"), `<method> <path>` the request as sent. They are the `mess
   or use a named operation." (The existing field-level sentences stay where a card names the field.)
 - **`push_too_many_refs`**: "This push changes <count> branches or tags, and a person can be shown at most
   <limit> before approving, so none of it was sent. Push fewer at once (one branch per push is the safest) and
-  try again." A push whose list could not be read for certain is **not refused**: it is held as **Delete or
-  overwrite**, with a card that says so, and the agent is told only what any hold says.
+  try again." It is given only when the push would have been held. A push whose list could not be read for
+  certain is **not refused**: it is held as **Delete or overwrite**, with a card that says so, and the agent is told only what any hold says.
 - **A held push** says what the card shows (`manual_approval_denied` and the others keep their text): a refusal
   of a push that deletes a branch or tag adds "This push deletes a branch or tag, which a person has to approve
   each time."
