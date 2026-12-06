@@ -51,6 +51,28 @@ the catalogue covers and what you are allowed to do with each; a request that ma
 access: GraphQL, a path ending in `.json`, anything but the plain digits of an issue, merge request or
 suggestion number (no suffix, no leading zero), and every other route.
 
+## Merge requests for a ticket, across a group
+
+A group can hold hundreds of projects; do not walk them one by one. Find the group, take its numeric `id`
+(a subgroup cannot be named by its path, which has `%2F`), and list the merge requests of every project in it:
+
+```sh
+aurora-agent call gitlab list_groups search=<group name>
+aurora-agent call gitlab list_group_merge_requests group=<id> search=<KEY-123> state=all per_page=100
+```
+
+`search` looks in the title and description. If nothing is found, a `source_branch=` guess matches the whole
+branch name only; search the group instead:
+
+```sh
+aurora-agent call gitlab search_group group=<id> scope=merge_requests search=<KEY-123>
+```
+
+`scope` can also be `projects`, `issues`, `milestones` or `users`; `blobs`, `commits`, `notes` and `wiki_blobs`
+need advanced search on the GitLab server and are refused without it. Check that each hit really refers to
+the ticket: a key matches a longer one (`ABC-12` is inside `ABC-123`). Each hit carries its `project_id`
+and `iid`, which the other operations take.
+
 ## Git LFS
 
 A repository that stores large files with Git LFS works with a normal `git clone` and `git push`: where

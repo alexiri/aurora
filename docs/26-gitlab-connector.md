@@ -539,10 +539,24 @@ names the project of the path), `update_merge_request`, `merge_merge_request`, `
 `create_issue_note`, `update_issue`, `create_branch`, `delete_branch` (a name with `/` would need `%2F`, which
 the gateway refuses: delete such a branch over git), `create_pipeline` (`variables:=<JSON list>`),
 `cancel_pipeline`, `create_commit` (the whole body with `--body @file`: its actions are a list of objects), and
-the lists `list_branches`, `list_commits`, `list_issue_notes`, `list_merge_request_notes`, `list_groups` and
-`search_projects` (a search inside one project). Each keeps the tool, and so the grant, approval and card, of the
+the lists `list_branches`, `list_commits`, `list_issue_notes`, `list_merge_request_notes`, `list_groups`,
+`search_projects` (a search inside one project), `list_group_merge_requests` and `search_group` (a group and its
+subgroups; app 1.20.0). Each keeps the tool, and so the grant, approval and card, of the
 URI-pattern entry it replaced. `get_repository_file`, `write_repository_file` (the file path is one
 `%2F`-encoded segment) and `git_fetch`, `git_push` (the git protocol) stay patterns.
+
+**Group-wide merge requests and search (app 1.20.0, FIX-354, D-571).** Merge request reads were per project, and
+the app blocks every request no tool names, so an agent looking for a ticket's merge requests in a group of a
+hundred projects had no route. Two read tools, beside `list_groups`, name the group endpoints (both include
+subgroups): `list_group_merge_requests` (`GET /api/v4/groups/:id/merge_requests`; `state` defaults to `all`
+in GitLab's documentation; `search` with `in`, `source_branch` (exact), `target_branch`, `labels`,
+`author_username`, `reviewer_username`, `created_after`, `updated_after`, `order_by`, `sort`) and `search_group`
+(`GET /api/v4/groups/:id/search`; `scope` and `search` required; the scopes `blobs`, `commits`, `notes` and
+`wiki_blobs` need advanced search and GitLab refuses them without it). `:id` is the numeric id (from
+`list_groups`) or a top-level group's name; a path with `%2F` is refused by the gateway. Reads with the
+account's own token, so GitLab returns only what it can see; a custom grant lists the two tools one by one and
+they arrive blocked there; `…/merge_requests.json` and `…/search.json` are refused as any format suffix. No other
+group route is added. The skill `gitlab-api-conventions` has a section on finding a ticket's merge requests.
 
 ## Suggestions (FIX-324, D-545, C-1240, C-1241, SEC-187)
 

@@ -764,6 +764,53 @@
       "tool": "list_groups"
     },
     {
+      "id": "list_group_merge_requests",
+      "method": "GET",
+      "path": "/api/v4/groups/{group}/merge_requests",
+      "summary": "Merge requests of every project in a group and its subgroups (all states unless state is given)",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "group", "in": "path", "required": true, "type": "string", "description": "Numeric group id (from list_groups), or a top-level group's name; a path with %2F is refused by the gateway" },
+        { "name": "state", "in": "query", "type": "string", "enum": ["opened", "closed", "locked", "merged", "all"], "description": "Without state, merge requests in every state are listed (same as all)" },
+        { "name": "search", "in": "query", "type": "string", "description": "Words in the title or description (see in)" },
+        { "name": "in", "in": "query", "type": "string", "enum": ["title", "description", "title,description"], "description": "Where search looks; default title,description" },
+        { "name": "source_branch", "in": "query", "type": "string", "description": "Exact source branch name" },
+        { "name": "target_branch", "in": "query", "type": "string", "description": "Exact target branch name" },
+        { "name": "labels", "in": "query", "type": "string", "description": "Comma-separated labels" },
+        { "name": "author_username", "in": "query", "type": "string" },
+        { "name": "reviewer_username", "in": "query", "type": "string" },
+        { "name": "created_after", "in": "query", "type": "string", "description": "ISO 8601 time, e.g. 2026-01-31T08:00:00Z" },
+        { "name": "updated_after", "in": "query", "type": "string", "description": "ISO 8601 time, e.g. 2026-01-31T08:00:00Z" },
+        { "name": "order_by", "in": "query", "type": "string", "enum": ["created_at", "updated_at", "title"] },
+        { "name": "sort", "in": "query", "type": "string", "enum": ["asc", "desc"] },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" },
+        { "name": "page", "in": "query", "type": "integer", "description": "Page number, from 1" }
+      ],
+      "pagination": { "style": "link_header" },
+      "items": "$",
+      "tool": "list_group_merge_requests"
+    },
+    {
+      "id": "search_group",
+      "method": "GET",
+      "path": "/api/v4/groups/{group}/search",
+      "summary": "Search across a group and its subgroups (merge requests, issues, projects, milestones, users)",
+      "tags": ["projects"],
+      "params": [
+        { "name": "group", "in": "path", "required": true, "type": "string", "description": "Numeric group id (from list_groups), or a top-level group's name; a path with %2F is refused by the gateway" },
+        { "name": "scope", "in": "query", "required": true, "type": "string", "enum": ["projects", "groups", "issues", "merge_requests", "milestones", "users", "work_items", "blobs", "commits", "notes", "wiki_blobs"], "description": "What to search; blobs, commits, notes and wiki_blobs need advanced search on the GitLab server and are refused by GitLab without it" },
+        { "name": "search", "in": "query", "required": true, "type": "string", "description": "The search term" },
+        { "name": "state", "in": "query", "type": "string", "description": "State of issues, work items and merge requests" },
+        { "name": "order_by", "in": "query", "type": "string", "enum": ["created_at", "title"] },
+        { "name": "sort", "in": "query", "type": "string", "enum": ["asc", "desc"] },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" },
+        { "name": "page", "in": "query", "type": "integer", "description": "Page number, from 1" }
+      ],
+      "pagination": { "style": "link_header" },
+      "items": "$",
+      "tool": "search_group"
+    },
+    {
       "id": "search_projects",
       "method": "GET",
       "path": "/api/v4/projects/{project}/search",
