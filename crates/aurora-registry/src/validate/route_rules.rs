@@ -129,9 +129,9 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
     }
     if newer
         && t.routes.len() > 1
-        && t.description
-            .as_deref()
-            .is_none_or(|d| d.trim().is_empty() || d.chars().count() > DESCRIPTION_MAX || d.contains('\n'))
+        && t.description.as_deref().is_none_or(|d| {
+            d.trim().is_empty() || d.chars().count() > DESCRIPTION_MAX || d.contains('\n')
+        })
     {
         v(
             "tool_description_required",
@@ -201,8 +201,7 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
                 );
             }
         }
-        if r
-            .tail
+        if r.tail
             .as_deref()
             .is_some_and(|t| !tail_ok(t) || t.contains("{}"))
         {

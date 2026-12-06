@@ -224,6 +224,8 @@ async fn a_granted_secret_on_the_apps_host_answers_a_projected_tool_projected() 
     let row = logged(&env).await;
     assert!(row.secret_id.is_some(), "{row:?}");
     assert_eq!(row.tool_id.as_deref(), Some("cps"), "{row:?}");
+    // (P6-GL2-1) A tool without routes is one route with its own id.
+    assert_eq!(row.route_id.as_deref(), Some("cps"), "{row:?}");
 }
 
 #[tokio::test]
@@ -239,6 +241,8 @@ async fn a_request_without_a_credential_answers_a_projected_tool_projected() {
     assert!(row.secret_id.is_none(), "{row:?}");
     assert!(row.connection_id.is_none(), "{row:?}");
     assert_eq!(row.tool_id.as_deref(), Some("cps"), "{row:?}");
+    // (P6-GL2-1) A tool without routes is one route with its own id.
+    assert_eq!(row.route_id.as_deref(), Some("cps"), "{row:?}");
 }
 
 // A request whose URL carries a connection value (the host injects it as a query parameter)

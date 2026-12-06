@@ -93,8 +93,14 @@ fn with(from: &str, to: &str) -> String {
 fn a_request_identifies_its_tool_and_route_in_declaration_order() {
     let snap = snapshot(&manifest(BASE));
     let pair = |t: &str, r: &str| Some((t.to_owned(), r.to_owned()));
-    assert_eq!(took(&snap, "/api/things", "GET"), pair("browse", "list_things"));
-    assert_eq!(took(&snap, "/api/things/7", "GET"), pair("browse", "get_thing"));
+    assert_eq!(
+        took(&snap, "/api/things", "GET"),
+        pair("browse", "list_things")
+    );
+    assert_eq!(
+        took(&snap, "/api/things/7", "GET"),
+        pair("browse", "get_thing")
+    );
     assert_eq!(took(&snap, "/api/search", "POST"), pair("browse", "search"));
     // The same path on a tool declared later is not reached: the first tool's route wins.
     assert_ne!(took(&snap, "/api/things", "GET").unwrap().0, "later");
@@ -104,7 +110,10 @@ fn a_request_identifies_its_tool_and_route_in_declaration_order() {
 
 #[test]
 fn a_tool_without_routes_is_one_route_with_its_own_id() {
-    let y = with("path: \"/api/**\"\n            methods: [GET, POST]\n            routes:\n              - { id: list_things, path: \"/api/things\", methods: [GET] }\n              - { id: get_thing, path: \"/api/things/*\" }\n              - { id: search, path: \"/api/search\", methods: [POST] }\n", "path: \"/api/**\"\n            methods: [GET, POST]\n");
+    let y = with(
+        "path: \"/api/**\"\n            methods: [GET, POST]\n            routes:\n              - { id: list_things, path: \"/api/things\", methods: [GET] }\n              - { id: get_thing, path: \"/api/things/*\" }\n              - { id: search, path: \"/api/search\", methods: [POST] }\n",
+        "path: \"/api/**\"\n            methods: [GET, POST]\n",
+    );
     let snap = snapshot(&manifest(&y));
     assert_eq!(
         took(&snap, "/api/things", "GET"),
@@ -122,7 +131,10 @@ fn the_snapshot_keeps_routes_in_declaration_order() {
         hooks_digest: None,
     };
     let json = String::from_utf8(compile(&[p], &[], &[], 1).unwrap().json).unwrap();
-    let at = |id: &str| json.find(&format!("\"id\":\"{id}\"")).unwrap_or_else(|| panic!("{id}"));
+    let at = |id: &str| {
+        json.find(&format!("\"id\":\"{id}\""))
+            .unwrap_or_else(|| panic!("{id}"))
+    };
     assert!(at("list_things") < at("get_thing") && at("get_thing") < at("search"));
 }
 
@@ -130,12 +142,20 @@ fn the_snapshot_keeps_routes_in_declaration_order() {
 fn the_shipped_packages_serialize_routes_as_before() {
     // Their routes carry none of the newer keys, so a snapshot of them is unchanged.
     let old = [
-        "tail", "methods", "when_body", "refuse_query", "body_check", "answer_shape",
+        "tail",
+        "methods",
+        "when_body",
+        "refuse_query",
+        "body_check",
+        "answer_shape",
         "own_server_actions",
     ];
     let mut seen = 0;
     for pkg in ["gitlab", "github"] {
-        let file = format!("{}/../../plugins/builtin/{pkg}/plugin.yaml", env!("CARGO_MANIFEST_DIR"));
+        let file = format!(
+            "{}/../../plugins/builtin/{pkg}/plugin.yaml",
+            env!("CARGO_MANIFEST_DIR")
+        );
         let m = Manifest::parse(&std::fs::read_to_string(file).unwrap(), "9.9.9").unwrap();
         for a in &m.apps {
             let tools = a.tools.iter().flat_map(|t| [&t.read, &t.write]).flatten();
@@ -154,16 +174,54 @@ fn the_shipped_packages_serialize_routes_as_before() {
 #[test]
 fn the_linter_checks_route_ids_and_paths() {
     for (from, to, code) in [
-        ("{ id: get_thing, path: \"/api/things/*\" }", "{ path: \"/api/things/*\" }", "route_id_missing"),
-        ("{ id: get_thing, path:", "{ id: list_things, path:", "route_id_duplicate"),
-        ("{ id: get_thing, path:", "{ id: later, path:", "route_id_clash"),
-        ("{ id: get_thing, path:", "{ id: Get-Thing, path:", "route_id_invalid"),
-        ("{ id: get_thing, path: \"/api/things/*\" }", "{ id: get_thing, path: \"/api/things/*\", tail: \"x\" }", "route_path_or_tail"),
-        ("{ id: get_thing, path: \"/api/things/*\" }", "{ id: get_thing, path: \"/elsewhere\" }", "route_outside_tool"),
-        ("            description: Look at things in the store\n", "", "tool_description_required"),
-        ("      get_thing: { title", "      nothing: { title", "approval_route_unknown"),
+        (
+            "{ id: get_thing, path: \"/api/things/*\" }",
+            "{ path: \"/api/things/*\" }",
+            "route_id_missing",
+        ),
+        (
+            "{ id: get_thing, path:",
+            "{ id: list_things, path:",
+            "route_id_duplicate",
+        ),
+        (
+            "{ id: get_thing, path:",
+            "{ id: later, path:",
+            "route_id_clash",
+        ),
+        (
+            "{ id: get_thing, path:",
+            "{ id: Get-Thing, path:",
+            "route_id_invalid",
+        ),
+        (
+            "{ id: get_thing, path: \"/api/things/*\" }",
+            "{ id: get_thing, path: \"/api/things/*\", tail: \"x\" }",
+            "route_path_or_tail",
+        ),
+        (
+            "{ id: get_thing, path: \"/api/things/*\" }",
+            "{ id: get_thing, path: \"/elsewhere\" }",
+            "route_outside_tool",
+        ),
+        (
+            "            description: Look at things in the store\n",
+            "",
+            "tool_description_required",
+        ),
+        (
+            "      get_thing: { title",
+            "      nothing: { title",
+            "approval_route_unknown",
+        ),
     ] {
-        assert!(codes(BASE).iter().all(|c| !c.starts_with("route_") && !c.starts_with("tool_description")), "{:?}", codes(BASE));
+        assert!(
+            codes(BASE)
+                .iter()
+                .all(|c| !c.starts_with("route_") && !c.starts_with("tool_description")),
+            "{:?}",
+            codes(BASE)
+        );
         let found = codes(&with(from, to));
         assert!(found.contains(&code), "{code}: {found:?}");
     }
@@ -193,31 +251,61 @@ fn routes_added_moved_widened_and_narrowed_are_compared_per_route() {
         "              - { id: search,",
         "              - { id: extra, path: \"/api/extra\", methods: [GET] }\n              - { id: search,",
     );
-    assert_eq!(route_added(&widen(BASE, &more)), vec![("extra".to_owned(), None)]);
+    assert_eq!(
+        route_added(&widen(BASE, &more)),
+        vec![("extra".to_owned(), None)]
+    );
     // Taking a route away or narrowing it reports nothing of that kind.
     assert!(route_added(&widen(&more, BASE)).is_empty());
-    let narrow = with("{ id: search, path: \"/api/search\", methods: [POST] }", "{ id: search, path: \"/api/search\", methods: [POST], refuse_query: true }");
-    assert!(widen(BASE, &narrow).is_empty(), "{:?}", widen(BASE, &narrow));
+    let narrow = with(
+        "{ id: search, path: \"/api/search\", methods: [POST] }",
+        "{ id: search, path: \"/api/search\", methods: [POST], refuse_query: true }",
+    );
+    assert!(
+        widen(BASE, &narrow).is_empty(),
+        "{:?}",
+        widen(BASE, &narrow)
+    );
     // A route widened in the path it takes.
-    let wide = with("{ id: search, path: \"/api/search\"", "{ id: search, path: \"/api/*\"");
-    assert!(widen(BASE, &wide).iter().any(|w| matches!(w, Widening::ToolReach { what, .. } if what.contains("search"))));
+    let wide = with(
+        "{ id: search, path: \"/api/search\"",
+        "{ id: search, path: \"/api/*\"",
+    );
+    assert!(
+        widen(BASE, &wide)
+            .iter()
+            .any(|w| matches!(w, Widening::ToolReach { what, .. } if what.contains("search")))
+    );
     // A route of a new tool that took the id of an old tool: moved.
-    let old = with("          - id: later", "          - id: moved_in\n            name: M\n            host: store.example.org\n            path: \"/api/moved\"\n            methods: [GET]\n          - id: later");
+    let old = with(
+        "          - id: later",
+        "          - id: moved_in\n            name: M\n            host: store.example.org\n            path: \"/api/moved\"\n            methods: [GET]\n          - id: later",
+    );
     let new = with(
         "              - { id: search,",
         "              - { id: moved_in, path: \"/api/moved\", methods: [GET] }\n              - { id: search,",
     )
     .replacen("          - id: later", "          - id: later", 1);
     let moved = route_added(&widen(&old, &new));
-    assert_eq!(moved, vec![("moved_in".to_owned(), Some("moved_in".to_owned()))]);
+    assert_eq!(
+        moved,
+        vec![("moved_in".to_owned(), Some("moved_in".to_owned()))]
+    );
     // Old tool ids each new tool's routes equal.
     let map = old_tools_of(&manifest(&new), &manifest(&old));
     assert_eq!(map["browse"], ["moved_in".to_owned()].into_iter().collect());
     // A tool keeps itself: an old-style tool's route id is its id.
     assert_eq!(map["later"], ["later".to_owned()].into_iter().collect());
     // A request an old route took that no route of the tool takes any more escapes.
-    let gone = with("              - { id: search, path: \"/api/search\", methods: [POST] }\n", "");
+    let gone = with(
+        "              - { id: search, path: \"/api/search\", methods: [POST] }\n",
+        "",
+    );
     // (On an app that lets untooled requests go: with `block_untooled` they are refused.)
     let open = |y: &str| y.replacen("block_untooled: true", "block_untooled: false", 1);
-    assert!(widen(&open(BASE), &open(&gone)).iter().any(|w| matches!(w, Widening::ToolEscape { tool, .. } if tool == "browse")));
+    assert!(
+        widen(&open(BASE), &open(&gone))
+            .iter()
+            .any(|w| matches!(w, Widening::ToolEscape { tool, .. } if tool == "browse"))
+    );
 }

@@ -158,7 +158,10 @@ fn legacy(t: &ToolItem) -> bool {
 /// matching keys they read say (hosts equal, paths covered, methods, exclusions, kinds,
 /// parameters, body member, tail).
 fn reach_covers(wide: &RouteRef<'_>, narrow: &RouteRef<'_>) -> bool {
-    let path = |r: &RouteRef<'_>| match r.route.and_then(|x| x.path.as_deref().map(|p| (p, &x.number_segments))) {
+    let path = |r: &RouteRef<'_>| match r
+        .route
+        .and_then(|x| x.path.as_deref().map(|p| (p, &x.number_segments)))
+    {
         Some((p, n)) => PathPattern::lenient(p).with_numbers(n),
         None => r.tool.path_pattern(),
     };
@@ -167,7 +170,10 @@ fn reach_covers(wide: &RouteRef<'_>, narrow: &RouteRef<'_>) -> bool {
         None => r.tool.except_path.clone(),
     };
     let (we, ne) = (except(wide), except(narrow));
-    let tail = match (wide.route.and_then(|r| r.tail.as_deref()), narrow.route.and_then(|r| r.tail.as_deref())) {
+    let tail = match (
+        wide.route.and_then(|r| r.tail.as_deref()),
+        narrow.route.and_then(|r| r.tail.as_deref()),
+    ) {
         (None, _) => true,
         (Some(w), Some(n)) => tail_covers(w, n),
         (Some(_), None) => false,
@@ -175,7 +181,9 @@ fn reach_covers(wide: &RouteRef<'_>, narrow: &RouteRef<'_>) -> bool {
     let when = match (wide.when_body(), narrow.when_body()) {
         (None, _) => true,
         (Some(_), None) => false,
-        (Some(w), Some(n)) => w.member == n.member && w.value == n.value && (w.or_absent || !n.or_absent),
+        (Some(w), Some(n)) => {
+            w.member == n.member && w.value == n.value && (w.or_absent || !n.or_absent)
+        }
     };
     let (wm, nm) = (wide.methods(), narrow.methods());
     wide.host().eq_ignore_ascii_case(narrow.host())
@@ -185,14 +193,19 @@ fn reach_covers(wide: &RouteRef<'_>, narrow: &RouteRef<'_>) -> bool {
                 .is_some_and(|n| PathPattern::lenient(n).covers(&PathPattern::lenient(w)))
         })
         && (wm.is_empty()
-            || (!nm.is_empty() && nm.iter().all(|m| wm.iter().any(|w| w.eq_ignore_ascii_case(m)))))
+            || (!nm.is_empty()
+                && nm
+                    .iter()
+                    .all(|m| wm.iter().any(|w| w.eq_ignore_ascii_case(m)))))
         && (wide.git().is_none() || wide.git() == narrow.git())
         && (wide.graphql().is_none() || wide.graphql() == narrow.graphql())
-        && wide
-            .params()
-            .iter()
-            .flat_map(|p| p.iter())
-            .all(|c| narrow.params().iter().flat_map(|p| p.iter()).any(|n| n == c))
+        && wide.params().iter().flat_map(|p| p.iter()).all(|c| {
+            narrow
+                .params()
+                .iter()
+                .flat_map(|p| p.iter())
+                .any(|n| n == c)
+        })
         && tail
         && when
 }
@@ -205,9 +218,9 @@ fn same_requests_but_body(wide: &ToolRoute, narrow: &ToolRoute) -> bool {
         (Some(_), None) => false,
     };
     tail && narrow
-            .methods
-            .iter()
-            .all(|m| wide.methods.iter().any(|w| w.eq_ignore_ascii_case(m)))
+        .methods
+        .iter()
+        .all(|m| wide.methods.iter().any(|w| w.eq_ignore_ascii_case(m)))
 }
 
 /// `wide` takes every request `narrow` does.
@@ -789,7 +802,9 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
                 .get(t)
                 .is_some_and(|w| w.item.routes_effective().any(|o| o.id() == r.id()));
             // A grandfathered route without an id is its tool: nothing of its own.
-            if known || (r.route.is_none() && before.contains_key(t)) || r.route.is_some_and(|x| x.id.is_none())
+            if known
+                || (r.route.is_none() && before.contains_key(t))
+                || r.route.is_some_and(|x| x.id.is_none())
             {
                 continue;
             }

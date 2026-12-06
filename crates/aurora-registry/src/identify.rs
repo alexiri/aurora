@@ -5,9 +5,9 @@
 //! happen`) and the effective view all call it, so what a person is told and what the gateway does
 //! cannot diverge in identification, in the connection candidates of an app, in the winner rule or
 //! in the tool tags. Nothing here touches a database or the network.
+use aurora_policy::HostPattern;
 use aurora_policy::facts::ToolTags;
 use aurora_policy::graphql::{self, GraphqlKind as PolicyGql};
-use aurora_policy::HostPattern;
 
 use crate::index::{HostIndex, Snapshot, host_serves, path_prefix_matches};
 use crate::manifest::{GitKind, GraphqlKind, RouteRef, ToolItem, ToolRoute};
@@ -346,8 +346,7 @@ fn reaches(
     path: &str,
     method: &str,
 ) -> bool {
-    r.path_holds(path, true)
-        && reaches_apart_from_path(app, instance, r, host, port, path, method)
+    r.path_holds(path, true) && reaches_apart_from_path(app, instance, r, host, port, path, method)
 }
 
 /// [`reaches`] without the `path`s.

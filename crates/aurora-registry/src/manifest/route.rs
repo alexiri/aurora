@@ -313,7 +313,8 @@ impl<'a> RouteRef<'a> {
     /// The route's own tail and methods, and the tool's methods, cover the request.
     #[must_use]
     pub fn reaches_methods_and_tail(&self, path: &str, method: &str) -> bool {
-        let any = |ms: &[String]| ms.is_empty() || ms.iter().any(|m| m.eq_ignore_ascii_case(method));
+        let any =
+            |ms: &[String]| ms.is_empty() || ms.iter().any(|m| m.eq_ignore_ascii_case(method));
         any(&self.tool.methods) && self.route.is_none_or(|r| r.reaches(path, method))
     }
 }
@@ -326,10 +327,12 @@ impl ToolItem {
             tool: self,
             route: None,
         });
-        implicit.into_iter().chain(self.routes.iter().map(move |r| RouteRef {
-            tool: self,
-            route: Some(r),
-        }))
+        implicit
+            .into_iter()
+            .chain(self.routes.iter().map(move |r| RouteRef {
+                tool: self,
+                route: Some(r),
+            }))
     }
 
     /// The tool promises that some of its answer never reaches a caller (`project`, or a
