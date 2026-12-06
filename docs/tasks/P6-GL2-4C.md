@@ -63,4 +63,30 @@ After P6-GL2-4B (merged). Beside P6-GL2-6 (that lane owns `plugins/builtin/githu
 
 None outside this repo.
 
+## Handoff (in progress)
+
+Lane `p6-gl2-4c`, worktree `/home/alex/orca/workspaces/aurora/p6-gl2-4c`, master merged in (3fc73a86, GitHub 3.0.0 included).
+
+**Done (one commit per step, `P6-GL2-4C: ...`)**
+1. `AppDetail.roles` (`apps/dto.rs` `AppRole`, `service.rs`); test `app_detail_lists_the_declared_roles_and_none_without` (grants_roles.rs).
+2. `asking_more_tools: [{id,name}]` (`plugins/dto.rs` `ToolRef`, `convert.rs` `AppPlan.tool_names`, `upgrade.rs`); asserted in `grants_conversion.rs` (both tests).
+3. Raw flag: the card is `Approval.summary` (not `card`), so `ApprovalSummary.raw: bool` in `aurora-summary` (set true in `raw_card`), API DTO `summary.raw` (default false); gateway test `a_raw_card_hold_shows_the_request_and_is_never_parked` asserts true and an ordinary card not raw; API test `the_card_says_whether_it_is_raw` (hand-inserted rows, as the other approval API tests do). C-1264 amended.
+4. `lowered_by_limit` (migration `20261201000315`, `repo/grants.rs` columns + `mark_lowered_by_limit`, upsert clears, `set_limit_in_tx` marks, DTO `LoweredByLimit`), docs/03, spec_schema regenerated; real-path assertions at the end of `the_limit_by_role_refuses_at_save_and_lowers_with_the_limit`.
+5. `web/openapi.json` and `web/src/lib/api/schema.d.ts` regenerated.
+6. Web: `summary.raw` recognition and the app's "asks" line once (`approval-question.tsx`); conversion review names tools (`conversion-review.tsx`); new account's journey offers `AppDetail.roles` and gives the role by PUT after the account exists (`connect-journey.tsx`, connect call carries levels only); limit dialog lists all app roles (`limit-control.tsx`); "Lowered by <org>'s limit." (`access-control.tsx`); "…except Merge" (`agent-summary.tsx`, `lib/summary/agent.ts`, optional `asking` map). Vitests added for each, with the field absent.
+7. GitLab raw card title `send a request Aurora has no description for` (plugin.yaml, tests/fallbacks.yaml, docs 06, 07, 09, 14, 26). No version bump needed so far.
+
+**Left**
+- Gate results: a background run wrote `/tmp/claude-1000/-home-alex-agent-platform-aurora/34ac6054-8f93-416b-9e19-2038a20c4ae5/scratchpad/gate1.txt` (check-builtin gitlab, then rust crates aurora-summary,aurora-db,aurora-gateway, then aurora-api filtered). Read it; rerun any failing piece. Also `openapi_matches_checked_in` after the merge, `labels.test.ts`, `cargo fmt --check`, clippy `--tests -D warnings` (aurora-summary, aurora-db, aurora-gateway, aurora-api) via heavy.sh, `python3 scripts/extract-schema.py --check`, `bash scripts/guards/run-all.sh`, `pnpm typecheck`, lint, build.
+- New e2e steps (in `web/e2e/p6-gl2-4b.spec.ts` or `connect-journey.spec.ts`): (a) a new account's journey offers roles: in `connect-journey.spec.ts` copy the "Ask before changes sends level ask" test and add a route (after `openJourney`) for `/v1/apps/github` that cannot reuse `mock-api.ts` output, so extend `e2e/support/mock-api.ts` line ~737 (`apps.find(...)` detail) with `roles` for a flag; expect the role cards, the connect body with no `grant`, and a `PUT /v1/agents/<id>/grants/connections/<id>` with `mode: "role"`; (b) the limit dialog raising (org-accounts spec, account with `roles` cut and `/v1/apps/<app>` returning all roles); (c) add `lowered_by_limit` to the grants mock of the role-controls test in `p6-gl2-4b.spec.ts` and expect "Lowered by Acme's limit.". Then run Playwright `--project=mocked` for `p6-gl2-4b`, `connect-journey`, `org-accounts`, `approvals-question`, `agent-access` (390 px, both themes, axe) via `scripts/dev/test.sh p6-gl2-4c web playwright <spec> --project=mocked`, screenshots to the scratchpad.
+- Vitest by reach once more (tests importing `approval-question`, `access-control`, `agent-summary`, `limit-control`, `connect-journey`) after the merge.
+- PROGRESS row P6-GL2-4C to "done in lane, awaiting review", FEATURES evidence, and this Completion report.
+
+**Notes for the report**
+- Slips: I appended one test with a `cat >>` heredoc (grails_roles.rs, `app_detail_lists_…`), against the lane rules; the content is plain test code.
+- `tool-lines.test.tsx` and one `accounts.test.tsx` test began to fail after the `lowered` read was added to `access-control.tsx` (the table was still loading when the test read it); the `open` helper and that test now wait for the lines (`findAllByLabelText(/: what happens$/)`). Opus to judge whether that hides a real timing change.
+- Contract names `card.raw`; the real DTO field is `summary.raw`.
+- `AppSummary.has_roles` (C-1259) is still not built; not in this brief.
+- A role given to a new account is a second call after the connect (the connect request carries levels only); a refusal shows on Done and Retry gives the role again.
+
 ## Completion report
