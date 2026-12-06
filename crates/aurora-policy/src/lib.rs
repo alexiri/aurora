@@ -2,6 +2,7 @@
 //! evaluation (docs/07-policy-approvals.md). Pure: no I/O, no database.
 #![forbid(unsafe_code)]
 
+pub mod convert;
 pub mod eval;
 pub mod facts;
 pub mod git;
