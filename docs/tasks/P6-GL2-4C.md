@@ -23,14 +23,14 @@ API (`services/aurora-api`), then web (`web/`), then the package and docs. One c
 
 1. **`AppDetail.roles`** (C-1259, as written): `{ id, name, description, tools }` from the active version, narrowest first; empty for an app without roles. In `domains/apps/dto.rs` and its service. `Account.roles` keeps C-1261 (cut by the limit).
 2. **`asking_more_tools: [{ id, name }]`** (C-1266, as written) in `PluginImpactApp`.
-3. **`Approval.card.raw: bool`** (amend C-1264 in `docs/API_CONTRACTS.md`: one sentence): true when the hold's card is a raw card (`approvals.<route>.raw`). Set where the card is built (gateway hold → the approval row's card JSON) and read through the DTO. An older approval without it reads `false`.
+3. **`Approval.summary.raw: bool`** (the card is `Approval.summary`; amend C-1264 in `docs/API_CONTRACTS.md`: one sentence): true when the hold's card is a raw card (`approvals.<route>.raw`). Set where the card is built (gateway hold → the approval row's card JSON) and read through the DTO. An older approval without it reads `false`.
 4. **The lowered-by-limit fact** (amend C-1261): when a limit lowers a grant (`plan_lowering`/`set_limit_in_tx`), store on the grant who lowered it and when (`grants.lowered_by_org_id uuid NULL`, `grants.lowered_at timestamptz NULL`; **migration `20261201000315_grant_lowered_by_limit.sql`**; cleared when a person saves the grant again). `ConnectionGrant` gains `lowered_by_limit: { org_name, at } | null`. Update `03` (live sections, since the migration exists) and `extract-schema`.
 5. **Regenerate** `web/openapi.json` and the web types (`UPDATE_OPENAPI=1 scripts/dev/test.sh <lane> rust -p aurora-api -E 'test(openapi_matches_checked_in)'`; `pnpm gen:api` via `heavy.sh`).
 6. **Web** (`14 §17`, the same components P6-GL2-4B touched; read its Completion report):
    - the connect journey of a new account offers the roles from `AppDetail.roles`;
    - the organization's limit dialog lists every role from `AppDetail.roles` (raise and lower), with the preview as now;
    - the conversion review names the tools: "Merge and Delete or overwrite now ask first…" from `asking_more_tools[].name`;
-   - the raw card is recognised by `card.raw`, not by its row labels;
+   - the raw card is recognised by `summary.raw`, not by its row labels;
    - the Access tab shows "Lowered by <org>'s limit" from `lowered_by_limit`;
    - the Act summary says "…except Merge." (the role's asking write tools by name, from `compiled.asks` and `AppDetail.tools`);
    - "This app asks before this action." appears **once** on a raw hold (keep the one under the buttons, where every package-asked hold has it).
@@ -39,7 +39,7 @@ API (`services/aurora-api`), then web (`web/`), then the package and docs. One c
 
 ## Security
 
-Nothing loosened. `card.raw` is display only: the gateway still decides what is held and what is refused. `lowered_by_limit` shows an organization's name to people who can see the agent's access, which C-1261's preview already shows them; no other organization's data. Check: `AppDetail.roles` lists only the app's declared roles, no grant data.
+Nothing loosened. `summary.raw` is display only: the gateway still decides what is held and what is refused. `lowered_by_limit` shows an organization's name to people who can see the agent's access, which C-1261's preview already shows them; no other organization's data. Check: `AppDetail.roles` lists only the app's declared roles, no grant data.
 
 ## Tests (must fail first)
 
