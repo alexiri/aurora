@@ -195,7 +195,18 @@ fn pack(kind: HomeSyncKind, entries: Vec<Value>, out: &mut Vec<HomeSyncPart>) ->
     skipped
 }
 
-/// (FIX-360) Takes the paths `pack` skipped out of the manifest.
+/// (FIX-360) The rule for which skipped paths leave the manifest: only those skipped from
+/// `skills`, `apps` and `helpers` (files the supervisor installs and prunes to the manifest). A
+/// skipped `memory` entry keeps its manifest path (the supervisor prunes and harvests memory by
+/// its own rules); other kinds have no paths.
+fn leaves_manifest(kind: &HomeSyncKind, skipped: Vec<String>) -> Vec<String> {
+    match kind {
+        HomeSyncKind::Skills | HomeSyncKind::Apps | HomeSyncKind::Helpers => skipped,
+        _ => Vec::new(),
+    }
+}
+
+/// (FIX-360) Takes the paths `pack` skipped out of the manifest (see [`leaves_manifest`]).
 fn leave_out(manifest: &mut Vec<Value>, skipped: &[String]) {
     manifest.retain(|m| {
         m.get("path")
@@ -1120,24 +1131,37 @@ pub async fn render(
     }
 
     let mut parts = Vec::new();
-    let mut skipped = pack(HomeSyncKind::Skills, skill_entries, &mut parts);
-    skipped.extend(pack(HomeSyncKind::Memory, memory_entries, &mut parts));
+    let mut skipped = leaves_manifest(
+        &HomeSyncKind::Skills,
+        pack(HomeSyncKind::Skills, skill_entries, &mut parts),
+    );
+    // A skipped memory entry (unreachable, S-13) is logged and stays listed in the manifest.
+    leaves_manifest(
+        &HomeSyncKind::Memory,
+        pack(HomeSyncKind::Memory, memory_entries, &mut parts),
+    );
     parts.push(HomeSyncPart {
         kind: HomeSyncKind::RenderInputs,
         entries: vec![render_inputs],
     });
-    skipped.extend(pack(HomeSyncKind::Tools, tools, &mut parts));
+    pack(HomeSyncKind::Tools, tools, &mut parts);
     // (FIX-360, C-1272) A file bigger than a part (a big `api.json`) follows its kind as pieces.
-    skipped.extend(pack(HomeSyncKind::Apps, app_entries, &mut parts));
+    skipped.extend(leaves_manifest(
+        &HomeSyncKind::Apps,
+        pack(HomeSyncKind::Apps, app_entries, &mut parts),
+    ));
     // (P6-TPL-6, C-1143) Between `apps` and `previews`, as the contract places the kind. Empty
     // when the agent has no helper files (no part at all, like the other file kinds).
-    skipped.extend(pack(HomeSyncKind::Helpers, helper_entries, &mut parts));
+    skipped.extend(leaves_manifest(
+        &HomeSyncKind::Helpers,
+        pack(HomeSyncKind::Helpers, helper_entries, &mut parts),
+    ));
     // Always present when the instance runs previews (even with no shares, org-off, frozen or
     // not — FIX-042): the single entry replaces the supervisor's in-memory list as a whole, so a
     // pause/delete/off switch reaches it on the next sync. When the instance is off the part
     // stays absent (nothing ever allowed).
     if state.config.previews.enabled {
-        skipped.extend(pack(HomeSyncKind::Previews, preview_entries, &mut parts));
+        pack(HomeSyncKind::Previews, preview_entries, &mut parts);
     }
     // (FIX-360) Never a stale file: a path that could not be carried is not in the manifest, so
     // the home drops its old version.
@@ -1527,6 +1551,34 @@ mod pieces_tests {
                 json!({"path": ".aurora/apps/a/api.json"})
             ]
         );
+    }
+
+    /// A skipped memory entry is logged and not carried, but its path stays in the manifest: only
+    /// the `skills`, `apps` and `helpers` skips leave it (`render` collects those alone).
+    #[test]
+    fn a_skipped_memory_entry_keeps_its_manifest_path() {
+        let mut parts = Vec::new();
+        let big = "x".repeat(limits::HOME_SYNC_PART_MAX);
+        let skipped_memory = pack(
+            HomeSyncKind::Memory,
+            vec![entry("memory", "memory/big.md", &big)],
+            &mut parts,
+        );
+        // `pack` reports it, as for any kind; the rule keeps it in the manifest.
+        assert_eq!(skipped_memory, ["memory/big.md"]);
+        assert!(parts.is_empty());
+        let mut manifest = vec![
+            json!({"path": "memory/big.md"}),
+            json!({"path": ".aurora/apps/a/api.json"}),
+        ];
+        let mut leaving = leaves_manifest(&HomeSyncKind::Memory, skipped_memory);
+        assert!(leaving.is_empty());
+        leaving.extend(leaves_manifest(
+            &HomeSyncKind::Apps,
+            vec![".aurora/apps/a/api.json".to_owned()],
+        ));
+        leave_out(&mut manifest, &leaving);
+        assert_eq!(manifest, [json!({"path": "memory/big.md"})]);
     }
 
     /// Only text goes as pieces: an entry that is not plain text is skipped like any other.

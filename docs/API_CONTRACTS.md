@@ -4859,8 +4859,10 @@ not know a key refuses the package (`min_core`).
   digest). A piece is never written as a file. **An older supervisor** does not know the kind and ignores the part
   (the `_ => {}` arm), so it writes nothing from a piece, neither an empty file nor a partial one; the path is
   in the manifest, so an old file it holds stays as it was until it is updated. An entry that can be carried
-  neither whole nor in pieces is logged (`tracing::error`) and skipped, and **its path is left out of the
-  manifest**, so the home drops the old file instead of keeping a stale one. No wire type changes (the part kind
+  neither whole nor in pieces is logged (`tracing::error`) and skipped, and, for the `skills`, `apps` and
+  `helpers` kinds, **its path is left out of the manifest**, so the home drops the old file instead of
+  keeping a stale one. A skipped `memory` entry (unreachable, S-13) keeps its manifest path: the supervisor
+  prunes and harvests memory by its own rules. No wire type changes (the part kind
   is an open string), so no schema changes.
 
 ## Shared schemas
