@@ -11435,7 +11435,7 @@
           "name": "per_page",
           "in": "query",
           "type": "integer",
-          "description": "Page size, at most 100"
+          "description": "Entries per page: 20 when left out, at most 100. A folder with more entries has more pages (--all reads them all)"
         },
         {
           "name": "recursive",
