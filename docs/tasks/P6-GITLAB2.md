@@ -79,10 +79,10 @@ Nothing is sent that its approver could not see, and what is refused is refused 
 | **Change issues** | write | create, update, close an issue | by the grant |
 | **Change merge requests** | write | create, update, close a merge request | by the grant |
 | **Review** | write | approve, withdraw an approval | by the grant |
-| **Change code** | write | a `git push` that creates or updates branches and tags (§9), LFS uploads and own locks, commits and file writes over the API, applying suggestions, creating a branch | by the grant |
+| **Change code** | write | a `git push` that creates branches and tags or updates branches (§9), LFS uploads and own locks, commits and file writes over the API, applying suggestions, creating a branch, a tag or a release (D-575) | by the grant |
 | **Run pipelines** | write | start, retry and cancel a pipeline; play, retry and cancel a job | by the grant |
 | **Merge** | write | merge a merge request | asks first (`approval: ask`) |
-| **Delete or overwrite** | write | delete a branch or a tag (over the API, or by a `git push`, §9), a commit over the API with `force`, release another person's file lock | asks first |
+| **Delete or overwrite** | write | delete a branch or a tag (over the API, or by a `git push`, §9), move a tag to another commit (D-575), a commit over the API with `force`, release another person's file lock | asks first |
 | **Other reads** | read | any other `GET` under `/api/v4` that is not refused (§3) | **off** unless a person switches it on |
 | **Other changes** | write | any other write under `/api/v4` that is not refused (§3) | **always asks**, raw card (§4) |
 
@@ -205,8 +205,10 @@ that list (not the commits that follow it) for every app with a `git: push` rout
 Enterprise alike:
 - **The card lists each branch and tag** with what happens to it: created, updated or deleted, and the repository
   whole. A push of more names than a card lists is refused, with the limit in the message, not cut.
-- **A push that deletes a branch or tag is "Delete or overwrite"** (asks first), also when the same push updates
-  others. A push that only creates and updates is "Change code". So a person who lets an agent push without asking
+- **A push that deletes a branch or tag, or moves a tag, is "Delete or overwrite"** (asks first), also when the
+  same push updates others. A branch that moves is the normal case of a push; a tag that moves changes what a
+  released version points to, and the gateway can see it in the list (owner, 2026-12-06, D-575). A push that only
+  creates branches or tags and updates branches is "Change code". So a person who lets an agent push without asking
   is still asked before it removes a branch.
 - **A list that cannot be read for certain** (a body that is compressed in a way the gateway does not read, a list
   longer than the buffer, a line that is not an update) makes the push "Delete or overwrite" with a card that says

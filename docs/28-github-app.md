@@ -10,7 +10,7 @@ otherwise. On Enterprise Server every REST path is under `/api/v3`, GraphQL is `
 manifests keep their own numbers as 2.9.0 does.
 
 GitHub 3.0.0 replaces the 75 per-endpoint tools of 2.9.0 (50 read, 25 write; the two apps have the same ids) with
-**15 tools** and **138 routes** in each app. `grants.block_untooled: true` stays (it is required of an app with a
+**15 tools** and **139 routes** in each app. `grants.block_untooled: true` stays (it is required of an app with a
 fallback tool): a request outside the REST and GraphQL paths of the API host, GitHub's web pages and dumb-HTTP git
 included, is still no route and is refused. GitHub does not drop format suffixes, so `refuse_format_suffix` stays
 unset (`09`). The package uses keys that need a `min_core` of the release that brings them: `answer_drop`,
@@ -54,7 +54,7 @@ object, and `replaces` that maps one old id to several tools. The most routes a 
 | `change_code` | Change code | write | `replaces: [git_lfs_push, graphql_mutation]` | Pushes branches and tags over HTTPS, uploads Git LFS files, writes files over the API, creates and moves refs, creates releases, sets commit statuses. |
 | `run_workflows` | Run workflows | write | | Starts an Actions workflow; re-runs and cancels runs. |
 | `merge` | Merge | write | `approval: ask`, `replaces: [graphql_mutation]` | Merges a pull request or sets it to merge when its checks pass. |
-| `delete_or_overwrite` | Delete or overwrite | write | `approval: ask`, `replaces: [git_push, graphql_mutation]` | Deletes a branch or tag (over the API or by a push), moves a ref by force, deletes an issue or a comment, releases another person's file lock. |
+| `delete_or_overwrite` | Delete or overwrite | write | `approval: ask`, `replaces: [git_push, graphql_mutation]` | Deletes a branch or tag (over the API or by a push), moves a tag, moves a ref by force, deletes an issue or a comment, releases another person's file lock. |
 | `other_reads` | Other reads | read | `default: off`, `fallback: true` | Any other read under the GitHub API that is not refused. Off unless a rule names it. |
 | `other_changes` | Other changes | write | `approval: always`, `fallback: true` | Any other change, by REST or by a GraphQL mutation the package does not map. Always asks, with the raw request. |
 
@@ -129,13 +129,14 @@ the body check the older seven writes did not have (FIX-348's follow-up, absorbe
 | `update_ref` | new | `change_code` | PATCH `…/git/refs/**`, `when_body: {member: force, value: false, or_absent: true}` | `sha` string, `force` boolean |
 | `create_release` | same | `change_code` | POST `…/releases` | as 2.9.0 |
 | `create_commit_status` | same | `change_code` | POST `…/statuses/*` | as 2.9.0 |
-| `git_push` | same | `change_code` | `git: push`, GET and POST, `push_updates: no_delete` | §Pushes |
+| `git_push` | same | `change_code` | `git: push`, GET and POST, `push_updates: plain` | §Pushes |
 | `git_lfs_push_batch`, `git_lfs_push_verify`, `git_lfs_push_lock`, `git_lfs_push_unlock` | `git_lfs_push` (four tails) | `change_code` | four `tail` routes as 2.9.0 (upload batch with `when_body operation = upload`, verify, lock, unlock without force) | as 2.9.0, the card split per route |
 | `rerun_workflow_run`, `rerun_failed_jobs`, `cancel_workflow_run`, `dispatch_workflow` | same | `run_workflows` | as 2.9.0 | as 2.9.0; the card of the re-runs, the cancel and the dispatch gains the CI warning (§What stays) |
 | `merge_pull` | same | `merge` | PUT `…/pulls/*/merge` `[5]` | `commit_title`, `commit_message`, `sha`, `merge_method` strings; empty ok |
 | `delete_ref` | new | `delete_or_overwrite` | DELETE `…/git/refs/**` | no body; card: owner, repository, ref |
+| `update_tag_ref` | new (D-575) | `delete_or_overwrite` | PATCH `…/git/refs/tags/**` (declared before `update_ref` and `update_ref_force`, so a tag never reaches them) | as `update_ref`; whatever `force` says: a tag that moves is an overwrite |
 | `update_ref_force` | new | `delete_or_overwrite` | PATCH `…/git/refs/**`, `when_body: {member: force, value: true}` | as `update_ref` |
-| `git_push_delete` | new | `delete_or_overwrite` | `git: push`, POST, `push_updates: delete_or_unreadable` | §Pushes |
+| `git_push_delete` | new | `delete_or_overwrite` | `git: push`, POST, `push_updates: destructive_or_unreadable` | §Pushes |
 | `git_lfs_force_unlock` | same | `delete_or_overwrite` | the force-unlock `tail` route | as 2.9.0 |
 | `other_changes_graphql` | new | `other_changes` | POST `/graphql`, `graphql: mutation`, no `graphql_fields` | raw card; §The GraphQL mutations |
 | `other_changes` | new | `other_changes` | POST, PUT, PATCH, DELETE `/**` on the API host | raw card; `json_only`, `empty_ok`, no `refuse_query`; `answer_drop` |
@@ -145,8 +146,9 @@ the body check the older seven writes did not have (FIX-348's follow-up, absorbe
 and `/**` also covers `/graphql`, so a mutation document that no named route took must meet the GraphQL route
 first. (Every `POST /graphql` is a query or, on any doubt, a mutation, so none reaches the REST route.)
 
-`update_ref` and `update_ref_force`, and `delete_ref`, are new so that the REST ref routes have the same split as a
-push; `update_ref`'s `force` that is neither `true` nor `false` picks neither route and is refused. Each commit and
+`update_ref`, `update_tag_ref`, `update_ref_force` and `delete_ref` are new so that the REST ref routes have the same
+split as a push: creating a ref (a tag included, `create_ref`) and moving a branch without force are "Change code";
+moving a tag, moving a ref by force and deleting a ref are "Delete or overwrite" (D-575); `update_ref`'s `force` that is neither `true` nor `false` picks neither route and is refused. Each commit and
 ref write that was not tooled in 2.9.0 (a ref update, merging branches `POST /repos/*/*/merges`, update-branch,
 re-running one job, labels and milestones edits, reactions) falls to "Other changes", which always asks.
 
@@ -163,7 +165,7 @@ routes have a raw card. `fallback_read_not_off`: `other_reads` is `default: off`
 `transferIssue`; none is taken by a named route. `graphql_fields` only on routes with `graphql: mutation`, 1 field
 each. `tool_description_required`: every tool has its line. `role_not_nested`: the four roles, narrowest first.
 `route_id_*`: unique, snake_case, at most 64 characters, none equal to another tool's id. `push_updates_gap` and
-`push_updates_overlap`: one `no_delete` and one `delete_or_unreadable` push route per app and host.
+`push_updates_overlap`: one `plain` and one `destructive_or_unreadable` push route per app and host.
 `replaces_duplicate` and `replaces_route_clash` are the relaxed rules above.
 
 ## Read families
@@ -329,8 +331,8 @@ fallback.
 
 As in `26 §Pushes`, for `github.com` (host `github.com`) and Enterprise Server (`{instance}`, `except_path:
 "/api/**"`) alike: `change_code` holds `git_push` (`git: push`,
-GET and POST, `push_updates: no_delete`); `delete_or_overwrite` holds `git_push_delete` (POST, `push_updates:
-delete_or_unreadable`). The card of each is the owner and repository fields of 2.9.0 plus `{ label: Branches and
+GET and POST, `push_updates: plain`); `delete_or_overwrite` holds `git_push_delete` (POST, `push_updates:
+destructive_or_unreadable`: a delete, a tag that is moved, or a list not read for certain, D-575). The card of each is the owner and repository fields of 2.9.0 plus `{ label: Branches and
 tags, source: push_updates }`, and the fixed line "A forced update looks like any update; no file is shown."
 
 ## Operations index
@@ -365,7 +367,7 @@ A full grant stays full; "always allowed" exceptions convert the same way; hand-
 become inert and are listed in the warnings panel. For people: Merge asks first even under "Change without
 asking"; a grant that allowed `graphql_mutation` now has each of the seven tools mapped to it limited by the
 REST tools it also needed, so nothing is allowed that was not and a mixed line asks. Tools reaching further for
-people who already allow them (`update_ref`, `delete_ref`, `update_ref_force`, `git_push_delete`, the mapped
+people who already allow them (`update_ref`, `update_tag_ref`, `delete_ref`, `update_ref_force`, `git_push_delete`, the mapped
 mutations) are reported in the upgrade comparison.
 
 ## To check on github.com and on a GitHub Enterprise Server

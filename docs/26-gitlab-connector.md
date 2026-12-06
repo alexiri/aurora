@@ -934,10 +934,9 @@ attaches the agent's own account with its token (`13 §5.13`). The host's bound 
 that the app lane (P6-GL2-5) transcribes it. The manifest keys it uses (`routes` with ids, `fallback`,
 `default: off`, `approval: always`, `refuse.paths`, `push_updates`, `roles`, the raw card) are defined in
 `09 §3.4`; the grants and the conversion in `07 §Grants`; the push's update list in `06`.) GitLab 2.0.0 replaces
-the 57 per-endpoint tools of 1.20.0 (32 read, 25 write) with **14 tools** and **104 routes** (the largest tool,
-"Read issues and merge requests", has 30, under the limit of 64 routes a tool; `09`). `min_core` is the
-release that brings those keys (`answer_drop`, `refuse.paths` with its larger limit, `connect_methods` on routes,
-and the several-tools `replaces` are among them). `grants.block_untooled: true` and `grants.refuse_format_suffix: true` stay: a
+the 57 per-endpoint tools of 1.20.0 (32 read, 25 write) with **14 tools** and **106 routes** (the largest tool,
+"Read issues and merge requests", has 30, under the limit of 64 routes a tool; `09`). `min_core` stays as it is (D-568, D-574): an older core or gateway refuses the new keys as unknown (`answer_drop`,
+`refuse.paths`, `connect_methods` on routes, the several-tools `replaces`), which is the protection. `grants.block_untooled: true` and `grants.refuse_format_suffix: true` stay: a
 request on the `{instance}` host outside `/api/v4` (web pages, `/api/graphql`) is still no route and is refused.
 
 ### Where the lists come from
@@ -980,10 +979,10 @@ the same names. The group is the manifest's `read` / `write` list.
 | `change_issues` | Change issues | write | | Opens, edits and closes issues. |
 | `change_merge_requests` | Change merge requests | write | | Opens, edits and closes merge requests. |
 | `review` | Review | write | | Approves a merge request and withdraws the approval. |
-| `change_code` | Change code | write | outer bound, `replaces: [git_lfs_push]` | Pushes branches and tags over HTTPS, uploads Git LFS files, commits and writes files over the API, applies suggestions, creates branches. |
+| `change_code` | Change code | write | outer bound, `replaces: [git_lfs_push]` | Pushes branches and tags over HTTPS, uploads Git LFS files, commits and writes files over the API, applies suggestions, creates branches, tags and releases. |
 | `run_pipelines` | Run pipelines | write | | Starts, retries and cancels pipelines; plays, retries and cancels jobs. |
 | `merge` | Merge | write | `approval: ask` | Merges a merge request. |
-| `delete_or_overwrite` | Delete or overwrite | write | `approval: ask`, outer bound, `replaces: [git_push, create_commit]` | Deletes a branch or tag (over the API or by a push), commits with `force`, releases another person's file lock. |
+| `delete_or_overwrite` | Delete or overwrite | write | `approval: ask`, outer bound, `replaces: [git_push, create_commit]` | Deletes a branch or tag (over the API or by a push), moves a tag to another commit, commits with `force`, releases another person's file lock. |
 | `other_reads` | Other reads | read | `default: off`, `fallback: true` | Any other read under the GitLab API that is not refused. Off unless a rule names it. |
 | `other_changes` | Other changes | write | `approval: always`, `fallback: true` | Any other change under the GitLab API that is not refused. Always asks, with the raw request. |
 
@@ -1028,9 +1027,9 @@ family. `tool_description_required`: every tool above has its line. `role_not_ne
 first. `route_id_*`: ids are snake_case, at most 64 characters and unique in the app, and none equals the id of
 another tool. `replaces_*`: `git_push` and `create_commit` are each a route of `change_code` and in
 `delete_or_overwrite.replaces`, which `09` allows (one old id to several tools). `push_updates_gap` and
-`push_updates_overlap`: two push routes, one `no_delete` and one `delete_or_unreadable`. No `graphql_fields`
+`push_updates_overlap`: two push routes, one `plain` and one `destructive_or_unreadable`. No `graphql_fields`
 anywhere (the app has no `graphql` route: `/api/graphql` is refused). At most 64 routes a tool: the largest are
-`read_issues_mrs` (30) and `change_code` (11).
+`read_issues_mrs` (30) and `change_code` (13).
 
 ### Every route, and where each of today's tools went
 
@@ -1067,9 +1066,11 @@ linter checks it, `09`).
 | `update_merge_request` | same | `change_merge_requests` | PUT `…/merge_requests/*` | `[6]` |
 | `approve_merge_request` | same | `review` | POST `…/merge_requests/*/approve` | `[6]`; `sha` only |
 | `unapprove_merge_request` | same | `review` | POST `…/merge_requests/*/unapprove` | `[6]`; no body |
-| `git_push` | same | `change_code` | `git: push`, GET and POST, `push_updates: no_delete` | §Pushes |
+| `git_push` | same | `change_code` | `git: push`, GET and POST, `push_updates: plain` | §Pushes |
 | `git_lfs_push_batch`, `git_lfs_push_object`, `git_lfs_push_verify`, `git_lfs_push_lock`, `git_lfs_push_unlock` | `git_lfs_push` (five tails) | `change_code` | the five `tail` routes of 1.20.0 (inside the outer bound), upload batch (`when_body operation = upload`), object `PUT`, verify, lock, unlock without force | each as in 1.20.0; the old card is split one per route (each keeps the fields its `at:` selected) |
 | `create_branch` | same | `change_code` | POST `…/repository/branches` | as today |
+| `create_tag` | new (D-575) | `change_code` | POST `…/repository/tags` | `refuse_query`, JSON only, `allow_keys: [tag_name, ref, message]`, all strings; card: project, Tag (`tag_name`), From (`ref`), Message, each whole. The same decision as pushing a new tag |
+| `create_release` | new (D-575) | `change_code` | POST `…/releases` | `refuse_query`, JSON only, `allow_keys: [tag_name, name, description, ref, tag_message, released_at]`, all strings (`assets`, `milestones` and every other member refused); card: project, Tag, Name, Description, From (`ref`, when the tag is new), Tag message, Released at, each whole. GitHub's `create_release` is in the same tool (`28`) |
 | `create_commit` | same | `change_code` | POST `…/repository/commits`, `when_body: {member: force, value: false, or_absent: true}` | as today; the file warnings stay |
 | `write_repository_file` | same | `change_code` | POST, PUT, DELETE `…/repository/files/*` | as today (a file deleted by a commit is a commit) |
 | `apply_suggestion`, `apply_suggestions` | same | `change_code` | PUT `/api/v4/suggestions/*/apply`, `…/batch_apply` | as today, with the card's lookup of the merge request |
@@ -1081,7 +1082,7 @@ linter checks it, `09`).
 | `delete_branch` | same | `delete_or_overwrite` | DELETE `…/repository/branches/*` | as today |
 | `delete_tag` | new | `delete_or_overwrite` | DELETE `…/repository/tags/*` | as `delete_branch`; card: project, tag (segment 7) |
 | `create_commit_force` | new | `delete_or_overwrite` | POST `…/repository/commits`, `when_body: {member: force, value: true}` | the body check and card of `create_commit` (a YAML anchor), whose "Overwrites the branch's history" line shows `true` |
-| `git_push_delete` | new | `delete_or_overwrite` | `git: push`, POST, `push_updates: delete_or_unreadable` | §Pushes |
+| `git_push_delete` | new | `delete_or_overwrite` | `git: push`, POST, `push_updates: destructive_or_unreadable` | §Pushes |
 | `git_lfs_force_unlock` | same | `delete_or_overwrite` | the force-unlock `tail` route (inside the tool's outer bound) | as today |
 | `other_changes` | new | `other_changes` | POST, PUT, PATCH, DELETE `/api/v4/**` | raw card; `answer_drop`; §The raw fallbacks |
 
@@ -1212,7 +1213,10 @@ The sudo header, the other token headers and the parameters of §Acting as anoth
 `refuse` members; `refuse.paths` is beside them.
 
 What none of these names (editing labels, milestones, wikis, snippets, award emoji, a note, a discussion's
-resolved state, issue links, project creation, tags, releases, variables of a job) goes to "Other changes".
+resolved state, issue links, project creation, editing or deleting a release, variables of a job) goes to "Other changes".
+Creating a tag or a release is `create_tag` / `create_release` in "Change code", and deleting a tag `delete_tag`
+in "Delete or overwrite" (D-575): the same decisions as the same changes made by a push. GitLab's API has no call
+that moves a tag; a push can, and that is "Delete or overwrite" (§Pushes).
 
 ### The raw fallbacks
 
@@ -1243,10 +1247,12 @@ approvals "Always allow" label names what it covers (`07`).
 
 ### Pushes
 
-`change_code` holds `git_push` (`git: push`, methods GET and POST, `push_updates: no_delete`); the GET (the
-advertisement of `git-receive-pack`) carries no update list and matches as "no deletion". `delete_or_overwrite`
-holds `git_push_delete` (`git: push`, method POST, `push_updates: delete_or_unreadable`): a list with a deletion
-or one the gateway cannot read for certain, also when it updates others (§9 of the proposal; `06`). The cards:
+`change_code` holds `git_push` (`git: push`, methods GET and POST, `push_updates: plain`); the GET (the
+advertisement of `git-receive-pack`) carries no update list and matches as plain. `delete_or_overwrite`
+holds `git_push_delete` (`git: push`, method POST, `push_updates: destructive_or_unreadable`): a list with a
+deletion, **a tag that is moved** (an update of a name under `refs/tags/`, D-575) or one the gateway cannot read
+for certain, also when it updates others (§9 of the proposal; `06`). Creating a tag, creating a branch and
+updating a branch are plain. The cards:
 
 ```yaml
 git_push:
@@ -1255,7 +1261,7 @@ git_push:
     - { label: Group or user, source: path, segment: 1 }
     - { label: Branches and tags, source: push_updates }
 git_push_delete:
-  title: push code that deletes a branch or tag, or whose list could not be read
+  title: push code that deletes a branch or tag, moves a tag, or whose list could not be read
   fields:
     - { label: Group or user, source: path, segment: 1 }
     - { label: Branches and tags, source: push_updates }
@@ -1276,7 +1282,7 @@ branches could not be read.
 - **Kept as today (the overlay).** The 50 entries of `agent/gitlab/operations.json`, each with its `id`, summary and
   notes, now naming its **route id** in the field `route` where it named a tool id (the ids are the old tool ids, so
   nothing changes but the field; its `tool` follows from the route, `24 §3.5`). The new writes get entries: `create_issue_discussion`, `play_job`,
-  `retry_job`, `cancel_job`, `delete_tag`.
+  `retry_job`, `cancel_job`, `delete_tag`, `create_tag`, `create_release`.
 - **Generated.** Everything else is imported from the description, limited to the operations whose path and method
   match a named route or a read family of §Read families (about 176 reads), tagged with the tool that governs
   them; never the "Other reads" or "Other changes" space, and never a refused path. The import skips any
@@ -1312,7 +1318,7 @@ inert and are listed by the warnings panel. **For people:** Merge asks first eve
 Delete or overwrite only when it allowed all four of its old tools. Nothing becomes allowed that was not; a
 mixed line asks. The upgrade is held with reason `converts_grants`, shows the counts, and the upgrade comparison
 reports routes added to a tool people already allow (`create_issue_discussion`, `play_job`, `retry_job`,
-`cancel_job`, `delete_tag`, `git_push_delete`, `create_commit_force`).
+`cancel_job`, `delete_tag`, `create_tag`, `create_release`, `git_push_delete`, `create_commit_force`).
 
 ### To check on a real GitLab CE in the app lane
 
@@ -1328,10 +1334,11 @@ release's evidence:
    family returns a token (walk the real answers for `token`, `secret`, `password`, `key`, `value`).
 4. Whether `GET /projects/*/pipelines/*/variables` and `…/pipeline_schedules/*` return values to a maintainer
    (they are refused either way).
-5. `play_job`'s body (`job_variables_attributes`), `retry_job`, `cancel_job`, `delete_tag`,
+5. `play_job`'s body (`job_variables_attributes`), `retry_job`, `cancel_job`, `delete_tag`, `create_tag`,
+   `create_release` (which members GitLab reads, also from a query or a form; what a release does to an existing tag),
    `create_issue_discussion` and `create_commit` with and without `force` as json bodies; whether a numeric string
    for `force` is read as true.
-6. Pushes: create, update and delete of a branch and of a tag, a push of several refs, push options, a signed push
+6. Pushes: create, update and delete of a branch, a tag created, moved (`git push -f origin v1`) and deleted, a push of several refs, push options, a signed push
    and an LFS push beside it, each classified as the table says, with the card lines.
 7. Path patterns with `**` zero segments (`/issues/**` also takes `/issues`), and that no GET is taken by two
    families.

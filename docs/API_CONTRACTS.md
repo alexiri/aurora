@@ -4665,7 +4665,7 @@ not know a key refuses the package (`min_core`).
   `AppDetail.tools` is the list of **tools**, each
   `Tool = { id, name, description, group: "read"|"write", default: "on"|"off", approval: "ask"|"always"|null,
   fallback: bool, routes: ToolRoute[] }` where
-  `ToolRoute = { id, summary: string, methods: string[], path: string, push?: "no_delete"|"delete_or_unreadable",
+  `ToolRoute = { id, summary: string, methods: string[], path: string, push?: "plain"|"destructive_or_unreadable",
   graphql_fields?: string[] }` (`summary` is the route's one sentence in a person's words, falling back to the card
   title; `path` is the pattern, shown as technical detail; a route of a fallback tool has the family path).
   `default` and `approval` are always present (`"on"` and `null` for a tool that has neither). `AppDetail` also carries
@@ -4733,7 +4733,7 @@ not know a key refuses the package (`min_core`).
   before a conversion, D-574) is resolved as that route: `tool` is the route's tool, `route` the route; an id that
   is neither is returned as stored with `tool: null`. The same for request-log rows (C-1265).
   `Approval.asked_by` of kind `package` gains `always: bool` (C-1262). `card` rows for the push card are the existing
-  `ApprovalSummary` fields, one row per ref (`created|updated|deleted <name>`) and the fixed line; the raw card's
+  `ApprovalSummary` fields, one row per ref (`created|updated|deleted <name>`, `moved <name> to another commit` for a tag) and the fixed line; the raw card's
   rows are `Method`, `Path`, `Query` and `Body` (each whole, untrusted plain text; a body is a block). Nothing in
   `ApprovalSummary` changes shape. The audit rows `approval.decided`, `approval.expired` and the transcript events
   carry `route_id` with `tool_id`. Migration: `approvals.route_id` (`03 §Planned changes`).
@@ -4799,9 +4799,9 @@ not know a key refuses the package (`min_core`).
   `message` says that the answer held more than the agent may be given and nothing else. The `message` texts are agent-facing
   plain words with no internal id (D-483, `06 §Guidance responses`). **The push's update list:** read from the body
   prefix of a request that may match a `git: push` route with `push_updates`, at most `PUSH_UPDATES_PREFIX_MAX`
-  (64 KiB after decoding; identity or `gzip` only); a list with a deletion, or one not read for certain, selects the
-  `delete_or_unreadable` route (**Delete or overwrite**), never the `no_delete` one; the whole list is read within
-  the limit (longer is unreadable). The probe body `0000` is an empty list read for certain (`no_delete`, card line
+  (64 KiB after decoding; identity or `gzip` only); a list with a deletion or an update of a tag (D-575), or one not read for certain, selects the
+  `destructive_or_unreadable` route (**Delete or overwrite**), never the `plain` one; the whole list is read within
+  the limit (longer is unreadable). The probe body `0000` is an empty list read for certain (`plain`, card line
   "No branch or tag is changed"), as is `GET …/info/refs?service=git-receive-pack`. `push_too_many_refs` applies
   only to a push that is **held** with more than 50 refs on its card; an allowed push that is not held goes through.
   Constants live in `02 §Limits`. No `/v1` route changes; the gateway answers the agent.

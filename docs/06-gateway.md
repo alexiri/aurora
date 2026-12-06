@@ -771,8 +771,8 @@ minted.
    not end inside it is unreadable (so the stricter route), however many commands it has. The number of commands
    decides nothing here; it matters only when the push is **held** (`§Approval holds`, `push_too_many_refs`).
    **The probe.** Git first sends a 4-byte body `0000` (a flush alone) to ask whether a large push will be
-   accepted: it is an **empty list read for certain**, so `no_delete`, and its card line reads "No branch or tag is
-   changed". The discovery `GET …/info/refs?service=git-receive-pack` also belongs to the `no_delete` route (it
+   accepted: it is an **empty list read for certain**, so `plain`, and its card line reads "No branch or tag is
+   changed". The discovery `GET …/info/refs?service=git-receive-pack` also belongs to the `plain` route (it
    has no body and changes nothing). A push on a connection with no `push_updates` route buffers nothing extra.
 5. **App and tool identification.** (Phase 5, D-231) On a registered instance
    host, first select the registration whose base path covers the path (longest
@@ -802,10 +802,11 @@ minted.
       document only when the document was **read for certain** and holds exactly one operation whose
       top-level selection is exactly one field, named in the list; several fields, several operations,
       top-level fragments, or a document that cannot be read for certain match **no** named route. A route
-      with `push_updates` matches by the push's update list (`no_delete` a list read for certain with no
-      deletion, an all-zero new id being a deletion; `delete_or_unreadable` a list with any deletion **or one
-      that cannot be read for certain**): the same push never matches the milder route when it deletes or
-      cannot be read, whatever order the routes are declared in. The count of commands does not choose the
+      with `push_updates` matches by the push's update list (`plain` a list read for certain with no
+      destructive command; `destructive_or_unreadable` a list with any destructive command **or one that
+      cannot be read for certain**; destructive is a deletion, an all-zero new id, or an update of a name
+      under `refs/tags/`, D-575, `09 §3.4`): the same push never matches the milder route when it deletes a
+      ref, moves a tag or cannot be read, whatever order the routes are declared in. The count of commands does not choose the
       route: `push_too_many_refs` applies only when the push is held (`§Approval holds`).
    3. **Near miss.** A request that no named route matched, but that one **would** match if its hardening
       were ignored (a format suffix, a number segment that is not plain digits or has a leading zero, a
@@ -1078,7 +1079,8 @@ Decisions are written by the API (`07 §Approvals`); first decision wins.
   never offered: its digest would not cover what a person did not see; a raw hold is always held live.
 - **The push card** (`source: push_updates` on a `git: push` route, SEC-199). When the request reached the hold
   through a push, the card lists **each branch and tag** the update list names, one row per ref: "created
-  <name>", "updated <name>" or "deleted <name>", then the repository and the account whole, and the fixed line "A
+  <name>", "updated <name>", "deleted <name>" or, for a tag that is updated, "moved <name> to another commit"
+  (D-575), then the repository and the account whole, and the fixed line "A
   forced update looks like any update; no file is shown." A push whose list could not be read for certain is
   the stricter route (`07`) and its card says "The branches and tags this push changes could not be read." (the same row,
   no refs; `09 §3.4`). A push that is **held** and whose card would list more than `CARD_PUSH_REFS_MAX` (50) refs is

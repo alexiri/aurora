@@ -1091,7 +1091,7 @@ with `graphql_fields` reads the field's arguments through the `graphql` decoder.
 neither the list nor a fallback position behaves as today.
 
 **A push's update list (`push_updates`, SEC-199).** A route with `git: push` may declare
-`push_updates: no_delete | delete_or_unreadable`. Without it the push route behaves as today (every push
+`push_updates: plain | destructive_or_unreadable`. Without it the push route behaves as today (every push
 the route's, the card names the repository only). A `git push` over smart HTTP is two requests: the
 discovery `GET …/info/refs?service=git-receive-pack`, which carries no body and no update, and the
 `POST …/git-receive-pack`, whose body starts with the list of ref updates the client asks for, followed by
@@ -1121,39 +1121,44 @@ for push.
   is longer than 1 KiB, or that sits after the first command, or a second NUL, makes the list
   unreadable. The exact body `0000` (what git sends to probe a large push before the real request) is a
   list with no command: read for certain, nothing deleted.
-- **`no_delete`** matches a list read for certain that holds **no delete**; the discovery request (nothing to
-  read, nothing that changes a ref) is also this route's. **`delete_or_unreadable`** matches only the
-  `POST`, and only a list with **any delete**, or one that is **not read for certain**: a
+- **What is destructive (D-575).** A command is **destructive** when it is a **delete** (of any ref), or an
+  **update of a tag** (a name under `refs/tags/`, old and new ids both not zero). A branch that moves is the
+  normal case of a push; a tag that moves changes what a released version points to, which is an overwrite
+  however it is pushed. Creating a tag or a branch, and updating a branch, are not destructive.
+- **`plain`** matches a list read for certain that holds **no destructive command**; the discovery request
+  (nothing to read, nothing that changes a ref) is also this route's. **`destructive_or_unreadable`** matches
+  only the `POST`, and only a list with **any destructive command**, or one that is **not read for certain**: a
   `Content-Encoding` or `Content-Type` that is not the above, a list that does not end in a flush-pkt within
   `PUSH_UPDATES_PREFIX_MAX`, a pkt-line with a length under 4 or past 65520 or a `0001`/`0002` marker, a line
   that is not a command, a push certificate (a signed push), a name that cannot be shown
   whole. Doubt therefore is always the stricter tool, never the milder one.
 - **Too many refs.** Classification reads the whole list within `PUSH_UPDATES_PREFIX_MAX` (a longer one is
-  unreadable, so `delete_or_unreadable`). A push that is **held** (its card would have to list more than
+  unreadable, so `destructive_or_unreadable`). A push that is **held** (its card would have to list more than
   `CARD_PUSH_REFS_MAX` (50) refs) is refused, `403 push_too_many_refs`, with the limit in the message; a card
   lists every ref or none is cut, as `CARD_COMMIT_ACTIONS_MAX` works. An allowed push of many refs that is not
   held goes through. (A list that is not read for certain is not counted: it is the stricter route, whose card says it
   could not be read.)
 - **The card source `push_updates`** (`approvals.<route id>.fields`, `{ label: Branches and tags, source:
-  push_updates }`): one line per command in the list's order, "created `<name>`", "updated `<name>`" or
-  "deleted `<name>`" (the name written out, `whole`: any character that could mislead is written as an
+  push_updates }`): one line per command in the list's order, "created `<name>`", "updated `<name>`",
+  "deleted `<name>`" or, for a tag that is updated, "moved `<name>` to another commit" (the name written out, `whole`: any character that could mislead is written as an
   escape), and always the fixed last line "A forced update looks like any update; no file is shown.". For a
   list not read for certain the lines are replaced by "The branches and tags this push changes could not be
   read." and the fixed line. With no command (the probe) it is "No branch or tag is changed." Together with the
   `repository` row, which is as before. The linter refuses a route with `push_updates` whose card has no such
   field (`push_updates_card_missing`).
 - **Both routes or neither.** The routes of one app and host with `git: push` that overlap are a set: **if any
-  has `push_updates`, exactly two do, one `no_delete` and one `delete_or_unreadable`**, so no push is
+  has `push_updates`, exactly two do, one `plain` and one `destructive_or_unreadable`**, so no push is
   without a tool (a gap, `push_updates_gap`) and none has two (`push_updates_overlap`, also a route with and a
-  route without). Which tool each belongs to is the package's choice (GitLab: `no_delete` in "Change code",
-  `delete_or_unreadable` in "Delete or overwrite"); both are `write` tools. A person who may push but not
-  delete holds the first and not the second; a push that deletes is then refused by that tool being blocked,
-  or held if it asks. `push_updates` on a route without `git: push` is `push_updates_without_push`.
+  route without). Which tool each belongs to is the package's choice (GitLab: `plain` in "Change code",
+  `destructive_or_unreadable` in "Delete or overwrite"); both are `write` tools. A person who may push but not
+  delete or overwrite holds the first and not the second; a push that deletes a ref or moves a tag is then
+  refused by that tool being blocked, or held if it asks. `push_updates` on a route without `git: push` is `push_updates_without_push`.
 - **What it cannot see** (said on every card): a forced update has the same command as a fast-forward
   (telling them apart needs the repository's history; protected branches decide); and no file (the CI and
-  CODEOWNERS warnings stay on commits and file writes over the API). A client that signs a push or sends push
-  options is read the same way: options follow the list and are not read.
-- Fixtures (`§12`): a create, an update, a delete, a mixed push, a push of 50 and of 51 refs, the probe, a
+  CODEOWNERS warnings stay on commits and file writes over the API). A client that sends push options is read
+  the same way: options follow the list and are not read. A signed push is not read at all (above).
+- Fixtures (`§12`): a create, an update, a delete, a tag created (plain) and a tag moved (destructive), a
+  mixed push, a push of 50 and of 51 refs, the probe, a
   signed push, a gzip body, an unknown encoding, a truncated list, a wrong media type; checked against the
   git clients the sandbox image has.
 
@@ -1894,7 +1899,7 @@ Decoders for summaries: `json`, `form`, `graphql`, `base64url`, `base64`,
 (phase 6, P6-GITLAB2, D-572, D-573) Classifiers and card sources added to the core with tools as
 capabilities, all keyed from a route and none an extension point: `graphql_fields` (a GraphQL document is
 a named route only when read for certain as one mapped field), `push_updates` (a `git push`'s update
-list: `no_delete` or `delete_or_unreadable`) with the card source `push_updates`, and the raw card.
+list: `plain` or `destructive_or_unreadable`) with the card source `push_updates`, and the raw card.
 They belong to principle 1 as it asks: GitLab and GitHub both need them, and they run on the request
 path. Limits: `PUSH_UPDATES_PREFIX_MAX`, `CARD_PUSH_REFS_MAX` (`02`).
 
@@ -2300,7 +2305,7 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
       tool or another tool: the tool reaches further (`RouteAdded`, kind `route_added`; the line names the
       route and where it came from); a route's own `path`, `methods`, `except_path`, `number_segments`, `params`, `git`,
       `graphql` and `when_body` compare as the same keys of a tool do, and a `graphql_fields` list that
-      gains a field, or a `push_updates` that is dropped or goes from `delete_or_unreadable` to `no_delete`,
+      gains a field, or a `push_updates` that is dropped or goes from `destructive_or_unreadable` to `plain`,
       is `tool_reach` too; a route's `refuse_query`, `body_check`, `json_only`, `answer_shape` and `answer_drop` compare
       as a tool's (`query_check`, `body_check`, `json_only`, `projection`; an `answer_drop` dropped or
       shortened is `projection`), and a route's `scopes` as

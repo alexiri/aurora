@@ -4486,8 +4486,8 @@ route id, a role id or a rule id outside **Technical details**.
   without a fold), and where the card is not shown whole (the chat card before it has loaded, the status rail)
   the rule of §5 holds: **Read it all to decide** instead of Allow once.
 - **The push card** (a `git: push` hold, C-1264): the details are **one row per branch or tag**, "created
-  <name>", "updated <name>" or "deleted <name>" (a `deleted` row in the danger tone and the word, not the
-  colour alone), then the repository and the account whole, and the fixed line "A forced update looks like any
+  <name>", "updated <name>", "deleted <name>" or "moved <name> to another commit" for a tag (D-575; a `deleted`
+  or `moved` row in the danger tone and the word, not the colour alone), then the repository and the account whole, and the fixed line "A forced update looks like any
   update; no file is shown." in the `text-ink-2` note style; a push whose list could not be read shows
   "The branches of this push could not be read." and the title **Delete or overwrite**. A card with more than
   50 refs never reaches a person (refused, `06`). Ref names are untrusted plain text, each whole, wrapping
