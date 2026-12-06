@@ -788,10 +788,16 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
             let known = before
                 .get(t)
                 .is_some_and(|w| w.item.routes_effective().any(|o| o.id() == r.id()));
-            if known || (r.route.is_none() && before.contains_key(t)) {
+            // A grandfathered route without an id is its tool: nothing of its own.
+            if known || (r.route.is_none() && before.contains_key(t)) || r.route.is_some_and(|x| x.id.is_none())
+            {
                 continue;
             }
             let from = before.get(r.id()).map(|_| r.id().to_owned());
+            // A brand-new tool is `NewTool`; only a route that took an old tool's id is more.
+            if !before.contains_key(t) && from.is_none() {
+                continue;
+            }
             // A tool's own implicit route is the tool: nothing new unless it took an old id.
             if r.route.is_none() && from.is_none() {
                 continue;
