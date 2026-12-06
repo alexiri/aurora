@@ -205,7 +205,7 @@ async fn world_with_files(
 }
 
 /// The fixture package's compiled hook component (all four hook points).
-fn hooks_wasm() -> Vec<u8> {
+pub(crate) fn hooks_wasm() -> Vec<u8> {
     let p = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../plugins/fixtures/dist/fixture-hooks.aurora-plugin"

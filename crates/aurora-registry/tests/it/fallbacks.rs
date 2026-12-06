@@ -324,6 +324,37 @@ fn a_near_miss_is_refused_and_never_falls_through_to_a_fallback() {
     }
 }
 
+/// (SEC-198) A server that routes without regard to case serves `…/THINGS/1/MERGE` as Merge, so a
+/// rule that blocks or asks Merge must not be answered by the fallback: another case of a named
+/// route, a write or a read, is a near miss. A path only a fallback names stays the fallback's.
+#[test]
+fn another_case_of_a_named_route_is_a_near_miss() {
+    let snap = snapshot(&manifest(BASE));
+    for (path, method) in [
+        ("/api/v4/THINGS/1/MERGE", "PUT"),
+        ("/api/v4/Things/1/Merge", "PUT"),
+        ("/API/v4/things/1/merge", "PUT"),
+        ("/api/v4/things/1/MERGE.json", "PUT"),
+        ("/api/v4/THINGS/1", "GET"),
+        ("/api/v4/Things/x/y", "GET"),
+    ] {
+        let (tool, near, refused) = took(&snap, path, method);
+        assert_eq!(tool, None, "{method} {path}");
+        assert!(near, "{method} {path} is a near miss");
+        assert!(!refused, "{method} {path} is no refused path");
+    }
+    // Not near misses: another method, a path no named route names, the exact spelling.
+    for (path, method, fallback) in [
+        ("/api/v4/THINGS/1/MERGE", "POST", "other_changes"),
+        ("/api/v4/OTHER/1", "GET", "other_reads"),
+        ("/api/v4/other/1", "PUT", "other_changes"),
+    ] {
+        let (tool, near, _) = took(&snap, path, method);
+        assert!(!near, "{method} {path}");
+        assert_eq!(tool.as_deref(), Some(fallback), "{method} {path}");
+    }
+}
+
 #[test]
 fn a_request_that_is_no_near_miss_is_not_refused_as_one() {
     let snap = snapshot(&manifest(BASE));
@@ -356,6 +387,29 @@ fn a_refused_path_takes_no_tool_whatever_the_fallbacks_say() {
     for (path, method) in [("/api/v4/settings/x", "GET"), ("/api/v4/keys/1", "POST")] {
         assert!(!took(&snap, path, method).2, "{method} {path}");
     }
+}
+
+#[test]
+fn a_refused_path_in_another_case_is_refused_too() {
+    // (SEC-198) GitHub routes paths without regard to case: the literal segments compare
+    // without it, a `*` segment takes any text as before, and a suffix counts with case too.
+    let snap = snapshot(&manifest(BASE));
+    for (path, method) in [
+        ("/api/v4/SETTINGS/x", "POST"),
+        ("/API/v4/Settings", "DELETE"),
+        ("/api/v4/KEYS/1", "GET"),
+        ("/api/v4/Keys/1.JSON", "GET"),
+        ("/api/v4/TOKENS/3/Revoke.json", "POST"),
+        ("/api/v4/tokens/3/REVOKE%2Ejson", "POST"),
+    ] {
+        let (tool, _, refused) = took(&snap, path, method);
+        assert_eq!(tool, None, "{method} {path}");
+        assert!(refused, "{method} {path}");
+    }
+    // `*` unchanged: any text, never an empty segment; the nearest requests are not taken.
+    assert!(took(&snap, "/api/v4/keys/ABC", "GET").2);
+    assert!(!took(&snap, "/api/v4/KEYS/1", "POST").2);
+    assert!(!took(&snap, "/api/v4/keysx/1", "GET").2);
 }
 
 #[test]

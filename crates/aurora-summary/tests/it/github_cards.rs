@@ -6,7 +6,18 @@ use aurora_summary::ApprovalSummary;
 use aurora_summary::template::{Input, Unshown, summarize, unshown};
 use serde_json::{Value, json};
 
+/// The cards of the 2.x per-endpoint tools are proved on the kept 2.9.0 manifest; the cards of
+/// 3.0.0 are in [`manifest_3`] and the tests at the end.
 fn manifest() -> Manifest {
+    let path = format!(
+        "{}/../aurora-registry/tests/fixtures/previous/github-2.9.0.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    Manifest::parse(&std::fs::read_to_string(path).unwrap(), "9.9.9").unwrap()
+}
+
+/// The shipped package (3.0.0).
+fn manifest_3() -> Manifest {
     let path = format!(
         "{}/../../plugins/builtin/github/plugin.yaml",
         env!("CARGO_MANIFEST_DIR")
@@ -35,7 +46,18 @@ fn card_logged(
     raw_path: &str,
     body: &[u8],
 ) -> (ApprovalSummary, Option<Unshown>) {
-    let m = manifest();
+    card_in(&manifest(), app, tool, method, path, raw_path, body)
+}
+
+fn card_in(
+    m: &Manifest,
+    app: &str,
+    tool: &str,
+    method: &str,
+    path: &str,
+    raw_path: &str,
+    body: &[u8],
+) -> (ApprovalSummary, Option<Unshown>) {
     let section = m.apps.iter().find(|a| a.about.id == app).unwrap();
     let approval = section
         .approvals
@@ -573,5 +595,74 @@ fn the_added_github_write_cards_show_what_each_request_does() {
             all.extend_from_slice(want);
             assert_eq!(rows(&s), all, "{app} {tool}");
         }
+    }
+}
+
+/// (P6-GL2-6) Every one of the 41 GraphQL routes of 3.0.0, on both apps: the card says what the
+/// field does and shows the document and the variables whole, so nobody is asked about a
+/// mutation without seeing it.
+#[test]
+fn every_graphql_route_card_shows_the_change_the_document_and_the_variables_whole() {
+    let m = manifest_3();
+    let doc = "mutation($i:I!){FIELD(input:$i){clientMutationId}}";
+    let mut seen = 0;
+    for (app, path) in [("github", "/graphql"), ("github-ghes", "/api/graphql")] {
+        let section = m.apps.iter().find(|a| a.about.id == app).unwrap();
+        let routes: Vec<(&str, &str)> = section
+            .tools
+            .iter()
+            .flat_map(|t| [&t.read, &t.write])
+            .flatten()
+            .flat_map(|g| &g.items)
+            .flat_map(|t| &t.routes)
+            .filter_map(|r| {
+                Some((
+                    r.id.as_deref()?,
+                    r.graphql_fields.as_ref()?.first()?.as_str(),
+                ))
+            })
+            .collect();
+        assert_eq!(routes.len(), 41, "{app}");
+        for (id, field) in routes {
+            let query = doc.replace("FIELD", field);
+            let body = serde_json::to_vec(&json!({
+                "query": query, "variables": { "i": { "id": "N1", "body": "x" } }
+            }))
+            .unwrap();
+            let (s, why) = card_in(&m, app, id, "POST", path, path, &body);
+            assert_eq!(why, None, "{app} {id}: {s:?}");
+            let got = rows(&s);
+            assert_eq!(got.len(), 3, "{app} {id}: {got:?}");
+            assert_eq!(got[0].0, "Change", "{app} {id}");
+            assert!(!got[0].1.is_empty(), "{app} {id}");
+            assert_eq!(got[1], ("Document", query.as_str()), "{app} {id}");
+            assert_eq!(
+                got[2],
+                ("Variables", r#"{"i":{"id":"N1","body":"x"}}"#),
+                "{app} {id}"
+            );
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 82);
+}
+
+/// The raw card of Other changes shows the document of a GraphQL change that no route names,
+/// whole, or says it cannot.
+#[test]
+fn the_raw_card_of_other_changes_graphql_shows_the_document_whole() {
+    let m = manifest_3();
+    for (app, path) in [("github", "/graphql"), ("github-ghes", "/api/graphql")] {
+        let query =
+            "mutation{createProjectV2(input:{ownerId:\"O\",title:\"t\"}){clientMutationId}}";
+        let body = serde_json::to_vec(&json!({ "query": query })).unwrap();
+        let (s, why) = card_in(&m, app, "other_changes_graphql", "POST", path, path, &body);
+        assert_eq!(why, None, "{app}: {s:?}");
+        assert_eq!(
+            s.title,
+            "send a GraphQL change Aurora has no description for"
+        );
+        let text = format!("{s:?}");
+        assert!(text.contains("createProjectV2"), "{app}: {text}");
     }
 }

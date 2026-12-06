@@ -8,20 +8,21 @@
     body: '{"operation":"download","objects":[{"oid":"4d7a","size":5}]}'
   expect:
     app: github
-    tool: git_lfs_fetch
+    tool: read_code
+    route: git_lfs_fetch_batch
     upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } }
 - name: "git_lfs_fetch: asking which locks are whose"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/locks/verify", headers: { content-type: application/vnd.git-lfs+json }, body: '{"limit":100}' }
-  expect: { tool: git_lfs_fetch }
+  expect: { tool: read_code, route: git_lfs_fetch_locks_verify }
 - name: "git_lfs_fetch: the file locks of an Enterprise Server"
   connection: { instance_host: github.example.com, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://github.example.com/example/demo.git/info/lfs/locks?limit=100" }
-  expect: { app: github-ghes, tool: git_lfs_fetch }
+  expect: { app: github-ghes, tool: read_code, route: git_lfs_fetch_locks }
 - name: "git_lfs_fetch: an object an Enterprise Server keeps"
   connection: { instance_host: github.example.com, credentials: { access_token: "tok-git-1" } }
   request: { method: GET, url: "https://github.example.com/storage/lfs/16/objects/5c4b55" }
-  expect: { app: github-ghes, tool: git_lfs_fetch, upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } } }
+  expect: { app: github-ghes, tool: read_code, route: git_lfs_fetch_object, upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } } }
 - name: "negative git_lfs_fetch: a batch without an operation"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/objects/batch", headers: { content-type: application/vnd.git-lfs+json }, body: '{"objects":[]}' }
@@ -42,45 +43,51 @@
     headers: { content-type: "application/vnd.git-lfs+json; charset=utf-8" }
     body: '{"operation":"upload","transfers":["basic"],"ref":{"name":"refs/heads/main"},"objects":[{"oid":"4d7a","size":5},{"oid":"5e8b","size":7}],"hash_algo":"sha256"}'
   expect:
-    tool: git_lfs_push
+    tool: change_code
+    route: git_lfs_push_batch
     upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } }
-    summary: { title: "upload Git LFS files or change file locks", fields: { "Repository": "example/demo.git", "Request": "uploads Git LFS objects", "Note": "A new object will not upload: GitHub needs a credential the agent never gets.", "Objects": "2 objects, 12 bytes in total", "Ref": "refs/heads/main" } }
+    summary: { title: "upload Git LFS files", fields: { "Repository": "example/demo.git", "Request": "uploads Git LFS objects", "Note": "A new object will not upload: GitHub needs a credential the agent never gets.", "Objects": "2 objects, 12 bytes in total", "Ref": "refs/heads/main" } }
 - name: "git_lfs_push: confirming an object"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/objects/verify", headers: { content-type: application/vnd.git-lfs+json }, body: '{"oid":"4d7a","size":5}' }
   expect:
-    tool: git_lfs_push
-    summary: { title: "upload Git LFS files or change file locks", fields: { "Object": "4d7a", "Size in bytes": "5" } }
+    tool: change_code
+    route: git_lfs_push_verify
+    summary: { title: "confirm an uploaded Git LFS file", fields: { "Object": "4d7a", "Size in bytes": "5" } }
 - name: "git_lfs_push: locking a file"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/locks", headers: { content-type: application/vnd.git-lfs+json }, body: '{"path":"art/hero.psd"}' }
   expect:
-    tool: git_lfs_push
-    summary: { title: "upload Git LFS files or change file locks", fields: { "File to lock": "art/hero.psd" } }
+    tool: change_code
+    route: git_lfs_push_lock
+    summary: { title: "lock a file", fields: { "File to lock": "art/hero.psd" } }
 - name: "git_lfs_push: releasing a lock without force"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/locks/17/unlock", headers: { content-type: application/vnd.git-lfs+json }, body: '{"force":false}' }
   expect:
-    tool: git_lfs_push
-    summary: { title: "upload Git LFS files or change file locks", fields: { "Lock": "17", "Request": "releases a file lock of this account" } }
+    tool: change_code
+    route: git_lfs_push_unlock
+    summary: { title: "release a file lock of this account", fields: { "Lock": "17", "Request": "releases a file lock of this account" } }
 - name: "git_lfs_push: an object an Enterprise Server keeps"
   connection: { instance_host: github.example.com, credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://github.example.com/storage/lfs/16/objects/5c4b55", headers: { content-type: application/octet-stream, content-length: "5" }, body: "bytes" }
   expect:
     app: github-ghes
-    tool: git_lfs_push
-    summary: { title: "upload Git LFS files or change file locks", fields: { "Request": "uploads one Git LFS object (its content is not shown)", "Storage area": "16", "Object": "5c4b55", "Size in bytes": "5" } }
+    tool: change_code
+    route: git_lfs_push_object
+    summary: { title: "upload one Git LFS file", fields: { "Request": "uploads one Git LFS object (its content is not shown)", "Storage area": "16", "Object": "5c4b55", "Size in bytes": "5" } }
 - name: "negative git_lfs_push: a release by force"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/locks/17/unlock", headers: { content-type: application/vnd.git-lfs+json }, body: '{"force":true}' }
-  expect: { app: github, tool: git_lfs_force_unlock }
+  expect: { app: github, tool: delete_or_overwrite, route: git_lfs_force_unlock }
 - name: "git_lfs_force_unlock: releasing a lock by force"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/locks/17/unlock", headers: { content-type: application/vnd.git-lfs+json }, body: '{"force":true,"ref":{"name":"refs/heads/main"}}' }
   expect:
-    tool: git_lfs_force_unlock
+    tool: delete_or_overwrite
+    route: git_lfs_force_unlock
     summary: { title: "release a file lock by force", fields: { "Repository": "example/demo.git", "Lock": "17", "Breaks another person's lock": "true", "Ref": "refs/heads/main" } }
 - name: "negative git_lfs_force_unlock: a release without force"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/locks/17/unlock", headers: { content-type: application/vnd.git-lfs+json }, body: '{"force":false}' }
-  expect: { app: github, tool: git_lfs_push }
+  expect: { app: github, tool: change_code, route: git_lfs_push_unlock }

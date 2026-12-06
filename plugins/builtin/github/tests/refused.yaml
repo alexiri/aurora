@@ -3,4 +3,4 @@
 - name: "refused repository deletion: DELETE /repos/{owner}/{repo} selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo" }
-  expect: { app: github }
+  expect: { refused: app_path_refused, app: github }

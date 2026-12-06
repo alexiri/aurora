@@ -757,3 +757,233 @@ async fn a_failing_activation_leaves_grants_rules_and_approvals_untouched() {
     assert_eq!(cv.approval_state(waiting).await.0, "pending");
     assert!(cv.audit("grant.converted_by_app").await.is_empty());
 }
+
+/// GitHub 3.0.0 (the shipped package) over 2.9.0 (the fixture of the previous version), with a
+/// custom grant naming `graphql_mutation` and `merge_pull`, a full grant, a block rule naming
+/// `merge_pull` and one naming `graphql_mutation`, and a waiting approval: the version is held for
+/// an administrator, and after the approval the grants are what the law says (P6-GL2-6).
+#[tokio::test]
+async fn github_3_0_0_converts_from_2_9_0() {
+    use aurora_registry::Manifest;
+    let root = env!("CARGO_MANIFEST_DIR");
+    let load = |p: &str| {
+        std::fs::read_to_string(format!("{root}/{p}"))
+            .unwrap()
+            .replace("publisher: aurora", "publisher: acme")
+    };
+    // The fixture names an operations file of its own release; only its tools matter here.
+    let old_yaml = load("../../crates/aurora-registry/tests/fixtures/previous/github-2.9.0.yaml")
+        .replace("      operations: operations.json\n", "");
+    let new_yaml = load("../../plugins/builtin/github/plugin.yaml");
+    // Both manifests declare hooks, so both archives carry a hook component: the fixture guest
+    // stands in for GitHub's, which the conversion does not exercise.
+    let wasm = crate::connect::hooks_wasm();
+    let old_m = Manifest::parse(&old_yaml, "9.9.9").unwrap();
+    let new_m = Manifest::parse(&new_yaml, "9.9.9").unwrap();
+    assert_eq!(new_m.package.version, "3.0.0");
+
+    let w = crate::grants_roles::world_without_package().await;
+    let u = w.h.user("root4@x.io", true).await;
+    let (_, tok) = w.h.good_session(u).await;
+    let a = Admin::trust(&w.h, cookie(&tok)).await;
+    let v = a.upload_with(&old_yaml, &[("hooks.wasm", &wasm)]).await;
+    assert_eq!(v["status"], "pending_approval", "{}", v["violations"]);
+    assert_eq!(a.act(&v["id"], "approve").await.0, 200);
+
+    let conn = Uuid::now_v7();
+    sqlx::query("INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref, access) VALUES ($1,$2,NULL,'github','github',$3,'GitHub','active','x','write')")
+        .bind(conn).bind(w.org).bind(&old_m.package.version).execute(w.h.pool()).await.unwrap();
+    let custom = w.agent;
+    let full = w.h.byo_agent(w.org, w.ws, "full", "full").await;
+    let put = |agent: Uuid, body: Value| {
+        let w = &w;
+        async move {
+            let (s, v) = w
+                .call(
+                    Method::PUT,
+                    &format!("/v1/agents/{agent}/grants/connections/{conn}"),
+                    Some(body),
+                )
+                .await;
+            assert_eq!(s, 200, "{v}");
+        }
+    };
+    let allow_old = [
+        "list_issues",
+        "get_issue",
+        "create_issue",
+        "merge_pull",
+        "graphql_mutation",
+        "git_push",
+        "git_fetch",
+    ];
+    let ask_old = ["create_ref", "git_lfs_force_unlock"];
+    put(
+        custom,
+        json!({"mode":"custom","allow_tools":allow_old,"ask_tools":ask_old}),
+    )
+    .await;
+    put(full, json!({"mode":"full"})).await;
+    let u = format!("/v1/orgs/{}/policy", w.org);
+    let (s, r) = w
+        .call(
+            Method::PUT,
+            &format!("{u}/draft"),
+            Some(json!({"revision": 0, "default_action": "none", "rules": [
+                {"name": "no merges", "action": "block",
+                 "targets": [{"type": "app", "app_id": "github", "tools": ["merge_pull"]}]},
+                {"name": "no raw graphql", "action": "block",
+                 "targets": [{"type": "app", "app_id": "github", "tools": ["graphql_mutation"]}]}]})),
+        )
+        .await;
+    assert_eq!(s, 200, "{r}");
+    let (s, r) = w
+        .call(
+            Method::POST,
+            &format!("{u}/publish"),
+            Some(json!({"revision": 1})),
+        )
+        .await;
+    assert_eq!(s, 200, "{r}");
+    let waiting = waiting_row(&w, "github", custom, conn, "create_issue", false).await;
+
+    // The shipped package: every file of its folder a release archive holds.
+    let base = std::path::Path::new(root).join("../../plugins/builtin/github");
+    let mut files: Vec<_> = ship_files(&base)
+        .into_iter()
+        .filter(|f| !f.0.starts_with("overlay/") && !f.0.starts_with("hooks/"))
+        .collect();
+    files.push(("hooks.wasm".to_owned(), wasm.clone(), false));
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(p, b, _)| (p.as_str(), b.as_slice()))
+        .collect();
+    let exec: Vec<&str> = files.iter().filter(|f| f.2).map(|f| f.0.as_str()).collect();
+    let v = a.upload_with_exec(&new_yaml, &refs, &exec).await;
+    assert_eq!(v["version"], "3.0.0", "{v}");
+    assert_eq!(v["status"], "pending_approval", "{v}");
+    assert_eq!(v["status_reason"], "converts_grants", "{v}");
+    let st = a.status(&v["id"]).await;
+    let app = st["impact"]["by_app"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["app_id"] == "github")
+        .unwrap_or_else(|| panic!("{st}"));
+    assert_eq!(app["rules_block_rewritten"], 2, "{app}");
+    assert_eq!(app["approvals_expired"], 1, "{app}");
+    assert!(
+        app["grants_to_convert"].as_i64().unwrap_or(0)
+            + app["tools_converted"].as_i64().unwrap_or(0)
+            > 0,
+        "{app}"
+    );
+    assert_eq!(st["impact"]["approvals_expired"], 1, "{st}");
+    let kinds: Vec<&str> = st["widenings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"role_added"), "{kinds:?}");
+    assert!(kinds.contains(&"route_added"), "{kinds:?}");
+
+    let (s, b) = a.act(&v["id"], "approve").await;
+    assert_eq!(s, 200, "{b}");
+
+    // The law, checked against the two manifests themselves.
+    let mapping = aurora_registry::diff::old_tools_of(&new_m, &old_m);
+    let (mode, allow, ask): (String, Vec<String>, Vec<String>) = sqlx::query_as(
+        "SELECT mode, allow_tools, ask_tools FROM grants WHERE agent_id = $1 AND connection_id = $2",
+    )
+    .bind(custom)
+    .bind(conn)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(mode, "custom");
+    for t in &allow {
+        let olds = &mapping[t];
+        assert!(
+            !olds.is_empty() && olds.iter().all(|o| allow_old.contains(&o.as_str())),
+            "{t} is Allowed but its old tools {olds:?} were not all Allowed"
+        );
+    }
+    for t in &ask {
+        let olds = &mapping[t];
+        assert!(
+            olds.iter()
+                .any(|o| allow_old.contains(&o.as_str()) || ask_old.contains(&o.as_str())),
+            "{t} asks with no old tool Allowed or asking: {olds:?}"
+        );
+    }
+    // Merge had only `merge_pull` and `graphql_mutation`, both Allowed.
+    assert!(allow.contains(&"merge".to_owned()), "{allow:?}");
+    // Comment had `graphql_mutation` Allowed but its own endpoint tools not: it asks.
+    assert!(
+        ask.contains(&"comment".to_owned()) && !allow.contains(&"comment".to_owned()),
+        "{allow:?} {ask:?}"
+    );
+    // Delete or overwrite takes `git_lfs_force_unlock`, which only asked: a mixed tool asks.
+    assert!(
+        ask.contains(&"delete_or_overwrite".to_owned())
+            && !allow.contains(&"delete_or_overwrite".to_owned()),
+        "{allow:?} {ask:?}"
+    );
+    assert!(
+        !allow.contains(&"other_changes".to_owned()),
+        "an always tool is never Allowed"
+    );
+    assert!(!allow.contains(&"other_reads".to_owned()) && !ask.contains(&"other_reads".to_owned()));
+
+    // The full grant stays full.
+    let fm: String =
+        sqlx::query_scalar("SELECT mode FROM grants WHERE agent_id = $1 AND connection_id = $2")
+            .bind(full)
+            .bind(conn)
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap();
+    assert_eq!(fm, "full");
+
+    // Each block rule blocks every tool its old id maps to: Merge for `merge_pull`, the seven
+    // tools that hold GraphQL changes for `graphql_mutation`.
+    for (rule, old, expect) in [
+        ("no merges", "merge_pull", 1),
+        ("no raw graphql", "graphql_mutation", 7),
+    ] {
+        let tools: Vec<Value> =
+            sqlx::query_scalar("SELECT targets->0->'tools' FROM policy_rules WHERE name = $1")
+                .bind(rule)
+                .fetch_all(w.h.pool())
+                .await
+                .unwrap();
+        let want: Vec<&String> = mapping
+            .iter()
+            .filter(|(_, o)| o.contains(old))
+            .map(|(t, _)| t)
+            .collect();
+        assert_eq!(want.len(), expect, "{old}: {want:?}");
+        assert!(!tools.is_empty());
+        for t in tools {
+            let got: Vec<String> = serde_json::from_value(t).unwrap();
+            for x in &want {
+                assert!(got.contains(x), "{rule}: {x} missing from {got:?}");
+            }
+            assert!(
+                !got.iter().any(|g| g == old),
+                "{rule}: the old id is gone from {got:?}"
+            );
+        }
+    }
+    let (status, reason): (String, Option<String>) =
+        sqlx::query_as("SELECT status, expired_reason FROM approvals WHERE id = $1")
+            .bind(waiting)
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        (status.as_str(), reason.as_deref()),
+        ("expired", Some("app_updated"))
+    );
+}

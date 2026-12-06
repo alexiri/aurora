@@ -1723,3 +1723,153 @@ async fn an_account_without_a_base_path_is_unchanged_and_an_invalid_one_sends_no
         "something was sent for an invalid base path"
     );
 }
+
+/// The shipped operations file of a GitHub app, each entry as the gateway writes it into the
+/// sandbox's `api.json` (fields the file leaves out take the defaults of `op`).
+fn github_operations(app: &str) -> Vec<Value> {
+    let p = format!(
+        "{}/../../plugins/builtin/github/agent/{app}/operations.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let file: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    file["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| {
+            let mut full = op("x", "GET", "/", json!({}));
+            for (k, v) in o.as_object().unwrap() {
+                full[k] = v.clone();
+            }
+            full
+        })
+        .collect()
+}
+
+/// (P6-GL2-6) The operations GitHub 3.0.0 ships for both apps: no GraphQL operation, the two ref
+/// writes take a branch name as one path segment and send what they declare, and the call for a
+/// tag or a branch with a slash is the `--path` form the summary names.
+#[tokio::test]
+async fn github_operations_list_the_ref_writes_and_no_graphql_and_send_what_they_declare() {
+    for (app, prefix) in [("github", ""), ("github-ghes", "/api/v3")] {
+        let ops = github_operations(app);
+        let ids: Vec<&str> = ops.iter().map(|o| o["id"].as_str().unwrap()).collect();
+        assert!(
+            ids.contains(&"delete_ref") && ids.contains(&"update_ref"),
+            "{app}"
+        );
+        assert!(
+            ops.iter()
+                .all(|o| !o["path"].as_str().unwrap().contains("graphql")),
+            "{app}: no GraphQL operation"
+        );
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len(), "{app}: ids are unique");
+        for o in &ops {
+            let path = o["path"].as_str().unwrap();
+            assert!(
+                path.starts_with(&format!("{prefix}/"))
+                    && (prefix.is_empty() || !path.starts_with("//")),
+                "{app}: {path}"
+            );
+        }
+
+        let m = mock(|_, _| Resp::json(200, &json!({"ok": true}))).await;
+        let s = sandbox(&format!("gh-{app}"));
+        write_api(&s.apps, "gh", &api_doc(m.port, 1, json!(ops)));
+        let o = agent_cli::execute(
+            &s.env,
+            &s.apps,
+            call("gh", &["delete_ref", "owner=o", "repo=r", "branch=feat"]),
+        )
+        .await;
+        assert_eq!(o.code, 0, "{app}: {}", o.err);
+        let o = agent_cli::execute(
+            &s.env,
+            &s.apps,
+            call(
+                "gh",
+                &[
+                    "update_ref",
+                    "owner=o",
+                    "repo=r",
+                    "branch=feat",
+                    "sha=abc123",
+                    "force=true",
+                ],
+            ),
+        )
+        .await;
+        assert_eq!(o.code, 0, "{app}: {}", o.err);
+        let seen = m.seen();
+        assert_eq!(seen[0].method, "DELETE");
+        assert_eq!(
+            seen[0].target,
+            format!("{prefix}/repos/o/r/git/refs/heads/feat")
+        );
+        assert!(seen[0].body.is_empty());
+        assert_eq!(seen[1].method, "PATCH");
+        assert_eq!(
+            seen[1].target,
+            format!("{prefix}/repos/o/r/git/refs/heads/feat")
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&seen[1].body).unwrap(),
+            json!({"sha": "abc123", "force": true})
+        );
+        // A name with a slash is one segment on the wire, never a longer path.
+        let o = agent_cli::execute(
+            &s.env,
+            &s.apps,
+            call("gh", &["delete_ref", "owner=o", "repo=r", "branch=a/b"]),
+        )
+        .await;
+        assert_eq!(o.code, 0, "{app}: {}", o.err);
+        assert_eq!(
+            m.seen()[2].target,
+            format!("{prefix}/repos/o/r/git/refs/heads/a%2Fb")
+        );
+        // What the operation does not declare is refused before anything is sent.
+        for bad in [
+            vec![
+                "update_ref",
+                "owner=o",
+                "repo=r",
+                "branch=feat",
+                "force=true",
+            ],
+            vec![
+                "update_ref",
+                "owner=o",
+                "repo=r",
+                "branch=feat",
+                "sha=a",
+                "extra=1",
+            ],
+            vec!["delete_ref", "owner=o", "repo=r"],
+        ] {
+            let o = agent_cli::execute(&s.env, &s.apps, call("gh", &bad)).await;
+            assert_eq!(o.code, 2, "{app}: {bad:?}");
+        }
+        assert_eq!(m.seen().len(), 3, "{app}: refused calls send nothing");
+        // The tag form the summary names: an explicit path and method.
+        let o = agent_cli::execute(
+            &s.env,
+            &s.apps,
+            set!(
+                call("gh", &[]),
+                path = Some(format!("{prefix}/repos/o/r/git/refs/tags/v1")),
+                method = Some("DELETE".into())
+            ),
+        )
+        .await;
+        assert_eq!(o.code, 0, "{app}: {}", o.err);
+        assert_eq!(m.seen()[3].method, "DELETE");
+        assert_eq!(
+            m.seen()[3].target,
+            format!("{prefix}/repos/o/r/git/refs/tags/v1")
+        );
+    }
+}

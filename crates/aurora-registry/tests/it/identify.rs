@@ -344,8 +344,8 @@ fn git_over_https_still_selects_the_git_tools() {
     for (package, app, host) in [
         ("gitlab-1.20.0", "gitlab", "gitlab.com"),
         ("gitlab-1.20.0", "gitlab", "gitlab.example.org"),
-        ("github", "github", "github.com"),
-        ("github", "github-ghes", "ghes.example.org"),
+        ("github-2.9.0", "github", "github.com"),
+        ("github-2.9.0", "github-ghes", "ghes.example.org"),
     ] {
         for repo in ["/group/demo.git", "/group/demo", "/api-team/api.git"] {
             for (suffix, query, method, tool) in [
@@ -506,7 +506,7 @@ fn gitlab_lfs_a_release_by_force_is_its_own_tool() {
 fn a_path_under_a_dash_segment_is_no_git_tool() {
     for (package, app, host) in [
         ("gitlab-1.20.0", "gitlab", "gitlab.com"),
-        ("github", "github", "github.com"),
+        ("github-2.9.0", "github", "github.com"),
     ] {
         for (path, query, method) in [
             ("/g/r/-/x.git/git-upload-pack", None, "POST"),

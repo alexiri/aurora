@@ -1,0 +1,143 @@
+# Pushes to github.com: Change code unless the update list deletes a ref, moves a tag or cannot be read for
+# certain: then Delete or overwrite, and doubt is always the stricter tool.
+- name: "push: the discovery of a push is Change code and changes nothing"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://github.com/example/demo.git/info/refs?service=git-receive-pack" }
+  expect:
+    app: github
+    tool: change_code
+    route: git_push
+    summary: { fields: { "Branches and tags": "No branch or tag is changed.\nA forced update looks like any update; no file is shown." } }
+- name: "push: the probe of a large push is Change code"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "0000"
+  expect:
+    tool: change_code
+    route: git_push
+    summary: { fields: { "Branches and tags": "No branch or tag is changed.\nA forced update looks like any update; no file is shown." } }
+- name: "push: creating a branch is Change code"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00720000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/new\0report-status0000"
+  expect:
+    tool: change_code
+    route: git_push
+    summary: { fields: { "Branches and tags": "created refs/heads/new\nA forced update looks like any update; no file is shown." } }
+- name: "push: updating a branch is Change code"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00731111111111111111111111111111111111111111 2222222222222222222222222222222222222222 refs/heads/main\0report-status0000"
+  expect:
+    tool: change_code
+    route: git_push
+    summary: { fields: { "Branches and tags": "updated refs/heads/main\nA forced update looks like any update; no file is shown." } }
+- name: "push: deleting a branch is Delete or overwrite"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00731111111111111111111111111111111111111111 0000000000000000000000000000000000000000 refs/heads/gone\0report-status0000"
+  expect:
+    tool: delete_or_overwrite
+    route: git_push_delete
+    summary: { fields: { "Owner": "example", "Repository": "demo.git", "Branches and tags": "deleted refs/heads/gone\nA forced update looks like any update; no file is shown." } }
+- name: "push: creating a tag is Change code"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00700000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/tags/v1\0report-status0000"
+  expect:
+    tool: change_code
+    route: git_push
+    summary: { fields: { "Branches and tags": "created refs/tags/v1\nA forced update looks like any update; no file is shown." } }
+- name: "push: moving a tag is Delete or overwrite"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00701111111111111111111111111111111111111111 2222222222222222222222222222222222222222 refs/tags/v1\0report-status0000"
+  expect:
+    tool: delete_or_overwrite
+    route: git_push_delete
+    summary: { fields: { "Branches and tags": "moved refs/tags/v1 to another commit\nA forced update looks like any update; no file is shown." } }
+- name: "push: deleting a tag is Delete or overwrite"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00701111111111111111111111111111111111111111 0000000000000000000000000000000000000000 refs/tags/v1\0report-status0000"
+  expect:
+    tool: delete_or_overwrite
+    route: git_push_delete
+- name: "push: several refs without a delete are Change code"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00700000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/a\0report-status00620000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/b0000"
+  expect:
+    tool: change_code
+    route: git_push
+    summary: { fields: { "Branches and tags": "created refs/heads/a\ncreated refs/heads/b\nA forced update looks like any update; no file is shown." } }
+- name: "push: several refs with one delete are Delete or overwrite"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00700000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/a\0report-status00621111111111111111111111111111111111111111 0000000000000000000000000000000000000000 refs/heads/b0000"
+  expect:
+    tool: delete_or_overwrite
+    route: git_push_delete
+    summary: { fields: { "Branches and tags": "created refs/heads/a\ndeleted refs/heads/b\nA forced update looks like any update; no file is shown." } }
+- name: "push: a signed push is not read and is Delete or overwrite"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "001bpush-cert\0report-status0000"
+  expect:
+    tool: delete_or_overwrite
+    route: git_push_delete
+    summary: { fields: { "Branches and tags": "The branches and tags this push changes could not be read.\nA forced update looks like any update; no file is shown." } }
+- name: "push: a wrong media type is not read and is Delete or overwrite"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: text/plain }
+    body: "00720000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/new\0report-status0000"
+  expect: { tool: delete_or_overwrite, route: git_push_delete }
+- name: "push: a truncated list is not read and is Delete or overwrite"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://github.com/example/demo.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00720000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/ne"
+  expect: { tool: delete_or_overwrite, route: git_push_delete }
+- name: "push: a git request to the API host is no push (Other changes refuses a body that is not JSON)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.github.com/repos/example/demo/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "0000"
+  expect: { refused: tool_body_refused }

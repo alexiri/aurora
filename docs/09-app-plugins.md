@@ -1016,7 +1016,8 @@ the fallback is the escape hatch, so it is opted into (read) or always held (wri
 match **if its hardening were ignored**, is refused as it is today and **never falls through** to a fallback
 tool. Hardening is what makes a route narrower than its pattern: a format suffix on the last segment (any
 `.…`, the dot also as `%2E`, for an app with `grants.refuse_format_suffix`), a `number_segments` segment that
-is not plain digits or has a leading zero, and (FIX-343, already so) a `when_body` that picks no route. Not a
+is not plain digits or has a leading zero, the **case** of a literal segment of the path (`…/PULLS/1/MERGE`: GitHub
+routes it as Merge, and where a server answers 404 for it nothing is lost), and (FIX-343, already so) a `when_body` that picks no route. Not a
 near miss: the host, the method or the path shape being different; a `params` classifier that does not hold;
 an `except_path` hit; and a `graphql_fields` list that does not name the document's one field (that is the
 intended way to a `graphql: mutation` route without `graphql_fields`, below). A route that **matched** and then refused the query or the body
@@ -1043,7 +1044,9 @@ rule would allow the request and whatever credential wins (the connection's, a g
 path as every tool sees it (the one normalisation of `06`), with the same hardening as the tools: with
 `grants.refuse_format_suffix` an entry also refuses the address with a format suffix taken off its last
 segment (`…/protected_branches.json`), and a `*` takes any segment, so a number with a leading zero or
-a suffix does not escape a pattern that names a number. Refusal: `403 blocked_by_policy`,
+a suffix does not escape a pattern that names a number. The literal segments of an entry compare without
+ASCII case (GitHub routes `…/HOOKS` as `…/hooks`; on a server that does not, the capital spelling is a 404 and
+nothing is lost), so an upper-case spelling does not escape either. Refusal: `403 blocked_by_policy`,
 `details.reason = "app_path_refused"`, the entry's `methods` and `path` and the app's `message` in the text
 (no secret in it), never stripped or forwarded. A refused path is not a near miss for another route: it ends
 there. Each entry has a fixture that sends a request for it and one that sends the nearest request it does
