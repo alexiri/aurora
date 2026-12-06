@@ -1,4 +1,4 @@
--- P6-GL2-4A (P6-GITLAB2, D-572, D-573, C-1260, C-1261, SEC-203): role grants and the account's role limit.
+-- P6-GL2-4A (phase 6 roles, D-572, D-573, C-1260, C-1261, SEC-203): role grants and the account's role limit.
 --
 -- A connection grant may be `mode = 'role'`: `role_id` names a role of the app's active version (not a
 -- foreign key, roles live in the manifest) and `ask_changes` is the Ask before changes choice. Both are set

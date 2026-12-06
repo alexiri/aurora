@@ -561,7 +561,7 @@ async fn choices(
                     _ => fits = false,
                 }
             }
-            // For an app with roles (the per-endpoint ids of GitLab 1.x and GitHub 2.x are gone
+            // For an app with roles (the per-endpoint ids of an earlier major version are gone
             // after the upgrade) a split that names a missing tool is not guessed at. An app
             // without roles keeps its older behaviour: the missing tools are cut and named.
             if !roles.is_empty() && custom.as_ref().is_some_and(|c| !c.dropped_tools.is_empty()) {
