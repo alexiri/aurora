@@ -208,6 +208,9 @@ describe("tools restricted to a connect method", () => {
     connect_methods,
     scopes: [],
     wildcard: false,
+    default: "on",
+    fallback: false,
+    routes: [],
   });
   const all = [tool("get_repo", []), tool("get_authenticated_user", ["token", "oauth"]), tool("list_installation_repos", ["github_app"])];
 
