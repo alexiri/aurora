@@ -97,10 +97,10 @@
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/admin/tsdb/snapshot%3F/api/v1/query" }
   expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: an upper-case variant of a tool path selects no tool (paths are case-sensitive)"
+- name: "proxy boundary: an upper-case variant of a tool path selects no tool and is refused as a near miss (paths are case-sensitive; another case of a named route never reaches anything else)"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/API/V1/QUERY" }
-  expect: { app: grafana, no_tool: true }
+  expect: { app: grafana, no_tool: true, refused: app_untooled_blocked }
 - name: "proxy boundary: one trailing slash is the same path (FIX-109), still the query tool and still GET only"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/query/?query=up" }
