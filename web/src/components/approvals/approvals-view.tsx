@@ -13,6 +13,7 @@ import { MoreNotShown } from "@/components/ui/more-not-shown";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { Select } from "@/components/ui/select";
+import { TechnicalDetails } from "@/components/ui/technical-details";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tabs, tabId, tabPanelId } from "@/components/ui/tabs";
 import {
@@ -468,6 +469,14 @@ function HistoryTab({ wsId }: { wsId: string }) {
                 <Td>
                   {a.sentence.agent.name} wants to {a.sentence.action}
                   {a.sentence.app ? ` in ${a.sentence.app.name}` : ""}
+                  {/* (P6-GL2-4B, C-1264) A row written before a conversion: the tool's name where the API resolved the stored id,
+                      else the id as stored under Technical details. Nothing reads "unknown". */}
+                  {a.tool?.name ? <span className="mt-0.5 block text-xs text-ink-2">{a.tool.name}</span> : null}
+                  {!a.tool && a.tool_id ? (
+                    <TechnicalDetails className="text-xs" bodyClassName="mt-0.5 break-all font-mono">
+                      Stored as {a.tool_id}
+                    </TechnicalDetails>
+                  ) : null}
                 </Td>
                 <Td>
                   <Badge tone={a.status === "approved" ? "accent" : a.status === "denied" ? "danger" : "neutral"}>{a.status}</Badge>

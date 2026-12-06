@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalsView } from "@/components/approvals/approvals-view";
 import { applyApprovalEvent } from "@/lib/api/approvals";
 import { json } from "./support/api";
+import { seedMoreControls } from "./support/render";
 
 const mk = (id: string, over: Record<string, unknown> = {}) => ({
   id, org_id: "o", workspace_id: "w1", status: "pending", method: "POST", host: "api.x.com", path: "/v1",
@@ -52,8 +53,9 @@ beforeEach(() => {
   );
 });
 
-function show() {
+function show(moreControls = false) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (moreControls) seedMoreControls(qc, true);
   render(
     <QueryClientProvider client={qc}>
       <ApprovalsView wsId="w1" />
@@ -256,6 +258,20 @@ describe("approvals", () => {
     expect(screen.queryByRole("button", { name: /Answer later/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Block" })).toBeInTheDocument();
+  });
+
+  it("(P6-GL2-4B, C-1264) the history reads an old row as its tool, or shows the stored id under Technical details", async () => {
+    const done = (id: string, over: Record<string, unknown>) => mk(id, { status: "approved", decided_at: "2026-01-02T00:00:00Z", ...over });
+    routes["GET /v1/workspaces/w1/approvals"] = () =>
+      json(200, { items: [done("h1", { tool_id: "old_comment", tool: { id: "comment", name: "Comment" } }), done("h2", { tool_id: "gone_tool" })], next_cursor: null });
+    // Technical details are for Set up altitude and above (Show more controls on).
+    show(true);
+    fireEvent.click(await screen.findByRole("tab", { name: "History" }));
+    expect(await screen.findByText("Comment")).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Approval history" });
+    expect(table.textContent).toContain("Stored as gone_tool");
+    expect(table.textContent).not.toContain("old_comment");
+    expect(table.textContent).not.toMatch(/unknown/i);
   });
 
   it("(P6-GL2-4B) an answer without always_allow, covers or asked_by.always reads as before", async () => {
