@@ -110,6 +110,10 @@ fn cred_kind(k: CredentialKind) -> &'static str {
 }
 
 /// Per-request facts shared by the log row and the post hook.
+/// What an agent is told besides the usual answer when a hold on a request that has no
+/// description was denied or expired.
+const RAW_CARD_SENTENCE: &str = " This request has no description in Aurora, so a person has to read the raw request to decide, every time. If what you want has a named operation, use it instead (`aurora-agent search <words>`): those are shown in plain words and a person can allow them ahead of time.";
+
 pub(crate) struct AppWords<'a> {
     id: Option<&'a str>,
     name: Option<&'a str>,
@@ -1880,12 +1884,20 @@ impl PolicyHandler {
         // (P4-011B-1, C-820) Whether an approval of this request could be parked, as far as it
         // can be told without the whole body: every condition of `07 §Park and resume` but the
         // complete body and the speaker, which are checked where the body is read.
+        // (P6-GL2-2, SEC-201) A request held on a raw card (one no route describes) is never
+        // parked: a person reads the raw request each time it is asked, never ahead of time.
+        let raw_card = app_match
+            .as_ref()
+            .zip(ctx.route_id.as_deref())
+            .and_then(|(m, r)| m.app.approvals.get(r))
+            .is_some_and(|a| a.raw);
         let park_on = match &self.holds {
             Some(holds)
                 if d.verdict == Verdict::NeedsApproval && released.is_none() && !granted =>
             {
                 let cfg = holds.park_config();
                 let eligible = cfg.enabled
+                    && !raw_card
                     && identity.kind == CredentialKind::Context
                     && identity.byo.is_none()
                     && identity.turn_id.is_some()
@@ -2230,7 +2242,10 @@ impl PolicyHandler {
                     let err = ApiError::new(
                         StatusCode::FORBIDDEN,
                         "manual_approval_denied",
-                        "A reviewer denied this request. Do not retry it unchanged.",
+                        format!(
+                            "A reviewer denied this request. Do not retry it unchanged.{}",
+                            if raw_card { RAW_CARD_SENTENCE } else { "" }
+                        ),
                     )
                     .with_details(json!({ "approval_id": id }));
                     return Outcome::Respond(self.refuse(
@@ -2243,7 +2258,10 @@ impl PolicyHandler {
                     let err = ApiError::new(
                         StatusCode::FORBIDDEN,
                         "manual_approval_expired",
-                        "No reviewer decided in time, so this request was not sent.",
+                        format!(
+                            "No reviewer decided in time, so this request was not sent.{}",
+                            if raw_card { RAW_CARD_SENTENCE } else { "" }
+                        ),
                     )
                     .with_details(json!({ "approval_id": id }));
                     return Outcome::Respond(self.refuse(

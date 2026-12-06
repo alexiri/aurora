@@ -124,6 +124,10 @@ pub enum AskedBy {
     Package {
         app_id: Option<String>,
         tool_id: Option<String>,
+        /// (P6-GL2-2, SEC-201) The tool is `approval: always`: every request is asked about and
+        /// "Always allow" is never offered. Absent = false.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        always: bool,
     },
 }
 

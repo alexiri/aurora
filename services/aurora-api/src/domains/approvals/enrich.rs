@@ -73,9 +73,14 @@ pub async fn enrich(s: &AppState, chooser: Option<Uuid>, items: &mut [Approval])
         let Some(logical) = a.rule_logical_id else {
             // (P5-TOOLASK, C-1043) Held by the package's `approval: ask` default.
             if a.rule_name.as_deref() == Some(aurora_policy::eval::PACKAGE_ASK_REASON) {
+                let always = entry
+                    .zip(a.tool_id.as_deref())
+                    .and_then(|(e, tool)| apps::tools(e).into_iter().find(|t| t.id == tool))
+                    .is_some_and(|t| t.approval.as_deref() == Some("always"));
                 a.asked_by = Some(AskedBy::Package {
                     app_id: app_id.clone(),
                     tool_id: a.tool_id.clone(),
+                    always,
                 });
             }
             continue;
@@ -138,7 +143,11 @@ pub async fn enrich(s: &AppState, chooser: Option<Uuid>, items: &mut [Approval])
                         v
                     }
                 };
-                a.can_always_allow = can;
+                // (P6-GL2-2, SEC-201) Never for a tool the app always asks about.
+                let always_tool = entry
+                    .and_then(|e| apps::tools(e).into_iter().find(|t| t.id == tool))
+                    .is_some_and(|t| t.approval.as_deref() == Some("always"));
+                a.can_always_allow = can && !always_tool;
             }
         }
     }
