@@ -34,15 +34,57 @@ export function levelSentence(level: Level, agent: string, sendOnly = false): st
   }
 }
 
+/** (P6-GL2-4B, C-1259) An app's roles, narrowest first; an answer from an older API has none and the three choices stay. */
+export type RoleInfo = { id: string; name: string; description: string; tools: string[] };
+export function rolesOf(account: { roles?: RoleInfo[] | null } | undefined): RoleInfo[] {
+  return account?.roles ?? [];
+}
+export function hasRoles(account: { roles?: RoleInfo[] | null } | undefined): boolean {
+  return rolesOf(account).length > 0;
+}
+
+/** A role picked in a control: the role and the "Ask before changes" choice (never shown for the narrowest role). */
+export type RolePick = { roleId: string; ask: boolean };
+
+/** The role's name for people; never its id (a role that is gone reads "A role"). */
+export function roleName(account: { roles?: RoleInfo[] | null } | undefined, roleId: string | null | undefined): string {
+  return rolesOf(account).find((r) => r.id === roleId)?.name ?? "A role";
+}
+
+/** The narrowest role has nothing to change, so it has no "ask" choice (Reader is Read only). */
+export function isNarrowestRole(account: { roles?: RoleInfo[] | null } | undefined, roleId: string | null | undefined): boolean {
+  const roles = rolesOf(account);
+  return roles.length > 0 && roles[0]!.id === roleId;
+}
+
+/** The `PUT` body of a role pick: `mode: "role"` with the ask choice (a narrowest role always says "ask"). */
+export function roleBody(account: { roles?: RoleInfo[] | null }, pick: RolePick): { mode: "role"; role_id: string; ask_changes: boolean } {
+  return { mode: "role", role_id: pick.roleId, ask_changes: isNarrowestRole(account, pick.roleId) ? true : pick.ask };
+}
+
+/** The first role (Reader) with Ask before changes: where a control starts. */
+export function defaultRolePick(account: { roles?: RoleInfo[] | null }): RolePick | null {
+  const first = rolesOf(account)[0];
+  return first ? { roleId: first.id, ask: true } : null;
+}
+
+/** What a saved role entry reads as: "Contributor, asks first", "Contributor, changes without asking", "Reader". */
+export function roleEntryLabel(account: { roles?: RoleInfo[] | null } | undefined, entry: Pick<AgentAccess, "role_id" | "ask_changes">): string {
+  const name = roleName(account, entry.role_id);
+  if (isNarrowestRole(account, entry.role_id)) return name;
+  return `${name}, ${entry.ask_changes === false ? "changes without asking" : "asks first"}`;
+}
+
 /** What one agent's entry says in the row: "Daneel · Read only". */
-export function entryText(entry: AgentAccess, account?: Pick<Account, "ref" | "levels"> & Partial<Pick<Account, "app">>): string {
+export function entryText(entry: AgentAccess, account?: (Pick<Account, "ref" | "levels"> & Partial<Pick<Account, "app" | "roles">>) | undefined): string {
   switch (entry.level) {
     case "read":
     case "ask":
     case "act":
       return `${entry.agent.name} · ${levelLabel(entry.level, account?.app?.send_only === true)}`;
+    case "role":
+      return `${entry.agent.name} · ${roleEntryLabel(account, entry)}`;
     case "custom":
-    case "role": // the words of a role entry are P6-GL2-4B's
       return `${entry.agent.name} · Custom`;
     case "use":
       // A read-only app has no levels and the grant level `use`: the pill still says "Read only".
@@ -94,7 +136,10 @@ export function splitWorkspaces<T extends { personal_of?: { id: string } | null 
 }
 
 /** What an agent's access reads as in the lowering confirmation: a choice, "Custom", or nothing left (C-990). */
-function loweredLabel(level: string): string {
+export function loweredLabel(level: string, account?: { roles?: RoleInfo[] | null }): string {
+  // (P6-GL2-4B, C-1261) A role id reads as the role's name; an id the account no longer lists reads as "Custom", never as the id.
+  const role = rolesOf(account).find((r) => r.id === level);
+  if (role) return role.name;
   return level in LEVEL_LABEL ? LEVEL_LABEL[level as Level] : level === "none" ? "No access" : "Custom";
 }
 
@@ -102,7 +147,7 @@ function loweredLabel(level: string): string {
  * The confirmation before a limit is lowered (C-937, C-990): one sentence per kind of change, "3 agents go from Change
  * without asking to Read only". An empty list says nothing changes.
  */
-export function loweringSentences(lowered: ReadonlyArray<{ from: string; to: string }>): string[] {
+export function loweringSentences(lowered: ReadonlyArray<{ from: string; to: string }>, account?: { roles?: RoleInfo[] | null }): string[] {
   const counts = new Map<string, { n: number; from: string; to: string }>();
   for (const l of lowered) {
     const key = `${l.from}>${l.to}`;
@@ -110,7 +155,7 @@ export function loweringSentences(lowered: ReadonlyArray<{ from: string; to: str
     if (c) c.n += 1;
     else counts.set(key, { n: 1, from: l.from, to: l.to });
   }
-  return [...counts.values()].map((c) => `${c.n} ${c.n === 1 ? "agent goes" : "agents go"} from ${loweredLabel(c.from)} to ${loweredLabel(c.to)}`);
+  return [...counts.values()].map((c) => `${c.n} ${c.n === 1 ? "agent goes" : "agents go"} from ${loweredLabel(c.from, account)} to ${loweredLabel(c.to, account)}`);
 }
 
 /** The agents that can use the account first-hand are the ones listed; "Not given" are the rest of an agent's view. */

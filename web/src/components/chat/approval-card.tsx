@@ -66,7 +66,7 @@ export function ApprovalCard({ ev, state, wsId }: { ev: TranscriptEvent; state: 
   const decidedAlways = (() => {
     for (const e of state.events) {
       if (e.type === "approval.decided" && s(e.payload.approval_id) === id && typeof e.payload.always === "object" && e.payload.always) {
-        return e.payload.always as { tool?: { name?: string }; also_approved?: number };
+        return e.payload.always as { tool?: { name?: string }; also_approved?: number; covers?: string | null };
       }
     }
     return null;
@@ -103,6 +103,7 @@ export function ApprovalCard({ ev, state, wsId }: { ev: TranscriptEvent; state: 
             action={s(ev.payload.action)}
             appName={s(ev.payload.app_name) || undefined}
             alsoApproved={typeof decidedAlways.also_approved === "number" ? decidedAlways.also_approved : 0}
+            covers={typeof decidedAlways.covers === "string" ? decidedAlways.covers : null}
             org={params?.org ?? ""}
             ws={params?.ws ?? ""}
           />

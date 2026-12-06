@@ -85,8 +85,29 @@ export function levelsForApp(app: Pick<AppDetail, "tools" | "app_restrictions"> 
 }
 
 /** The Done sentences of `14 §3`, one per access. `level` is null for a website or an app with no choice. */
-export function doneSentence({ agent, app, level, agentChosen, sendOnly = false }: { agent: string; app: string; level: Level | null; agentChosen: boolean; sendOnly?: boolean }): string {
+export function doneSentence({
+  agent,
+  app,
+  level,
+  agentChosen,
+  sendOnly = false,
+  role,
+}: {
+  agent: string;
+  app: string;
+  level: Level | null;
+  agentChosen: boolean;
+  sendOnly?: boolean;
+  /** (P6-GL2-4B) A role was given: its name, whether it asks first and whether it is the narrowest (Reader). */
+  role?: { name: string; ask: boolean; narrowest: boolean } | null;
+}): string {
   if (!agentChosen) return `${app} is connected. No agent can use it yet.`;
+  if (role) {
+    if (role.narrowest) return `${agent} can now read ${app}.`;
+    return role.ask
+      ? `${agent} can now read ${app}, and asks you before each change, as ${/^[aeiou]/i.test(role.name) ? "an" : "a"} ${role.name}.`
+      : `${agent} can now read and change ${app} without asking, as ${/^[aeiou]/i.test(role.name) ? "an" : "a"} ${role.name}.`;
+  }
   // A send-only app names the account: "Dani can now send to Ops alerts, and asks you first."
   if (sendOnly && level === "ask") return `${agent} can now send to ${app}, and asks you first.`;
   if (sendOnly && level === "act") return `${agent} can now send to ${app}, and sends without asking.`;

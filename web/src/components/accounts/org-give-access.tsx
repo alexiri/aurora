@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
-import { splitWorkspaces } from "@/lib/accounts";
+import { defaultRolePick, hasRoles, roleBody, splitWorkspaces, type RolePick } from "@/lib/accounts";
 import { type Account, type Level, usePutAccess } from "@/lib/api/accounts";
 import { errorMessage } from "@/lib/api/errors";
 import { useAgents, useMe, useWorkspaces } from "@/lib/api/queries";
@@ -16,6 +16,8 @@ import { useAgents, useMe, useWorkspaces } from "@/lib/api/queries";
 import { AccessChoice } from "./access-choice";
 
 type AgentRow = { id: string; name: string; handle: string; workspace: string };
+/** An agent's choice in the picker: a level, or (for an app with roles) a role with its ask choice. */
+type Pick = { level: Level; role: RolePick | null };
 
 /** One owned workspace: its agents as rows "<workspace> · <agent>", each ticked agent with its own access choice. */
 function WorkspaceRows({
@@ -34,10 +36,10 @@ function WorkspaceRows({
   wsName: string;
   account: Account;
   orgName?: string;
-  picks: Record<string, Level>;
+  picks: Record<string, Pick>;
   has: Set<string>;
   toggle: (agent: AgentRow) => void;
-  choose: (agentId: string, level: Level) => void;
+  choose: (agentId: string, pick: Pick) => void;
   disabled: boolean;
   register: (agents: AgentRow[]) => void;
 }) {
@@ -70,7 +72,17 @@ function WorkspaceRows({
             </label>
             {ticked ? (
               <div className="ml-6">
-                <AccessChoice account={account} orgName={orgName} agentName={a.name} legend={`What may ${a.name} do?`} value={picks[a.id]!} disabled={disabled} onChange={(l) => choose(a.id, l)} />
+                <AccessChoice
+                  account={account}
+                  orgName={orgName}
+                  agentName={a.name}
+                  legend={`What may ${a.name} do?`}
+                  value={picks[a.id]!.level}
+                  disabled={disabled}
+                  onChange={(l) => choose(a.id, { ...picks[a.id]!, level: l })}
+                  role={picks[a.id]!.role}
+                  onRoleChange={(r) => choose(a.id, { ...picks[a.id]!, role: r })}
+                />
               </div>
             ) : null}
           </li>
@@ -90,7 +102,7 @@ function OrgPicker({ account, orgId, orgName, onClose }: { account: Account; org
   const workspaces = useWorkspaces(orgId);
   const me = useMe();
   const put = usePutAccess();
-  const [picks, setPicks] = useState<Record<string, Level>>({});
+  const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [names, setNames] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ name: string; error: unknown } | null>(null);
@@ -110,7 +122,7 @@ function OrgPicker({ account, orgId, orgName, onClose }: { account: Account; org
     setPicks((cur) => {
       const next = { ...cur };
       if (a.id in next) delete next[a.id];
-      else next[a.id] = levels[0] ?? "read";
+      else next[a.id] = { level: levels[0] ?? "read", role: hasRoles(account) ? defaultRolePick(account) : null };
       return next;
     });
   const ids = Object.keys(picks);
@@ -120,7 +132,7 @@ function OrgPicker({ account, orgId, orgName, onClose }: { account: Account; org
     setError(null);
     for (const id of ids) {
       try {
-        await put.mutateAsync({ agentId: id, connectionId: account.ref.id, body: { level: picks[id]! } });
+        await put.mutateAsync({ agentId: id, connectionId: account.ref.id, body: picks[id]!.role ? roleBody(account, picks[id]!.role) : { level: picks[id]!.level } });
       } catch (e) {
         setError({ name: names[id] ?? "an agent", error: e });
         setSaving(false);
@@ -139,7 +151,7 @@ function OrgPicker({ account, orgId, orgName, onClose }: { account: Account; org
       {ordered.map((w) => (
         <fieldset key={w.id} className="min-w-0 space-y-1">
           <legend className="mb-1 text-sm font-semibold text-ink">{w.name}</legend>
-          <WorkspaceRows wsId={w.id} wsName={w.name} account={account} orgName={orgName} picks={picks} has={has} toggle={toggle} choose={(id, l) => setPicks((c) => ({ ...c, [id]: l }))} disabled={saving} register={register} />
+          <WorkspaceRows wsId={w.id} wsName={w.name} account={account} orgName={orgName} picks={picks} has={has} toggle={toggle} choose={(id, p) => setPicks((c) => ({ ...c, [id]: p }))} disabled={saving} register={register} />
         </fieldset>
       ))}
       {error ? (

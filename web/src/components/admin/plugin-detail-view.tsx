@@ -29,6 +29,7 @@ import {
 
 import { AGENT_CONTENT_ID, AgentContentSection, SkillsChangedLine, packageHasAgentContent } from "./agent-content-section";
 import { ViolationList, packageName, statusTone } from "./plugins-view";
+import { ConversionReview, convertsAccess } from "./conversion-review";
 
 // "impact" joins the mandatory review of a pending major upgrade (RFE-022, 09 §10).
 // "conversions" joins it when the version converts agent grants (P4-GRANTS, D-123, 09 §10).
@@ -84,6 +85,9 @@ const PLAIN_WIDENINGS = new Set([
   "blocklist",
   "scopes",
   "refusal",
+  // (P6-GL2-4B, C-1266) A tool that now reaches further, or a role that gains a tool: whole sentences.
+  "route",
+  "role",
 ]);
 
 function reconnectLine(n: number): string {
@@ -152,7 +156,9 @@ export function PluginReview({ plugin }: { plugin: PluginPackage }) {
     });
   const impact = plugin.impact ?? null;
   const majorImpact = impact !== null && (impact.major_upgrade || impact.connections_needing_reauth > 0);
-  const converting = impact !== null && (impact.grants_to_convert ?? 0) > 0;
+  // (P6-GL2-4B) A version that changes an app's tool ids converts access (its own review); the older full-to-custom banner stays for the rest.
+  const toolConversion = convertsAccess(impact);
+  const converting = impact !== null && (impact.grants_to_convert ?? 0) > 0 && !toolConversion;
   const hasAgentContent = packageHasAgentContent(plugin);
 
   const doUninstall = (force: boolean) =>
@@ -226,7 +232,7 @@ export function PluginReview({ plugin }: { plugin: PluginPackage }) {
                     )
                   }
                 >
-                  Approve
+                  {toolConversion ? "Approve and convert" : "Approve"}
                 </Button>
                 <Button variant="danger" disabled={act.isPending} onClick={() => setRejecting(true)}>
                   Reject
@@ -287,6 +293,8 @@ export function PluginReview({ plugin }: { plugin: PluginPackage }) {
           </p>
         </Notice>
       ) : null}
+
+      {toolConversion && impact ? <ConversionReview impact={impact} /> : null}
 
       {converting ? (
         <Notice tone="pending" role="status" aria-label="Grant conversion">

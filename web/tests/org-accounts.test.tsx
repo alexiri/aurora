@@ -119,6 +119,47 @@ describe("the limit control", () => {
   });
 });
 
+describe("the limit by role (P6-GL2-4B, C-1261)", () => {
+  const ROLES = [
+    { id: "reader", name: "Reader", description: "Read, change nothing.", tools: [] },
+    { id: "contributor", name: "Contributor", description: "Comment.", tools: [] },
+    { id: "maintainer", name: "Maintainer", description: "Merge.", tools: [] },
+  ];
+  const roleAccount = (over: Record<string, unknown> = {}) => ({ ...account("act"), roles: ROLES, max_role_id: "maintainer", ...over }) as unknown as Account;
+
+  it("says the role, shows role cards, and lists who goes down in a table before Lower the limit", async () => {
+    routes["GET /v1/connections/c1/limit-preview"] = () =>
+      json(200, {
+        lowered: [
+          { agent: { id: "a1", name: "Daneel", handle: "daneel" }, workspace: { id: "w1", name: "Bob" }, from: "maintainer", to: "contributor" },
+          { agent: { id: "a2", name: "Giskard", handle: "giskard" }, workspace: { id: "w1", name: "Bob" }, from: "maintainer", to: "contributor" },
+        ],
+      });
+    routes["PATCH /v1/connections/c1"] = () => json(200, { id: "c1" });
+    wrap(<LimitControl account={roleAccount()} orgId="o1" />);
+    expect(screen.getByText("Maintainer")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change the limit of AWS" }));
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.click(within(dlg).getByRole("radio", { name: /Contributor/ }));
+    await within(dlg).findByText("2 agents go from Maintainer to Contributor");
+    expect(calls.some((c) => c.key.startsWith("GET /v1/connections/c1/limit-preview?max_role_id=contributor"))).toBe(true);
+    const table = within(dlg).getByRole("table", { name: "Agents the lower limit changes" });
+    expect(within(table).getAllByText("Contributor").length).toBeGreaterThan(0);
+    expect(table.textContent).not.toContain("maintainer");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Lower the limit" }));
+    await waitFor(() => expect(calls.find((c) => c.key === "PATCH /v1/connections/c1")?.body).toEqual({ max_role_id: "contributor" }));
+  });
+
+  it("an account with no roles, or none in the answer, keeps the level limit", () => {
+    wrap(<LimitControl account={{ ...account("ask"), roles: undefined } as unknown as Account} orgId="o1" />);
+    expect(screen.getByText("Ask before changes")).toBeTruthy();
+  });
+
+  it("an id the account no longer lists reads as Custom, never as the id", () => {
+    expect(loweringSentences([{ from: "gone_role", to: "reader" }], { roles: ROLES })).toEqual(["1 agent goes from Custom to Reader"]);
+  });
+});
+
 describe("where to connect", () => {
   const ws = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ id, name, slug: id, my_role: "owner", ...extra });
   it("splits the person's own and shared workspaces from other people's personal ones", () => {

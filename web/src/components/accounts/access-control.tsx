@@ -9,7 +9,18 @@ import { WhoCan } from "@/components/ui/who-can";
 import { type Account, type AgentAccess, type Level, usePutAccess } from "@/lib/api/accounts";
 import { useGrants } from "@/lib/api/policy";
 import { cn } from "@/lib/utils";
-import { isLimited, LEVEL_LABEL, levelLabel, LEVEL_ORDER } from "@/lib/accounts";
+import {
+  hasRoles,
+  isLimited,
+  isNarrowestRole,
+  LEVEL_LABEL,
+  levelLabel,
+  LEVEL_ORDER,
+  roleBody,
+  roleEntryLabel,
+  rolesOf,
+  type RolePick,
+} from "@/lib/accounts";
 
 import { ActionsTable } from "./actions-table";
 
@@ -102,10 +113,25 @@ export function AccessControl({
     );
   const level = entry.level === "read" || entry.level === "ask" || entry.level === "act" ? entry.level : null;
   const always = entry.always_allowed ?? [];
+  // (P6-GL2-4B) A role grant: the role and its ask choice; its allowed changes are the grant's own exceptions.
+  const roleApp = hasRoles(account);
+  const isRole = entry.level === "role" && !!entry.role_id;
+  const roleAsks = isRole && entry.ask_changes !== false && !isNarrowestRole(account, entry.role_id);
+  const roleSelect = (pick: RolePick) =>
+    put.mutate({ agentId: entry.agent.id, connectionId: account.ref.id, body: roleBody(account, pick) }, { onSuccess: () => saved.flash() });
 
   const askAgain = (toolId: string) => {
     const saved = grants.data?.connections.find((c) => c.connection_id === account.ref.id);
     if (!saved) return;
+    if (isRole && entry.role_id) {
+      // Back to asking: the role stays and the change leaves its exceptions (the grant's own allowed list).
+      put.mutate({
+        agentId: entry.agent.id,
+        connectionId: account.ref.id,
+        body: { ...roleBody(account, { roleId: entry.role_id, ask: true }), allow_tools: saved.allow_tools.filter((t) => t !== toolId) },
+      });
+      return;
+    }
     put.mutate({
       agentId: entry.agent.id,
       connectionId: account.ref.id,
@@ -119,7 +145,7 @@ export function AccessControl({
   };
 
   const alwaysList =
-    level === "ask" && always.length > 0 ? (
+    (level === "ask" || roleAsks) && always.length > 0 ? (
       <div className="text-sm text-ink-2">
         <p>
           <span className="font-medium text-ink">Always allowed:</span> {always.map((a) => a.name).join(", ")}
@@ -174,6 +200,8 @@ export function AccessControl({
         <>
           {level ? (
             <LevelPill label={`${entry.agent.name}'s access to ${account.name}`} options={[{ value: level, text: levelLabel(level, sendOnly) }]} value={level} canChange={false} inRow />
+          ) : isRole ? (
+            <LevelPill label={`${entry.agent.name}'s access to ${account.name}`} options={[{ value: "role", text: roleEntryLabel(account, entry) }]} value="role" canChange={false} inRow />
           ) : null}
           <div className="order-last w-full basis-full space-y-2 text-sm text-ink-2">
             {alwaysList}
@@ -185,7 +213,7 @@ export function AccessControl({
       );
     return (
       <div className="space-y-2 text-sm text-ink-2">
-        {level ? <p>{levelLabel(level, sendOnly)}</p> : null}
+        {level ? <p>{levelLabel(level, sendOnly)}</p> : isRole ? <p>{roleEntryLabel(account, entry)}</p> : null}
         {alwaysList}
         {customNote}
         {exactly}
@@ -198,8 +226,55 @@ export function AccessControl({
   const levels = LEVEL_ORDER.filter((l) => account.levels.includes(l));
   const CUSTOM = "__custom";
   const EXACTLY = "__exactly";
+  const selectClass = cn(
+    "h-9 rounded-control border border-line-strong bg-surface px-2 text-sm text-ink pointer-coarse:h-11",
+    inRow ? "w-auto max-w-56 max-sm:w-full max-sm:min-w-0 max-sm:max-w-none" : "w-full max-w-xs",
+  );
+  // (P6-GL2-4B) An app with roles: one select of roles (and Custom…, What exactly?), and beside it, for a role that
+  // changes something, "When it changes something".
+  const rolePicker = roleApp ? (
+    <span className={cn("inline-flex flex-wrap items-center gap-2", inRow && "max-sm:min-w-0 max-sm:flex-1")}>
+      <select
+        aria-label={`${entry.agent.name}'s access to ${account.name}`}
+        className={selectClass}
+        disabled={put.isPending}
+        value={isRole ? `role:${entry.role_id}` : entry.level === "custom" ? CUSTOM : level ? `level:${level}` : ""}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v === CUSTOM || v === EXACTLY) setTable(true);
+          else if (v.startsWith("role:")) roleSelect({ roleId: v.slice(5), ask: entry.ask_changes !== false });
+          else if (v.startsWith("level:"))
+            put.mutate({ agentId: entry.agent.id, connectionId: account.ref.id, body: { level: v.slice(6) as Level } }, { onSuccess: () => saved.flash() });
+        }}
+      >
+        {!isRole && !level && entry.level !== "custom" ? <option value="">Choose…</option> : null}
+        {level ? <option value={`level:${level}`}>{levelLabel(level, sendOnly)}</option> : null}
+        {rolesOf(account).map((r) => (
+          <option key={r.id} value={`role:${r.id}`}>
+            {r.name}
+          </option>
+        ))}
+        <option value={CUSTOM}>Custom…</option>
+        <option value={EXACTLY}>What exactly?</option>
+      </select>
+      {roleAsks || (isRole && entry.ask_changes === false && !isNarrowestRole(account, entry.role_id)) ? (
+        <select
+          aria-label={`${entry.agent.name}'s access to ${account.name}: when it changes something`}
+          className={selectClass}
+          disabled={put.isPending}
+          value={entry.ask_changes === false ? "act" : "ask"}
+          onChange={(e) => roleSelect({ roleId: entry.role_id!, ask: e.target.value === "ask" })}
+        >
+          <option value="ask">{LEVEL_LABEL.ask}</option>
+          <option value="act">{LEVEL_LABEL.act}</option>
+        </select>
+      ) : null}
+      <InlineSaved show={saved.saved} />
+    </span>
+  ) : null;
   const picker =
-      levels.length === 1 ? (
+    rolePicker ??
+    (levels.length === 1 ? (
         // One level: the same pill, its one entry checked and no other entry (access-12).
         <LevelPill label={`${entry.agent.name}'s access to ${account.name}`} options={[{ value: levels[0]!, text: levelLabel(levels[0]!, sendOnly) }]} value={levels[0]!} canChange inRow={inRow} />
       ) : (
@@ -228,12 +303,15 @@ export function AccessControl({
         </select>
         <InlineSaved show={saved.saved} />
         </span>
-      );
+      ));
   const rest = (
     <>
-      {isLimited(account) ? (
+      {isLimited(account) || (roleApp && account.max_role_id) ? (
         <div className="text-sm text-ink-2">
-          <p>Limited by {orgName ?? "your organization"}.</p>
+          <p>
+            Limited by {orgName ?? "your organization"}
+            {roleApp && account.max_role_id ? `: at most ${rolesOf(account).find((r) => r.id === account.max_role_id)?.name ?? "a role"}` : ""}.
+          </p>
           {account.managed_by ? <WhoCan value={account.managed_by} /> : null}
         </div>
       ) : null}

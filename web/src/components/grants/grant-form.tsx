@@ -14,7 +14,10 @@ import {
   groupOf,
   groupTools,
   grantValueProblem,
+  alwaysAsks,
+  isOffByDefault,
   setGroup,
+  toolChoices,
   timeoutProblem,
   type Decision,
   type GrantErrors,
@@ -85,9 +88,17 @@ export function GrantForm({
         id: t.id,
         name: t.name,
         badges: t.wildcard ? <Badge>Umbrella</Badge> : undefined,
+        // A tool that is several routes says what it is for, not a path (the routes are under the access table's details).
         detail: t.wildcard
           ? `Covers the whole ${groupOf(t)} group of ${t.host === "*" ? "the app" : t.host}.`
-          : `${t.methods.join(", ")} ${t.host}${t.path}`,
+          : (t.routes ?? []).length > 1
+            ? (t.description ?? `${t.routes.length} kinds of request`)
+            : `${t.methods.join(", ")} ${t.host}${t.path}`,
+        note: isOffByDefault(t) ? "Off until someone turns it on." : alwaysAsks(t) ? "The app always asks before this action." : undefined,
+        options:
+          isOffByDefault(t) || alwaysAsks(t)
+            ? toolChoices(t).map((c) => ({ value: c.value, label: c.value === "allow" ? "Allow" : c.value === "ask" ? "Ask" : isOffByDefault(t) ? "Off" : "Block" }))
+            : undefined,
         error: errors.tools[t.id] || undefined,
       }),
     ),
@@ -117,7 +128,8 @@ export function GrantForm({
           ) : null}
         </div>
       )}
-      {blockUntooled ? <Notice role="status">Requests that are not in the tool list are always blocked.</Notice> : null}
+      {/* An app with fallback tools has two lines for what no named tool covers (Other reads, Other changes): the note is dropped. */}
+      {blockUntooled && !tools.some((t) => t.fallback === true) ? <Notice role="status">Requests that are not in the tool list are always blocked.</Notice> : null}
 
       {effectiveMode === "custom" ? (
         <div className="space-y-4">
