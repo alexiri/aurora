@@ -219,6 +219,28 @@ pub async fn act(
                         }))
                 })
                 .collect();
+            // (P6-GL2-4A, C-1266) One row per grant or rule the tool-id conversion wrote, with the
+            // same action: `grant: { from, to, tools }`; a rule row says what became of the rule.
+            converted_events.extend(done.changed.iter().map(|c| {
+                let mut ev =
+                    AuditEvent::new(actor.clone(), "grant.converted_by_app", Outcome::Success)
+                        .org(c.org_id);
+                if let Some(w) = c.workspace_id {
+                    ev = ev.workspace(w);
+                }
+                match (c.agent_id, c.rule_id) {
+                    (Some(a), _) => ev = ev.target("agent", a),
+                    (None, Some(r)) => ev = ev.target("policy_rule", r),
+                    _ => {}
+                }
+                ev.metadata(json!({
+                    "grant_id": c.grant_id, "rule_id": c.rule_id,
+                    "connection_id": c.connection_id,
+                    "app_id": c.app_id, "package_id": row.package_id, "version": row.version,
+                    "kind": c.kind,
+                    "grant": {"from": c.from, "to": c.to, "tools": c.tools}
+                }))
+            }));
             match registry::activate_snapshot(state, &mut tx, false).await {
                 Ok(_) => activated = true,
                 Err(CompileFail::Conflict(groups)) => {

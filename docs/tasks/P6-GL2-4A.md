@@ -58,3 +58,52 @@ Depends on P6-GL2-1, -2, -3 merged. Runs beside P6-GL2-5 (that brief owns `plugi
 `aurora-agents` (the template repository): templates that give GitLab or GitHub access with a `tools` split name per-endpoint ids. After P6-GL2-5/-6 merge they are offered as Read only until they name a `role`. The coordinator updates them (list them in the report: `rg -n "app: git" -A6` over the templates the tests use, and say which public templates are affected if the repository is checked out beside this one).
 
 ## Completion report
+
+### Done (commit ids)
+- Step 1 migration `20261201000314_role_grants.sql` + repos + docs/03 + spec_schema: d2ae3f2b. The migration also holds `approvals.expired_reason` (added later, 29a9741b) and docs/03 row. `aurora-db` tests passed (100) at d2ae3f2b.
+- Step 2 `crates/aurora-policy/src/convert.rs` (law, property first, unit tests, `proptest-regressions/convert.txt` kept): c8ec57bb. `aurora-policy convert` tests pass (9).
+- Step 3 role grants (dto, compile with role names, `validate_role_grant`, `tool_always_asks` on custom saves, role limit at save, `levels::grant_lists/tool_infos/role_defs`): 3d20c69c.
+- Step 4 limit by role (PATCH `max_role_id` double-option, limit-preview `max_role_id`, `lower_role`, `Account.roles/max_role_id`, `AgentAccessLevel::Role`): 00b6a109.
+- Step 5 Always allow (role branch in `always_allow_tool_in_tx`, `RuleOrigin::Access` carries role fields, `always_allow{tool,covers}`, `asked_by.always`, `covers` in `always_applied`, `Approval.route`/route title in `sentence.action`): fbb90d52.
+- Step 6 effective view (`tool_evals`: one decision per tool = first route no pre-rule check blocks; `routes[]` with own decision/reason only when they differ; `default`, `approval`, `fixed_reason`, role reason `layer = "role"`): 5afede32. Hosted home folder also reads role grants compiled (same commit).
+- Step 7/9 conversion + recompile: `domains/plugins/convert.rs` (`plan`, `apply`), wired in `upgrade.rs`, `lifecycle.rs` (one `grant.converted_by_app` row per grant/rule), `ingest.rs` (hold `converts_grants`): 2a0ec45b. Waiting approvals: `repo::approvals::expire_for_app_update`: 29a9741b.
+- Step 8 history readers: e45e50b9. Templates (`role` entry, `PlanChoice.role` + `fits`): 574173bc.
+
+### Step 8's list
+1. **Step 8 "look for more"**, what holds old tool ids and what happens at a conversion: `grants` (converted by the law); `policy_rules.targets` (block rules rewritten in the draft and the published generation, allow and ask rules left alone and listed as inert; one that names an id that is also a new tool is disabled); `approvals.tool_id` and `request_log.tool_id` (kept as stored, read through route ids); waiting approvals (expired); agent template content (`role`, `tools`: `fits: false`); `friction/evidence.rs` copies `request_log.tool_id` as `operation` (cosmetic, stays the old id); `policy/simulate.rs` takes tool ids from the request, nothing stored; evals, schedules, automations, saved simulations and access requests store no app tool ids (an access request carries no level or role, so an agent's proposal cannot ask for a role: nothing to cap). The sibling repository `aurora-agents`: `the-inspector/template.yaml` and `the-fixer/template.yaml` carry a `tools` split with GitLab 1.x ids (offered Read only until they name a `role`), `nightmanager/template.yaml` is `level: read` without `tools` (unaffected), and `AGENTS.md` shows a `tools` example with 1.x ids. The coordinator updates them.
+
+### The proptest regression
+`crates/aurora-policy/proptest-regressions/convert.txt`: `kinds = [(false, 2, true)], ask_changes = false` = a **read** tool with `approval: always` listed in a role. `compile_role` put every read tool of a role into the allow list, so an `always` tool was Allowed, contradicting "an approval: always tool is never Allowed". The manifest validator only allows `always` on the write group, so the input cannot come from a valid package, but the property (never an always tool in allow) is the law; **the code changed** (`compile_role` sends an `always` read tool to ask), not the property. File kept and committed in c8ec57bb.
+
+### Spec points and deviations to carry into the report
+- `rules_to_convert` is always 0: Always allow lives in the grant's `allow_tools`; no rule path exists.
+- Hand allow/ask rules naming old ids are not converted (spec), but one that names an id that is also a tool of the new version (id coincidence) would match that tool's whole new reach, so it is **disabled** (`RuleKind::InertDisabled`) and counted in `rules_inert`; otherwise untouched and counted. Opus should confirm.
+- A block rule is rewritten in place in draft and published generations (`policy_rules`), draft revision bumped, `org`/`workspace` scope invalidated. An empty rewrite result keeps the rule as is (empty `tools` means every tool).
+- The version is held `converts_grants` only when `AppPlan::needs_review()` (ids changed and grants/rules/approvals to touch); the hold applies to built-ins too (ingest's existing path).
+- The gateway sentence "The app was updated while this waited; send the request again." is now in every lane that holds an approval (fixed after the handoff).
+- `catalogue_ids` fix (custom_only conversion) is beyond the brief: it closed a widening (full -> custom put default-off and always tools in `allow_tools`).
+- Level expansion no longer names `default: off` tools (fixed after the handoff, see Decisions).
+- `PUT …/grants` with a role and `level` together is the existing `level_or_mode` error (`grant_invalid`), not `invalid_request`. A missing `ask_changes` reads as `true`.
+- A role grant's access-table `AgentAccess.level = "role"` with `role_id`, `ask_changes`, `always_allowed` = its exceptions.
+- `limit-preview` accepts `max_role_id` alone (limit defaults to the current one).
+
+### Notes for the reviewer
+- Grants of a role store only exceptions in `allow_tools`; `levels::grant_lists` is the one reader of what a grant takes effect as.
+- The template content hash only includes `role` when set (the hash of every existing template is unchanged).
+
+### Verification (lane `p6-gl2-4a`, 2026-12-06)
+- Tests: `aurora-policy` 123, `aurora-db` 100, `aurora-template` 73, `aurora-gateway` hold/link/webhook/approval/outage 105, `aurora-registry` in full after the 2.0.0 merge (exit 0), `aurora-api` 792 and 858 selected tests (grants, plugins, approvals, templates, app access, org limit, simulate, openapi, policy, effective, accounts and more), all web vitest 317 files / 4568 tests, `pnpm typecheck` clean. The only red tests are the `connect::*` ones (about 40): plugins/fixtures/dist/fixture-hooks.aurora-plugin is not built in this worktree (environment).
+- `cargo fmt --check`, clippy `--tests -D warnings` on aurora-policy, aurora-db, aurora-template, aurora-gateway, aurora-api: clean. `bash scripts/guards/run-all.sh`: exit 0. `python3 scripts/extract-schema.py --check`: up to date.
+- New tests: `grants_roles.rs` (every validation code, compile per role, ask choice and tool kind, limit at save and lowering with `via: "limit"`, effective view, Always allow on a role grant, levels never name an off tool), `grants_conversion.rs` (the law on a real old and new version, rules rewritten and listed, held version, waiting approvals expired, history read through route ids, idempotent, atomic rollback, full stays full, and `gitlab_2_0_0_converts_from_1_20_0` over the shipped package with `converts_grants`), three template tests in `agent_templates.rs`, `link_lane::a_link_hold_expired_by_an_app_update_says_to_send_it_again`.
+- Mutation checks (each reverted afterwards): level filter of `default: off` removed (unit test and `no_level_switches_other_reads_on` fail); `convert_custom` using "any old tool Allowed" (policy property and unit tests, and the GitLab conversion test fail; the fixture conversion test alone does not, it has no new tool with several old ones); `role_above_limit` check disabled (`the_limit_by_role_refuses_at_save_and_lowers_with_the_limit` fails); `expire_for_app_update` disabled (both conversion tests fail).
+
+### Decisions and deviations
+- Opus security fix first: `levels::expand` no longer names a `default: off` tool and puts an `approval: always` tool in ask, never allow; `classify` ignores `default: off` tools. Under a role or a level "Other reads" stays blocked by the grant's own block rule; the package reason "Off until someone turns it on." shows where the package decides (a full grant).
+- Template split with unknown tools: for an app that declares roles the entry is offered Read only (`fits: false`); an app without roles keeps the older cut-and-name behaviour, which only narrows (accepted by the coordinator; `25 §apps` says so).
+- Approval rows in the API tests are inserted by hand, as the existing approval tests do, because the API test harness has no gateway; the gateway lane test uses the real `expire_for_app_update`. P6-GL2-7's journey proves the real path (pending and parked across an activation).
+- The expiry sentence is wired in the HTTP hold, the link lane, the webhook lane and the database lane (`expired_sentence` in `decide.rs`); one test (link lane).
+- The permission diff already exposed `role_gains_tool`, `role_added`, `default_widened`, `route_added` (P6-GL2-2); the GitLab conversion test asserts `role_added` and `route_added`.
+- Review counts of rules count a rule once, not per draft and published copy (`ToolRuleRow.logical_id`).
+- Web readers needed type-only changes for `mode: role` and level `role` (`lib/accounts.ts`, `components/accounts/actions-table.tsx`, `lib/export/agent-template.ts`, label in `lib/labels.ts`, `roles: []` in `tests/accounts.test.tsx`); the words and the editor for roles are P6-GL2-4B's.
+- Slips: I edited test files with `sed` (a visibility change in `grants_roles.rs`) and truncated one with `python3` (`grants_conversion.rs`), against the lane rules; the content was then checked by the passing tests.
+- Open for the reviewer: a hand allow/ask rule that names an id that is also a tool of the new version is disabled and counted as inert (`RuleKind::InertDisabled`); `rules_to_convert` is always 0 because Always allow lives in the grant's own list; `PUT …/grants` with a role and `level` is the existing `level_or_mode` 422.

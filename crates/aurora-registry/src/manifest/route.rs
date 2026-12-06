@@ -226,7 +226,8 @@ impl Reduction {
 }
 
 /// (P6-GL2-2, SEC-204) `body` with every member named in `names` removed at every depth, top-level
-/// arrays included; everything else as the server sent it. `None` (the answer is withheld) when
+/// arrays included; everything else as the server sent it. An empty (or whitespace-only) body has
+/// nothing to drop and passes unchanged. `None` (the answer is withheld) when
 /// the body is not one JSON value or an object repeats a dropped name: which of the two a
 /// receiver reads is not for the gateway to guess.
 #[must_use]
@@ -250,6 +251,11 @@ pub fn drop_members(body: &[u8], names: &[String]) -> Option<Vec<u8>> {
             }
             _ => {}
         }
+    }
+    // An answer with nothing in it (a 204 after a DELETE) has no member to drop: it passes as it
+    // is. Every other body that is not one JSON value is still withheld.
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Some(body.to_vec());
     }
     let node = aurora_policy::json::parse(body)?;
     if repeats(&node, names) {

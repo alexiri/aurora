@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Everything needed to review one merge request, as text.
+# Usage: mr-review-pack PROJECT_ID MERGE_REQUEST_IID [MAX_DIFF_LINES]
+# Prints: the merge request, the files it changes with their diffs (cut after MAX_DIFF_LINES lines,
+# default 1500, saying so), the discussions (what is open, where, what was said) and the last pipeline
+# of its head commit with its failed jobs. Requests go through aurora-agent only. Needs jq.
+set -euo pipefail
+
+usage() { sed -n '2,5s/^# //p' "$0" >&2; exit 2; }
+[ $# -ge 2 ] && [ $# -le 3 ] || usage
+p=$1; iid=$2; max=${3:-1500}
+[[ $p =~ ^[0-9]+$ && $iid =~ ^[0-9]+$ && $max =~ ^[0-9]+$ ]] || { echo "mr-review-pack: PROJECT_ID, IID and MAX_DIFF_LINES are numbers" >&2; exit 2; }
+
+call() { aurora-agent call gitlab "$@" --raw; }
+
+mr=$(call get_merge_request project="$p" iid="$iid")
+printf '%s\n' "$mr" | jq -r '
+  "# !\(.iid) \(.title)",
+  "state: \(.state)  draft: \(.draft // false)  author: \(.author.username // "?")",
+  "branches: \(.source_branch) -> \(.target_branch)",
+  "head commit: \(.sha)",
+  "merge status: \(.detailed_merge_status // .merge_status // "?")",
+  "labels: \((.labels // []) | join(", "))",
+  "link: \(.web_url)",
+  "", "## Description", (.description // "(none)")'
+sha=$(printf '%s\n' "$mr" | jq -r '.sha // empty')
+
+echo
+echo "## Changed files"
+diffs=$(call get_merge_request_diffs project="$p" iid="$iid" per_page=100 --all)
+printf '%s\n' "$diffs" | jq -r '.[] | "\(if .new_file then "added" elif .deleted_file then "deleted" elif .renamed_file then "renamed" else "changed" end)\t\(.new_path)\(if .renamed_file then " (was \(.old_path))" else "" end)"'
+echo
+echo "## Diffs"
+printf '%s\n' "$diffs" | jq -r '.[] | "### \(.new_path)\n\(.diff)"' | awk -v max="$max" '
+  NR <= max { print }
+  NR == max + 1 { print "[cut here: more than " max " lines; read the rest with get_merge_request_diffs]" }'
+
+echo
+echo "## Discussions"
+call list_merge_request_discussions project="$p" iid="$iid" per_page=100 --all |
+  jq -r '
+    [.[] | select(.individual_note | not) | select(any(.notes[]; .system | not))] as $threads
+    | if ($threads | length) == 0 then "(none)" else
+      $threads[] | .notes[0] as $n
+      | "- \(if $n.resolved then "resolved" else "OPEN" end)"
+        + (if $n.position then " \($n.position.new_path // $n.position.old_path):\($n.position.new_line // $n.position.old_line // "?")" else "" end)
+        + " (discussion \(.id))",
+        (.notes[] | select(.system | not) | "    \(.author.username): \(.body | gsub("\\s+"; " ") | .[0:300])")
+      end'
+
+echo
+echo "## Last pipeline of the head commit"
+if [ -z "$sha" ]; then
+  echo "(no head commit)"
+else
+  pl=$(call list_pipelines project="$p" sha="$sha" per_page=1)
+  if [ "$(printf '%s\n' "$pl" | jq 'length')" = 0 ]; then
+    echo "(no pipeline ran for $sha)"
+  else
+    id=$(printf '%s\n' "$pl" | jq -r '.[0].id')
+    printf '%s\n' "$pl" | jq -r '.[0] | "pipeline \(.id): \(.status)  \(.web_url)"'
+    call list_pipeline_jobs project="$p" pipeline="$id" per_page=100 --all |
+      jq -r '[.[] | select(.status == "failed")] | if length == 0 then "no failed jobs" else .[] | "failed: \(.name) (stage \(.stage)) job \(.id)\(if .allow_failure then " [allowed to fail]" else "" end)" end'
+  fi
+fi

@@ -1,0 +1,338 @@
+# One positive case per route the older files do not reach: each names the tool, the route and,
+# for a write, its card. The read families take what their named routes do not.
+- name: "issues_project: an issue's links are a read of the issue family"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/issues/5/links" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: issues_project }
+- name: "labels_project: labels of a project"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/labels" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: labels_project }
+- name: "milestones_project: milestones of a project"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/milestones" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: milestones_project }
+- name: "search_project: a search below the project's search"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/search/semantic" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: search_project }
+- name: "search_project_dash: the project search written with /-/"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/-/search" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: search_project_dash }
+- name: "issues_group: issues of a group"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/issues" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: issues_group }
+- name: "merge_requests_group: below the group's merge request list"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/merge_requests/extra" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: merge_requests_group }
+- name: "labels_group: labels of a group"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/labels" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: labels_group }
+- name: "milestones_group: milestones of a group"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/milestones" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: milestones_group }
+- name: "search_group_family: below the group's search"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/search/extra" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: search_group_family }
+- name: "search_group_dash: the group search written with /-/"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/-/search" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: search_group_dash }
+- name: "issues_account: the account's own issues"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/issues" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: issues_account }
+- name: "issue_account: one issue by its global id"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/issues/5" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: issue_account }
+- name: "merge_requests_account: the account's own merge requests"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/merge_requests" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: merge_requests_account }
+- name: "todos_account: the account's to-do list"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/todos" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: todos_account }
+- name: "repository_family: the tags of a repository"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/repository/tags" }
+  expect: { app: gitlab, tool: read_code, route: repository_family }
+- name: "releases_family: the releases of a project"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/releases" }
+  expect: { app: gitlab, tool: read_code, route: releases_family }
+- name: "git_lfs_fetch_object_dir: an object downloaded by its directory and name"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/group/demo.git/gitlab-lfs/objects/4d/7a1b" }
+  expect: { app: gitlab, tool: read_code, route: git_lfs_fetch_object_dir }
+- name: "pipelines_family: a pipeline's test report"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/pipelines/9/test_report" }
+  expect: { app: gitlab, tool: read_pipelines, route: pipelines_family }
+- name: "jobs_family: a job's artifacts"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/jobs/5/artifacts" }
+  expect: { app: gitlab, tool: read_pipelines, route: jobs_family }
+- name: "environments_family: the environments of a project"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/environments" }
+  expect: { app: gitlab, tool: read_pipelines, route: environments_family }
+- name: "deployments_family: the deployments of a project"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/deployments" }
+  expect: { app: gitlab, tool: read_pipelines, route: deployments_family }
+- name: "lookup_users: users"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/users?username=alex" }
+  expect: { app: gitlab, tool: look_up, route: lookup_users }
+- name: "lookup_user: one user"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/users/5" }
+  expect: { app: gitlab, tool: look_up, route: lookup_user }
+- name: "lookup_group: one group"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7" }
+  expect: { app: gitlab, tool: look_up, route: lookup_group }
+- name: "group_projects: the projects of a group"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/projects" }
+  expect: { app: gitlab, tool: look_up, route: group_projects }
+- name: "group_subgroups: the subgroups of a group"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/subgroups" }
+  expect: { app: gitlab, tool: look_up, route: group_subgroups }
+- name: "group_descendants: every group below a group"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/descendant_groups" }
+  expect: { app: gitlab, tool: look_up, route: group_descendants }
+- name: "group_members: the members of a group"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/members" }
+  expect: { app: gitlab, tool: look_up, route: group_members }
+- name: "project_members: the members of a project, also all of them"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/members/all" }
+  expect: { app: gitlab, tool: look_up, route: project_members }
+# What a person is asked: the card of each new route shows everything the request sends.
+- name: "create_issue_discussion: the card shows the project, the issue and the comment"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues/5/discussions"
+    headers: { content-type: application/json }
+    body: '{"body":"Is this still open?"}'
+  expect:
+    tool: comment
+    route: create_issue_discussion
+    summary: { title: "start a discussion on an issue", fields: { Project: "42", Issue: "5", Comment: "Is this still open?" } }
+- name: "create_issue_discussion: a member the card does not show is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues/5/discussions"
+    headers: { content-type: application/json }
+    body: '{"body":"x","created_at":"2020-01-01T00:00:00Z"}'
+  expect: { tool: comment, route: create_issue_discussion, refused: tool_body_refused }
+- name: "create_issue_discussion: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues/5/discussions?body=x"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  expect: { tool: comment, route: create_issue_discussion, refused: tool_query_refused }
+- name: "create_issue_discussion: a number with a leading zero is refused, not sent to Other changes"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues/005/discussions"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  expect: { refused: app_untooled_blocked }
+- name: "git_lfs_push_verify: confirming an uploaded object"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/objects/verify"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"oid":"4d7a","size":5}'
+  expect:
+    tool: change_code
+    route: git_lfs_push_verify
+    summary: { title: "confirm an uploaded Git LFS file", fields: { "Repository": "group/demo.git", "Request": "confirms an uploaded Git LFS object", "Object": "4d7a", "Size in bytes": "5" } }
+- name: "create_commit: where it starts, the author and the absence of force are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits"
+    headers: { content-type: application/json }
+    body: '{"branch":"feature-x","commit_message":"Add a","start_branch":"main","start_sha":"deadbeef","force":false,"author_name":"Alex","author_email":"alex@example.org","actions":[{"action":"create","file_path":"a","content":"x"}]}'
+  expect:
+    tool: change_code
+    route: create_commit
+    summary:
+      title: "commit changes"
+      fields:
+        Starts from branch: "main"
+        Starts from commit: "deadbeef"
+        Overwrites the branch's history: "false"
+        Author name: "Alex"
+        Author e-mail: "alex@example.org"
+- name: "create_tag: the card shows the tag, where it points and its message"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/tags"
+    headers: { content-type: application/json }
+    body: '{"tag_name":"v1.2.0","ref":"main","message":"Release 1.2.0"}'
+  expect:
+    tool: change_code
+    route: create_tag
+    summary: { title: "create a tag", fields: { Project: "42", Tag: "v1.2.0", From: "main", Message: "Release 1.2.0" } }
+- name: "create_tag: a member the card does not show is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/tags"
+    headers: { content-type: application/json }
+    body: '{"tag_name":"v1","ref":"main","release_description":"notes"}'
+  expect: { tool: change_code, route: create_tag, refused: tool_body_refused }
+- name: "create_tag: a form is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/tags"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "tag_name=v1&ref=main"
+  expect: { tool: change_code, route: create_tag, refused: tool_body_refused }
+- name: "create_tag: the tag in the address is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/tags?tag_name=v1&ref=main"
+  expect: { tool: change_code, route: create_tag, refused: tool_body_refused }
+- name: "create_release: the card shows every member the request sends"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/releases"
+    headers: { content-type: application/json }
+    body: '{"tag_name":"v1.2.0","name":"Version 1.2.0","description":"Fixes","ref":"main","tag_message":"Release","released_at":"2026-12-01T10:00:00Z"}'
+  expect:
+    tool: change_code
+    route: create_release
+    summary:
+      title: "create a release"
+      fields:
+        Project: "42"
+        Tag: "v1.2.0"
+        Also: "a missing tag is created at the From ref"
+        Name: "Version 1.2.0"
+        Description: "Fixes"
+        From (when the tag is new): "main"
+        Tag message: "Release"
+        Released at: "2026-12-01T10:00:00Z"
+- name: "create_release: assets and milestones are refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/releases"
+    headers: { content-type: application/json }
+    body: '{"tag_name":"v1","assets":{"links":[{"name":"x","url":"https://example.org/x"}]}}'
+  expect: { tool: change_code, route: create_release, refused: tool_body_refused }
+- name: "create_release: a milestones member is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/releases"
+    headers: { content-type: application/json }
+    body: '{"tag_name":"v1","milestones":["m"]}'
+  expect: { tool: change_code, route: create_release, refused: tool_body_refused }
+- name: "create_release: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/releases?tag_name=v1"
+    headers: { content-type: application/json }
+    body: '{"tag_name":"v1"}'
+  expect: { tool: change_code, route: create_release, refused: tool_query_refused }
+- name: "play_job: the card shows the job and the variables it starts with"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/jobs/5/play"
+    headers: { content-type: application/json }
+    body: '{"job_variables_attributes":[{"key":"DEPLOY_TO","value":"staging"}]}'
+  expect:
+    tool: run_pipelines
+    route: play_job
+    summary: { title: "start a manual job", fields: { Project: "42", Job: "5", Variables: '"DEPLOY_TO" = "staging"' } }
+- name: "play_job: no body starts the job without variables"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/jobs/5/play" }
+  expect: { tool: run_pipelines, route: play_job, summary: { title: "start a manual job", fields: { Project: "42", Job: "5" } } }
+- name: "play_job: a member besides the variables is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/jobs/5/play"
+    headers: { content-type: application/json }
+    body: '{"job_variables_attributes":[{"key":"A","value":"b","variable_type":"file"}]}'
+  expect: { tool: run_pipelines, route: play_job, refused: tool_body_refused }
+- name: "play_job: variables in the address are refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/jobs/5/play?job_variables_attributes[][key]=A" }
+  expect: { tool: run_pipelines, route: play_job, refused: tool_query_refused }
+- name: "play_job: a number with a suffix is no play, it is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/jobs/5.json/play" }
+  expect: { refused: app_untooled_blocked }
+- name: "retry_job: the card shows the project and the job"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/jobs/5/retry" }
+  expect:
+    tool: run_pipelines
+    route: retry_job
+    summary: { title: "run a job again", fields: { Project: "42", Job: "5" } }
+- name: "retry_job: a body is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/jobs/5/retry"
+    headers: { content-type: application/json }
+    body: '{"x":1}'
+  expect: { tool: run_pipelines, route: retry_job, refused: tool_body_refused }
+- name: "cancel_job: the card shows the project and the job"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/jobs/5/cancel" }
+  expect:
+    tool: run_pipelines
+    route: cancel_job
+    summary: { title: "stop a running job", fields: { Project: "42", Job: "5" } }
+- name: "cancel_job: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/jobs/5/cancel?x=1" }
+  expect: { tool: run_pipelines, route: cancel_job, refused: tool_query_refused }
+- name: "delete_tag: deleting a tag is Delete or overwrite"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/42/repository/tags/v1.0" }
+  expect:
+    tool: delete_or_overwrite
+    route: delete_tag
+    summary:
+      title: "delete a tag"
+      fields:
+        Project: "42"
+        Tag: "v1.0"
+        Also: "GitLab also deletes the release of this tag"
+- name: "delete_tag: a tag name with a slash cannot be sent as %2F"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/42/repository/tags/rel%2Fv1" }
+  expect: { refused: ambiguous_path }

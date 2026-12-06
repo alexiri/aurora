@@ -274,7 +274,9 @@ fn answer_drop_removes_the_names_at_every_depth_and_withholds_what_it_cannot_rea
     // Not one JSON value.
     assert_eq!(run(r#"{"a":1} {"b":2}"#), None);
     assert_eq!(run("not json"), None);
-    assert_eq!(run(""), None);
+    // An answer with nothing in it (a 204) has nothing to drop and passes unchanged.
+    assert_eq!(run("").as_deref(), Some(""));
+    assert_eq!(run(" \r\n").as_deref(), Some(" \r\n"));
 }
 
 #[test]

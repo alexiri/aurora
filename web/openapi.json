@@ -23766,6 +23766,18 @@
                 }
               ]
             }
+          },
+          {
+            "name": "max_role_id",
+            "in": "query",
+            "description": "(C-1261) The role limit being considered (an organization's account of an app with roles).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -50781,6 +50793,7 @@
           "name",
           "scope",
           "levels",
+          "roles",
           "health",
           "agents",
           "can",
@@ -50871,11 +50884,25 @@
               }
             ]
           },
+          "max_role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The widest role an agent may be given on an organization's account; null = none."
+          },
           "name": {
             "type": "string"
           },
           "ref": {
             "$ref": "#/components/schemas/AccountRef"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountRole"
+            },
+            "description": "(P6-GL2-4A, C-1260, C-1261) The app's roles, narrowest first, cut to the account's role\nlimit; empty for an app without roles."
           },
           "scope": {
             "type": "string",
@@ -51083,6 +51110,34 @@
           "connection",
           "secret"
         ]
+      },
+      "AccountRole": {
+        "type": "object",
+        "description": "A role of an app (09 §3.4), narrowest first in `Account.roles`.",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "tools"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools the role lists (never routes)."
+          }
+        }
       },
       "AccountTestAnswer": {
         "type": "object",
@@ -52434,6 +52489,12 @@
             },
             "description": "Under `ask`: the changes the saved choice allows without asking."
           },
+          "ask_changes": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "custom": {
             "oneOf": [
               {
@@ -52454,6 +52515,13 @@
             ],
             "description": "AI-key rows of a list read for one agent (`agent_id`): the model that agent's next turn\nuses through the key."
           },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `level = role`: the role and the Ask before changes choice."
+          },
           "workspace": {
             "$ref": "#/components/schemas/AccountWorkspace"
           }
@@ -52467,7 +52535,8 @@
           "ask",
           "act",
           "custom",
-          "use"
+          "use",
+          "role"
         ]
       },
       "AgentAiKey": {
@@ -53133,6 +53202,25 @@
         },
         "additionalProperties": false
       },
+      "AlwaysAllowOffer": {
+        "type": "object",
+        "description": "(C-1265) What \"Always allow\" offers on a card: the tool and what it covers.",
+        "required": [
+          "tool"
+        ],
+        "properties": {
+          "covers": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tool's description (\"comments, discussions and replies on issues, merge requests and commits\")."
+          },
+          "tool": {
+            "$ref": "#/components/schemas/AlwaysTool"
+          }
+        }
+      },
       "AlwaysAllowed": {
         "type": "object",
         "required": [
@@ -53161,6 +53249,13 @@
             "format": "int32",
             "description": "Other pending approvals of the same agent, account and tool that went ahead too.",
             "minimum": 0
+          },
+          "covers": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(P6-GL2-4A, C-1265) What the allowance covers: the tool's one-sentence description. It is\nthe tool that was allowed, never the one route that was asked about."
           },
           "tool": {
             "$ref": "#/components/schemas/AlwaysTool"
@@ -53399,16 +53494,31 @@
           "name",
           "access",
           "decision",
-          "own"
+          "own",
+          "routes"
         ],
         "properties": {
           "access": {
             "type": "string",
             "description": "`read` | `write`."
           },
+          "approval": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`ask` | `always`; absent = none."
+          },
           "decision": {
             "type": "string",
             "description": "What actually happens: `allow` | `ask` | `block`."
+          },
+          "default": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(C-1263) `off` for a tool outside every whole-connection allow; absent = on."
           },
           "description": {
             "type": [
@@ -53432,6 +53542,12 @@
                 "type": "null"
               }
             ]
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EffectiveRoute"
+            }
           },
           "tool_id": {
             "type": "string"
@@ -54399,6 +54515,17 @@
               }
             ]
           },
+          "always_allow": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AlwaysAllowOffer",
+                "description": "(C-1265) Present exactly when `can_always_allow`: the tool and what it covers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "always_applied": {
             "oneOf": [
               {
@@ -54546,6 +54673,17 @@
             ],
             "description": "`ready` | `consumed` | `expired` | `revoked`; only for approved parked approvals."
           },
+          "route": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalRoute",
+                "description": "(C-1264) The route in the card's words; `null` with no route, or one the active version\nno longer has."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "route_id": {
             "type": [
               "string",
@@ -54576,6 +54714,17 @@
           },
           "summary": {
             "$ref": "#/components/schemas/ApprovalSummary"
+          },
+          "tool": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ResolvedTool",
+                "description": "(C-1264) `tool_id` read against the active version: the tool, and the route when the stored\nid is a route id now; `null` for an id that is neither (shown as stored)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tool_description": {
             "type": [
@@ -54834,6 +54983,23 @@
           }
         }
       },
+      "ApprovalRoute": {
+        "type": "object",
+        "description": "(C-1264) The route of the tool the request took, in the card's words.",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "The route's card title, else the tool's name."
+          }
+        }
+      },
       "ApprovalSentence": {
         "type": "object",
         "description": "(P5-UX-16, C-982) The sentence an approval reads as: \"<agent> wants to <action> in <app>\".",
@@ -55006,6 +55172,10 @@
               "agent_id": {
                 "type": "string",
                 "format": "uuid"
+              },
+              "always": {
+                "type": "boolean",
+                "description": "(P6-GL2-4A) The tool is `approval: always`: Always allow is never offered. Absent = false."
               },
               "connection_id": {
                 "type": "string",
@@ -55929,6 +56099,12 @@
               "type": "string"
             }
           },
+          "ask_changes": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "ask_timeout_secs": {
             "type": [
               "integer",
@@ -55944,6 +56120,13 @@
           },
           "mode": {
             "$ref": "#/components/schemas/GrantMode"
+          },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`mode = role` only (P6-GL2-4A)."
           }
         },
         "additionalProperties": false
@@ -56806,6 +56989,28 @@
           "member_count_unknown"
         ]
       },
+      "CompiledAccess": {
+        "type": "object",
+        "description": "What a role grant compiles to now: the tools it allows and the ones it asks about (every other\ntool of the app is blocked). Read only; never accepted in a request.",
+        "required": [
+          "allow_tools",
+          "ask_tools"
+        ],
+        "properties": {
+          "allow_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ask_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ComputerView": {
         "type": "object",
         "description": "(P5-REFINE-4, C-1059) What a person sees of the computer (the header and the Computer page).",
@@ -57464,6 +57669,13 @@
               }
             ]
           },
+          "max_role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(P6-GL2-4A, C-1261) The widest role an agent may be given on an organization's account of\nan app with roles; `null` = no role limit (and for a workspace's account)."
+          },
           "metadata": {
             "type": "object",
             "additionalProperties": {
@@ -57571,6 +57783,12 @@
             "$ref": "#/components/schemas/AppRestrictions",
             "description": "(phase 4, P4-GRANTS, C-410) restrictions of the connection's app."
           },
+          "ask_changes": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "ask_timeout_secs": {
             "type": [
               "integer",
@@ -57584,6 +57802,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "compiled": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CompiledAccess",
+                "description": "For `mode = role`: what the role compiles to now; null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "connection_id": {
             "type": "string",
@@ -57599,6 +57828,24 @@
           },
           "mode": {
             "$ref": "#/components/schemas/GrantMode"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GrantRole",
+                "description": "The role in the active version's words; null for another mode, or when the version has no such role."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(P6-GL2-4A, C-1260) For `mode = role`: the role id and the Ask before changes choice; null otherwise."
           }
         }
       },
@@ -61197,6 +61444,51 @@
           }
         }
       },
+      "EffectiveRoute": {
+        "type": "object",
+        "description": "(C-1263) One route of a tool in the effective view.",
+        "required": [
+          "route_id",
+          "summary",
+          "methods",
+          "path"
+        ],
+        "properties": {
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only when this route's result differs from its tool's (the token lacks a scope this route\nneeds, the connection is read-only): `allow` | `ask` | `block` as on the access table."
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "route_id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string",
+            "description": "The route's card title, else the tool's name."
+          }
+        }
+      },
       "EffectiveSkill": {
         "type": "object",
         "required": [
@@ -61282,11 +61574,19 @@
           "decision",
           "inert",
           "approval_parks",
-          "approval_timeout_clamped"
+          "approval_timeout_clamped",
+          "routes"
         ],
         "properties": {
           "app_id": {
             "type": "string"
+          },
+          "approval": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(C-1263) The package's own default of asking: `ask` | `always`; absent = none."
           },
           "approval_parks": {
             "type": "boolean",
@@ -61314,6 +61614,13 @@
             "type": "string",
             "description": "`allow` | `needs_approval` | `rate_limited` | `block`, or `inert` for a granted tool\nthat no longer exists in the app's catalogue."
           },
+          "default": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(C-1263) `off` for a tool outside every whole-connection allow; absent = on."
+          },
           "inert": {
             "type": "boolean"
           },
@@ -61322,6 +61629,24 @@
               "string",
               "null"
             ]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolReason",
+                "description": "(C-1263) Why the tool is Off, or always asks (\"Off until someone turns it on.\", \"A person\nalways decides this.\"); absent otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EffectiveRoute"
+            },
+            "description": "(C-1263) The tool's routes, for people who want the detail. One decision belongs to the\ntool; a route carries its own only when a technical check makes it differ."
           },
           "tool_id": {
             "type": "string"
@@ -63121,8 +63446,29 @@
         "type": "string",
         "enum": [
           "full",
-          "custom"
+          "custom",
+          "role"
         ]
+      },
+      "GrantRole": {
+        "type": "object",
+        "description": "The role a role grant names, in the active version's words.",
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "GrantedApp": {
         "type": "object",
@@ -69409,6 +69755,7 @@
                 "name",
                 "scope",
                 "levels",
+                "roles",
                 "health",
                 "agents",
                 "can",
@@ -69499,11 +69846,25 @@
                     }
                   ]
                 },
+                "max_role_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The widest role an agent may be given on an organization's account; null = none."
+                },
                 "name": {
                   "type": "string"
                 },
                 "ref": {
                   "$ref": "#/components/schemas/AccountRef"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AccountRole"
+                  },
+                  "description": "(P6-GL2-4A, C-1260, C-1261) The app's roles, narrowest first, cut to the account's role\nlimit; empty for an app without roles."
                 },
                 "scope": {
                   "type": "string",
@@ -70406,6 +70767,17 @@
                     }
                   ]
                 },
+                "always_allow": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AlwaysAllowOffer",
+                      "description": "(C-1265) Present exactly when `can_always_allow`: the tool and what it covers."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "always_applied": {
                   "oneOf": [
                     {
@@ -70553,6 +70925,17 @@
                   ],
                   "description": "`ready` | `consumed` | `expired` | `revoked`; only for approved parked approvals."
                 },
+                "route": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ApprovalRoute",
+                      "description": "(C-1264) The route in the card's words; `null` with no route, or one the active version\nno longer has."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "route_id": {
                   "type": [
                     "string",
@@ -70583,6 +70966,17 @@
                 },
                 "summary": {
                   "$ref": "#/components/schemas/ApprovalSummary"
+                },
+                "tool": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ResolvedTool",
+                      "description": "(C-1264) `tool_id` read against the active version: the tool, and the route when the stored\nid is a route id now; `null` for an id that is neither (shown as stored)."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "tool_description": {
                   "type": [
@@ -70938,6 +71332,13 @@
                       "type": "null"
                     }
                   ]
+                },
+                "max_role_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "(P6-GL2-4A, C-1261) The widest role an agent may be given on an organization's account of\nan app with roles; `null` = no role limit (and for a workspace's account)."
                 },
                 "metadata": {
                   "type": "object",
@@ -73048,6 +73449,17 @@
                   "type": "integer",
                   "format": "int32"
                 },
+                "tool": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ResolvedTool",
+                      "description": "(P6-GL2-4A, C-1264) `tool_id` read against the app's active version: the tool, and the\nroute when the stored id is one now; `null` for an id that is neither (shown as stored)."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "tool_id": {
                   "type": [
                     "string",
@@ -74581,6 +74993,13 @@
               }
             ]
           },
+          "max_role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(P6-GL2-4A, C-1261, SEC-203) The widest role an agent may be given on an organization's\naccount of an app with roles (org owner/admin); `null` removes the role limit. Absent =\nunchanged. Lowering it lowers the role grants above it, in the same transaction."
+          },
           "scopes": {
             "type": [
               "array",
@@ -75751,6 +76170,7 @@
           "app_name",
           "available",
           "level",
+          "fits",
           "accounts"
         ],
         "properties": {
@@ -75781,6 +76201,10 @@
               }
             ]
           },
+          "fits": {
+            "type": "boolean",
+            "description": "(P6-GL2-4A) `false` when the template's detailed access no longer fits the app (a `role`\nor a tool the app does not have): the choice is then Read only, `custom` and `role` null."
+          },
           "level": {
             "type": "string",
             "description": "The template's, except `act` on a `custom_only` app, which becomes `ask`."
@@ -75791,6 +76215,13 @@
               "null"
             ],
             "description": "`custom_only` when the level was cut, else null."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(P6-GL2-4A) The template's `role` when the installed app has it (and it goes with the\nlevel); creating gives a role grant. Null otherwise."
           },
           "unavailable_reason": {
             "type": [
@@ -76145,6 +76576,10 @@
           "by_app"
         ],
         "properties": {
+          "approvals_expired": {
+            "type": "integer",
+            "format": "int64"
+          },
           "by_app": {
             "type": "array",
             "items": {
@@ -76167,6 +76602,10 @@
             ],
             "description": "The currently active version of the package (`null` for a first install)."
           },
+          "grants_asking_more": {
+            "type": "integer",
+            "format": "int64"
+          },
           "grants_to_convert": {
             "type": "integer",
             "format": "int64",
@@ -76174,6 +76613,27 @@
           },
           "major_upgrade": {
             "type": "boolean"
+          },
+          "routes_added": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rules_block_rewritten": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rules_inert": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rules_to_convert": {
+            "type": "integer",
+            "format": "int64",
+            "description": "(P6-GL2-4A, C-1266) The sums of the per-app counts of the same names. `rules_to_convert`\nis always `0` today: an Always allow is stored in the grant's own list, not as a rule."
+          },
+          "tools_converted": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -76189,6 +76649,18 @@
           "app_id": {
             "type": "string"
           },
+          "approvals_expired": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Waiting approvals of the app's accounts that the activation expires."
+          },
+          "asking_more_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools (ids) that ask more than before, for the review's sentence."
+          },
           "connections": {
             "type": "integer",
             "format": "int64",
@@ -76199,6 +76671,11 @@
             "format": "int64",
             "description": "(C-412) In how many workspaces those grants live (a count, never an id); absent with\n`grants_to_convert`."
           },
+          "grants_asking_more": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Converted grants that now ask where an old tool of theirs was allowed."
+          },
           "grants_to_convert": {
             "type": "integer",
             "format": "int64",
@@ -76208,6 +76685,26 @@
             "type": "integer",
             "format": "int64",
             "description": "Of those, the ones failing the required-field check (`0` unless a major upgrade)."
+          },
+          "routes_added": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Routes that come with a tool that had no old tool for them."
+          },
+          "rules_block_rewritten": {
+            "type": "integer",
+            "format": "int64",
+            "description": "(P6-GL2-4A, C-1266) What a version that changes this app's tool ids does; each count is\nabsent when `0`. Counts only: never a name of an agent, workspace or account."
+          },
+          "rules_inert": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Hand-written allow and ask rules that name old tool ids: they match nothing afterwards."
+          },
+          "tools_converted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tools in the converted grants' lists."
           }
         }
       },
@@ -78078,6 +78575,12 @@
               "type": "string"
             }
           },
+          "ask_changes": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "ask_timeout_secs": {
             "type": [
               "integer",
@@ -78111,6 +78614,13 @@
                 "type": "null"
               }
             ]
+          },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`mode = role` only (P6-GL2-4A)."
           }
         },
         "additionalProperties": false
@@ -78126,6 +78636,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "ask_changes": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "ask_timeout_secs": {
             "type": [
@@ -78143,6 +78659,13 @@
           },
           "mode": {
             "$ref": "#/components/schemas/GrantMode"
+          },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`mode = role` only (P6-GL2-4A, C-1260): a role of the app's active version. Missing\n`ask_changes` reads as `true` (Ask before changes)."
           }
         },
         "additionalProperties": false
@@ -79112,6 +79635,17 @@
             "type": "integer",
             "format": "int32"
           },
+          "tool": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ResolvedTool",
+                "description": "(P6-GL2-4A, C-1264) `tool_id` read against the app's active version: the tool, and the\nroute when the stored id is one now; `null` for an id that is neither (shown as stored)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tool_id": {
             "type": [
               "string",
@@ -79257,6 +79791,49 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "ResolvedRoute": {
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ResolvedTool": {
+        "type": "object",
+        "description": "(P6-GL2-4A, C-1264) A stored `tool_id` read against the active version: the tool it names or,\nfor an id that was a tool of an earlier version and is a route id now, that route and the tool\nit belongs to. A stored id that is neither resolves to nothing (and is shown as stored).",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The tool's id in the active version."
+          },
+          "name": {
+            "type": "string"
+          },
+          "route": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ResolvedRoute",
+                "description": "Present when the stored id was a route id: the route's card title is its words."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -87074,7 +87651,7 @@
           },
           "layer": {
             "type": "string",
-            "description": "`limit` | `workspace_rule` | `org_rule` | `organization` | `package`."
+            "description": "`limit` | `workspace_rule` | `org_rule` | `organization` | `package` | `role`."
           },
           "link": {
             "type": [

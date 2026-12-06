@@ -52,14 +52,22 @@ fn app_json(a: &AppEntry) -> Value {
             required,
             level,
             tools,
+            role,
             why,
-        } => json!({
-            "app": app,
-            "required": required,
-            "level": level_json(*level),
-            "tools": tools.as_ref().map(|t| json!({ "allow": t.allow, "ask": t.ask })),
-            "why": why,
-        }),
+        } => {
+            let mut v = json!({
+                "app": app,
+                "required": required,
+                "level": level_json(*level),
+                "tools": tools.as_ref().map(|t| json!({ "allow": t.allow, "ask": t.ask })),
+                "why": why,
+            });
+            // Only when set, so the content hash of every template without a role is unchanged.
+            if let (Some(r), Some(o)) = (role, v.as_object_mut()) {
+                o.insert("role".to_owned(), json!(r));
+            }
+            v
+        }
         AppEntry::AnyOf {
             any_of,
             required,

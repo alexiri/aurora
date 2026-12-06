@@ -1,0 +1,2 @@
+[{"iid": 12, "project_id": 7, "title": "ABC-123: speed up the loader", "description": "Refs ABC-123", "source_branch": "abc-123-loader", "state": "opened", "web_url": "https://gitlab.example/g/p/-/merge_requests/12"},
+ {"iid": 8, "project_id": 11, "title": "Rename", "description": "", "source_branch": "ABC-123-rename", "state": "closed", "web_url": "https://gitlab.example/g/r/-/merge_requests/8"}]

@@ -221,6 +221,24 @@ pub struct Tool {
     pub routes: Vec<ToolRouteInfo>,
 }
 
+/// (P6-GL2-4A, C-1264) A stored `tool_id` read against the active version: the tool it names or,
+/// for an id that was a tool of an earlier version and is a route id now, that route and the tool
+/// it belongs to. A stored id that is neither resolves to nothing (and is shown as stored).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ResolvedTool {
+    /// The tool's id in the active version.
+    pub id: String,
+    pub name: String,
+    /// Present when the stored id was a route id: the route's card title is its words.
+    pub route: Option<ResolvedRoute>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ResolvedRoute {
+    pub id: String,
+    pub title: String,
+}
+
 /// One route of a tool in the catalogue (information only).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ToolRouteInfo {

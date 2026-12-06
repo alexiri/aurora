@@ -127,6 +127,8 @@ pub(crate) struct EntryJson {
     pub(crate) level: Option<String>,
     /// The template's `tools:` split, when the entry has one.
     pub(crate) tools: Option<(Vec<String>, Vec<String>)>,
+    /// (P6-GL2-4A) The template's `role:` instead of a tool split.
+    pub(crate) role: Option<String>,
 }
 
 impl EntryJson {
@@ -164,6 +166,7 @@ impl EntryJson {
                 .to_owned(),
             level: v.get("level").and_then(Value::as_str).map(str::to_owned),
             tools,
+            role: v.get("role").and_then(Value::as_str).map(str::to_owned),
         })
     }
 }
@@ -544,6 +547,31 @@ async fn choices(
                 dropped_tools: dropped,
             }
         });
+        // (P6-GL2-4A, 25 §apps) A `role` the installed app does not have, a role that does not
+        // go with the entry's level, and a `tools` split naming a tool the app does not have are
+        // never widened and never guessed: the entry is offered as Read only (`fits: false`).
+        let roles = entry.map(|a| a.roles.as_slice()).unwrap_or_default();
+        let mut fits = true;
+        let mut role = None;
+        if installed {
+            if let Some(r) = &e.role {
+                match roles.iter().position(|x| &x.id == r) {
+                    // `read` goes only with the narrowest role.
+                    Some(i) if level != "read" || i == 0 => role = Some(r.clone()),
+                    _ => fits = false,
+                }
+            }
+            // For an app with roles (the per-endpoint ids of an earlier major version are gone
+            // after the upgrade) a split that names a missing tool is not guessed at. An app
+            // without roles keeps its older behaviour: the missing tools are cut and named.
+            if !roles.is_empty() && custom.as_ref().is_some_and(|c| !c.dropped_tools.is_empty()) {
+                fits = false;
+            }
+        }
+        let custom = if fits { custom } else { None };
+        if !fits {
+            level = "read".to_owned();
+        }
         // The app's accounts the caller may give to an agent of this workspace (C-504's
         // `give_access`), each with its `limit` where it has one.
         let for_app: Vec<Account> = accounts
@@ -559,6 +587,8 @@ async fn choices(
             level,
             level_note,
             custom,
+            role,
+            fits,
             accounts: for_app,
         });
     }

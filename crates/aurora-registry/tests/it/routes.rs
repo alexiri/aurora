@@ -206,9 +206,10 @@ fn tails_match_the_end_of_a_path_segment_by_segment() {
 /// The package linter holds routes, answer shapes and the card fields to their shapes.
 #[test]
 fn the_linter_refuses_a_broken_route() {
+    // The 1.20.0 package is where these route shapes are written out.
     let yaml = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../plugins/builtin/gitlab/plugin.yaml"
+        "/tests/fixtures/previous/gitlab-1.20.0.yaml"
     ))
     .unwrap();
     for (from, to, code) in [

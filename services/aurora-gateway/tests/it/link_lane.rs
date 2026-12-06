@@ -780,6 +780,33 @@ async fn a_link_hold_with_the_database_down_names_the_database_reason() {
     assert_eq!(v["error"]["details"]["reason"], "database_unavailable");
 }
 
+/// (P6-GL2-4A, C-1266) A link hold the activation expired is answered with the app-update
+/// sentence, not "no reviewer decided"; nothing is fetched.
+#[tokio::test]
+async fn a_link_hold_expired_by_an_app_update_says_to_send_it_again() {
+    let db = aurora_testkit::TestDb::new().await;
+    let pool = db.pool().clone();
+    let l = Arc::new(lane_with_approval(&[pq()], pool.clone()).await);
+    let l2 = l.clone();
+    let t = tokio::spawn(async move { l2.get(0, "/", "").await });
+    let _ = pending_for(&pool, l.ids[0]).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let ended = aurora_db::repo::approvals::expire_for_app_update(&mut conn, &[l.ids[0]])
+        .await
+        .unwrap();
+    assert_eq!(ended.len(), 1);
+    let r = t.await.unwrap();
+    assert_eq!(r.status, 403, "{} {}", r.head, r.body);
+    assert_eq!(r.code(), "manual_approval_expired");
+    assert!(
+        r.body
+            .contains("The app was updated while this waited; send the request again."),
+        "{}",
+        r.body
+    );
+    assert_eq!(l.upstream_count(), 0, "nothing is fetched after an expiry");
+}
+
 #[tokio::test]
 async fn a_denied_link_approval_fetches_nothing_and_leaks_nothing() {
     let db = aurora_testkit::TestDb::new().await;

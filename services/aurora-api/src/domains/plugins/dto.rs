@@ -68,7 +68,7 @@ pub struct PluginUserRef {
 }
 
 /// Per-app share of a [`PluginImpact`]: counts only (C-340).
-#[derive(Serialize, ToSchema)]
+#[derive(Default, Serialize, ToSchema)]
 pub struct PluginImpactApp {
     pub app_id: String,
     /// Live connections (`active`, `reauth_required`) of this app in every organization.
@@ -83,6 +83,28 @@ pub struct PluginImpactApp {
     /// `grants_to_convert`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub grant_workspaces: i64,
+    /// (P6-GL2-4A, C-1266) What a version that changes this app's tool ids does; each count is
+    /// absent when `0`. Counts only: never a name of an agent, workspace or account.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rules_block_rewritten: i64,
+    /// Hand-written allow and ask rules that name old tool ids: they match nothing afterwards.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rules_inert: i64,
+    /// Routes that come with a tool that had no old tool for them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub routes_added: i64,
+    /// Converted grants that now ask where an old tool of theirs was allowed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub grants_asking_more: i64,
+    /// Tools in the converted grants' lists.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tools_converted: i64,
+    /// Waiting approvals of the app's accounts that the activation expires.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub approvals_expired: i64,
+    /// The tools (ids) that ask more than before, for the review's sentence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asking_more_tools: Vec<String>,
 }
 
 fn is_zero(n: &i64) -> bool {
@@ -103,6 +125,22 @@ pub struct PluginImpact {
     /// admin (`status_reason = converts_grants`). Absent when `0`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub grants_to_convert: i64,
+    /// (P6-GL2-4A, C-1266) The sums of the per-app counts of the same names. `rules_to_convert`
+    /// is always `0` today: an Always allow is stored in the grant's own list, not as a rule.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rules_to_convert: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rules_block_rewritten: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rules_inert: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub routes_added: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub grants_asking_more: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tools_converted: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub approvals_expired: i64,
     /// The apps of the new version, ordered by `app_id`.
     pub by_app: Vec<PluginImpactApp>,
 }

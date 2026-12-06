@@ -133,6 +133,18 @@ pub enum AgentAccessLevel {
     Act,
     Custom,
     Use,
+    /// (P6-GL2-4A) A role grant: `role_id` and `ask_changes` say which.
+    Role,
+}
+
+/// A role of an app (09 §3.4), narrowest first in `Account.roles`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AccountRole {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// The tools the role lists (never routes).
+    pub tools: Vec<String>,
 }
 
 impl From<Level> for AgentAccessLevel {
@@ -169,6 +181,11 @@ pub struct AgentAccess {
     pub always_allowed: Option<Vec<AlwaysAllowed>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom: Option<CustomChoice>,
+    /// For `level = role`: the role and the Ask before changes choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask_changes: Option<bool>,
     /// AI-key rows of a list read for one agent (`agent_id`): the model that agent's next turn
     /// uses through the key.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,6 +214,12 @@ pub struct Account {
     pub limit: Option<Level>,
     /// The choices that exist for the account, already cut to the limit; empty = no choice.
     pub levels: Vec<Level>,
+    /// (P6-GL2-4A, C-1260, C-1261) The app's roles, narrowest first, cut to the account's role
+    /// limit; empty for an app without roles.
+    pub roles: Vec<AccountRole>,
+    /// The widest role an agent may be given on an organization's account; null = none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_role_id: Option<String>,
     pub health: Health,
     /// (FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it
     /// off: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again). On an

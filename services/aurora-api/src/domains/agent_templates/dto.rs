@@ -247,14 +247,21 @@ pub fn content_json(c: &aurora_template::TemplateContent) -> serde_json::Value {
                 required,
                 level,
                 tools,
+                role,
                 why,
-            } => json!({
-                "app": app,
-                "required": required,
-                "level": level_str(*level),
-                "tools": tools.as_ref().map(|t| json!({"allow": t.allow, "ask": t.ask})),
-                "why": why,
-            }),
+            } => {
+                let mut v = json!({
+                    "app": app,
+                    "required": required,
+                    "level": level_str(*level),
+                    "tools": tools.as_ref().map(|t| json!({"allow": t.allow, "ask": t.ask})),
+                    "why": why,
+                });
+                if let (Some(r), Some(o)) = (role, v.as_object_mut()) {
+                    o.insert("role".to_owned(), json!(r));
+                }
+                v
+            }
             AppEntry::AnyOf {
                 any_of,
                 required,
@@ -454,6 +461,7 @@ pub(crate) fn content_from_json(v: &Value) -> Option<aurora_template::TemplateCo
                         ask: arr("ask"),
                     }
                 }),
+                role: x.get("role").and_then(Value::as_str).map(str::to_owned),
                 why: x
                     .get("why")
                     .and_then(Value::as_str)
@@ -1091,6 +1099,12 @@ pub struct PlanChoice {
     pub level_note: Option<String>,
     /// The template's `tools:`, cut to the app's current catalogue; null without `tools:`.
     pub custom: Option<CustomToolsView>,
+    /// (P6-GL2-4A) The template's `role` when the installed app has it (and it goes with the
+    /// level); creating gives a role grant. Null otherwise.
+    pub role: Option<String>,
+    /// (P6-GL2-4A) `false` when the template's detailed access no longer fits the app (a `role`
+    /// or a tool the app does not have): the choice is then Read only, `custom` and `role` null.
+    pub fits: bool,
     /// The app's accounts the caller may give to an agent of this workspace (C-917 shape).
     pub accounts: Vec<Account>,
 }

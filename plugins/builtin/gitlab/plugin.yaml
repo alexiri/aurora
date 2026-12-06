@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.20.0
+  version: 2.0.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -27,7 +27,7 @@ apps:
       first_prompt: "Which merge requests are open in my projects?"
       category: development
       api_docs: https://docs.gitlab.com/api/rest/
-      api_spec: https://gitlab.com/gitlab-org/gitlab/-/raw/master/doc/api/openapi/openapi_v2.yaml
+      api_spec: https://gitlab.com/gitlab-org/gitlab/-/raw/master/doc/api/openapi/openapi_v3.yaml
       web_hosts: [gitlab.com]
       connect_note:
         text: "Connects to gitlab.com by default. For a self-managed GitLab, an administrator registers the server first (Self-hosted apps), then choose it when connecting."
@@ -101,15 +101,155 @@ apps:
     # Job-Token, private_token, access_token, job_token) over the injected one, and reads a deploy
     # token (Deploy-Token) and a feed token (feed_token) too. No token with the sudo scope is used,
     # and no request carries any of these.
+    #
+    # `paths` are what no tool of this app is ever sent, whatever the grant: the secrets of a
+    # project (variables, triggers, hooks, runners, exports), tokens and keys, the instance's own
+    # administration, GraphQL, and who may do what (members, protection, approvals, rules, the
+    # project and group themselves, imports). A person does these in GitLab. "All" is every
+    # method; "writes" leaves the read to "Look up" or "Other reads".
     refuse:
       request_headers: [Sudo, PRIVATE-TOKEN, Job-Token, Deploy-Token]
       request_params: [sudo, private_token, access_token, job_token, feed_token]
-      message: "Requests use only the connected account, as itself: not another user (sudo) and not another token."
+      message: "Requests use only the connected account, as itself: no other user (sudo), no other token. Access, tokens, secrets and administration are for a person in GitLab."
       token_scopes:
         scopes: [sudo]
         path: /api/v4/personal_access_tokens/self
         at: /scopes
         message: "This token can act as other GitLab users (sudo scope). Create one without it."
+      paths:
+        # 1. GraphQL
+        - { methods: &all [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS], path: /api/graphql }
+        - { methods: *all, path: "/api/graphql/**" }
+        # 2. Tokens and identities
+        - { methods: *all, path: "/api/v4/personal_access_tokens/**" }
+        - { methods: *all, path: "/api/v4/user/personal_access_tokens/**" }
+        - { methods: *all, path: "/api/v4/users/*/personal_access_tokens/**" }
+        - { methods: *all, path: "/api/v4/users/*/impersonation_tokens/**" }
+        - { methods: *all, path: "/api/v4/projects/*/access_tokens/**" }
+        - { methods: *all, path: "/api/v4/groups/*/access_tokens/**" }
+        - { methods: *all, path: "/api/v4/projects/*/deploy_tokens/**" }
+        - { methods: *all, path: "/api/v4/groups/*/deploy_tokens/**" }
+        - { methods: *all, path: "/api/v4/deploy_tokens" }
+        - { methods: *all, path: "/api/v4/deploy_keys/**" }
+        - { methods: *all, path: "/api/v4/projects/*/deploy_keys/**" }
+        - { methods: *all, path: "/api/v4/users/*/project_deploy_keys" }
+        - { methods: *all, path: "/api/v4/user/keys/**" }
+        - { methods: *all, path: "/api/v4/user/gpg_keys/**" }
+        - { methods: *all, path: "/api/v4/users/*/keys/**" }
+        - { methods: *all, path: "/api/v4/users/*/gpg_keys/**" }
+        - { methods: *all, path: "/api/v4/keys/**" }
+        - { methods: *all, path: "/api/v4/applications/**" }
+        - { methods: *all, path: "/api/v4/user/applications/**" }
+        - { methods: *all, path: "/api/v4/user/support_pin/**" }
+        - { methods: *all, path: "/api/v4/users/*/support_pin/**" }
+        - { methods: *all, path: "/api/v4/projects/*/cluster_agents/*/tokens/**" }
+        - { methods: *all, path: "/api/v4/projects/*/service_accounts/**" }
+        - { methods: *all, path: "/api/v4/groups/*/service_accounts/**" }
+        - { methods: *all, path: "/api/v4/service_accounts/**" }
+        - { methods: *all, path: "/api/v4/runner_controllers/**" }
+        - { methods: *all, path: "/api/v4/token_exchange/**" }
+        - { methods: *all, path: /api/v4/job }
+        - { methods: *all, path: "/api/v4/job/**" }
+        - { methods: *all, path: "/api/v4/jobs/**" }
+        # 3. Instance administration
+        - { methods: *all, path: "/api/v4/admin/**" }
+        - { methods: *all, path: "/api/v4/application/**" }
+        - { methods: *all, path: "/api/v4/features/**" }
+        - { methods: *all, path: "/api/v4/license/**" }
+        - { methods: *all, path: "/api/v4/hooks/**" }
+        - { methods: *all, path: "/api/v4/ldap/**" }
+        - { methods: *all, path: "/api/v4/sidekiq/**" }
+        - { methods: *all, path: "/api/v4/geo/**" }
+        - { methods: *all, path: "/api/v4/geo_nodes/**" }
+        - { methods: *all, path: "/api/v4/geo_sites/**" }
+        - { methods: *all, path: "/api/v4/usage_data/**" }
+        # 4. Secrets in settings
+        - { methods: *all, path: "/api/v4/projects/*/variables/**" }
+        - { methods: *all, path: "/api/v4/groups/*/variables/**" }
+        - { methods: *all, path: "/api/v4/projects/*/pipelines/*/variables" }
+        - { methods: *all, path: "/api/v4/projects/*/pipeline_schedules/**" }
+        - { methods: *all, path: "/api/v4/projects/*/triggers/**" }
+        - { methods: *all, path: "/api/v4/projects/*/trigger/**" }
+        - { methods: *all, path: "/api/v4/projects/*/ref/*/trigger/**" }
+        - { methods: *all, path: "/api/v4/projects/*/hooks/**" }
+        - { methods: *all, path: "/api/v4/groups/*/hooks/**" }
+        - { methods: *all, path: "/api/v4/projects/*/integrations/**" }
+        - { methods: *all, path: "/api/v4/projects/*/services/**" }
+        - { methods: *all, path: "/api/v4/groups/*/integrations/**" }
+        - { methods: *all, path: "/api/v4/integrations/**" }
+        - { methods: *all, path: "/api/v4/projects/*/secure_files/**" }
+        - { methods: *all, path: "/api/v4/runners/**" }
+        - { methods: *all, path: "/api/v4/projects/*/runners/**" }
+        - { methods: *all, path: "/api/v4/groups/*/runners/**" }
+        - { methods: *all, path: "/api/v4/user/runners/**" }
+        - { methods: *all, path: "/api/v4/projects/*/terraform/**" }
+        - { methods: *all, path: "/api/v4/projects/*/invitations/**" }
+        - { methods: *all, path: "/api/v4/groups/*/invitations/**" }
+        - { methods: *all, path: "/api/v4/projects/*/remote_mirrors/**" }
+        - { methods: *all, path: "/api/v4/projects/*/clusters/**" }
+        - { methods: *all, path: "/api/v4/groups/*/clusters/**" }
+        - { methods: *all, path: "/api/v4/projects/*/export/**" }
+        - { methods: *all, path: "/api/v4/groups/*/export/**" }
+        - { methods: *all, path: "/api/v4/projects/*/issues/*/user_agent_detail" }
+        - { methods: *all, path: "/api/v4/projects/*/snippets/*/user_agent_detail" }
+        # 5. Who may do what (writes only)
+        - { methods: &writes [POST, PUT, PATCH, DELETE], path: "/api/v4/projects/*/members/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/members/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/access_requests/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/access_requests/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/share/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/share/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/shared_projects/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/import_project_members/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/billable_members/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/ldap_group_links/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/ldap_sync" }
+        - { methods: *writes, path: "/api/v4/groups/*/saml_group_links/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/saml/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/scim/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/member_roles/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/enterprise_users/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/protected_branches/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/protected_branches/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/protected_tags/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/protected_environments/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/protected_environments/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/approval_rules/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/approval_settings/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/approvals" }
+        - { methods: *writes, path: "/api/v4/projects/*/merge_request_approval_setting" }
+        - { methods: *writes, path: "/api/v4/groups/*/approval_rules/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/merge_request_approval_setting" }
+        - { methods: *writes, path: "/api/v4/projects/*/merge_requests/*/approval_rules/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/external_status_checks/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/push_rule" }
+        - { methods: *writes, path: "/api/v4/groups/*/push_rule" }
+        - { methods: *writes, path: "/api/v4/projects/*/job_token_scope/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/security_settings" }
+        - { methods: *writes, path: "/api/v4/groups/*/security_settings" }
+        - { methods: *writes, path: "/api/v4/projects/*" }
+        - { methods: *writes, path: "/api/v4/groups/*" }
+        - { methods: *writes, path: "/api/v4/projects/*/archive" }
+        - { methods: *writes, path: "/api/v4/projects/*/unarchive" }
+        - { methods: *writes, path: "/api/v4/projects/*/transfer" }
+        - { methods: *writes, path: "/api/v4/projects/*/restore" }
+        - { methods: *writes, path: "/api/v4/groups/*/archive" }
+        - { methods: *writes, path: "/api/v4/groups/*/unarchive" }
+        - { methods: *writes, path: "/api/v4/groups/*/transfer" }
+        - { methods: *writes, path: "/api/v4/groups/*/transfer_to_organization" }
+        - { methods: *writes, path: "/api/v4/groups/*/restore" }
+        - { methods: *writes, path: "/api/v4/projects/*/mirror/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/housekeeping" }
+        - { methods: *writes, path: "/api/v4/import/**" }
+        - { methods: *writes, path: "/api/v4/bulk_imports/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/import/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/relation-imports" }
+        - { methods: *writes, path: "/api/v4/projects/*/export_relations/**" }
+        - { methods: *writes, path: "/api/v4/groups/*/export_relations/**" }
+        - { methods: *writes, path: "/api/v4/projects/*/fork" }
+        - { methods: *writes, path: "/api/v4/projects/*/fork/*" }
+        - { methods: *writes, path: "/api/v4/offline_exports/**" }
+        - { methods: *writes, path: "/api/v4/offline_imports/**" }
     token:
       kind: oauth2_refresh
       client: gitlab
@@ -119,68 +259,95 @@ apps:
       stale_codes:
         - { status: 401, body_contains: invalid_token }
       reauth_codes: [invalid_grant]
-    # Every request must match a tool below, under a `full` grant too: GitLab may read a path with
-    # a format suffix (`…/notes.json`) as the path without it, and has routes no tool offers (a
-    # token for another user, a pipeline trigger, GraphQL). None of them goes without a card.
-    # GitLab also drops a format suffix from the end of an address (`…/merge.json` merges): one
-    # a tool would take without it is refused whoever wins (`refuse_format_suffix`).
+    # Every request must match a route of a tool below, under a `full` grant too: GitLab may read a
+    # path with a format suffix (`…/notes.json`) as the path without it, and has routes no tool
+    # offers (a token for another user, a pipeline trigger, GraphQL). What no named route is goes
+    # to the two fallback tools: "Other reads" (off until a person turns it on) and "Other
+    # changes" (asks every time, with the raw request). GitLab also drops a format suffix from
+    # the end of an address (`…/merge.json` merges): one a route would take without it is refused
+    # whoever wins (`refuse_format_suffix`).
     grants:
       block_untooled: true
       refuse_format_suffix: true
-    # GitLab drops a suffix from an issue's, a merge request's or a suggestion's number
-    # (`…/issues/1.json` acts on issue 1), so where a path holds one (`number_segments`) only
-    # digits match: any other address is no tool. Branch and file names keep their suffix.
+    # A tool is what a person decides about; its routes are the request shapes. Each tool keeps
+    # the bound `host` and `path` of its routes (the git and Git LFS tools the whole host, minus
+    # `/api/**` on every git and `tail` route, so a REST path never passes as git).
+    #
+    # GitLab drops a suffix from an issue's, a merge request's, a job's or a suggestion's number
+    # (`…/issues/1.json` acts on issue 1), so where a write's path holds one (`number_segments`)
+    # only digits match: any other address is no route. Branch, tag and file names keep their
+    # suffix. A read family has no `number_segments`: a suffixed number reads the same thing.
     tools:
       read:
         items:
-          - { id: get_current_user, description: "Shows the GitLab account Aurora is connected as.", name: Get the connected user, host: "{instance}", path: /api/v4/user, methods: [GET] }
-          - { id: list_projects, description: "Lists the projects you can see.", name: List projects, host: "{instance}", path: /api/v4/projects, methods: [GET] }
-          - { id: get_project, description: "Reads one project.", name: Get a project, host: "{instance}", path: "/api/v4/projects/*", methods: [GET] }
-          - { id: list_groups, description: "Lists the groups you can see.", name: List groups, host: "{instance}", path: /api/v4/groups, methods: [GET] }
-          - { id: list_group_merge_requests, description: "Lists the merge requests of every project in a group and its subgroups; filter by text, branch, state, labels or author.", name: List a group's merge requests, host: "{instance}", path: "/api/v4/groups/*/merge_requests", methods: [GET] }
-          - { id: search_group, description: "Searches across a group and its subgroups (merge requests, issues, projects, milestones, users).", name: Search a group, host: "{instance}", path: "/api/v4/groups/*/search", methods: [GET] }
-          - { id: list_issues, description: "Lists the issues of a project.", name: List issues, host: "{instance}", path: "/api/v4/projects/*/issues", methods: [GET] }
-          - { id: get_issue, description: "Reads one issue.", name: Get an issue, host: "{instance}", path: "/api/v4/projects/*/issues/*", number_segments: [6], methods: [GET] }
-          - { id: list_issue_notes, description: "Lists the comments on an issue.", name: List issue comments, host: "{instance}", path: "/api/v4/projects/*/issues/*/notes", number_segments: [6], methods: [GET] }
-          - { id: list_merge_requests, description: "Lists the merge requests of a project.", name: List merge requests, host: "{instance}", path: "/api/v4/projects/*/merge_requests", methods: [GET] }
-          - { id: get_merge_request, description: "Reads one merge request.", name: Get a merge request, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*", number_segments: [6], methods: [GET] }
-          - { id: get_merge_request_diffs, description: "Reads the changes in a merge request.", name: Get merge request changes, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/diffs", number_segments: [6], methods: [GET] }
-          - { id: list_merge_request_notes, description: "Lists the comments on a merge request.", name: List merge request comments, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/notes", number_segments: [6], methods: [GET] }
-          - { id: list_merge_request_discussions, description: "Lists the discussions of a merge request: general threads and threads on a line of code, with the file and line of each.", name: List merge request discussions, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions", number_segments: [6], methods: [GET] }
-          - { id: get_merge_request_discussion, description: "Reads one discussion of a merge request with all its replies.", name: Get a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions/*", number_segments: [6], methods: [GET] }
-          - { id: list_merge_request_versions, description: "Lists the diff versions of a merge request with the commit ids a comment on a line needs.", name: List merge request diff versions, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/versions", number_segments: [6], methods: [GET] }
-          - { id: list_issue_discussions, description: "Lists the discussions of an issue with their replies.", name: List issue discussions, host: "{instance}", path: "/api/v4/projects/*/issues/*/discussions", number_segments: [6], methods: [GET] }
-          - { id: list_commit_comments, description: "Lists the comments on a commit, with the file and line of each.", name: List commit comments, host: "{instance}", path: "/api/v4/projects/*/repository/commits/*/comments", methods: [GET] }
-          - { id: list_commit_discussions, description: "Lists the discussions on a commit with their replies.", name: List commit discussions, host: "{instance}", path: "/api/v4/projects/*/repository/commits/*/discussions", methods: [GET] }
-          - { id: list_pipelines, description: "Lists the pipelines of a project.", name: List pipelines, host: "{instance}", path: "/api/v4/projects/*/pipelines", methods: [GET] }
-          - { id: get_pipeline, description: "Reads one pipeline.", name: Get a pipeline, host: "{instance}", path: "/api/v4/projects/*/pipelines/*", methods: [GET] }
-          - { id: list_pipeline_jobs, description: "Lists the jobs of a pipeline.", name: List pipeline jobs, host: "{instance}", path: "/api/v4/projects/*/pipelines/*/jobs", methods: [GET] }
-          - { id: get_job_log, description: "Reads the log of a pipeline job.", name: Read a job log, host: "{instance}", path: "/api/v4/projects/*/jobs/*/trace", methods: [GET] }
-          - { id: list_repository_tree, description: "Lists the files and folders of a repository.", name: List repository files, host: "{instance}", path: "/api/v4/projects/*/repository/tree", methods: [GET] }
-          - { id: get_repository_file, description: "Reads a repository file with its details.", name: Get a repository file, host: "{instance}", path: "/api/v4/projects/*/repository/files/*", methods: [GET] }
-          - { id: get_repository_file_raw, description: "Downloads the raw content of a repository file.", name: Get a repository file (raw), host: "{instance}", path: "/api/v4/projects/*/repository/files/*/raw", methods: [GET] }
-          - { id: get_repository_blob_raw, description: "Reads the raw content of a repository file by its blob id (from the file list).", name: Get a repository file by blob id (raw), host: "{instance}", path: "/api/v4/projects/*/repository/blobs/*/raw", methods: [GET] }
-          - { id: list_branches, description: "Lists the branches of a repository.", name: List branches, host: "{instance}", path: "/api/v4/projects/*/repository/branches", methods: [GET] }
-          - { id: list_commits, description: "Lists the commits of a repository.", name: List commits, host: "{instance}", path: "/api/v4/projects/*/repository/commits", methods: [GET] }
-          - { id: search_projects, description: "Searches for projects by name.", name: Search a project, host: "{instance}", path: "/api/v4/projects/*/search", methods: [GET] }
-          # Git is recognised by how a path ends: never under `/api/` (GitLab's own routes, no
-          # group's name), where a file or another name could end the same way.
-          - { id: git_fetch, description: "Clones or fetches a repository over HTTPS.", name: Clone and fetch over HTTPS, host: "{instance}", path: "/**", except_path: "/api/**", methods: [GET, POST], git: fetch }
-          # Git LFS is the same transfer for large files. One address asks both for downloads and
-          # for uploads: the body's `operation` says which, sent as Git LFS's own JSON type and
-          # with no query string (GitLab reads the address before the body). GitLab puts a
-          # credential in its answer for the object requests; the answer is reduced to what a
-          # transfer needs, and the object requests get the connection's credential as every
-          # other request does.
-          - id: git_lfs_fetch
-            description: "Downloads Git LFS files over HTTPS and lists file locks."
-            name: Download Git LFS files
+          - id: read_issues_mrs
+            name: Read issues and merge requests
+            methods: [GET]
+            description: "Reads issues, merge requests, their comments, discussions, diffs, versions, labels, milestones and searches in projects and groups, and your own lists and to-dos."
+            host: "{instance}"
+            path: "/api/v4/**"
+            routes:
+              - { id: list_issues, path: "/api/v4/projects/*/issues", methods: [GET] }
+              - { id: get_issue, path: "/api/v4/projects/*/issues/*", number_segments: [6], methods: [GET] }
+              - { id: list_issue_notes, path: "/api/v4/projects/*/issues/*/notes", number_segments: [6], methods: [GET] }
+              - { id: list_issue_discussions, path: "/api/v4/projects/*/issues/*/discussions", number_segments: [6], methods: [GET] }
+              - { id: list_merge_requests, path: "/api/v4/projects/*/merge_requests", methods: [GET] }
+              - { id: get_merge_request, path: "/api/v4/projects/*/merge_requests/*", number_segments: [6], methods: [GET] }
+              - { id: get_merge_request_diffs, path: "/api/v4/projects/*/merge_requests/*/diffs", number_segments: [6], methods: [GET] }
+              - { id: list_merge_request_notes, path: "/api/v4/projects/*/merge_requests/*/notes", number_segments: [6], methods: [GET] }
+              - { id: list_merge_request_discussions, path: "/api/v4/projects/*/merge_requests/*/discussions", number_segments: [6], methods: [GET] }
+              - { id: get_merge_request_discussion, path: "/api/v4/projects/*/merge_requests/*/discussions/*", number_segments: [6], methods: [GET] }
+              - { id: list_merge_request_versions, path: "/api/v4/projects/*/merge_requests/*/versions", number_segments: [6], methods: [GET] }
+              - { id: list_group_merge_requests, path: "/api/v4/groups/*/merge_requests", methods: [GET] }
+              - { id: search_group, path: "/api/v4/groups/*/search", methods: [GET] }
+              - { id: search_projects, path: "/api/v4/projects/*/search", methods: [GET] }
+              # The families take what the named routes above do not: anything GitLab adds under
+              # them works the day it is added (events, award emoji, links, draft notes, raw diffs).
+              - { id: issues_project, path: "/api/v4/projects/*/issues/**", methods: [GET] }
+              - { id: merge_requests_project, path: "/api/v4/projects/*/merge_requests/**", methods: [GET] }
+              - { id: labels_project, path: "/api/v4/projects/*/labels/**", methods: [GET] }
+              - { id: milestones_project, path: "/api/v4/projects/*/milestones/**", methods: [GET] }
+              - { id: search_project, path: "/api/v4/projects/*/search/**", methods: [GET] }
+              - { id: search_project_dash, path: "/api/v4/projects/*/-/search/**", methods: [GET] }
+              - { id: issues_group, path: "/api/v4/groups/*/issues/**", methods: [GET] }
+              - { id: merge_requests_group, path: "/api/v4/groups/*/merge_requests/**", methods: [GET] }
+              - { id: labels_group, path: "/api/v4/groups/*/labels/**", methods: [GET] }
+              - { id: milestones_group, path: "/api/v4/groups/*/milestones/**", methods: [GET] }
+              - { id: search_group_family, path: "/api/v4/groups/*/search/**", methods: [GET] }
+              - { id: search_group_dash, path: "/api/v4/groups/*/-/search/**", methods: [GET] }
+              - { id: issues_account, path: /api/v4/issues, methods: [GET] }
+              - { id: issue_account, path: "/api/v4/issues/*", methods: [GET] }
+              - { id: merge_requests_account, path: /api/v4/merge_requests, methods: [GET] }
+              - { id: todos_account, path: /api/v4/todos, methods: [GET] }
+          # The whole repository is read by one family; the named routes after it only give the
+          # operations index and the log their names. Git is recognised by how a path ends: never
+          # under `/api/` (GitLab's own routes, no group's name), where a file or another name could
+          # end the same way. The Git LFS transfer is the same: one address asks both for downloads
+          # and uploads, the body's `operation` says which, sent as Git LFS's own JSON type and with
+          # no query string (GitLab reads the address before the body). GitLab puts a credential in
+          # its answer for the object requests; the answer is reduced to what a transfer needs.
+          - id: read_code
+            name: Read code
+            description: "Reads a repository's files, tree, commits, branches, tags, comparisons and releases; clones and fetches over HTTPS; downloads Git LFS files."
             host: "{instance}"
             path: "/**"
-            except_path: "/api/**"
             methods: [GET, POST]
+            replaces: [git_lfs_fetch]
             routes:
-              - tail: "*.git/info/lfs/objects/batch"
+              - { id: list_commit_comments, path: "/api/v4/projects/*/repository/commits/*/comments", methods: [GET] }
+              - { id: list_commit_discussions, path: "/api/v4/projects/*/repository/commits/*/discussions", methods: [GET] }
+              - { id: list_repository_tree, path: "/api/v4/projects/*/repository/tree", methods: [GET] }
+              - { id: get_repository_file, path: "/api/v4/projects/*/repository/files/*", methods: [GET] }
+              - { id: get_repository_file_raw, path: "/api/v4/projects/*/repository/files/*/raw", methods: [GET] }
+              - { id: get_repository_blob_raw, path: "/api/v4/projects/*/repository/blobs/*/raw", methods: [GET] }
+              - { id: list_branches, path: "/api/v4/projects/*/repository/branches", methods: [GET] }
+              - { id: list_commits, path: "/api/v4/projects/*/repository/commits", methods: [GET] }
+              - { id: repository_family, path: "/api/v4/projects/*/repository/**", methods: [GET] }
+              - { id: releases_family, path: "/api/v4/projects/*/releases/**", methods: [GET] }
+              - { id: git_fetch, path: "/**", except_path: "/api/**", methods: [GET, POST], git: fetch }
+              - id: git_lfs_fetch_batch
+                tail: "*.git/info/lfs/objects/batch"
+                except_path: "/api/**"
                 methods: [POST]
                 when_body: { member: operation, value: download }
                 refuse_query: true
@@ -201,12 +368,14 @@ apps:
                           expires_in: number
                           header: { Content-Type: string, Transfer-Encoding: string }
                         verify: { href: url, expires_at: string, expires_in: number }
-              - { tail: "*.git/gitlab-lfs/objects/*", methods: [GET], refuse_query: true }
-              - { tail: "*.git/gitlab-lfs/objects/*/*", methods: [GET], refuse_query: true }
-              - { tail: "*.git/info/lfs/locks", methods: [GET] }
+              - { id: git_lfs_fetch_object, tail: "*.git/gitlab-lfs/objects/*", except_path: "/api/**", methods: [GET], refuse_query: true }
+              - { id: git_lfs_fetch_object_dir, tail: "*.git/gitlab-lfs/objects/*/*", except_path: "/api/**", methods: [GET], refuse_query: true }
+              - { id: git_lfs_fetch_locks, tail: "*.git/info/lfs/locks", except_path: "/api/**", methods: [GET] }
               # Which locks are this account's and which are others': a question, sent by
               # `POST`, that changes nothing.
-              - tail: "*.git/info/lfs/locks/verify"
+              - id: git_lfs_fetch_locks_verify
+                tail: "*.git/info/lfs/locks/verify"
+                except_path: "/api/**"
                 methods: [POST]
                 refuse_query: true
                 body_check:
@@ -215,6 +384,55 @@ apps:
                   allow_keys: [cursor, limit, ref]
                   kinds: { cursor: [string], limit: [integer] }
                   only_keys: { ref: [name] }
+          - id: read_pipelines
+            name: Read pipelines and jobs
+            methods: [GET]
+            description: "Reads pipelines, jobs, job logs, artifacts, environments and deployments."
+            host: "{instance}"
+            path: "/api/v4/**"
+            routes:
+              - { id: list_pipelines, path: "/api/v4/projects/*/pipelines", methods: [GET] }
+              - { id: get_pipeline, path: "/api/v4/projects/*/pipelines/*", methods: [GET] }
+              - { id: list_pipeline_jobs, path: "/api/v4/projects/*/pipelines/*/jobs", methods: [GET] }
+              - { id: get_job_log, path: "/api/v4/projects/*/jobs/*/trace", methods: [GET] }
+              - { id: pipelines_family, path: "/api/v4/projects/*/pipelines/**", methods: [GET] }
+              - { id: jobs_family, path: "/api/v4/projects/*/jobs/**", methods: [GET] }
+              - { id: environments_family, path: "/api/v4/projects/*/environments/**", methods: [GET] }
+              - { id: deployments_family, path: "/api/v4/projects/*/deployments/**", methods: [GET] }
+          # A project, a group and a project list can carry `runners_token` and `import_url`
+          # (a Maintainer's answer): those two members are removed at every depth of the answer.
+          - id: look_up
+            name: Look up people, groups and projects
+            methods: [GET]
+            description: "Shows the connected account, users, groups, projects and their members."
+            host: "{instance}"
+            path: "/api/v4/**"
+            routes:
+              - { id: get_current_user, path: /api/v4/user, methods: [GET] }
+              - { id: lookup_users, path: /api/v4/users, methods: [GET] }
+              - { id: lookup_user, path: "/api/v4/users/*", methods: [GET] }
+              - { id: list_groups, path: /api/v4/groups, methods: [GET] }
+              - { id: lookup_group, path: "/api/v4/groups/*", methods: [GET], answer_drop: &drop_secrets [runners_token, import_url] }
+              - { id: group_projects, path: "/api/v4/groups/*/projects", methods: [GET], answer_drop: *drop_secrets }
+              - { id: group_subgroups, path: "/api/v4/groups/*/subgroups", methods: [GET] }
+              - { id: group_descendants, path: "/api/v4/groups/*/descendant_groups", methods: [GET] }
+              - { id: group_members, path: "/api/v4/groups/*/members/**", methods: [GET] }
+              - { id: list_projects, path: /api/v4/projects, methods: [GET], answer_drop: *drop_secrets }
+              - { id: get_project, path: "/api/v4/projects/*", methods: [GET], answer_drop: *drop_secrets }
+              - { id: project_members, path: "/api/v4/projects/*/members/**", methods: [GET] }
+          # Off unless a person names it: no whole-connection allow covers it. A non-JSON answer
+          # (a raw download) is withheld because the two members are removed from JSON only;
+          # a named operation reads those.
+          - id: other_reads
+            name: Other reads
+            methods: [GET]
+            description: "Any other read under the GitLab API that is not refused. Off unless a rule names it."
+            host: "{instance}"
+            path: "/api/v4/**"
+            default: off
+            fallback: true
+            routes:
+              - { id: other_reads, path: "/api/v4/**", methods: [GET], answer_drop: *drop_secrets }
       write:
         items:
           # The writes of issues, merge requests, their comments and pipelines send one JSON
@@ -222,258 +440,145 @@ apps:
           # their card shows (`approvals` below), so a card never shows less than is sent. A
           # `target_project_id` (a merge request into another project) is refused with the
           # rest.
-          - id: create_issue
-            description: "Opens a new issue."
-            name: Create an issue
-            host: "{instance}"
-            path: "/api/v4/projects/*/issues"
+          - id: comment
+            name: Comment
             methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [title, description, labels]
-              kinds: { title: [string], description: [string], labels: [string] }
-          - id: update_issue
-            description: "Edits or closes an issue."
-            name: Update or close an issue
+            description: "Adds comments, starts discussions and replies on issues, merge requests and commits."
             host: "{instance}"
-            path: "/api/v4/projects/*/issues/*"
-            number_segments: [6]
-            methods: [PUT]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [title, description, state_event, labels, add_labels, remove_labels, assignee_ids, due_date]
-              kinds: { title: [string], description: [string], state_event: [string], labels: [string], add_labels: [string], remove_labels: [string], assignee_ids: [integers], due_date: [string] }
-          - id: create_issue_note
-            description: "Adds a comment to an issue."
-            name: Comment on an issue
+            path: "/api/v4/**"
+            routes:
+              - id: create_issue_note
+                path: "/api/v4/projects/*/issues/*/notes"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check: { json_only: true, allow_keys: [body], kinds: { body: [string] } }
+              - id: create_issue_discussion
+                path: "/api/v4/projects/*/issues/*/discussions"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check: { json_only: true, allow_keys: [body], kinds: { body: [string] } }
+              # A reply, like a comment, sends only its text: GitLab runs quick actions in it.
+              - id: reply_issue_discussion
+                path: "/api/v4/projects/*/issues/*/discussions/*/notes"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check: { json_only: true, allow_keys: [body], kinds: { body: [string] } }
+              - id: create_merge_request_note
+                path: "/api/v4/projects/*/merge_requests/*/notes"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check: { json_only: true, allow_keys: [body], kinds: { body: [string] } }
+              - id: create_merge_request_discussion
+                path: "/api/v4/projects/*/merge_requests/*/discussions"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [body, position, commit_id]
+                  kinds: { body: [string], commit_id: [string] }
+                  only_keys: { position: [position_type, base_sha, start_sha, head_sha, old_path, new_path, old_line, new_line, line_range] }
+              - id: reply_merge_request_discussion
+                path: "/api/v4/projects/*/merge_requests/*/discussions/*/notes"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check: { json_only: true, allow_keys: [body], kinds: { body: [string] } }
+              - id: create_commit_comment
+                path: "/api/v4/projects/*/repository/commits/*/comments"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [note, path, line, line_type]
+                  kinds: { note: [string], path: [string], line: [integer], line_type: [string] }
+          - id: change_issues
+            name: Change issues
+            methods: [POST, PUT]
+            description: "Opens, edits and closes issues."
             host: "{instance}"
-            path: "/api/v4/projects/*/issues/*/notes"
-            number_segments: [6]
+            path: "/api/v4/**"
+            routes:
+              - id: create_issue
+                path: "/api/v4/projects/*/issues"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [title, description, labels]
+                  kinds: { title: [string], description: [string], labels: [string] }
+              - id: update_issue
+                path: "/api/v4/projects/*/issues/*"
+                number_segments: [6]
+                methods: [PUT]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [title, description, state_event, labels, add_labels, remove_labels, assignee_ids, due_date]
+                  kinds: { title: [string], description: [string], state_event: [string], labels: [string], add_labels: [string], remove_labels: [string], assignee_ids: [integers], due_date: [string] }
+          - id: change_merge_requests
+            name: Change merge requests
+            methods: [POST, PUT]
+            description: "Opens, edits and closes merge requests."
+            host: "{instance}"
+            path: "/api/v4/**"
+            routes:
+              - id: create_merge_request
+                path: "/api/v4/projects/*/merge_requests"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [source_branch, target_branch, title, description, labels, assignee_ids, reviewer_ids, remove_source_branch, squash]
+                  kinds: { source_branch: [string], target_branch: [string], title: [string], description: [string], labels: [string], assignee_ids: [integers], reviewer_ids: [integers], remove_source_branch: [boolean], squash: [boolean] }
+              - id: update_merge_request
+                path: "/api/v4/projects/*/merge_requests/*"
+                number_segments: [6]
+                methods: [PUT]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [title, description, target_branch, state_event, labels, add_labels, remove_labels, assignee_ids, reviewer_ids, remove_source_branch, squash, discussion_locked]
+                  kinds: { title: [string], description: [string], target_branch: [string], state_event: [string], labels: [string], add_labels: [string], remove_labels: [string], assignee_ids: [integers], reviewer_ids: [integers], remove_source_branch: [boolean], squash: [boolean], discussion_locked: [boolean] }
+          - id: review
+            name: Review
             methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [body]
-              kinds: { body: [string] }
-          - id: create_merge_request
-            description: "Opens a merge request."
-            name: Create a merge request
+            description: "Approves a merge request and withdraws the approval."
             host: "{instance}"
-            path: "/api/v4/projects/*/merge_requests"
-            methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [source_branch, target_branch, title, description, labels, assignee_ids, reviewer_ids, remove_source_branch, squash]
-              kinds: { source_branch: [string], target_branch: [string], title: [string], description: [string], labels: [string], assignee_ids: [integers], reviewer_ids: [integers], remove_source_branch: [boolean], squash: [boolean] }
-          - id: update_merge_request
-            description: "Edits or closes a merge request."
-            name: Update or close a merge request
-            host: "{instance}"
-            path: "/api/v4/projects/*/merge_requests/*"
-            number_segments: [6]
-            methods: [PUT]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [title, description, target_branch, state_event, labels, add_labels, remove_labels, assignee_ids, reviewer_ids, remove_source_branch, squash, discussion_locked]
-              kinds: { title: [string], description: [string], target_branch: [string], state_event: [string], labels: [string], add_labels: [string], remove_labels: [string], assignee_ids: [integers], reviewer_ids: [integers], remove_source_branch: [boolean], squash: [boolean], discussion_locked: [boolean] }
-          - id: merge_merge_request
-            description: "Merges a merge request."
-            name: Merge a merge request
-            host: "{instance}"
-            path: "/api/v4/projects/*/merge_requests/*/merge"
-            number_segments: [6]
-            methods: [PUT]
-            refuse_query: true
-            body_check:
-              json_only: true
-              empty_ok: true
-              allow_keys: [merge_commit_message, squash_commit_message, squash, should_remove_source_branch, sha]
-              kinds: { merge_commit_message: [string], squash_commit_message: [string], squash: [boolean], should_remove_source_branch: [boolean], sha: [string] }
-          - id: approve_merge_request
-            description: "Approves a merge request as the connected account."
-            name: Approve a merge request
-            host: "{instance}"
-            path: "/api/v4/projects/*/merge_requests/*/approve"
-            number_segments: [6]
-            methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              empty_ok: true
-              allow_keys: [sha]
-              kinds: { sha: [string] }
-          - id: unapprove_merge_request
-            description: "Withdraws the connected account's approval of a merge request."
-            name: Withdraw an approval of a merge request
-            host: "{instance}"
-            path: "/api/v4/projects/*/merge_requests/*/unapprove"
-            number_segments: [6]
-            methods: [POST]
-            refuse_query: true
-            body_check: { refuse_body: true }
-          - id: create_merge_request_note
-            description: "Adds a comment to a merge request."
-            name: Comment on a merge request
-            host: "{instance}"
-            path: "/api/v4/projects/*/merge_requests/*/notes"
-            number_segments: [6]
-            methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [body]
-              kinds: { body: [string] }
-          - id: create_merge_request_discussion
-            description: "Starts a discussion on a merge request: on a line or lines of the diff, on a file, or general."
-            name: Start a merge request discussion
-            host: "{instance}"
-            path: "/api/v4/projects/*/merge_requests/*/discussions"
-            number_segments: [6]
-            methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [body, position, commit_id]
-              kinds: { body: [string], commit_id: [string] }
-              only_keys: { position: [position_type, base_sha, start_sha, head_sha, old_path, new_path, old_line, new_line, line_range] }
-          # A reply, like a comment, sends only its text: GitLab runs quick actions in it.
-          - id: reply_merge_request_discussion
-            description: "Replies in an existing discussion of a merge request."
-            name: Reply in a merge request discussion
-            host: "{instance}"
-            path: "/api/v4/projects/*/merge_requests/*/discussions/*/notes"
-            number_segments: [6]
-            methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [body]
-              kinds: { body: [string] }
-          - id: reply_issue_discussion
-            description: "Replies in an existing discussion of an issue."
-            name: Reply in an issue discussion
-            host: "{instance}"
-            path: "/api/v4/projects/*/issues/*/discussions/*/notes"
-            number_segments: [6]
-            methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [body]
-              kinds: { body: [string] }
-          # Applying commits text someone else wrote, held by GitLab under a number the request
-          # names. These two follow the person's own ask settings like every other write tool
-          # (owner's decision: an Act level goes through without anyone seeing the file, lines
-          # or text). When an apply is asked about, its card shows them, read from the merge
-          # request the context header names, or the apply is refused (`approvals` below). They
-          # take no query string and send only the JSON body their card reads (at most four
-          # numbers at a time).
-          - id: apply_suggestion
-            description: "Applies one code suggestion: commits it to the source branch of its merge request."
-            name: Apply a code suggestion
-            host: "{instance}"
-            path: "/api/v4/suggestions/*/apply"
-            number_segments: [4]
-            methods: [PUT]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [commit_message]
-              kinds: { commit_message: [string] }
-          - id: apply_suggestions
-            description: "Applies up to four code suggestions of one merge request in one commit to its source branch."
-            name: Apply code suggestions in one commit
-            host: "{instance}"
-            path: "/api/v4/suggestions/batch_apply"
-            methods: [PUT]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [ids, commit_message]
-              kinds: { commit_message: [string] }
-              one_of:
-                - { exact_len: { ids: 1 } }
-                - { exact_len: { ids: 2 } }
-                - { exact_len: { ids: 3 } }
-                - { exact_len: { ids: 4 } }
-          - id: create_commit_comment
-            description: "Comments on a commit, optionally on a line of its diff."
-            name: Comment on a commit
-            host: "{instance}"
-            path: "/api/v4/projects/*/repository/commits/*/comments"
-            methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [note, path, line, line_type]
-              kinds: { note: [string], path: [string], line: [integer], line_type: [string] }
-          - id: create_pipeline
-            description: "Starts a pipeline."
-            name: Run a pipeline
-            host: "{instance}"
-            path: "/api/v4/projects/*/pipeline"
-            methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [ref, variables]
-              kinds: { ref: [string] }
-              entry_keys: { variables: [key, value, variable_type] }
-          - { id: retry_pipeline, description: "Runs the failed jobs of a pipeline again.", name: Retry a pipeline, host: "{instance}", path: "/api/v4/projects/*/pipelines/*/retry", methods: [POST] }
-          - { id: cancel_pipeline, description: "Stops a running pipeline.", name: Cancel a pipeline, host: "{instance}", path: "/api/v4/projects/*/pipelines/*/cancel", methods: [POST] }
-          - id: create_branch
-            description: "Creates a branch."
-            name: Create a branch
-            host: "{instance}"
-            path: "/api/v4/projects/*/repository/branches"
-            methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [branch, ref]
-              kinds: { branch: [string], ref: [string] }
-          - { id: delete_branch, description: "Deletes a branch.", name: Delete a branch, host: "{instance}", path: "/api/v4/projects/*/repository/branches/*", methods: [DELETE] }
-          # A commit and a file write send one JSON body with the members their card shows. A
-          # `start_project` (a branch started from another project) is refused with the rest.
-          - id: create_commit
-            description: "Commits changes to one or more files."
-            name: Commit file changes
-            host: "{instance}"
-            path: "/api/v4/projects/*/repository/commits"
-            methods: [POST]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [branch, commit_message, actions, start_branch, start_sha, force, author_name, author_email]
-              kinds: { branch: [string], commit_message: [string], start_branch: [string], start_sha: [string], force: [boolean], author_name: [string], author_email: [string] }
-              entry_keys: { actions: [action, file_path, previous_path, content, encoding, last_commit_id, execute_filemode] }
-          - id: write_repository_file
-            description: "Creates, changes or deletes a file in a repository."
-            name: "Create, change or delete a repository file"
-            host: "{instance}"
-            path: "/api/v4/projects/*/repository/files/*"
-            methods: [POST, PUT, DELETE]
-            refuse_query: true
-            body_check:
-              json_only: true
-              allow_keys: [branch, commit_message, content, encoding, start_branch, last_commit_id, author_name, author_email, execute_filemode]
-              kinds: { branch: [string], commit_message: [string], content: [string], encoding: [string], start_branch: [string], last_commit_id: [string], author_name: [string], author_email: [string], execute_filemode: [boolean] }
-          - { id: git_push, description: "Pushes commits to a repository over HTTPS.", name: Push code over HTTPS, host: "{instance}", path: "/**", except_path: "/api/**", methods: [GET, POST], git: push }
-          # Every Git LFS write sends no query string, and its JSON body only the members its
-          # card shows.
-          - id: git_lfs_push
-            description: "Uploads Git LFS files over HTTPS, locks files and releases this account's own locks."
-            name: Upload Git LFS files and lock files
+            path: "/api/v4/**"
+            routes:
+              - id: approve_merge_request
+                path: "/api/v4/projects/*/merge_requests/*/approve"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check: { json_only: true, empty_ok: true, allow_keys: [sha], kinds: { sha: [string] } }
+              - id: unapprove_merge_request
+                path: "/api/v4/projects/*/merge_requests/*/unapprove"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check: { refuse_body: true }
+          # Pushes, uploads and writes of code. A push over HTTPS is taken by this tool when its
+          # list of updates deletes nothing and moves no tag (`push_updates: plain`); the other
+          # pushes belong to "Delete or overwrite". Every Git LFS write sends no query string,
+          # and its JSON body only the members its card shows.
+          - id: change_code
+            name: Change code
+            description: "Pushes branches and tags over HTTPS, uploads Git LFS files, commits and writes files over the API, applies suggestions, creates branches, tags and releases."
             host: "{instance}"
             path: "/**"
-            except_path: "/api/**"
-            methods: [POST, PUT]
+            methods: [GET, POST, PUT, DELETE]
+            replaces: [git_lfs_push]
             routes:
-              - tail: "*.git/info/lfs/objects/batch"
+              - { id: git_push, path: "/**", except_path: "/api/**", methods: [GET, POST], git: push, push_updates: plain }
+              - id: git_lfs_push_batch
+                tail: "*.git/info/lfs/objects/batch"
+                except_path: "/api/**"
                 methods: [POST]
                 when_body: { member: operation, value: upload }
                 refuse_query: true
@@ -485,8 +590,10 @@ apps:
                   only_keys: { ref: [name] }
                   entry_keys: { objects: [oid, size] }
                 answer_shape: *lfs_batch_answer
-              - { tail: "*.git/gitlab-lfs/objects/*/*", methods: [PUT], refuse_query: true }
-              - tail: "*.git/info/lfs/objects/verify"
+              - { id: git_lfs_push_object, tail: "*.git/gitlab-lfs/objects/*/*", except_path: "/api/**", methods: [PUT], refuse_query: true }
+              - id: git_lfs_push_verify
+                tail: "*.git/info/lfs/objects/verify"
+                except_path: "/api/**"
                 methods: [POST]
                 refuse_query: true
                 body_check:
@@ -494,7 +601,9 @@ apps:
                   media_type: application/vnd.git-lfs+json
                   allow_keys: [oid, size]
                   kinds: { oid: [string], size: [integer] }
-              - tail: "*.git/info/lfs/locks"
+              - id: git_lfs_push_lock
+                tail: "*.git/info/lfs/locks"
+                except_path: "/api/**"
                 methods: [POST]
                 refuse_query: true
                 body_check:
@@ -504,7 +613,9 @@ apps:
                   kinds: { path: [string] }
                   only_keys: { ref: [name] }
               # A release without force: GitLab releases only this account's own lock then.
-              - tail: "*.git/info/lfs/locks/*/unlock"
+              - id: git_lfs_push_unlock
+                tail: "*.git/info/lfs/locks/*/unlock"
+                except_path: "/api/**"
                 methods: [POST]
                 when_body: { member: force, value: false, or_absent: true }
                 refuse_query: true
@@ -514,18 +625,160 @@ apps:
                   allow_keys: [force, ref]
                   kinds: { force: [boolean] }
                   only_keys: { ref: [name] }
-          # A release by force breaks a lock another person holds: its own tool, asked about
-          # unless a rule names it. The `force` member picks it, and only as `true`.
-          - id: git_lfs_force_unlock
-            description: "Releases a Git LFS file lock by force, also one another person holds."
-            name: Release a file lock by force
-            host: "{instance}"
-            path: "/**"
-            except_path: "/api/**"
+              - id: create_branch
+                path: "/api/v4/projects/*/repository/branches"
+                methods: [POST]
+                refuse_query: true
+                body_check: { json_only: true, allow_keys: [branch, ref], kinds: { branch: [string], ref: [string] } }
+              # A tag and a release are the same decision as pushing a new tag: creating one is
+              # code changing, not deleting. Only the members the card shows are sent.
+              - id: create_tag
+                path: "/api/v4/projects/*/repository/tags"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [tag_name, ref, message]
+                  kinds: { tag_name: [string], ref: [string], message: [string] }
+              - id: create_release
+                path: "/api/v4/projects/*/releases"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [tag_name, name, description, ref, tag_message, released_at]
+                  kinds: { tag_name: [string], name: [string], description: [string], ref: [string], tag_message: [string], released_at: [string] }
+              # A commit and a file write send one JSON body with the members their card shows. A
+              # `start_project` (a branch started from another project) is refused with the rest.
+              # A commit with `force: true` is "Delete or overwrite"; any other `force` than
+              # `true` or `false` is neither commit route and is refused.
+              - id: create_commit
+                path: "/api/v4/projects/*/repository/commits"
+                methods: [POST]
+                when_body: { member: force, value: false, or_absent: true }
+                refuse_query: true
+                body_check: &commit_body_check
+                  json_only: true
+                  allow_keys: [branch, commit_message, actions, start_branch, start_sha, force, author_name, author_email]
+                  kinds: { branch: [string], commit_message: [string], start_branch: [string], start_sha: [string], force: [boolean], author_name: [string], author_email: [string] }
+                  entry_keys: { actions: [action, file_path, previous_path, content, encoding, last_commit_id, execute_filemode] }
+              - id: write_repository_file
+                path: "/api/v4/projects/*/repository/files/*"
+                methods: [POST, PUT, DELETE]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [branch, commit_message, content, encoding, start_branch, last_commit_id, author_name, author_email, execute_filemode]
+                  kinds: { branch: [string], commit_message: [string], content: [string], encoding: [string], start_branch: [string], last_commit_id: [string], author_name: [string], author_email: [string], execute_filemode: [boolean] }
+              # Applying commits text someone else wrote, held by GitLab under a number the request
+              # names. These two follow the person's own ask settings like every other write
+              # (an Act level goes through without anyone seeing the file, lines or text). When an
+              # apply is asked about, its card shows them, read from the merge request the context
+              # header names, or the apply is refused (`approvals` below). They take no query string
+              # and send only the JSON body their card reads (at most four numbers at a time).
+              - id: apply_suggestion
+                path: "/api/v4/suggestions/*/apply"
+                number_segments: [4]
+                methods: [PUT]
+                refuse_query: true
+                body_check: { json_only: true, allow_keys: [commit_message], kinds: { commit_message: [string] } }
+              - id: apply_suggestions
+                path: "/api/v4/suggestions/batch_apply"
+                methods: [PUT]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [ids, commit_message]
+                  kinds: { commit_message: [string] }
+                  one_of:
+                    - { exact_len: { ids: 1 } }
+                    - { exact_len: { ids: 2 } }
+                    - { exact_len: { ids: 3 } }
+                    - { exact_len: { ids: 4 } }
+          - id: run_pipelines
+            name: Run pipelines
             methods: [POST]
+            description: "Starts, retries and cancels pipelines; plays, retries and cancels jobs."
+            host: "{instance}"
+            path: "/api/v4/**"
+            routes:
+              - id: create_pipeline
+                path: "/api/v4/projects/*/pipeline"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  allow_keys: [ref, variables]
+                  kinds: { ref: [string] }
+                  entry_keys: { variables: [key, value, variable_type] }
+              - { id: retry_pipeline, path: "/api/v4/projects/*/pipelines/*/retry", methods: [POST], refuse_query: true, body_check: { refuse_body: true } }
+              - { id: cancel_pipeline, path: "/api/v4/projects/*/pipelines/*/cancel", methods: [POST], refuse_query: true, body_check: { refuse_body: true } }
+              - id: play_job
+                path: "/api/v4/projects/*/jobs/*/play"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  empty_ok: true
+                  allow_keys: [job_variables_attributes]
+                  entry_keys: { job_variables_attributes: [key, value] }
+              - id: retry_job
+                path: "/api/v4/projects/*/jobs/*/retry"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check: { refuse_body: true }
+              - id: cancel_job
+                path: "/api/v4/projects/*/jobs/*/cancel"
+                number_segments: [6]
+                methods: [POST]
+                refuse_query: true
+                body_check: { refuse_body: true }
+          - id: merge
+            name: Merge
+            methods: [PUT]
+            description: "Merges a merge request."
+            host: "{instance}"
+            path: "/api/v4/**"
             approval: ask
             routes:
-              - tail: "*.git/info/lfs/locks/*/unlock"
+              - id: merge_merge_request
+                path: "/api/v4/projects/*/merge_requests/*/merge"
+                number_segments: [6]
+                methods: [PUT]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  empty_ok: true
+                  allow_keys: [merge_commit_message, squash_commit_message, squash, should_remove_source_branch, sha]
+                  kinds: { merge_commit_message: [string], squash_commit_message: [string], squash: [boolean], should_remove_source_branch: [boolean], sha: [string] }
+          # What deletes or overwrites: a branch or tag, a push that deletes a ref, moves a tag or
+          # could not be read, a commit with `force`, another person's file lock. Asked about unless
+          # a rule names it.
+          - id: delete_or_overwrite
+            name: Delete or overwrite
+            description: "Deletes a branch or tag (over the API or by a push), moves a tag to another commit, commits with `force`, releases another person's file lock."
+            host: "{instance}"
+            path: "/**"
+            methods: [POST, DELETE]
+            approval: ask
+            replaces: [git_push, create_commit]
+            routes:
+              - { id: delete_branch, path: "/api/v4/projects/*/repository/branches/*", methods: [DELETE], refuse_query: true, body_check: { refuse_body: true } }
+              - { id: delete_tag, path: "/api/v4/projects/*/repository/tags/*", methods: [DELETE], refuse_query: true, body_check: { refuse_body: true } }
+              - id: create_commit_force
+                path: "/api/v4/projects/*/repository/commits"
+                methods: [POST]
+                when_body: { member: force, value: true }
+                refuse_query: true
+                body_check: *commit_body_check
+              - { id: git_push_delete, path: "/**", except_path: "/api/**", methods: [POST], git: push, push_updates: destructive_or_unreadable }
+              # A release by force breaks a lock another person holds. The `force` member picks
+              # it, and only as `true`.
+              - id: git_lfs_force_unlock
+                tail: "*.git/info/lfs/locks/*/unlock"
+                except_path: "/api/**"
                 methods: [POST]
                 when_body: { member: force, value: true }
                 refuse_query: true
@@ -535,6 +788,27 @@ apps:
                   allow_keys: [force, ref]
                   kinds: { force: [boolean] }
                   only_keys: { ref: [name] }
+          # What no named route is. It always asks, and a person sees the raw request: no query
+          # check here (the card shows the query whole), one JSON body or none.
+          - id: other_changes
+            name: Other changes
+            methods: [POST, PUT, PATCH, DELETE]
+            description: "Any other change under the GitLab API that is not refused. Always asks, with the raw request."
+            host: "{instance}"
+            path: "/api/v4/**"
+            approval: always
+            fallback: true
+            routes:
+              - id: other_changes
+                path: "/api/v4/**"
+                methods: [POST, PUT, PATCH, DELETE]
+                body_check: { json_only: true, empty_ok: true }
+                answer_drop: *drop_secrets
+    roles:
+      - { id: reader, name: Reader, description: "Reads issues, merge requests, code, pipelines, people and projects; changes nothing.", tools: [read_issues_mrs, read_code, read_pipelines, look_up] }
+      - { id: reviewer, name: Reviewer, description: "Everything a Reader can, and comments, starts discussions and approves merge requests.", tools: [read_issues_mrs, read_code, read_pipelines, look_up, comment, review] }
+      - { id: contributor, name: Contributor, description: "Everything a Reviewer can, and opens and edits issues and merge requests, pushes code and runs pipelines.", tools: [read_issues_mrs, read_code, read_pipelines, look_up, comment, review, change_issues, change_merge_requests, change_code, run_pipelines] }
+      - { id: maintainer, name: Maintainer, description: "Everything a Contributor can, and merges, deletes or overwrites, and makes any other change; those are asked about.", tools: [read_issues_mrs, read_code, read_pipelines, look_up, comment, review, change_issues, change_merge_requests, change_code, run_pipelines, merge, delete_or_overwrite, other_changes] }
     approvals:
       # GitLab also reads every value from the URL query and from a urlencoded form (also a body
       # sent without a content type). The writes that send a body refuse both (`tools` above), so
@@ -563,6 +837,12 @@ apps:
           - { label: Due date, source: body, steps: [ { json: /due_date } ], whole: true }
       create_issue_note:
         title: comment on an issue
+        fields:
+          - { label: Project, source: path, segment: 4 }
+          - { label: Issue, source: path, segment: 6 }
+          - { label: Comment, source: body, steps: [ { json: /body } ], whole: true }
+      create_issue_discussion:
+        title: start a discussion on an issue
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Issue, source: path, segment: 6 }
@@ -668,7 +948,7 @@ apps:
       # fact), and the card shows only what a read of that merge request's discussions finds
       # under the very number the request sends: ids are the server's, so a found number is the
       # suggestion GitLab will apply, and an edited comment gets a new number. A number that is
-      # not found there, or is no longer open, refuses the request (`lookup_required`). The tools
+      # not found there, or is no longer open, refuses the request (`lookup_required`). The routes
       # refuse a query string and any body but this JSON (`body_check`), so the card reads all
       # that is sent.
       apply_suggestion:
@@ -788,17 +1068,57 @@ apps:
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Pipeline, source: path, segment: 6 }
+      play_job:
+        title: start a manual job
+        fields:
+          - { label: Project, source: path, segment: 4 }
+          - { label: Job, source: path, segment: 6 }
+          - { label: Variables, source: body, steps: [ { variables: /job_variables_attributes } ], whole: true }
+      retry_job:
+        title: run a job again
+        fields:
+          - { label: Project, source: path, segment: 4 }
+          - { label: Job, source: path, segment: 6 }
+      cancel_job:
+        title: stop a running job
+        fields:
+          - { label: Project, source: path, segment: 4 }
+          - { label: Job, source: path, segment: 6 }
       create_branch:
         title: create a branch
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Branch, source: body, steps: [ { json: /branch } ], whole: true }
           - { label: From, source: body, steps: [ { json: /ref } ], whole: true }
+      create_tag:
+        title: create a tag
+        fields:
+          - { label: Project, source: path, segment: 4 }
+          - { label: Tag, source: body, steps: [ { json: /tag_name } ], whole: true }
+          - { label: From, source: body, steps: [ { json: /ref } ], whole: true }
+          - { label: Message, source: body, steps: [ { json: /message } ], whole: true }
+      create_release:
+        title: create a release
+        fields:
+          - { label: Project, source: path, segment: 4 }
+          - { label: Tag, source: body, steps: [ { json: /tag_name } ], whole: true }
+          - { label: Also, source: words, text: "a missing tag is created at the From ref" }
+          - { label: Name, source: body, steps: [ { json: /name } ], whole: true }
+          - { label: Description, source: body, steps: [ { json: /description } ], whole: true }
+          - { label: From (when the tag is new), source: body, steps: [ { json: /ref } ], whole: true }
+          - { label: Tag message, source: body, steps: [ { json: /tag_message } ], whole: true }
+          - { label: Released at, source: body, steps: [ { json: /released_at } ], whole: true }
       delete_branch:
         title: delete a branch
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Branch, source: path, segment: 7 }
+      delete_tag:
+        title: delete a tag
+        fields:
+          - { label: Project, source: path, segment: 4 }
+          - { label: Tag, source: path, segment: 7 }
+          - { label: Also, source: words, text: "GitLab also deletes the release of this tag" }
       create_commit:
         title: commit changes
         file_warnings:
@@ -813,6 +1133,21 @@ apps:
           - { label: Author name, source: body, steps: [ { json: /author_name } ], whole: true }
           - { label: Author e-mail, source: body, steps: [ { json: /author_email } ], whole: true }
           # What happens to each file and how big its new content is, never the content.
+          - { label: Files, source: body, steps: [ { commit_actions: /actions } ], whole: true }
+          - { label: Message, source: body, steps: [ { json: /commit_message } ], whole: true }
+      create_commit_force:
+        title: commit changes and overwrite the branch's history
+        file_warnings:
+          files: [ { json: /actions/*/file_path }, { json: /actions/*/previous_path } ]
+          marked: *gitlab_marked_files
+        fields:
+          - { label: Project, source: path, segment: 4 }
+          - { label: Branch, source: body, steps: [ { json: /branch } ], whole: true }
+          - { label: Starts from branch, source: body, steps: [ { json: /start_branch } ], whole: true }
+          - { label: Starts from commit, source: body, steps: [ { json: /start_sha } ], whole: true }
+          - { label: Overwrites the branch's history, source: body, steps: [ { json: /force } ], whole: true }
+          - { label: Author name, source: body, steps: [ { json: /author_name } ], whole: true }
+          - { label: Author e-mail, source: body, steps: [ { json: /author_email } ], whole: true }
           - { label: Files, source: body, steps: [ { commit_actions: /actions } ], whole: true }
           - { label: Message, source: body, steps: [ { json: /commit_message } ], whole: true }
       write_repository_file:
@@ -835,31 +1170,54 @@ apps:
           - { label: Author name, source: body, steps: [ { json: /author_name } ], whole: true }
           - { label: Author e-mail, source: body, steps: [ { json: /author_email } ], whole: true }
           - { label: Message, source: body, steps: [ { json: /commit_message } ], whole: true }
+      # What a push does: one line per branch or tag it creates, updates or deletes, and a tag it
+      # moves. A forced update looks like any update, and no file is shown.
       git_push:
         title: push code
         fields:
           - { label: Group or user, source: path, segment: 1 }
-      # Each Git LFS request says what it does (`at` its path). Like a push, none shows a
-      # file's content.
-      git_lfs_push:
-        title: upload Git LFS files or change file locks
+          - { label: Branches and tags, source: push_updates }
+      git_push_delete:
+        title: push code that deletes a branch or tag, moves a tag, or whose list could not be read
+        fields:
+          - { label: Group or user, source: path, segment: 1 }
+          - { label: Branches and tags, source: push_updates }
+      # Each Git LFS write says what it does. Like a push, none shows a file's content.
+      git_lfs_push_batch:
+        title: upload Git LFS files
         fields:
           - { label: Repository, source: repository, whole: true }
-          - { label: Request, at: "*.git/info/lfs/objects/batch", source: words, text: uploads Git LFS objects }
-          - { label: Request, at: "*.git/gitlab-lfs/objects/*/*", source: words, text: "uploads one Git LFS object (its content is not shown)" }
-          - { label: Request, at: "*.git/info/lfs/objects/verify", source: words, text: confirms an uploaded Git LFS object }
-          - { label: Request, at: "*.git/info/lfs/locks", source: words, text: locks a file }
-          - { label: Request, at: "*.git/info/lfs/locks/*/unlock", source: words, text: releases a file lock of this account }
-          - { label: Objects, at: "*.git/info/lfs/objects/batch", source: body, steps: [ { lfs_objects: /objects } ], whole: true }
+          - { label: Request, source: words, text: uploads Git LFS objects }
+          - { label: Objects, source: body, steps: [ { lfs_objects: /objects } ], whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
+      git_lfs_push_object:
+        title: upload one Git LFS file
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, source: words, text: "uploads one Git LFS object (its content is not shown)" }
           - { label: Object, source: tail_segment, tail: "*.git/gitlab-lfs/objects/{}/*" }
           - { label: Size in bytes, source: tail_segment, tail: "*.git/gitlab-lfs/objects/*/{}" }
-          - { label: Object, at: "*.git/info/lfs/objects/verify", source: body, steps: [ { json: /oid } ], whole: true }
-          - { label: Size in bytes, at: "*.git/info/lfs/objects/verify", source: body, steps: [ { json: /size } ], whole: true }
-          - { label: File to lock, at: "*.git/info/lfs/locks", source: body, steps: [ { json: /path } ], whole: true }
+      git_lfs_push_verify:
+        title: confirm an uploaded Git LFS file
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, source: words, text: confirms an uploaded Git LFS object }
+          - { label: Object, source: body, steps: [ { json: /oid } ], whole: true }
+          - { label: Size in bytes, source: body, steps: [ { json: /size } ], whole: true }
+      git_lfs_push_lock:
+        title: lock a file
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, source: words, text: locks a file }
+          - { label: File to lock, source: body, steps: [ { json: /path } ], whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
+      git_lfs_push_unlock:
+        title: release a file lock of this account
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, source: words, text: releases a file lock of this account }
           - { label: Lock, source: tail_segment, tail: "*.git/info/lfs/locks/{}/unlock" }
-          - { label: Ref, at: "*.git/info/lfs/objects/batch", source: body, steps: [ { json: /ref/name } ], whole: true }
-          - { label: Ref, at: "*.git/info/lfs/locks", source: body, steps: [ { json: /ref/name } ], whole: true }
-          - { label: Ref, at: "*.git/info/lfs/locks/*/unlock", source: body, steps: [ { json: /ref/name } ], whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
       # The request names the lock by its number only, and a card lookup cannot read its file:
       # the locks are listed below the repository's path, which no lookup variable can hold.
       git_lfs_force_unlock:
@@ -869,6 +1227,7 @@ apps:
           - { label: Lock, source: tail_segment, tail: "*.git/info/lfs/locks/{}/unlock" }
           - { label: Breaks another person's lock, source: body, steps: [ { json: /force } ], whole: true }
           - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
+      other_changes: { title: "a GitLab request Aurora has no description for", raw: true }
     agent:
       summary: "Projects, merge requests, issues, pipelines and files on GitLab: why a pipeline failed and retrying it, reviewing a merge request with line comments."
       instructions: |
@@ -877,20 +1236,19 @@ apps:
         never ask for or write a token, and never send a request for one GitLab connection to
         another host. Address a project by its numeric id: a path with an encoded slash (%2F) is
         refused as ambiguous_path. Send request bodies as JSON with the header Content-Type: application/json,
-        and each value once, so approvals can show what a change does. Opening or changing an issue or
-        a merge request, merging, commenting, discussing or replying on either, commenting on a commit,
-        applying a suggestion, running a pipeline, creating a branch, committing and writing a file take
-        no query string and no form: only a JSON body with the fields their operations declare (no
-        target_project_id, so a merge request stays inside its project; no start_project). A commit's
-        actions carry only action, file_path, previous_path, content, encoding (text or base64),
-        last_commit_id and execute_filemode; for a file write also send content and encoding as
-        needed, and send a deletion's branch and commit_message in the JSON body. An approval lists each
-        file with its size, not its content, at most 100 files: use git push for larger changes. Only
-        requests that are one of this app's operations are sent: any other path, GraphQL and a path
-        ending in .json are refused. Git LFS works with git clone and git push where git-lfs is
-        installed; uploading LFS files and locking are approved separately from the push. Releasing
-        another person's lock (git lfs unlock --force) is asked about on its own: only do it when the
-        person asks for it. The batch answer carries no Authorization header: send object requests as
-        given, without one. A text too long to show on an approval is refused when the write has to be
-        approved: send a shorter one.
+        and each value once, so approvals can show what a change does. Changes take no query string
+        and no form: only a JSON body with the fields their operations declare (no
+        target_project_id, no start_project). A commit's actions carry only action, file_path,
+        previous_path, content, encoding (text or base64), last_commit_id and execute_filemode; send a
+        file deletion's branch and commit_message in the JSON body. An approval lists each file with its
+        size, not its content, at most 100 files: use git push for larger changes. Use a named operation
+        (aurora-agent search finds it) when there is one: a person can allow those ahead of time. A change
+        none of them describes is held for a person every time, who sees the raw request; a read none of
+        them describes is switched off unless a person turned it on. Access, tokens, secrets, GraphQL and
+        administration are refused: do not try another spelling. Merging and deleting or overwriting (a
+        branch or tag, a push that deletes or moves a tag, a forced commit) ask first. Git LFS works with
+        git clone and git push where git-lfs is installed; uploads and locks are approved apart from the
+        push, and releasing another person's lock (git lfs unlock --force) only when the person asks. The
+        batch answer carries no Authorization header: send object requests as given. A text too long to
+        show on an approval is refused: send a shorter one.
       operations: operations.json

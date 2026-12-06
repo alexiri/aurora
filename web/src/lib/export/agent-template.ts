@@ -216,13 +216,13 @@ export interface TemplateAccountRow {
   kind: string;
   app?: { app_id: string } | null;
   ref: { id: string; type: string };
-  agents: { agent: { id: string }; level: "read" | "ask" | "act" | "custom" | "use" }[];
+  agents: { agent: { id: string }; level: "read" | "ask" | "act" | "custom" | "use" | "role" }[];
 }
 
 export interface TemplateGrantRow {
   agent_id: string;
   connection_id: string;
-  mode: "full" | "custom";
+  mode: "full" | "custom" | "role";
   allow_tools: string[];
   ask_tools: string[];
 }
@@ -249,7 +249,8 @@ export function appAccessRows(accounts: TemplateAccountRow[], grants: TemplateGr
     } else {
       const g = grants.find((x) => x.agent_id === agentId && x.connection_id === a.ref.id);
       if (g && g.mode === "full") row = { app, level: "act" };
-      else if (g) row = { app, level: "custom", tools: { allow: [...g.allow_tools], ask: [...g.ask_tools] } };
+      // A role grant stores only its exceptions: the export of a role entry is P6-GL2-4B's, so none is written.
+      else if (g && g.mode !== "role") row ={ app, level: "custom", tools: { allow: [...g.allow_tools], ask: [...g.ask_tools] } };
     }
     if (!row) continue;
     const prev = byApp.get(app);

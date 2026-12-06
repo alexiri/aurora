@@ -33,6 +33,9 @@ pub struct RequestLogEntry {
     pub path: String,
     pub app_id: Option<String>,
     pub tool_id: Option<String>,
+    /// (P6-GL2-4A, C-1264) `tool_id` read against the app's active version: the tool, and the
+    /// route when the stored id is one now; `null` for an id that is neither (shown as stored).
+    pub tool: Option<crate::domains::apps::dto::ResolvedTool>,
     pub connection_id: Option<Uuid>,
     pub secret_id: Option<Uuid>,
     pub decision: String,
@@ -70,6 +73,7 @@ impl From<LogRow> for RequestLogEntry {
             path: r.path,
             app_id: r.app_id,
             tool_id: r.tool_id,
+            tool: None,
             connection_id: r.connection_id,
             secret_id: r.secret_id,
             decision: r.decision,
@@ -140,5 +144,18 @@ async fn activity(
     // A list narrowed to one agent is that agent's.
     let of = ReadOf::List(q.agent_id.unwrap_or(ws));
     record_read(&s, &actor, &read, ReadKind::Activity, of).await?;
-    Ok(Json(page.map(RequestLogEntry::from)))
+    let snap = crate::domains::apps::service::snapshot(&s)
+        .await
+        .ok()
+        .flatten();
+    Ok(Json(page.map(|r| {
+        let mut e = RequestLogEntry::from(r);
+        e.tool = snap
+            .as_ref()
+            .zip(e.app_id.as_deref().zip(e.tool_id.as_deref()))
+            .and_then(|(sn, (app, tool))| {
+                crate::domains::apps::service::resolve_stored_tool(sn.app(app)?, tool)
+            });
+        e
+    })))
 }
