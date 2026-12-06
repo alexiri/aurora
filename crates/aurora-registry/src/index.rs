@@ -41,11 +41,17 @@ pub fn tool_serves_host(
     port: u16,
     instance: bool,
 ) -> bool {
-    if t.host == crate::manifest::CONNECTION_HOST {
+    host_serves(app, &t.host, host, port, instance)
+}
+
+/// [`tool_serves_host`] for a host written as a tool's (or a route's) `host`.
+#[must_use]
+pub fn host_serves(app: &AppEntry, pattern: &str, host: &str, port: u16, instance: bool) -> bool {
+    if pattern == crate::manifest::CONNECTION_HOST {
         // (D-275) Any origin the connection pinned: the caller only matches an own-server app
         // for a request whose origin a connection of it pinned (the resolver decides that).
         app.own_server.is_some()
-    } else if t.host == INSTANCE_HOST {
+    } else if pattern == INSTANCE_HOST {
         instance
             || app.instances.as_ref().is_some_and(|i| {
                 i.default_host
@@ -55,7 +61,7 @@ pub fn tool_serves_host(
                     .any(|d| d.eq_ignore_ascii_case(host))
             })
     } else {
-        HostPattern::lenient(&t.host).matches(host, port)
+        HostPattern::lenient(pattern).matches(host, port)
     }
 }
 

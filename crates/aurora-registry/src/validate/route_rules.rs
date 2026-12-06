@@ -69,7 +69,11 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
     }
     for (i, r) in t.routes.iter().enumerate() {
         let rp = format!("{p}/routes/{i}");
-        if !tail_ok(&r.tail) || r.tail.contains("{}") {
+        if r
+            .tail
+            .as_deref()
+            .is_some_and(|t| !tail_ok(t) || t.contains("{}"))
+        {
             v(
                 "tool_route_tail",
                 format!("{rp}/tail"),

@@ -114,6 +114,14 @@ pub enum Widening {
         tool: String,
         what: String,
     },
+    /// (P6-GL2-1) A tool takes a request shape it did not: a route with an id the tool's old
+    /// version had none of. `from` is the old tool whose id the route took, if any.
+    RouteAdded {
+        app: String,
+        tool: String,
+        route: String,
+        from: Option<String>,
+    },
     /// (FIX-344) A tool covers fewer requests (or is gone) while what it left can still be sent,
     /// so rules and checks that named it no longer meet those requests.
     ToolEscape {

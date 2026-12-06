@@ -7,10 +7,10 @@
 //! in the tool tags. Nothing here touches a database or the network.
 use aurora_policy::facts::ToolTags;
 use aurora_policy::graphql::{self, GraphqlKind as PolicyGql};
-use aurora_policy::{HostPattern, PathPattern};
+use aurora_policy::HostPattern;
 
-use crate::index::{HostIndex, Snapshot, path_prefix_matches, tool_serves_host};
-use crate::manifest::{GitKind, GraphqlKind, ToolItem};
+use crate::index::{HostIndex, Snapshot, host_serves, path_prefix_matches};
+use crate::manifest::{GitKind, GraphqlKind, RouteRef, ToolItem, ToolRoute};
 use crate::snapshot::{AppEntry, HostEntry};
 
 /// The app serving the request (host entry of the snapshot, longest path prefix).
@@ -272,7 +272,44 @@ pub fn tools(app: &AppEntry) -> impl Iterator<Item = &ToolItem> {
         .flat_map(|g| &g.items)
 }
 
-/// The tool's host, path and HTTP method cover the request.
+/// Every route of every tool of the app's catalogue, in declaration order (a tool without
+/// `routes` is one route). Identification reads these, never a tool's matching keys.
+pub fn routes(app: &AppEntry) -> impl Iterator<Item = RouteRef<'_>> {
+    tools(app).flat_map(ToolItem::routes_effective)
+}
+
+/// The tool (and the route of it) a request was identified as. The tool is what a rule, a
+/// grant or a limit names; the route is evidence for the log, the trace and the approval, and
+/// the home of the technical checks. No decision reads `route_id`.
+#[derive(Debug, Clone, Copy)]
+pub struct Identified<'a> {
+    pub tool: &'a ToolItem,
+    /// `None` for a tool without `routes`.
+    pub route: Option<&'a ToolRoute>,
+    /// The route's id; the tool's id for a tool without `routes`.
+    pub route_id: &'a str,
+}
+
+impl<'a> Identified<'a> {
+    fn of(r: RouteRef<'a>) -> Self {
+        Self {
+            tool: r.tool,
+            route: r.route,
+            route_id: r.id(),
+        }
+    }
+
+    /// The scopes (any of) the request needs: the route's own, else the tool's.
+    #[must_use]
+    pub fn scopes(&self) -> &'a [String] {
+        match self.route {
+            Some(r) if !r.scopes.is_empty() => &r.scopes,
+            _ => &self.tool.scopes,
+        }
+    }
+}
+
+/// Some route of the tool's host, path and HTTP method covers the request.
 pub fn serves(
     app: &AppEntry,
     instance: bool,
@@ -282,40 +319,48 @@ pub fn serves(
     path: &str,
     method: &str,
 ) -> bool {
-    reaches(app, instance, t, host, port, path, method)
-        && !t
-            .except_path
-            .as_deref()
-            .is_some_and(|p| PathPattern::lenient(p).matches(path))
+    t.routes_effective()
+        .any(|r| serves_route(app, instance, &r, host, port, path, method))
 }
 
-/// [`serves`] without the tool's `except_path`.
+/// The route's host, path and HTTP method cover the request.
+pub fn serves_route(
+    app: &AppEntry,
+    instance: bool,
+    r: &RouteRef<'_>,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+) -> bool {
+    reaches(app, instance, r, host, port, path, method) && !r.excepted(path)
+}
+
+/// [`serves_route`] without the `except_path`s.
 fn reaches(
     app: &AppEntry,
     instance: bool,
-    t: &ToolItem,
+    r: &RouteRef<'_>,
     host: &str,
     port: u16,
     path: &str,
     method: &str,
 ) -> bool {
-    t.path_pattern().matches(path)
-        && reaches_apart_from_path(app, instance, t, host, port, path, method)
+    r.path_holds(path, true)
+        && reaches_apart_from_path(app, instance, r, host, port, path, method)
 }
 
-/// [`reaches`] without the tool's `path`.
+/// [`reaches`] without the `path`s.
 fn reaches_apart_from_path(
     app: &AppEntry,
     instance: bool,
-    t: &ToolItem,
+    r: &RouteRef<'_>,
     host: &str,
     port: u16,
     path: &str,
     method: &str,
 ) -> bool {
-    tool_serves_host(app, t, host, port, instance)
-        && (t.methods.is_empty() || t.methods.iter().any(|m| m.eq_ignore_ascii_case(method)))
-        && (t.routes.is_empty() || t.routes.iter().any(|r| r.reaches(path, method)))
+    host_serves(app, r.host(), host, port, instance) && r.reaches_methods_and_tail(path, method)
 }
 
 /// A request a tool would take but for what stands where it takes only a number
@@ -329,11 +374,11 @@ fn number_with_more(
     path: &str,
     method: &str,
 ) -> bool {
-    tools(app).any(|t| {
-        !t.number_segments.is_empty()
-            && PathPattern::lenient(&t.path).matches(path)
-            && !t.path_pattern().matches(path)
-            && reaches_apart_from_path(app, instance, t, host, port, path, method)
+    routes(app).any(|r| {
+        r.has_number_segments()
+            && r.path_holds(path, false)
+            && !r.path_holds(path, true)
+            && reaches_apart_from_path(app, instance, &r, host, port, path, method)
     })
 }
 
@@ -368,10 +413,10 @@ fn suffixed(
         && without_suffix(path).any(|bare| {
             let git = aurora_policy::git::classify(bare, query);
             number_with_more(app, instance, host, port, bare, method)
-                || tools(app).any(|t| {
-                    serves(app, instance, t, host, port, bare, method)
-                        && (!serves(app, instance, t, host, port, path, method)
-                            || t.git.is_some_and(|k| git_is(k, git)))
+                || routes(app).any(|r| {
+                    serves_route(app, instance, &r, host, port, bare, method)
+                        && (!serves_route(app, instance, &r, host, port, path, method)
+                            || r.git().is_some_and(|k| git_is(k, git)))
                 })
         })
 }
@@ -386,9 +431,17 @@ fn route_or_another(
     path: &str,
     method: &str,
 ) -> bool {
-    let reached = |t: &ToolItem| reaches(app, instance, t, host, port, path, method);
-    tools(app).any(|t| !t.routes.is_empty() && reached(t))
-        && tools(app).any(|t| t.routes.is_empty() && t.git.is_none() && reached(t))
+    let reached = |r: &RouteRef<'_>| reaches(app, instance, r, host, port, path, method);
+    routes(app)
+        .filter(|a| a.route.is_some_and(|x| x.tail.is_some()) && reached(a))
+        .any(|a| {
+            routes(app).any(|b| {
+                b.route.is_none_or(|x| x.tail.is_none())
+                    && b.git().is_none()
+                    && b.tool.id != a.tool.id
+                    && reached(&b)
+            })
+        })
 }
 
 /// A request whose path ends like a git operation, reached by a git tool of that operation and
@@ -403,10 +456,10 @@ fn git_or_another(
     method: &str,
     op: Option<aurora_policy::GitOp>,
 ) -> bool {
-    let reached = |t: &ToolItem| reaches(app, instance, t, host, port, path, method);
+    let reached = |r: &RouteRef<'_>| reaches(app, instance, r, host, port, path, method);
     op.is_some()
-        && tools(app).any(|t| t.git.is_some_and(|k| git_is(k, op)) && reached(t))
-        && tools(app).any(|t| t.git.is_none() && reached(t))
+        && routes(app).any(|r| r.git().is_some_and(|k| git_is(k, op)) && reached(&r))
+        && routes(app).any(|r| r.git().is_none() && reached(&r))
 }
 
 /// A path that ends like a git operation and has a `-` segment before that ending, covered by
@@ -432,9 +485,9 @@ fn git_under_dash(
     before.truncate(before.len().saturating_sub(ending));
     op.is_some()
         && before.contains(&"-")
-        && tools(app).any(|t| {
-            t.git.is_some_and(|k| git_is(k, op))
-                && reaches(app, instance, t, host, port, path, method)
+        && routes(app).any(|r| {
+            r.git().is_some_and(|k| git_is(k, op))
+                && reaches(app, instance, &r, host, port, path, method)
         })
 }
 
@@ -450,16 +503,12 @@ fn git_is(kind: GitKind, op: Option<aurora_policy::GitOp>) -> bool {
 /// a declared body shape (the gateway checks the whole body) may match: the body prefix is
 /// needed to classify or to check. Other requests are unaffected.
 pub fn needs_body(m: &AppMatch<'_>, host: &str, port: u16, path: &str, method: &str) -> bool {
-    tools(m.app).any(|t| {
-        (t.graphql.is_some()
-            || t.params
-                .as_deref()
-                .is_some_and(aurora_policy::params::needs_body)
-            || t.body_check.is_some()
-            || t.routes.iter().any(|r| {
-                (r.when_body.is_some() || r.body_check.is_some()) && r.reaches(path, method)
-            }))
-            && serves(m.app, m.instance, t, host, port, path, method)
+    routes(m.app).any(|r| {
+        (r.graphql().is_some()
+            || r.params().is_some_and(aurora_policy::params::needs_body)
+            || r.body_checked()
+            || r.when_body().is_some())
+            && serves_route(m.app, m.instance, &r, host, port, path, method)
     })
 }
 
@@ -478,7 +527,37 @@ pub fn identify_tool<'a>(
     headers: &[(&str, &str)],
     connect_method: Option<&str>,
 ) -> Option<&'a ToolItem> {
-    identify_tool_in(
+    identify_route(
+        m,
+        host,
+        port,
+        path,
+        query,
+        method,
+        body_prefix,
+        truncated,
+        headers,
+        connect_method,
+    )
+    .map(|i| i.tool)
+}
+
+/// [`identify_tool`] with the route the request took (docs/09 §3.4 Matching order: tools in
+/// declaration order, routes in declaration order inside each tool, first match wins).
+#[allow(clippy::too_many_arguments)]
+pub fn identify_route<'a>(
+    m: &AppMatch<'a>,
+    host: &str,
+    port: u16,
+    path: &str,
+    query: Option<&str>,
+    method: &str,
+    body_prefix: &[u8],
+    truncated: bool,
+    headers: &[(&str, &str)],
+    connect_method: Option<&str>,
+) -> Option<Identified<'a>> {
+    identify_route_in(
         m.app,
         m.instance,
         host,
@@ -510,6 +589,37 @@ pub fn identify_tool_in<'a>(
     headers: &[(&str, &str)],
     connect_method: Option<&str>,
 ) -> Option<&'a ToolItem> {
+    identify_route_in(
+        app,
+        instance,
+        host,
+        port,
+        path,
+        query,
+        method,
+        body_prefix,
+        truncated,
+        headers,
+        connect_method,
+    )
+    .map(|i| i.tool)
+}
+
+/// [`identify_route`] for a known app without a host entry.
+#[allow(clippy::too_many_arguments)]
+pub fn identify_route_in<'a>(
+    app: &'a AppEntry,
+    instance: bool,
+    host: &str,
+    port: u16,
+    path: &str,
+    query: Option<&str>,
+    method: &str,
+    body_prefix: &[u8],
+    truncated: bool,
+    headers: &[(&str, &str)],
+    connect_method: Option<&str>,
+) -> Option<Identified<'a>> {
     let gql = graphql::classify(body_prefix, truncated, query);
     let git = aurora_policy::git::classify(path, query);
     if git_or_another(app, instance, host, port, path, method, git)
@@ -524,25 +634,28 @@ pub fn identify_tool_in<'a>(
         body: body_prefix,
         truncated,
     };
-    tools(app).find(|t| {
-        // (FIX-123, D-214) A tool restricted to other connect methods is not this connection's.
-        t.applies_to(connect_method)
-            && serves(app, instance, t, host, port, path, method)
-            // (P4-GRANTS, Q8, D-124, SEC-68) fail closed: any doubt means "not this tool" and
-            // classification continues down the catalogue.
-            && t.params
-                .as_deref()
-                .is_none_or(|p| aurora_policy::params::matches(p, &params))
-            && t.graphql.is_none_or(|k| {
-                matches!(
-                    (k, gql),
-                    (GraphqlKind::Query, PolicyGql::Query)
-                        | (GraphqlKind::Mutation, PolicyGql::Mutation)
-                )
-            })
-            && t.git.is_none_or(|k| git_is(k, git))
-            && (t.routes.is_empty() || t.route(path, method, body_prefix, truncated).is_some())
-    })
+    routes(app)
+        .find(|r| {
+            // (FIX-123, D-214) A tool restricted to other connect methods is not this
+            // connection's.
+            r.applies_to(connect_method)
+                && serves_route(app, instance, r, host, port, path, method)
+                // (P4-GRANTS, Q8, D-124, SEC-68) fail closed: any doubt means "not this tool"
+                // and classification continues down the catalogue.
+                && r.params()
+                    .is_none_or(|p| aurora_policy::params::matches(p, &params))
+                && r.graphql().is_none_or(|k| {
+                    matches!(
+                        (k, gql),
+                        (GraphqlKind::Query, PolicyGql::Query)
+                            | (GraphqlKind::Mutation, PolicyGql::Mutation)
+                    )
+                })
+                && r.git().is_none_or(|k| git_is(k, git))
+                && r.when_body()
+                    .is_none_or(|w| w.holds(body_prefix, truncated))
+        })
+        .map(Identified::of)
 }
 
 /// (FIX-136, D-241) The tool needs scopes (any of) and the connection's known scopes hold none of
@@ -586,11 +699,8 @@ pub fn unmatched_tags(
     method: &str,
 ) -> ToolTags {
     let git = aurora_policy::git::classify(path, query);
-    let body_picks = tools(m.app).any(|t| {
-        t.routes
-            .iter()
-            .any(|r| r.when_body.is_some() && r.reaches(path, method))
-            && serves(m.app, m.instance, t, host, port, path, method)
+    let body_picks = routes(m.app).any(|r| {
+        r.when_body().is_some() && serves_route(m.app, m.instance, &r, host, port, path, method)
     });
     ToolTags {
         ambiguous: body_picks
@@ -606,14 +716,39 @@ pub fn unmatched_tags(
 /// [`tags`] of a catalogue tool of `app`; `known_scopes` are the winning connection's scopes
 /// (`None`: no connection won).
 pub fn tool_tags(app: &AppEntry, t: &ToolItem, known_scopes: Option<&[String]>) -> ToolTags {
+    // A tool with routes is tagged as any of its routes would be (the effective view has no
+    // request to tell which one).
     tags(
         app.tools
             .as_ref()
             .and_then(|g| g.write.as_ref())
             .is_some_and(|g| g.items.iter().any(|i| i.id == t.id)),
-        t.graphql.is_some(),
-        t.git.is_some(),
-        known_scopes.is_some_and(|k| scope_missing(&t.scopes, k)),
+        t.routes_effective().any(|r| r.graphql().is_some()),
+        t.routes_effective().any(|r| r.git().is_some()),
+        known_scopes.is_some_and(|k| {
+            scope_missing(&t.scopes, k)
+                || t.routes
+                    .iter()
+                    .any(|r| !r.scopes.is_empty() && scope_missing(&r.scopes, k))
+        }),
         t.approval.is_some(),
+    )
+}
+
+/// [`tool_tags`] of the route a request took: its `graphql`, `git` and `scopes`.
+pub fn route_tags(app: &AppEntry, i: &Identified<'_>, known_scopes: Option<&[String]>) -> ToolTags {
+    let r = RouteRef {
+        tool: i.tool,
+        route: i.route,
+    };
+    tags(
+        app.tools
+            .as_ref()
+            .and_then(|g| g.write.as_ref())
+            .is_some_and(|g| g.items.iter().any(|t| t.id == i.tool.id)),
+        r.graphql().is_some(),
+        r.git().is_some(),
+        known_scopes.is_some_and(|k| scope_missing(i.scopes(), k)),
+        i.tool.approval.is_some(),
     )
 }
