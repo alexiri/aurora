@@ -1069,7 +1069,7 @@ Decisions are written by the API (`07 §Approvals`); first decision wins.
 - **The raw card** (`approvals.<route id>: { title, raw: true }`, `09 §3.4`): for a request no route describes
   (a fallback route). The card shows, **each whole**, the method, the decoded path, the query string (names and
   values: the person must see what is sent; a parameter that carries a token or names another user is refused
-  earlier, `09 §3.4 apps[].refuse`), and the body. The title is the route's, "a GitLab request Aurora has no description for". The body must be **none or
+  earlier, `09 §3.4 apps[].refuse`), and the body. The title is the route's, "send a request Aurora has no description for" (a verb phrase, so the sentence reads "Daneel wants to send a request Aurora has no description for in GitLab"). The body must be **none or
   JSON read for certain** (one reading: no repeated member name anywhere, a content type that says JSON or
   none, `identity` encoding, read in full within `APPROVAL_WHOLE_BODY_PEEK`); a form, multipart, binary or
   compressed body, a body that does not fit the card's budget, or a body read in part is **refused instead of

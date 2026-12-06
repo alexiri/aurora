@@ -1225,8 +1225,8 @@ that moves a tag; a push can, and that is "Delete or overwrite" (§Pushes).
   read-only connection may do so.
 - `other_changes`: `approval: always`, `fallback: true`, one route `other_changes`, `methods: [POST, PUT, PATCH,
   DELETE]`, `path: /api/v4/**`, `answer_drop: [runners_token, import_url]`, `refuse_query` **not** set (the raw card shows the query whole), `body_check:
-  {json_only: true, empty_ok: true}`. `approvals.other_changes: { title: "a GitLab request Aurora has no
-  description for", raw: true }`. A form, multipart, binary or compressed body is refused
+  {json_only: true, empty_ok: true}`. `approvals.other_changes: { title: "send a request Aurora has no
+  description for", raw: true }` (a verb phrase: "Daneel wants to send a request Aurora has no description for in GitLab"). A form, multipart, binary or compressed body is refused
   (`tool_body_refused`); a body or path that does not fit the card is `card_text_not_whole`.
   Uploads (avatars, files to a project, artifacts) therefore do not pass here.
 - The refusal and hold text for an agent says: what was sent has no description, a person sees the raw request,

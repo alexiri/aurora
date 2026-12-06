@@ -855,7 +855,7 @@ require-approval rule). The hold mechanics are in `06 §Approval holds`.
   inside it that matched; `03 §Planned changes`). The card's title comes from the **route's** card
   (`approvals.<route id>`, `09 §3.4`); its subtitle says the tool in a person's words ("Comment", "Merge").
   For a request that matched a **fallback** tool the card is the **raw card** (the method, the decoded path,
-  the query string and the body, each whole, titled "a GitLab request Aurora has no description for"); a request
+  the query string and the body, each whole, titled "send a request Aurora has no description for"); a request
   that cannot be shown whole is refused instead of held (`06 §Approval holds`). The decision, the audit rows
   (`approval.decided`) and the transcript events carry `tool_id` and `route_id`.
 - **Always allow names what it will cover.** Because a tool covers several routes, the card offers it with the

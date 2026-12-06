@@ -960,7 +960,7 @@ tools:
         routes: [ { id: api_write, host: gitlab.com, path: "/api/v4/**", methods: [POST, PUT, PATCH, DELETE] } ]
 approvals:
   approve_merge_request: { title: Approve a merge request, fields: [ … ] }
-  api_write: { title: A GitLab request Aurora has no description for, raw: true }
+  api_write: { title: send a request Aurora has no description for, raw: true }
 roles:
   - { id: reader, name: Reader, description: "Read, change nothing.", tools: [read_code, …] }
 ```
@@ -1289,7 +1289,7 @@ behaves as a write without a card does today.
 ```yaml
 approvals:
   api_write:
-    title: A GitLab request Aurora has no description for
+    title: send a request Aurora has no description for
     raw: true                      # no other member
   git_push_create:
     title: Push code

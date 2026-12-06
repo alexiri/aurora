@@ -32,7 +32,7 @@
     app: gitlab
     tool: other_changes
     route: other_changes
-    summary: { title: "a GitLab request Aurora has no description for", fields: { Method: "POST", Path: "/api/v4/projects/1/labels" } }
+    summary: { title: "send a request Aurora has no description for", fields: { Method: "POST", Path: "/api/v4/projects/1/labels" } }
 - name: "other_changes: a change with a query string is held, the query shown whole"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/labels?name=bug&color=%23ff0000" }

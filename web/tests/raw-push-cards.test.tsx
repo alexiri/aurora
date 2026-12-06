@@ -28,7 +28,7 @@ const show = (a: Approval) =>
 
 describe("the raw request card", () => {
   const raw = base(
-    "a GitLab request Aurora has no description for",
+    "send a request Aurora has no description for",
     [
       { label: "Method", value: "POST" },
       { label: "Path", value: "/api/v4/projects/1/some/very/long/path/that/must/wrap/at/narrow/widths" },
@@ -47,7 +47,7 @@ describe("the raw request card", () => {
   it("shows Method and Path in monospace and Query and Body as quoted blocks, with the package's title and its subtitle", () => {
     show(raw);
     expect(isRawCard(raw)).toBe(true);
-    expect(screen.getByText(/a GitLab request Aurora has no description for/)).toBeInTheDocument();
+    expect(screen.getByText(/send a request Aurora has no description for/)).toBeInTheDocument();
     expect(screen.getByTestId("raw-subtitle")).toHaveTextContent("Other changes · always asks");
     expect(screen.getByText("POST").className).toContain("font-mono");
     expect(screen.getByText(/\/api\/v4\/projects\/1/).className).toContain("break-all");
