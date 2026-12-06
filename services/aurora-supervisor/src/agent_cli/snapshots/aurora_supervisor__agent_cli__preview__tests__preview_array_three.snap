@@ -1,0 +1,12 @@
+---
+source: services/aurora-supervisor/src/agent_cli/preview.rs
+expression: out
+---
+HTTP 200 · application/json · 1234 bytes · 2 pages
+saved: /tmp/aurora-agent/demo-list-20260101T000000Z.json
+more pages: no
+items: 3
+keys of the first item: id, name
+[1] {"id":1,"name":"file1.rs"}
+[2] {"id":2,"name":"file2.rs"}
+[3] {"id":3,"name":"file3.rs"}

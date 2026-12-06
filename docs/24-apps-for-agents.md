@@ -899,8 +899,13 @@ through the proxy environment it inherits, exactly like `curl`.
     `/tmp/aurora-agent/<app>-<operation>-<UTC timestamp>.json` (`.txt`/`.bin` by content type),
     at most `AGENT_CLI_SAVE_MAX` bytes (beyond that it stops and says so). Stdout gets a summary
     bounded by `AGENT_CLI_PREVIEW_MAX`: status line, content type, bytes, pages, the saved path;
-    then for a JSON array the item count, the keys of the first item and the first three items
-    each clamped to one line; for a JSON object its top-level keys with types and short scalar
+    then for a JSON array the item count, the keys of the first item, one `names:` line with the
+    `name`, `path`, `title`, `iid` or `id` of every item as far as the budget allows (`… (+N)`
+    when not all fit) and the first three items each clamped to one line; a preview shows only
+    part of a list, so when more than three items exist the count line says how many are shown
+    and a line says how many are not and that the saved file holds all of them, and a list that
+    stopped short (response cut at `AGENT_CLI_SAVE_MAX`, `--max-pages` reached) says it is not
+    complete; for a JSON object its top-level keys with types and short scalar
     values; for text the first lines. `--raw` prints the body itself to stdout instead (for
     pipes into `jq`), still bounded by `AGENT_CLI_SAVE_MAX`. The preview is the result
     discipline of §6 enforced by the tool instead of asked for by a paragraph.
