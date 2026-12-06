@@ -221,6 +221,57 @@ describe("PluginReview", () => {
     await waitFor(() => expect(calls.some((c) => c.path === "/v1/admin/plugins/p1/approve")).toBe(true));
   });
 
+  it("(P6-GL2-4B, C-1266) a version that changes tool ids says Switching it on converts access, with the counts in words and Approve and convert", async () => {
+    const conv: PluginPackage = {
+      ...plugin,
+      version: "2.0.0",
+      status_reason: "converts_grants",
+      widenings: [{ kind: "route", detail: "GitLab: Comment now also reaches replies on commits" }],
+      impact: {
+        major_upgrade: false,
+        from_version: "1.0.0",
+        connections_total: 2,
+        connections_needing_reauth: 0,
+        grants_to_convert: 12,
+        grants_asking_more: 5,
+        rules_block_rewritten: 2,
+        rules_inert: 1,
+        routes_added: 9,
+        tools_converted: 57,
+        approvals_expired: 3,
+        by_app: [{ app_id: "gitlab", connections: 2, needing_reauth: 0, grants_to_convert: 12, grant_workspaces: 4, asking_more_tools: ["merge", "other_changes"] }],
+      },
+    };
+    mockFetch(() => json(200, { ...conv, status: "active", connections_reauth: 0 }));
+    wrap(<PluginReview plugin={conv} />);
+    const review = screen.getByRole("status", { name: "Access conversion" });
+    expect(review).toHaveTextContent("Switching it on converts access");
+    expect(screen.getByTestId("conversion-grants")).toHaveTextContent("12 agents' access will be converted, in 4 workspaces.");
+    expect(screen.getByTestId("conversion-asking")).toHaveTextContent("5 of them will ask first where they did not.");
+    expect(screen.getByTestId("conversion-asking")).toHaveTextContent("Some tools now ask first, even where an agent changed without asking.");
+    expect(screen.getByTestId("conversion-block")).toHaveTextContent("They block at least what they did.");
+    expect(screen.getByTestId("conversion-inert")).toHaveTextContent("do nothing afterwards; they are listed under Warnings");
+    expect(screen.getByTestId("conversion-routes")).toHaveTextContent("9 requests that were not allowed before belong to tools people have already allowed");
+    expect(screen.getByTestId("conversion-expire")).toHaveTextContent("3 requests that are waiting for an answer will expire; the agents can send them again.");
+    expect(review).toHaveTextContent("Nothing becomes allowed that was not.");
+    // No rule or tool id outside Technical details; the widening is a sentence, with no code in front.
+    expect(screen.getByText("GitLab: Comment now also reaches replies on commits")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Grant conversion" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Approve and convert" })).toBeEnabled();
+  });
+
+  it("(P6-GL2-4B) an impact without the new counts keeps today's banner and the Approve button", () => {
+    const conv: PluginPackage = {
+      ...plugin,
+      impact: { major_upgrade: false, connections_total: 1, connections_needing_reauth: 0, grants_to_convert: 2, by_app: [] },
+    };
+    mockFetch(() => json(200, conv));
+    wrap(<PluginReview plugin={conv} />);
+    expect(screen.getByRole("status", { name: "Grant conversion" })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Access conversion" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
   it("shows no impact banner or section for a non-major version", () => {
     mockFetch(() => json(200, plugin));
     wrap(

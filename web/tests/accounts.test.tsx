@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AccessChoice } from "@/components/accounts/access-choice";
 import { AccessControl } from "@/components/accounts/access-control";
 import { startingDecisions } from "@/components/accounts/actions-table";
 import { AccountsList } from "@/components/accounts/accounts-list";
@@ -610,5 +611,93 @@ describe("picker preselection (C-925) and row format (C-948)", () => {
     expect(await screen.findByText("Ops · Daneel")).toBeInTheDocument();
     expect(screen.getByText("Lab · Hari")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Give access" })).toBeDisabled();
+  });
+});
+
+// (P6-GL2-4B, C-1259..C-1261, 14 §17) Roles: one component with two modes, the row's role and ask selects.
+describe("roles (P6-GL2-4B)", () => {
+  const ROLES = [
+    { id: "reader", name: "Reader", description: "Read, change nothing.", tools: ["read"] },
+    { id: "contributor", name: "Contributor", description: "Comment and open merge requests.", tools: ["read", "comment", "merge"] },
+  ];
+  const gitlab = (over: Record<string, unknown> = {}) => app({ app: { app_id: "gitlab", name: "GitLab", custom_only: false }, roles: ROLES, ...over });
+  const catalogue = () => {
+    routes["GET /v1/apps/gitlab"] = () =>
+      json(200, { tools: [{ id: "merge", name: "Merge", group: "write", approval: "ask" }, { id: "comment", name: "Comment", group: "write" }] });
+    routes["PUT /v1/agents/a1/grants/connections/c1"] = () => json(200, {});
+    routes["GET /v1/agents/a1/grants"] = () =>
+      json(200, { secrets: [], connections: [{ connection_id: "c1", mode: "role", allow_tools: ["comment"], ask_tools: [] }], converted_by_app: [] });
+    routes["GET /v1/workspaces/w1/accounts"] = () => json(200, { items: [], next_cursor: null });
+  };
+
+  it("shows one card per role with its sentence, Reader recommended, and the ask choice only for a wider role", async () => {
+    catalogue();
+    const onRole = vi.fn();
+    wrap(
+      <AccessChoice account={gitlab()} agentName="Daneel" value={null} onChange={() => undefined} role={{ roleId: "reader", ask: true }} onRoleChange={onRole} workspaceId="w1" />,
+    );
+    expect(screen.getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["reader", "contributor"]);
+    expect(screen.getByText("Read, change nothing.")).toBeInTheDocument();
+    expect(screen.getByText("Recommended")).toBeInTheDocument();
+    expect(screen.queryByText("When it changes something")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /Contributor/ }));
+    expect(onRole).toHaveBeenCalledWith({ roleId: "contributor", ask: true });
+    cleanup();
+    wrap(
+      <AccessChoice account={gitlab()} agentName="Daneel" value={null} onChange={() => undefined} role={{ roleId: "contributor", ask: true }} onRoleChange={onRole} workspaceId="w1" />,
+    );
+    expect(screen.getByText("When it changes something")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /Change without asking/ }));
+    expect(onRole).toHaveBeenLastCalledWith({ roleId: "contributor", ask: false });
+    expect(await screen.findByTestId("asks-anyway")).toHaveTextContent("Merge always asks first.");
+  });
+
+  it("says Limited by <org>: at most <Role> for a role limit", () => {
+    wrap(<AccessChoice account={gitlab({ roles: [ROLES[0]], max_role_id: "reader" })} agentName="Daneel" orgName="Acme" value={null} onChange={() => undefined} role={null} onRoleChange={() => undefined} />);
+    expect(screen.getByText("Limited by Acme: at most Reader.")).toBeInTheDocument();
+  });
+
+  it("an app without roles, or an answer with the field absent, keeps the three choices", () => {
+    for (const account of [app(), (() => { const a = app() as unknown as Record<string, unknown>; delete a.roles; return a as unknown as Account; })()]) {
+      cleanup();
+      wrap(<AccessChoice account={account} agentName="Daneel" value="read" onChange={() => undefined} onRoleChange={() => undefined} />);
+      expect(screen.getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["read", "ask", "act"]);
+    }
+  });
+
+  it("the row picks a role and saves a role grant; the ask select saves ask_changes", async () => {
+    catalogue();
+    wrap(<AccessControl account={gitlab()} entry={entry({ level: "role", role_id: "contributor", ask_changes: true })} workspaceId="w1" canChange />);
+    const [roleSelect, askSelect] = await screen.findAllByRole("combobox");
+    expect(roleSelect).toHaveValue("role:contributor");
+    fireEvent.change(askSelect!, { target: { value: "act" } });
+    await waitFor(() => expect(sent("PUT /v1/agents/a1/grants/connections/c1")).toHaveLength(1));
+    expect(sent("PUT /v1/agents/a1/grants/connections/c1")[0].body).toEqual({ mode: "role", role_id: "contributor", ask_changes: false });
+    fireEvent.change(roleSelect!, { target: { value: "role:reader" } });
+    await waitFor(() => expect(sent("PUT /v1/agents/a1/grants/connections/c1")).toHaveLength(2));
+    expect(sent("PUT /v1/agents/a1/grants/connections/c1")[1].body).toEqual({ mode: "role", role_id: "reader", ask_changes: true });
+  });
+
+  it("an always allowed change under a role keeps the role when it asks again", async () => {
+    catalogue();
+    wrap(<AccessControl account={gitlab()} entry={entry({ level: "role", role_id: "contributor", ask_changes: true, always_allowed: [{ tool_id: "comment", name: "Comment" }] })} workspaceId="w1" canChange />);
+    const again = await screen.findByRole("button", { name: "Ask again for Comment" });
+    await waitFor(() => expect(sent("GET /v1/agents/a1/grants")).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    fireEvent.click(again);
+    await waitFor(() => expect(sent("PUT /v1/agents/a1/grants/connections/c1")).toHaveLength(1));
+    expect(sent("PUT /v1/agents/a1/grants/connections/c1")[0].body).toEqual({ mode: "role", role_id: "contributor", ask_changes: true, allow_tools: [] });
+  });
+
+  it("reads a role entry in words, never the id; a read-only viewer sees text", () => {
+    catalogue();
+    const e = entry({ level: "role", role_id: "contributor", ask_changes: false });
+    expect(entryText(e, gitlab())).toBe("Daneel · Contributor, changes without asking");
+    expect(entryText(entry({ level: "role", role_id: "reader" }), gitlab())).toBe("Daneel · Reader");
+    // The account carries no roles (an old answer): no id leaks.
+    expect(entryText(e, app())).toBe("Daneel · A role, changes without asking");
+    wrap(<AccessControl account={gitlab({ can: MEMBER })} entry={e} workspaceId="w1" canChange={false} />);
+    expect(screen.getByText("Contributor, changes without asking")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 });

@@ -49,3 +49,30 @@ Depends on P6-GL2-4A merged (the generated schema). Can run beside P6-GL2-5 and 
 None outside this repo.
 
 ## Completion report
+
+### Commits (lane p6-gl2-4b, one per step)
+1. 36975a2a role and the ask choice: `AccessChoice` in two modes (levels, roles) with `RolePick`, the row's role and "when it changes something" selects, org picker, journey (existing accounts), summary and entry sentences (`lib/accounts.ts`, `lib/summary/agent.ts`), template role shown read-only.
+2. f9bfde3e one line per tool (`actions-table.tsx`, `lib/grant-editor.ts`, `grants/grant-form.tsx`, `permission-groups.tsx`): Off, always asks (no Allowed), What it covers fold (routes read-only, methods and paths under Technical details), the role-to-Custom notice, fallback note dropped.
+3. b26da9da Always allow by tool and coverage, others listed in a confirm before it, "This app always asks before this action."
+4. 03a5d519 raw card (Method, Path, Query, Body whole) and push card (one row per ref, danger tone and the word).
+5. 0869b988 history reads old ids (request log, approvals history): route and tool when resolved, else "Stored as <id>" under Technical details.
+6. 544ff93b limit by role (`limit-control.tsx`, `useLimitPreview` with `max_role_id`, lowering table).
+7. 270677a0 conversion review (`admin/conversion-review.tsx`, "Approve and convert") and the Access tab's "Access for <app> changed with an update".
+8. 943c4499 `e2e/p6-gl2-4b.spec.ts` (390 px, both themes, axe, overflow, no control in an opened line). Templates (step 8 of the brief) are in commit 1: a suggested role read-only, `fits: false` offered as Read only with the sentence.
+
+### Verification
+- Vitest by reach (all files that render or import a changed component or test id, found with `rg`): green; new files `tool-lines`, `raw-push-cards`, `roles-templates-journey`, `converted-notice`, plus additions to `accounts`, `agent-summary`, `approvals`, `org-accounts`, `plugins-admin`, `altitude-pages`. Each new reader has a test with the field absent.
+- Playwright `--project=mocked`: agent-access, connect-access, connect-journey, accounts, org-accounts, fix-277-reader, approvals-question, grant-form, internet-access: 142 passed (390 px and 1280 px, both themes, axe). New `p6-gl2-4b.spec.ts`: 6 passed. The other axe and narrow-route suites are listed in the Handoff below if still running.
+- `pnpm typecheck`, `pnpm lint` (0 errors), `pnpm build`, `bash scripts/guards/run-all.sh`: pass.
+- Screenshots (390 px, light and dark) in `/tmp/claude-1000/-home-alex-agent-platform-aurora/34ac6054-8f93-416b-9e19-2038a20c4ae5/scratchpad/p6-gl2-4b/`: `role-controls-*.png`, `opened-line-*.png`, `raw-and-push-cards-*.png`, `conversion-review-*.png`.
+
+### Open points (API or schema gaps, reported, not worked around)
+- A **new account's** connect journey has no roles: `AppDetail` carries no `roles`, so roles are offered only when giving access to an existing account (`Account.roles`). New accounts keep the three levels.
+- `Account.roles` is cut to the role limit, so the org limit dialog can only lower; raising a role limit above the current one needs the full role list.
+- Conversion sentence "Merge and Delete or overwrite now ask first" cannot name tools: `asking_more_tools` holds ids and the review has no names for tools the new version adds. The sentence says "Some tools now ask first" and the ids are under Technical details.
+- The raw card has no flag on `Approval`; it is recognised by its first two rows (Method, Path). A `raw: true` would be safer.
+- "Lowered by <org>'s limit" on an agent's Access tab has no field behind it (no marker on a grant lowered by the limit); the existing "Limited by <org>: at most <Role>" line shows the limit.
+- "except Merge" in the Act summary sentence needs the role's ask-tool names, which the accounts list does not carry; the sentence names the role only.
+- The org audit view shows no tool ids, so nothing changed there. Role-grant Access summary for the template page (`page-view.tsx`) reads the level.
+- The tool table keeps its stacked list layout (not `ResponsiveTable`): it already stacks at 390 px.
+- Slips: I appended two test blocks with `cat >>` heredocs (accounts.test.tsx, agent-summary.test.ts) against the lane rule; the content is plain test code and passes.

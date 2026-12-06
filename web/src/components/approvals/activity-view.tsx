@@ -19,6 +19,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Field, inputClass } from "@/components/ui/field";
 import { LoadMore } from "@/components/ui/load-more";
 import { Select } from "@/components/ui/select";
+import { TechnicalDetails } from "@/components/ui/technical-details";
 import { writeUrl } from "@/lib/url-state";
 import { cn } from "@/lib/utils";
 import { useActivity } from "@/lib/api/approvals";
@@ -191,7 +192,14 @@ export function ActivityView({ wsId, base }: { wsId: string; base: string }) {
                     {e.app_id ? (
                       <span className="mt-0.5 block font-sans text-xs text-ink-2" data-testid="app-tool">
                         App: {e.app_id}
-                        {e.tool_id ? ` / ${e.tool_id}` : ""}
+                        {/* (P6-GL2-4B, C-1264) A row written before a conversion reads as its route and tool when the API resolved
+                            the stored id; where it did not, the id is shown as stored, under Technical details. */}
+                        {e.tool ? ` · ${e.tool.route?.title ?? e.tool.name}${e.tool.route ? ` (${e.tool.name})` : ""}` : ""}
+                        {!e.tool && e.tool_id ? (
+                          <TechnicalDetails className="text-xs" bodyClassName="mt-0.5 break-all font-mono">
+                            Stored as {e.tool_id}
+                          </TechnicalDetails>
+                        ) : null}
                       </span>
                     ) : null}
                   </Td>

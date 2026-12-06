@@ -15,7 +15,9 @@ import { type Account, type AgentAccess, type AppAccessTool, useAppAccess, usePu
 import { useGrants } from "@/lib/api/policy";
 import { useApp } from "@/lib/api/apps";
 import { TechnicalDetails } from "@/components/ui/technical-details";
-import { counts, customBody, groupOf, initialDecisions, type Decision, type Tool } from "@/lib/grant-editor";
+import { Fold } from "@/components/ui/fold";
+import { roleName } from "@/lib/accounts";
+import { alwaysAsks, counts, customBody, groupOf, initialDecisions, isOffByDefault, toolChoices, type Decision, type Tool } from "@/lib/grant-editor";
 import { useOrgMemberOnly } from "@/lib/nav/org-member";
 import { orgRoutes, wsRoutes } from "@/lib/routes";
 
@@ -30,8 +32,11 @@ export function startingDecisions(
   customOnly: boolean,
 ): Record<string, Decision> {
   // (P5-TOOLASK, C-1043) An Act choice allows everything except what its app asks about first; choosing Allowed on such an action is the override.
+  // (P6-GL2-4B) A tool the app leaves off stays off, and one it always asks about is never Allowed.
   if (saved?.mode === "full" || (!saved && entry?.level === "act"))
-    return Object.fromEntries(tools.map((t) => [t.id, (t.approval === "ask" ? "ask" : "allow") as Decision]));
+    return Object.fromEntries(
+      tools.map((t) => [t.id, (isOffByDefault(t) ? "block" : t.approval === "ask" || alwaysAsks(t) ? "ask" : "allow") as Decision]),
+    );
   const d = initialDecisions(tools, saved);
   if (!saved && customOnly) for (const t of tools) if (groupOf(t) === "read") d[t.id] = "allow";
   return d;
@@ -105,6 +110,73 @@ function AsksFirst({ tool, canChange }: { tool: { approval?: string | null }; ca
   );
 }
 
+type RouteLike = {
+  summary: string;
+  methods: string[];
+  path: string;
+  /** Only when this route's result differs from its tool's (C-1263). */
+  decision?: string | null;
+  reason?: { label: string } | null;
+};
+
+/**
+ * (P6-GL2-4B, D-574) What a tool covers: its routes in plain words, one line each, and under Technical details the
+ * methods and path. **Read-only** and never per route: a route's line carries a note only where its result differs for
+ * a reason nobody can set here ("Not allowed here: the account's token lacks the permission"). A tool of one route
+ * (an old-style app) has no fold; its technical line is shown as before. `routes` absent = nothing to show.
+ */
+function Covers({ routes, single }: { routes: RouteLike[] | undefined | null; single?: string }) {
+  const list = routes ?? [];
+  if (list.length <= 1)
+    return single ? (
+      <Altitude id="tech.details" level="setup">
+        <TechnicalDetails className="mt-1 text-xs" bodyClassName="mt-1 break-all font-mono">
+          {single}
+        </TechnicalDetails>
+      </Altitude>
+    ) : null;
+  return (
+    <Fold summary="What it covers" className="mt-1 border-0 bg-transparent px-0 py-1 text-xs">
+      <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-ink-2">
+        {list.map((r, i) => (
+          <li key={`${r.path}-${i}`}>
+            {r.summary}
+            {r.decision && r.decision !== "allow" && r.reason ? (
+              <span className="block text-xs text-muted">
+                {r.decision === "block" ? "Not allowed here" : "Asks first here"}: {r.reason.label}
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <Altitude id="tech.details" level="setup">
+        <TechnicalDetails className="mt-1 text-xs" bodyClassName="mt-1 space-y-0.5 break-all font-mono">
+          {list.map((r, i) => (
+            <span key={`${r.path}-${i}`} className="block">
+              {r.methods.join(", ") || "any method"} {r.path}
+            </span>
+          ))}
+        </TechnicalDetails>
+      </Altitude>
+    </Fold>
+  );
+}
+
+/** What a tool's state says beyond the choice: Off, or that the app always asks. */
+function ToolNotes({ tool }: { tool: { default?: string | null; approval?: string | null } }) {
+  return (
+    <>
+      {isOffByDefault(tool) ? <p className="text-xs text-muted">Off until someone turns it on.</p> : null}
+      {alwaysAsks(tool) ? (
+        <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
+          <Badge>Always asks</Badge>
+          The app always asks before this action.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 /** The read-only table: the chip says what happens; a reason sentence and the agent's own choice follow it when something else decided. */
 function Groups({ rows, account, agentName }: { rows: AppAccessTool[]; account: Account; agentName: string }) {
   return (
@@ -121,9 +193,13 @@ function Groups({ rows, account, agentName }: { rows: AppAccessTool[]; account: 
                   <div className="min-w-0 flex-1 basis-56">
                     <p className="text-sm font-medium text-ink">{t.name}</p>
                     {t.description ? <p className="text-sm text-ink-2">{t.description}</p> : null}
+                    <ToolNotes tool={t} />
+                    <Covers routes={t.routes} />
                   </div>
                   <div className="space-y-1 sm:text-right">
-                    <Badge tone={DECISION_TONE[t.decision as Decision]}>{DECISION_LABEL[t.decision as Decision]}</Badge>
+                    <Badge tone={DECISION_TONE[t.decision as Decision]}>
+                      {isOffByDefault(t) && t.decision === "block" ? "Off" : DECISION_LABEL[t.decision as Decision]}
+                    </Badge>
                     <Reason tool={t} account={account} agentName={agentName} showOwn />
                   </div>
                 </li>
@@ -208,8 +284,14 @@ function Editable({
       agentName={agentName}
       tools={app.data.tools}
       rows={rows}
-      // A role grant has no tool table yet (P6-GL2-4B): the editor starts as if nothing was saved.
-      saved={saved && saved.mode !== "role" ? { ...saved, mode: saved.mode } : undefined}
+      // A role grant starts the table as its compiled tools (the role's today); choosing a line converts it to Custom.
+      saved={
+        saved && saved.mode !== "role"
+          ? { ...saved, mode: saved.mode }
+          : saved?.compiled
+            ? { mode: "custom", allow_tools: saved.compiled.allow_tools, ask_tools: saved.compiled.ask_tools, ask_timeout_secs: saved.ask_timeout_secs }
+            : undefined
+      }
       customOnly={account.app?.custom_only ?? false}
       onClose={onClose}
     />
@@ -248,6 +330,12 @@ function Editor({
   const empty = c.allow + c.ask === 0;
   return (
     <div className="space-y-4">
+      {entry?.level === "role" ? (
+        <Notice tone="pending" role="status">
+          This turns {roleName(account, entry.role_id)} into Custom: the actions below are the role&apos;s today, and the role is gone from this
+          account until you pick it again.
+        </Notice>
+      ) : null}
       {groups.map((g) =>
         g.tools.length === 0 ? null : (
           <section key={g.id} aria-label={g.label} className="space-y-2">
@@ -260,13 +348,16 @@ function Editor({
                     <div className="min-w-0 flex-1 basis-56">
                       <p className="text-sm font-medium text-ink">{t.name}</p>
                       {t.description ? <p className="text-sm text-ink-2">{t.description}</p> : null}
-                      <AsksFirst tool={t} canChange />
-                      <Altitude id="tech.details" level="setup">
-                        <TechnicalDetails className="mt-1 text-xs" bodyClassName="mt-1 break-all font-mono">
-                          {t.methods.join(", ") || "any method"} · {t.host}
-                          {t.path}
-                        </TechnicalDetails>
-                      </Altitude>
+                      {alwaysAsks(t) ? null : <AsksFirst tool={t} canChange />}
+                      <ToolNotes tool={t} />
+                      <Covers
+                        routes={(t.routes ?? []).map((r) => {
+                          // The route's own result (C-1263) comes from the effective view, matched by id; never a control.
+                          const own = row?.routes?.find((x) => x.route_id === r.id);
+                          return { summary: r.summary, methods: r.methods, path: r.path, decision: own?.decision, reason: own?.reason };
+                        })}
+                        single={`${t.methods.join(", ") || "any method"} · ${t.host}${t.path}`}
+                      />
                     </div>
                     <div className="space-y-1 sm:text-right">
                       <Select
@@ -274,7 +365,7 @@ function Editor({
                         className="min-h-9 w-auto px-2 py-1"
                         value={decisions[t.id] ?? "block"}
                         onChange={(v) => setDecisions({ ...decisions, [t.id]: v as Decision })}
-                        options={(["allow", "ask", "block"] as const).map((d) => ({ value: d, label: DECISION_LABEL[d] }))}
+                        options={toolChoices(t)}
                       />
                       {/* Something else decided: what actually happens, and why. The select above is the agent's own choice. */}
                       {row?.reason ? (

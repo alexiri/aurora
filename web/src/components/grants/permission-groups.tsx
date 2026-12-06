@@ -14,6 +14,10 @@ export interface PermissionRow {
   badges?: ReactNode;
   /** A problem with this row (a 422 naming it). */
   error?: string;
+  /** (P6-GL2-4B) Choices of this row when they are not the list's (an always-asks tool has no Allow, an off tool says Off). */
+  options?: { value: string; label: string }[];
+  /** A sentence under the detail (why the row is as it is). */
+  note?: string;
 }
 
 export interface PermissionGroup {
@@ -88,6 +92,7 @@ export function PermissionGroups<V extends string>({
                     {r.badges}
                   </div>
                   {r.detail ? <p className="break-all text-xs text-muted">{r.detail}</p> : null}
+                  {r.note ? <p className="text-xs text-muted">{r.note}</p> : null}
                   {r.error ? (
                     <p role="alert" className="text-xs text-danger-ink">
                       {r.error}
@@ -96,7 +101,7 @@ export function PermissionGroups<V extends string>({
                   <Segmented<V>
                     label={rowControlLabel(r)}
                     value={values[r.id] ?? fallback}
-                    options={options}
+                    options={(r.options as SegmentedOption<V>[] | undefined) ?? options}
                     onChange={(v) => onChange(r.id, v)}
                     disabled={disabled}
                   />

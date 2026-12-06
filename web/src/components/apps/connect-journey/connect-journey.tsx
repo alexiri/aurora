@@ -13,7 +13,7 @@ import { ChoiceCards } from "@/components/ui/choice-cards";
 import { ArrowLeftIcon, CheckIcon } from "@/components/ui/icons";
 import { ErrorNotice, Notice } from "@/components/ui/notice";
 import { Stepper } from "@/components/ui/stepper";
-import { levelLabel, LEVEL_ORDER, preselectAgents } from "@/lib/accounts";
+import { defaultRolePick, hasRoles, isNarrowestRole, levelLabel, LEVEL_ORDER, preselectAgents, roleBody, roleName, type RolePick } from "@/lib/accounts";
 import { savedButText } from "@/lib/account-health";
 import { accountKeys, useAccounts, usePutAccess, useTestAccount, type Account, type Level } from "@/lib/api/accounts";
 import { appDisplayName, productName } from "@/lib/api/app-name";
@@ -54,6 +54,8 @@ interface DoneState {
   grantFailed: string | null;
   missing: string[];
   level: Level | null;
+  /** (P6-GL2-4B) A role was given to an existing account of an app with roles. */
+  role?: { name: string; ask: boolean; narrowest: boolean } | null;
   /** A send-only app: Done says "can now send to <account>, and asks you first". */
   sendOnly?: boolean;
   appId?: string;
@@ -127,6 +129,8 @@ export function ConnectJourney({
   // The account the person chose; until then the first existing one is recommended (`14 §3` step 2).
   const [accountPick, setAccount] = useState<string | null>(null);
   const [level, setLevel] = useState<Level>("read");
+  // (P6-GL2-4B) An existing account of an app with roles is given a role (the catalogue of a new account carries none).
+  const [rolePick, setRolePick] = useState<RolePick | null>(null);
   const [done, setDone] = useState<DoneState | null>(null);
   // (P5-UX-14, C-945) The account is tested once right after connecting; a failure is a warning, the account is kept.
   const testAccount = useTestAccount();
@@ -174,6 +178,7 @@ export function ConnectJourney({
   const app: AppDetail | undefined = detail.data;
   const levels: Level[] = target ? LEVEL_ORDER.filter((l) => target.levels.includes(l)) : app ? levelsForApp(app) : [];
   const effective: Level = levels.includes(level) ? level : (levels[0] ?? "read");
+  const rolePicked: RolePick | null = target && hasRoles(target) ? (rolePick ?? defaultRolePick(target)) : null;
   // (D-419) The Outgoing webhook only sends: its levels are "ask" and "act", worded for sends.
   const sendOnly = (target ? target.app?.send_only : app?.send_only) === true;
 
@@ -242,7 +247,11 @@ export function ConnectJourney({
     setError(null);
     try {
       for (const id of agentIds) {
-        await put.mutateAsync({ agentId: id, connectionId: target.ref.id, body: { level: levels.length > 0 ? effective : "read" } });
+        await put.mutateAsync({
+          agentId: id,
+          connectionId: target.ref.id,
+          body: rolePicked ? roleBody(target, rolePicked) : { level: levels.length > 0 ? effective : "read" },
+        });
       }
       refresh();
       setDone({
@@ -253,6 +262,7 @@ export function ConnectJourney({
         grantFailed: null,
         missing: [],
         level: levels.length > 0 ? effective : "read",
+        role: rolePicked ? { name: roleName(target, rolePicked.roleId), ask: rolePicked.ask, narrowest: isNarrowestRole(target, rolePicked.roleId) } : null,
         sendOnly,
         appId: target.app?.app_id,
         accountName: target.name,
@@ -303,7 +313,7 @@ export function ConnectJourney({
     setBusy(true);
     setError(null);
     try {
-      for (const id of agentIds) await put.mutateAsync({ agentId: id, connectionId: done.accountId, body: { level: done.level ?? "read" } });
+      for (const id of agentIds) await put.mutateAsync({ agentId: id, connectionId: done.accountId, body: rolePicked && target && done.accountId === target.ref.id ? roleBody(target, rolePicked) : { level: done.level ?? "read" } });
       setDone({ ...done, granted: agentIds, grantFailed: null });
     } catch (err) {
       setError(err);
@@ -400,12 +410,15 @@ export function ConnectJourney({
       <div className="space-y-3">
         <p className="text-sm font-medium text-ink">What may {agentWord || "the agent"} do {sendOnly ? "with" : "in"} {appName}?</p>
         <AccessChoice
-          account={{ levels, limit: target?.limit, app: target?.app, managed_by: target?.managed_by }}
+          account={{ levels, limit: target?.limit, app: target?.app, managed_by: target?.managed_by, roles: target?.roles, max_role_id: target?.max_role_id }}
           agentName={who}
           orgName={orgRecord.data?.name}
           sendOnly={sendOnly}
           value={effective}
           onChange={setLevel}
+          role={rolePicked}
+          onRoleChange={setRolePick}
+          workspaceId={workspaceId}
           legend={`What may ${who} do ${sendOnly ? "with" : "in"} ${appName}?`}
         />
         <p className="text-xs text-muted">You can change this at any time on {chosenAgents.length === 1 ? `${who}'s` : "each agent's"} Apps &amp; access tab.</p>
@@ -507,7 +520,7 @@ export function ConnectJourney({
               <CheckIcon className="size-6" />
             </span>
             <p className="text-base font-semibold text-ink">
-              {doneSentence({ agent: who, app: granted.length > 0 ? accountName : done.name, level: done.level, agentChosen: granted.length > 0, sendOnly: done.sendOnly })}
+              {doneSentence({ agent: who, app: granted.length > 0 ? accountName : done.name, level: done.level, agentChosen: granted.length > 0, sendOnly: done.sendOnly, role: done.role })}
             </p>
             {granted.length > 0 ? (
               <p className="text-ink-2">

@@ -4,6 +4,7 @@ import { AccessChoice } from "@/components/accounts/access-choice";
 import { Button } from "@/components/ui/button";
 import { ChoiceCards } from "@/components/ui/choice-cards";
 import { Notice } from "@/components/ui/notice";
+import { isNarrowestRole, roleName, rolesOf } from "@/lib/accounts";
 import type { PlanChoice } from "@/lib/api/agent-templates";
 import type { Level } from "@/lib/api/accounts";
 import type { PlanEntry } from "@/lib/api/agent-templates";
@@ -58,7 +59,8 @@ export function resolveEntry(entry: PlanEntry, pick: AccountEntryState | undefin
   const skipped = explicit === "skip";
   const accountId = !isNew && !skipped && explicit ? explicit : existing[0]?.ref.id;
   const target = existing.find((a) => a.ref.id === accountId);
-  const planLevel = (chosen?.level ?? "read") as Level;
+  // A detail that no longer fits the app is Read only (the API says so too, `fits: false`).
+  const planLevel = (chosen?.fits === false ? "read" : (chosen?.level ?? "read")) as Level;
   const levels = target?.levels ?? [];
   const level: Level | null = pick?.level ?? (levels.includes(planLevel) ? planLevel : (levels[0] ?? null));
   return {
@@ -105,6 +107,11 @@ export function AccountsStep({
         const customOnly = chosen?.level_note === "custom_only";
         const levels = target?.levels ?? [];
         const value: Level | null = r.level;
+        // (P6-GL2-4B) A role the template names and the app has: shown as the role with its ask choice. A template whose
+        // detailed access no longer fits the app (`fits: false`) is offered as Read only, to choose again.
+        const roleSuggested =
+          !!target && !!chosen && chosen.fits !== false && !!chosen.role && rolesOf(target).some((x) => x.id === chosen.role) && pick.level == null;
+        const noLongerFits = !!chosen && chosen.fits === false;
         return (
           <section key={entry.index} className="space-y-3" aria-label={entry.why}>
             <p className="text-sm font-medium text-ink">
@@ -152,12 +159,25 @@ export function AccountsStep({
                     </Button>
                   </p>
                 ) : null}
+                {noLongerFits ? (
+                  <Notice tone="pending">
+                    <p>This template&apos;s detailed access no longer fits {chosen.app_name}; choose the access yourself.</p>
+                  </Notice>
+                ) : null}
                 {customOnly && chosen.custom ? (
                   <div className="space-y-1 rounded-card border border-line bg-surface p-3 text-sm">
                     <p className="font-medium text-ink">The organization limits this app: it asks you before each change.</p>
                     <ToolList label="Allowed without asking:" tools={chosen.custom.allow_tools} />
                     <ToolList label="Needs your approval:" tools={chosen.custom.ask_tools} />
                     <ToolList label="Not available here:" tools={chosen.custom.dropped_tools} />
+                  </div>
+                ) : roleSuggested ? (
+                  <div className="space-y-1 rounded-card border border-line bg-surface p-3 text-sm" data-testid="template-role">
+                    <p className="font-medium text-ink">
+                      The template suggests {roleName(target, chosen.role)}
+                      {isNarrowestRole(target, chosen.role) ? "." : chosen.level === "act" ? ", changing without asking." : ", asking you before it changes anything."}
+                    </p>
+                    <p className="text-ink-2">{rolesOf(target).find((r) => r.id === chosen.role)?.description}</p>
                   </div>
                 ) : target && levels.length > 0 ? (
                   <AccessChoice

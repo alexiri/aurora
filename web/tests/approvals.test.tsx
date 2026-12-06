@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalsView } from "@/components/approvals/approvals-view";
 import { applyApprovalEvent } from "@/lib/api/approvals";
 import { json } from "./support/api";
+import { seedMoreControls } from "./support/render";
 
 const mk = (id: string, over: Record<string, unknown> = {}) => ({
   id, org_id: "o", workspace_id: "w1", status: "pending", method: "POST", host: "api.x.com", path: "/v1",
@@ -52,8 +53,9 @@ beforeEach(() => {
   );
 });
 
-function show() {
+function show(moreControls = false) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (moreControls) seedMoreControls(qc, true);
   render(
     <QueryClientProvider client={qc}>
       <ApprovalsView wsId="w1" />
@@ -221,8 +223,62 @@ describe("approvals", () => {
     routes["POST /v1/approvals/a1/decision"] = () => json(200, mk("a1", { status: "approved" }));
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Always allow" }));
+    // (P6-GL2-4B) The other waiting requests it would also approve are listed, each with its title, before it is confirmed.
+    const dlg = await screen.findByRole("dialog");
+    expect(within(within(dlg).getByRole("list", { name: "Also approved" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Send a22"]);
+    expect(calls.find((c) => c.key === "POST /v1/approvals/a1/decision")).toBeUndefined();
+    fireEvent.click(within(dlg).getByRole("button", { name: "Always allow" }));
     await waitFor(() =>
       expect(calls.find((c) => c.key === "POST /v1/approvals/a1/decision")?.body).toEqual({ decision: "approve", always: true, also_ids: ["a22"] }),
     );
+  });
+
+  it("(P6-GL2-4B, C-1265) Always allow names the tool and what it covers; the answer says what is no longer asked", async () => {
+    const q = mk("a1", {
+      can_always_allow: true,
+      always_allow: { tool: { id: "comment", name: "Comment" }, covers: "comments, discussions and replies on issues, merge requests and commits" },
+      asked_by: { kind: "access", agent_id: "ag1", connection_id: "c1", tool_id: "comment" },
+    });
+    routes["GET /v1/workspaces/w1/approvals"] = () => json(200, { items: [q], next_cursor: null });
+    routes["POST /v1/approvals/a1/decision"] = () =>
+      json(200, { ...q, status: "approved", always_applied: { tool: { id: "comment", name: "Comment" }, also_approved: 0, covers: "comments, discussions and replies on issues, merge requests and commits" } });
+    show();
+    expect(await screen.findByTestId("always-covers")).toHaveTextContent("Comments, discussions and replies on issues, merge requests and commits.");
+    fireEvent.click(screen.getByRole("button", { name: "Always allow: Comment" }));
+    const note = await screen.findByTestId("always-allowed");
+    expect(note.textContent).toContain("Bot will no longer ask before: comments, discussions and replies on issues, merge requests and commits.");
+  });
+
+  it("(P6-GL2-4B) a tool that always asks says so where Always allow would be, and offers Allow once and Block only", async () => {
+    const q = mk("a1", { can_always_allow: false, asked_by: { kind: "access", agent_id: "ag1", connection_id: "c1", tool_id: "x", always: true } });
+    routes["GET /v1/workspaces/w1/approvals"] = () => json(200, { items: [q], next_cursor: null });
+    show();
+    expect(await screen.findByTestId("always-asks")).toHaveTextContent("This app always asks before this action.");
+    expect(screen.queryByRole("button", { name: /Always allow/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Answer later/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Block" })).toBeInTheDocument();
+  });
+
+  it("(P6-GL2-4B, C-1264) the history reads an old row as its tool, or shows the stored id under Technical details", async () => {
+    const done = (id: string, over: Record<string, unknown>) => mk(id, { status: "approved", decided_at: "2026-01-02T00:00:00Z", ...over });
+    routes["GET /v1/workspaces/w1/approvals"] = () =>
+      json(200, { items: [done("h1", { tool_id: "old_comment", tool: { id: "comment", name: "Comment" } }), done("h2", { tool_id: "gone_tool" })], next_cursor: null });
+    // Technical details are for Set up altitude and above (Show more controls on).
+    show(true);
+    fireEvent.click(await screen.findByRole("tab", { name: "History" }));
+    expect(await screen.findByText("Comment")).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Approval history" });
+    expect(table.textContent).toContain("Stored as gone_tool");
+    expect(table.textContent).not.toContain("old_comment");
+    expect(table.textContent).not.toMatch(/unknown/i);
+  });
+
+  it("(P6-GL2-4B) an answer without always_allow, covers or asked_by.always reads as before", async () => {
+    routes["GET /v1/workspaces/w1/approvals"] = () => json(200, { items: [mk("a1", { can_always_allow: true })], next_cursor: null });
+    show();
+    expect(await screen.findByRole("button", { name: "Always allow" })).toBeInTheDocument();
+    expect(screen.queryByTestId("always-covers")).toBeNull();
+    expect(screen.queryByTestId("always-asks")).toBeNull();
   });
 });
