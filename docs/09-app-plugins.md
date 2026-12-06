@@ -969,7 +969,11 @@ roles:
   and two new keys, `graphql_fields` and `push_updates` (below). A route of a write tool that is asked
   about has a card under `approvals.<route id>`. A tool has at most 64 routes. A tool may still carry
   `host`, `path`, `methods` and `except_path` of its own as an **outer bound** (FIX-343: the git LFS
-  tools); a route with a `path` outside that bound is refused (`route_outside_tool`).
+  tools); a route with a `path` outside that bound is refused (`route_outside_tool`). A route's own
+  `except_path` narrows it inside the bound (GitLab 2.0.0 puts `except_path: "/api/**"` on its git and `tail`
+  routes, so the REST routes of the same tool stay inside a `"/**"` bound). A tool whose routes are on
+  **several hosts** has no outer bound (GitHub's `api.github.com` and `github.com`); each of its `tail` routes
+  then names its `host` and is a route of `path: "/**"` on that host found by its tail.
 - **A family.** A `path` ending in `**` covers everything under it. A read tool may be a family (`GET` on
   `/api/v4/projects/*/merge_requests/**`): an endpoint the vendor adds under it works the day it is added.
   A named route inside a family is there only for something that needs its own id (a typed operation, a card,
@@ -988,7 +992,8 @@ the first route that matches is the request's tool and route (a specific route i
 broad one it overlaps, as tools are). (3) If none matched, the **near-miss rule**. (4) Only then the
 **fallback tools**, `read` then `write`, in declaration order, with the same first-match rule inside.
 The linter proves what the order promises: **a fallback tool is declared after every non-fallback tool of its
-group** (`fallback_not_last`) and a fallback route is a family path (`fallback_path_not_family`) with no
+group** (`fallback_not_last`) and a fallback route is a family path (`fallback_path_not_family`; a `graphql`
+route is exempt, its path being the one GraphQL address) with no
 `number_segments` (`fallback_number_segments`), no `git` and no `tail` (`fallback_route_kind`; a `graphql`
 route is allowed: GitHub's "Other changes" takes the documents no named mutation route took). A fallback
 tool of the `write` group has `approval: always` (`fallback_write_not_always`) and a raw card on every route
@@ -1014,7 +1019,7 @@ Merge is not answered by `…/merge.json`, `…/merge_requests/007/merge` or `�
 
 ```yaml
     refuse:
-      paths:                                     # 0-64 entries
+      paths:                                     # 0-256 entries
         - { methods: [POST, PUT, PATCH, DELETE], path: "/api/v4/projects/*/protected_branches/**" }
         - { methods: [GET, POST, PUT, PATCH, DELETE], path: "/api/graphql" }
       message: "Who may do what is changed by a person, not an agent."   # as for the other members
@@ -1032,7 +1037,7 @@ a suffix does not escape a pattern that names a number. Refusal: `403 blocked_by
 there. Each entry has a fixture that sends a request for it and one that sends the nearest request it does
 not take, and the linter refuses a malformed entry (`refuse_path_invalid`: empty or unknown `methods`, a
 `path` that is not an absolute pattern or has `**` anywhere but the end, a `host` the app does not
-claim, more than 64 entries), and an entry that no route could ever reach does no harm and is not an error.
+claim, more than 256 entries: GitLab 2.0.0 has 128), and an entry that no route could ever reach does no harm and is not an error.
 Dropping an entry, shortening its `methods` or narrowing its `path` in an upgrade is a widening (`refusal`).
 
 **`default: off`.** A tool with `default: off` (the only value; any group) is **not covered by any
