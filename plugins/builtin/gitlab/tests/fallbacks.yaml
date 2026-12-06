@@ -2,6 +2,10 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/variables" }
   expect: { refused: app_path_refused }
+- name: "negative other_reads: a refused path in upper case is refused too (the server answers 404, nothing is lost)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/VARIABLES" }
+  expect: { refused: app_path_refused }
 - name: "negative other_changes: a refused path is never changed through the fallback"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -85,6 +89,10 @@
 - name: "near miss: a merge with a suffix is refused, not Other changes"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge.json" }
+  expect: { refused: app_untooled_blocked }
+- name: "near miss: a merge in capital letters is refused, not Other changes (a server that routes without case would serve it as Merge)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/projects/42/MERGE_REQUESTS/3/Merge" }
   expect: { refused: app_untooled_blocked }
 - name: "near miss: a merge of 007 is refused, not Other changes"
   connection: { credentials: { access_token: "tok-fixture-1" } }

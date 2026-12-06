@@ -8,7 +8,8 @@
   request: { method: GET, url: "https://api.github.com/user" }
   expect:
     app: github
-    tool: get_authenticated_user
+    tool: look_up
+    route: get_authenticated_user
     upstream: { headers: { authorization: "Bearer tok-fixture-2" } }
 - name: "token: refresh after a stale 401 retries with the new token"
   connection:
@@ -32,7 +33,7 @@
       retried:
         url: "https://api.github.com/user"
         headers: { authorization: "Bearer tok-fixture-new" }
-  expect: { app: github, tool: get_authenticated_user }
+  expect: { app: github, tool: look_up, route: get_authenticated_user }
 - name: "token: a refused refresh token needs re-authorization and nothing is retried"
   # GitHub documents the error code (bad_refresh_token) but not its HTTP status. Aurora only maps
   # 4xx answers to re-authorization, so this case records the code on a 400.
@@ -89,7 +90,7 @@
       retried:
         url: "https://api.github.com/user"
         headers: { authorization: "Bearer ghu_fixturenew" }
-  expect: { app: github, tool: get_authenticated_user }
+  expect: { app: github, tool: look_up, route: get_authenticated_user }
 - name: "token (oauth_app): an expired refresh token needs re-authorization"
   connection:
     method: oauth_app

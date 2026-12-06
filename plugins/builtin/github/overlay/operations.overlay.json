@@ -1,0 +1,41 @@
+{
+  "format": "aurora.operations/1",
+  "operations": [
+    {
+      "id": "delete_ref",
+      "method": "DELETE",
+      "path": "/repos/{owner}/{repo}/git/refs/heads/{branch}",
+      "summary": "Delete a branch (a person approves it first). A tag or a branch with a slash: call with --method DELETE --path .../git/refs/tags/<tag>",
+      "tags": ["git"],
+      "params": [
+        { "name": "owner", "in": "path", "required": true, "type": "string", "description": "The account owner of the repository." },
+        { "name": "repo", "in": "path", "required": true, "type": "string", "description": "The name of the repository without the '.git' extension." },
+        { "name": "branch", "in": "path", "required": true, "type": "string", "description": "The branch name, one path segment (no slash)." }
+      ],
+      "body": null,
+      "pagination": null,
+      "route": "delete_ref"
+    },
+    {
+      "id": "update_ref",
+      "method": "PATCH",
+      "path": "/repos/{owner}/{repo}/git/refs/heads/{branch}",
+      "summary": "Move a branch to another commit; force asks a person first. A tag or a branch with a slash: call with --method PATCH --path .../git/refs/tags/<tag>",
+      "tags": ["git"],
+      "params": [
+        { "name": "owner", "in": "path", "required": true, "type": "string", "description": "The account owner of the repository." },
+        { "name": "repo", "in": "path", "required": true, "type": "string", "description": "The name of the repository without the '.git' extension." },
+        { "name": "branch", "in": "path", "required": true, "type": "string", "description": "The branch name, one path segment (no slash)." }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "sha", "required": true, "type": "string", "description": "The commit the ref points to afterwards." },
+          { "name": "force", "required": false, "type": "boolean", "description": "Move to a commit that is not a descendant of the current one. Needs a person's approval." }
+        ]
+      },
+      "pagination": null,
+      "route": "update_ref"
+    }
+  ]
+}

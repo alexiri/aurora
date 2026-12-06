@@ -21,12 +21,17 @@ fn git_host(app: &str) -> &'static str {
 }
 
 fn tool(app: &str, host: &str, path: &str, method: &str, body: &str) -> Option<String> {
-    built_in_tool_of("github", app, host, path, None, method, body.as_bytes())
+    built_in_tool_of(PACKAGE, app, host, path, None, method, body.as_bytes())
 }
+
+/// (P6-GL2-6) These tests prove the 2.x per-endpoint tools (D-564, D-565) on the package that
+/// carried them: the kept 2.9.0 manifest. 3.0.0 has fifteen tools, proved by the package's own
+/// fixtures and `github_3_0_0_tools.rs`.
+const PACKAGE: &str = "github-2.9.0";
 
 fn manifest() -> Manifest {
     let path = format!(
-        "{}/../../plugins/builtin/github/plugin.yaml",
+        "{}/tests/fixtures/previous/github-2.9.0.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     Manifest::parse(&std::fs::read_to_string(path).unwrap(), "9.9.9").unwrap()
@@ -70,7 +75,7 @@ fn github_lfs_requests_select_the_lfs_tools() {
             );
             if want.is_none() {
                 assert!(
-                    unmatched_is_refused("github", app, host, batch, None, "POST"),
+                    unmatched_is_refused(PACKAGE, app, host, batch, None, "POST"),
                     "{app} {body}"
                 );
             }
@@ -381,7 +386,7 @@ fn github_numbers_of_writes_are_plain_digits() {
                 "{app} {method} {path}"
             );
             assert!(
-                unmatched_is_refused("github", app, host, &path, None, method),
+                unmatched_is_refused(PACKAGE, app, host, &path, None, method),
                 "{app} {method} {path}"
             );
         }
@@ -390,7 +395,7 @@ fn github_numbers_of_writes_are_plain_digits() {
         let path = format!("{prefix}/repos/o/r/pulls/1/merge.json");
         assert_eq!(tool(app, host, &path, "PUT", "{}"), None, "{app}");
         assert!(
-            !unmatched_is_refused("github", app, host, &path, None, "PUT"),
+            !unmatched_is_refused(PACKAGE, app, host, &path, None, "PUT"),
             "{app}"
         );
     }

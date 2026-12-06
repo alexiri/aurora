@@ -16,17 +16,22 @@ fn read(path: &str) -> Manifest {
     Manifest::parse(&y, "9.9.9").unwrap_or_else(|e| panic!("{path}: {e:?}"))
 }
 
-/// (D-565) What a GitHub step to the shipped version reports: the new tools of both apps
+/// (P6-GL2-6) GitHub 3.0.0 replaced the tools with fifteen capability tools; the steps up to 2.9.0
+/// keep being compared with the kept 2.9.0 manifest, which is the last of the per-endpoint tools.
+const GITHUB_2_9_0: &str = "tests/fixtures/previous/github-2.9.0.yaml";
+
+/// (D-565) What a GitHub step to 2.9.0 reports: the new tools of both apps
 /// (FIX-344), and nothing else. The apps block untooled requests from 2.9.0 on, so what an
 /// earlier step let go of is refused rather than sent without its tool.
 fn check_github(previous: &str) {
-    let mut added: Vec<(String, String, bool)> = check_upgrade("github", previous, "2.9.0")
-        .into_iter()
-        .map(|w| match w {
-            aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
-            other => panic!("github {previous} widens more than new tools: {other:?}"),
-        })
-        .collect();
+    let mut added: Vec<(String, String, bool)> =
+        check_upgrade_to("github", previous, "2.9.0", GITHUB_2_9_0)
+            .into_iter()
+            .map(|w| match w {
+                aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
+                other => panic!("github {previous} widens more than new tools: {other:?}"),
+            })
+            .collect();
     added.sort();
     let mut want: Vec<(String, String, bool)> = ["github", "github-ghes"]
         .iter()
@@ -104,7 +109,7 @@ const GITHUB_NEW_WRITES: &[&str] = &[
 #[test]
 fn github_2_9_0_blocks_untooled_requests_and_reports_only_new_tools_over_2_8_0() {
     check_github("2.8.0");
-    let new = read("../../plugins/builtin/github/plugin.yaml");
+    let new = read(GITHUB_2_9_0);
     assert!(new.apps.iter().all(|a| a.grants.block_untooled));
     // `full` stays a grant: it means every tool.
     assert!(new.apps.iter().all(|a| !a.grants.custom_only));
@@ -125,7 +130,7 @@ fn github_2_9_0_blocks_untooled_requests_and_reports_only_new_tools_over_2_8_0()
 fn dropping_refuse_body_or_name_or_number_from_github_is_reported() {
     use aurora_registry::diff::Widening;
     use aurora_registry::manifest::Source;
-    let shipped = read("../../plugins/builtin/github/plugin.yaml");
+    let shipped = read(GITHUB_2_9_0);
     let mut takes_a_body = shipped.clone();
     let mut no_check = shipped.clone();
     let mut any_name = shipped.clone();
@@ -194,7 +199,7 @@ fn dropping_refuse_body_or_name_or_number_from_github_is_reported() {
 /// would pass them on: reported, as a filter that keeps more.
 #[test]
 fn dropping_own_server_actions_from_github_lfs_uploads_is_reported() {
-    let shipped = read("../../plugins/builtin/github/plugin.yaml");
+    let shipped = read(GITHUB_2_9_0);
     let mut passes_on = shipped.clone();
     let mut dropped = 0;
     for a in &mut passes_on.apps {
@@ -220,7 +225,7 @@ fn dropping_own_server_actions_from_github_lfs_uploads_is_reported() {
 #[test]
 fn github_2_8_0_file_warnings_stay_and_going_back_to_2_7_0_reports_them_lost() {
     check_github("2.7.0");
-    let new = read("../../plugins/builtin/github/plugin.yaml");
+    let new = read(GITHUB_2_9_0);
     let old = read("tests/fixtures/previous/github-2.7.0.yaml");
     assert_eq!(lost_warnings(&widens(&new, &old)), 2 * 5);
 }
@@ -553,7 +558,7 @@ fn github_2_0_0_upgrades_to_the_shipped_version_widening_only_the_enterprise_git
 #[test]
 fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_reports_only_that_over_2_6_0() {
     check_github("2.6.0");
-    let new = read("../../plugins/builtin/github/plugin.yaml");
+    let new = read(GITHUB_2_9_0);
     let app = new
         .apps
         .iter()
@@ -809,4 +814,141 @@ fn indico_1_7_1_replaces_1_1_1_widening_only_its_card_lookups() {
             "remove_favorite_room",
         ]
     );
+}
+
+/// (P6-GL2-6) GitHub 3.0.0 over the kept 2.9.0: fifteen tools and four roles per app, every
+/// 2.9.0 tool id kept as a route id or in `replaces` of some tool of the same app (so no grant
+/// or rule loses a tool without the conversion knowing), and the routes the old tools did not
+/// have reported as added.
+#[test]
+fn github_3_0_0_converts_from_2_9_0() {
+    use aurora_registry::diff::Widening as W;
+    let old = read(GITHUB_2_9_0);
+    let new = read("../../plugins/builtin/github/plugin.yaml");
+    assert_eq!(old.package.version, "2.9.0");
+    assert_eq!(new.package.version, "3.0.0");
+    let w = widens(&old, &new);
+    for app in ["github", "github-ghes"] {
+        let tools: Vec<&str> = w
+            .iter()
+            .filter_map(|x| match x {
+                W::NewTool { app: a, tool, .. } if a == app => Some(tool.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tools.len(), 15, "{app}: {tools:?}");
+        for t in [
+            "merge",
+            "delete_or_overwrite",
+            "other_changes",
+            "other_reads",
+        ] {
+            assert!(tools.contains(&t), "{app}: {t}");
+        }
+        let mut roles: Vec<&str> = w
+            .iter()
+            .filter_map(|x| match x {
+                W::RoleAdded { app: a, role } if a == app => Some(role.as_str()),
+                _ => None,
+            })
+            .collect();
+        roles.sort_unstable();
+        assert_eq!(
+            roles,
+            ["contributor", "maintainer", "reader", "reviewer"],
+            "{app}"
+        );
+        // Every id of 2.9.0 maps to a tool of 3.0.0 of the same app.
+        let side = |m: &Manifest| {
+            let mut m = m.clone();
+            m.apps.retain(|a| a.about.id == app);
+            m
+        };
+        let (o, n) = (side(&old), side(&new));
+        let mapping = aurora_registry::diff::old_tools_of(&n, &o);
+        let covered: std::collections::BTreeSet<&String> = mapping.values().flatten().collect();
+        let all_old: Vec<String> = o.apps[0]
+            .tools
+            .iter()
+            .flat_map(|t| [&t.read, &t.write])
+            .flatten()
+            .flat_map(|g| &g.items)
+            .map(|t| t.id.clone())
+            .collect();
+        assert_eq!(all_old.len(), 75, "{app}");
+        let unmapped: Vec<&String> = all_old.iter().filter(|t| !covered.contains(t)).collect();
+        assert!(unmapped.is_empty(), "{app}: maps to nothing: {unmapped:?}");
+        // The GraphQL tool of 2.9.0 is spread over the tools that now hold its mutations.
+        let with_gql = mapping
+            .iter()
+            .filter(|(_, o)| o.contains("graphql_mutation"))
+            .count();
+        assert_eq!(with_gql, 7, "{app}: {mapping:?}");
+    }
+    // A route that took an old tool's id is reported with it; one new in 3.0.0 sits in a tool
+    // that is new, which is what `NewTool` says.
+    let reported: Vec<&str> = w
+        .iter()
+        .filter_map(|x| match x {
+            W::RouteAdded { route, from, .. } => {
+                assert_eq!(from.as_deref(), Some(route.as_str()));
+                Some(route.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    for taken in ["merge_pull", "create_issue", "git_lfs_force_unlock"] {
+        assert!(reported.contains(&taken), "{taken}: {reported:?}");
+    }
+    for app in &new.apps {
+        let shipped: Vec<&str> = app
+            .tools
+            .iter()
+            .flat_map(|t| [&t.read, &t.write])
+            .flatten()
+            .flat_map(|g| &g.items)
+            .flat_map(|t| &t.routes)
+            .filter_map(|r| r.id.as_deref())
+            .collect();
+        assert_eq!(
+            shipped.len(),
+            if app.about.id == "github" { 139 } else { 141 },
+            "{}",
+            app.about.id
+        );
+        for added in [
+            "update_ref",
+            "update_tag_ref",
+            "delete_ref",
+            "update_ref_force",
+            "git_push_delete",
+            "gql_merge_pull_request",
+            "gql_add_comment",
+        ] {
+            assert!(shipped.contains(&added), "{added} is a route of 3.0.0");
+            assert!(!reported.contains(&added), "{added} is new, not a taken id");
+        }
+        assert_eq!(
+            shipped.iter().filter(|r| r.starts_with("gql_")).count(),
+            41,
+            "{}",
+            app.about.id
+        );
+    }
+    // The apps keep blocking untooled requests, and nothing else widens in a way the
+    // conversion does not own: no hook, egress, host or refusal change.
+    for x in &w {
+        assert!(
+            !matches!(
+                x,
+                W::Hook(_)
+                    | W::Egress { .. }
+                    | W::HostClaim(_)
+                    | W::Untooled { .. }
+                    | W::FullGrants { .. }
+                    | W::Refusal { .. }
+            ),
+            "{x:?}"
+        );
+    }
 }

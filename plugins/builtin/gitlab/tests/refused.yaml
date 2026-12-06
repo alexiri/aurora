@@ -755,10 +755,10 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4//projects/1/variables/A" }
   expect: { refused: app_path_refused }
-- name: "hardening: GET /api/v4/projects/1/variables/A with an upper-case segment goes to the fallback (GitLab does not route this spelling)"
+- name: "hardening: GET /api/v4/projects/1/variables/A with an upper-case segment is refused too (GitLab answers 404; GitHub routes the spelling)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/PROJECTS/1/variables/A" }
-  expect: { app: gitlab, tool: other_reads, route: other_reads }
+  expect: { refused: app_path_refused }
 - name: "hardening: GET /api/v4/projects/1/variables/A with the /-/ form goes to the fallback (GitLab does not route this spelling)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/-/variables/A" }
@@ -783,10 +783,10 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4//projects/1/pipeline_schedules/3" }
   expect: { refused: app_path_refused }
-- name: "hardening: GET /api/v4/projects/1/pipeline_schedules/3 with an upper-case segment goes to the fallback (GitLab does not route this spelling)"
+- name: "hardening: GET /api/v4/projects/1/pipeline_schedules/3 with an upper-case segment is refused too (GitLab answers 404; GitHub routes the spelling)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/PROJECTS/1/pipeline_schedules/3" }
-  expect: { app: gitlab, tool: other_reads, route: other_reads }
+  expect: { refused: app_path_refused }
 - name: "hardening: GET /api/v4/projects/1/pipeline_schedules/3 with the /-/ form goes to the fallback (GitLab does not route this spelling)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/-/pipeline_schedules/3" }
@@ -811,10 +811,10 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4//personal_access_tokens/self" }
   expect: { refused: app_path_refused }
-- name: "hardening: GET /api/v4/personal_access_tokens/self with an upper-case segment goes to the fallback (GitLab does not route this spelling)"
+- name: "hardening: GET /api/v4/personal_access_tokens/self with an upper-case segment is refused too (GitLab answers 404; GitHub routes the spelling)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/PERSONAL_ACCESS_TOKENS/self" }
-  expect: { app: gitlab, tool: other_reads, route: other_reads }
+  expect: { refused: app_path_refused }
 - name: "hardening: GET /api/v4/personal_access_tokens/self with the /-/ form goes to the fallback (GitLab does not route this spelling)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/-/personal_access_tokens/self" }
@@ -839,10 +839,10 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4//projects/1/members/2", headers: { content-type: application/json }, body: '{"a":"b"}' }
   expect: { refused: app_path_refused }
-- name: "hardening: POST /api/v4/projects/1/members/2 with an upper-case segment goes to the fallback (GitLab does not route this spelling)"
+- name: "hardening: POST /api/v4/projects/1/members/2 with an upper-case segment is refused too (GitLab answers 404; GitHub routes the spelling)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/PROJECTS/1/members/2", headers: { content-type: application/json }, body: '{"a":"b"}' }
-  expect: { app: gitlab, tool: other_changes, route: other_changes }
+  expect: { refused: app_path_refused }
 - name: "hardening: POST /api/v4/projects/1/members/2 with the /-/ form goes to the fallback (GitLab does not route this spelling)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/-/members/2", headers: { content-type: application/json }, body: '{"a":"b"}' }
@@ -867,10 +867,10 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://gitlab.com/api/v4//projects/1" }
   expect: { refused: app_path_refused }
-- name: "hardening: DELETE /api/v4/projects/1 with an upper-case segment goes to the fallback (GitLab does not route this spelling)"
+- name: "hardening: DELETE /api/v4/projects/1 with an upper-case segment is refused too (GitLab answers 404; GitHub routes the spelling)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://gitlab.com/api/v4/PROJECTS/1" }
-  expect: { app: gitlab, tool: other_changes, route: other_changes }
+  expect: { refused: app_path_refused }
 - name: "hardening: DELETE /api/v4/projects/1 with the /-/ form goes to the fallback (GitLab does not route this spelling)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://gitlab.com/api/v4/-/projects/1" }
