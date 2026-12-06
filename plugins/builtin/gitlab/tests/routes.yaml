@@ -166,7 +166,25 @@
   expect:
     tool: change_code
     route: git_lfs_push_verify
-    summary: { title: "confirm an uploaded Git LFS file", fields: { "Repository": "group/demo.git", "Object": "4d7a", "Size in bytes": "5" } }
+    summary: { title: "confirm an uploaded Git LFS file", fields: { "Repository": "group/demo.git", "Request": "confirms an uploaded Git LFS object", "Object": "4d7a", "Size in bytes": "5" } }
+- name: "create_commit: where it starts, the author and the absence of force are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits"
+    headers: { content-type: application/json }
+    body: '{"branch":"feature-x","commit_message":"Add a","start_branch":"main","start_sha":"deadbeef","force":false,"author_name":"Alex","author_email":"alex@example.org","actions":[{"action":"create","file_path":"a","content":"x"}]}'
+  expect:
+    tool: change_code
+    route: create_commit
+    summary:
+      title: "commit changes"
+      fields:
+        Starts from branch: "main"
+        Starts from commit: "deadbeef"
+        Overwrites the branch's history: "false"
+        Author name: "Alex"
+        Author e-mail: "alex@example.org"
 - name: "create_tag: the card shows the tag, where it points and its message"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

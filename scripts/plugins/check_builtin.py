@@ -58,19 +58,21 @@ POST_READS = {("grafana", "query_datasources"): "D-462"}
 # and changes nothing (D-564).
 POST_READ_ROUTES = {
     key: entry
-    for app in ("gitlab", "github", "github-ghes")
+    # GitLab 2.0.0 (P6-GL2-5) holds the same routes in `read_code`; GitHub keeps its tool id.
+    for app, tool in (("gitlab", "read_code"), ("github", "git_lfs_fetch"),
+                      ("github-ghes", "git_lfs_fetch"))
     for key, entry in (
-        ((app, "git_lfs_fetch", "*.git/info/lfs/objects/batch"),
+        ((app, tool, "*.git/info/lfs/objects/batch"),
          ("FIX-343", {"member": "operation", "value": "download"}, False)),
-        ((app, "git_lfs_fetch", "*.git/info/lfs/locks/verify"), ("D-564", None, True)),
+        ((app, tool, "*.git/info/lfs/locks/verify"), ("D-564", None, True)),
     )
 }
 
 
 def read_route(app_id, tool_id, route):
-    if set(route["methods"]) <= {"GET", "HEAD"}:
+    if set(route["methods"]) <= {"GET", "HEAD"} or route.get("git") == "fetch":
         return True
-    listed = POST_READ_ROUTES.get((app_id, tool_id, route["tail"]))
+    listed = POST_READ_ROUTES.get((app_id, tool_id, route.get("tail")))
     if listed is None:
         return False
     _, when, allow_list = listed
@@ -82,8 +84,8 @@ def read_route(app_id, tool_id, route):
 
 def self_check():
     """The read-route rule on cases no shipped package holds, on every run: what is wrong with it."""
-    verify = ("gitlab", "git_lfs_fetch", "*.git/info/lfs/locks/verify")
-    batch = ("gitlab", "git_lfs_fetch", "*.git/info/lfs/objects/batch")
+    verify = ("gitlab", "read_code", "*.git/info/lfs/locks/verify")
+    batch = ("gitlab", "read_code", "*.git/info/lfs/objects/batch")
 
     def route(key, when=None, **changed):
         r = {"tail": key[2], "methods": ["POST"], "refuse_query": True,
@@ -369,12 +371,27 @@ def check_app(app, paired, err):
             if not any(r["status"] == "pass" and (r.get("observed") or {}).get("tool") == tid
                        and c.get("expect", {}).get("tool") == tid for c, r in paired):
                 err(f"app {aid}: tool {tid} has no positive fixture (expect.tool: {tid})")
-            neg = [(c, r) for c, r in paired if c["name"].startswith(f"negative {tid}:")]
+            # (P6-GL2-5) A tool with route ids (a capability) takes a negative named after the tool
+            # or after any of its routes; a negative must not select what it is named after.
+            route_ids = [r["id"] for r in t.get("routes") or [] if r.get("id")]
+            neg = [(c, r, n) for c, r in paired for n in [tid, *route_ids]
+                   if c["name"].startswith(f"negative {n}:")]
             if not neg:
                 err(f"app {aid}: tool {tid} has no negative fixture (name it `negative {tid}: ...`)")
-            for c, r in neg:
-                if (r.get("observed") or {}).get("tool") == tid:
-                    err(f"app {aid}: `{c['name']}` selects {tid} but must not")
+            for c, r, n in neg:
+                got = (r.get("observed") or {})
+                if got.get("route" if n != tid else "tool") == n:
+                    err(f"app {aid}: `{c['name']}` selects {n} but must not")
+            # Every route of a capability has a passing positive case naming its tool and route.
+            for rid in route_ids:
+                if not any(r["status"] == "pass" and c.get("expect", {}).get("route") == rid
+                           and c["expect"].get("tool") == tid and not c["expect"].get("refused")
+                           for c, r in paired):
+                    err(f"app {aid}: route {rid} of {tid} has no positive fixture (expect.tool: {tid}, expect.route: {rid})")
+                if group == "write" and not t.get("fallback") and rid not in approvals:
+                    err(f"app {aid}: write route {rid} has no approvals template (clamped summary)")
+                if group == "write" and t.get("fallback") and not (approvals.get(rid) or {}).get("raw"):
+                    err(f"app {aid}: fallback write route {rid} needs a raw card")
             if app.get("database"):
                 # Database lane (docs/06): every statement is the synthetic `POST /<class>`, and its
                 # approval summary is built by the gateway from the statement, not by a template.
@@ -399,7 +416,7 @@ def check_app(app, paired, err):
                       or ((aid, tid) in POST_READS and t["methods"] == ["POST"]))
                 if not ok:
                     err(f"app {aid}: read tool {tid} allows {t['methods']}; reads are GET/HEAD, git fetch, graphql query or a `params` classifier")
-            elif tid not in approvals:
+            elif tid not in approvals and not any(r.get("id") for r in t.get("routes") or []):
                 err(f"app {aid}: write tool {tid} has no approvals template (clamped summary)")
 
     # dangerous untooled endpoints (FIX-118): a case per entry of REFUSED proves the request
@@ -410,15 +427,42 @@ def check_app(app, paired, err):
                    and c.get("expect", {}).get("tool") is None for c, r in paired):
             err(f"app {aid}: no passing `refused {what}: ...` case (the request must select no tool)")
 
+    # (P6-GL2-5, SEC-198) Every `refuse.paths` entry has a passing case that sends a request it
+    # covers and is refused `app_path_refused`.
+    def pattern_covers(pattern, path):
+        p = [s for s in pattern.strip("/").split("/")]
+        q = [s for s in path.strip("/").split("/")]
+        if p and p[-1] == "**":
+            p = p[:-1]
+            return len(q) >= len(p) and all(a in ("*", b) for a, b in zip(p, q))
+        return len(p) == len(q) and all(a in ("*", b) for a, b in zip(p, q))
+
+    for e in (app.get("refuse") or {}).get("paths") or []:
+        if not any(r["status"] == "pass" and c.get("expect", {}).get("refused") == "app_path_refused"
+                   and c["request"]["method"].upper() in e["methods"]
+                   and pattern_covers(e["path"], url_parts(c["request"]["url"])[1])
+                   for c, r in paired):
+            err(f"app {aid}: refuse.paths {e['methods']} {e['path']} has no passing `refused: app_path_refused` case")
+
     # every summary template: a positive case that asserts the title
+    def names(c, key):
+        """(P6-GL2-5) A card is the route's (the tool's id for a tool without routes)."""
+        e = c.get("expect", {})
+        return e.get("route") == key or (not e.get("route") and e.get("tool") == key)
+
     for tid, tpl in approvals.items():
-        if not any(c.get("expect", {}).get("tool") == tid and c["expect"].get("summary", {}).get("title")
+        if tpl.get("raw"):
+            if not any(names(c, tid) and r["status"] == "pass" and c["expect"].get("summary", {}).get("title")
+                       for c, r in paired):
+                err(f"app {aid}: approvals.{tid} (raw) has no fixture asserting expect.summary.title")
+            continue
+        if not any(names(c, tid) and c["expect"].get("summary", {}).get("title")
                    and r["status"] == "pass" for c, r in paired):
             err(f"app {aid}: approvals.{tid} has no fixture asserting expect.summary.title")
         want = {f["label"] for f in tpl.get("fields", [])}
         seen = set()
         for c, _ in paired:
-            if c.get("expect", {}).get("tool") == tid:
+            if names(c, tid):
                 seen |= set((c["expect"].get("summary") or {}).get("fields", {}))
         # (P6-CARD-3) A field of a `find` lookup is on the card once per value looked for,
         # labelled "<label> (<value>)".

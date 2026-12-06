@@ -1049,6 +1049,10 @@
     summary:
       title: "commit changes and overwrite the branch's history"
       fields:
+        Project: "42"
+        Branch: "feature-x"
+        Message: "Restart"
+        Files: "delete \"a\""
         Starts from branch: "main"
         Starts from commit: "deadbeef"
         Overwrites the branch's history: "true"
@@ -1977,29 +1981,29 @@
   expect:
     tool: change_code
     route: git_lfs_push_object
-    summary: { title: "upload one Git LFS file", fields: { "Repository": "group/demo.git", "Object": "4d7a", "Size in bytes": "5" } }
+    summary: { title: "upload one Git LFS file", fields: { "Repository": "group/demo.git", "Request": "uploads one Git LFS object (its content is not shown)", "Object": "4d7a", "Size in bytes": "5" } }
 - name: "git_lfs_push: locking a file"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/group/demo.git/info/lfs/locks"
     headers: { content-type: application/vnd.git-lfs+json }
-    body: '{"path":"art/hero.psd"}'
+    body: '{"path":"art/hero.psd","ref":{"name":"refs/heads/main"}}'
   expect:
     tool: change_code
     route: git_lfs_push_lock
-    summary: { title: "lock a file", fields: { "File to lock": "art/hero.psd" } }
+    summary: { title: "lock a file", fields: { "Repository": "group/demo.git", "Request": "locks a file", "File to lock": "art/hero.psd", "Ref": "refs/heads/main" } }
 - name: "git_lfs_push: releasing a lock without force"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/group/demo.git/info/lfs/locks/17/unlock"
     headers: { content-type: application/vnd.git-lfs+json }
-    body: '{"force":false}'
+    body: '{"force":false,"ref":{"name":"refs/heads/main"}}'
   expect:
     tool: change_code
     route: git_lfs_push_unlock
-    summary: { title: "release a file lock of this account", fields: { "Lock": "17", "Request": "releases a file lock of this account" } }
+    summary: { title: "release a file lock of this account", fields: { "Repository": "group/demo.git", "Lock": "17", "Request": "releases a file lock of this account", "Ref": "refs/heads/main" } }
 - name: "git_lfs_force_unlock: releasing a lock by force"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

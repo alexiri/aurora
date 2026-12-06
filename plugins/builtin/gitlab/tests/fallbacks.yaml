@@ -1,3 +1,15 @@
+- name: "negative other_reads: a refused path is never read through the fallback"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/variables" }
+  expect: { refused: app_path_refused }
+- name: "negative other_changes: a refused path is never changed through the fallback"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/1/variables"
+    headers: { content-type: application/json }
+    body: '{"key":"A","value":"b"}'
+  expect: { refused: app_path_refused }
 # What no named route is: the two fallback tools. A read is Other reads (off until a person names
 # it), a change is Other changes (held every time, with the raw request). The near misses of a
 # named route never fall here.

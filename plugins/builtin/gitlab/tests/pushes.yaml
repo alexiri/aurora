@@ -51,7 +51,7 @@
   expect:
     tool: delete_or_overwrite
     route: git_push_delete
-    summary: { fields: { "Branches and tags": "deleted refs/heads/gone\nA forced update looks like any update; no file is shown." } }
+    summary: { fields: { "Group or user": "group", "Branches and tags": "deleted refs/heads/gone\nA forced update looks like any update; no file is shown." } }
 - name: "push: creating a tag is Change code"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
