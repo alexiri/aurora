@@ -98,8 +98,8 @@ for (const scheme of ["light", "dark"] as const) {
       const future = new Date(Date.now() + 14 * 60_000).toISOString();
       const base = { org_id: id(1), workspace_id: ws.id, status: "pending", created_at: new Date().toISOString(), deadline: future, host: "gitlab.example.org", method: "POST", app_id: "gitlab", agent: { id: agent.id, handle: agent.handle, name: agent.name }, parked: false, can_always_allow: false };
       const sentence = (action: string) => ({ agent: { id: agent.id, name: agent.name }, action, app: { app_id: "gitlab", name: "GitLab" } });
-      const raw = { ...base, id: id(801), path: "/api/v4/projects/1/some/odd/endpoint", sentence: sentence("a GitLab request Aurora has no description for"), tool: { id: "other_changes", name: "Other changes" }, asked_by: { kind: "package", app_id: "gitlab", tool_id: "other_changes", always: true },
-        summary: { source: "template", title: "a GitLab request Aurora has no description for", fields: [{ label: "Method", value: "POST" }, { label: "Path", value: "/api/v4/projects/1/some/odd/endpoint/with/a/very/long/name/that/must/wrap/inside/the/card" }, { label: "Query", value: "state=opened\nscope=all" }, { label: "Body", value: '{"title":"x","description":"a long text that stays whole and scrolls inside its own region, never cut"}' }] } };
+      const raw = { ...base, id: id(801), path: "/api/v4/projects/1/some/odd/endpoint", sentence: sentence("send a request Aurora has no description for"), tool: { id: "other_changes", name: "Other changes" }, asked_by: { kind: "package", app_id: "gitlab", tool_id: "other_changes", always: true },
+        summary: { source: "template", raw: true, title: "send a request Aurora has no description for", fields: [{ label: "Method", value: "POST" }, { label: "Path", value: "/api/v4/projects/1/some/odd/endpoint/with/a/very/long/name/that/must/wrap/inside/the/card" }, { label: "Query", value: "state=opened\nscope=all" }, { label: "Body", value: '{"title":"x","description":"a long text that stays whole and scrolls inside its own region, never cut"}' }] } };
       const push = { ...base, id: id(802), path: "/group/web.git/git-receive-pack", sentence: sentence("Delete or overwrite"),
         summary: { source: "template", title: "Delete or overwrite", fields: [{ label: "Repository", value: "group/web" }, { label: "Branches and tags", value: "created refs/heads/feature/a-long-branch-name-that-must-wrap-at-narrow-widths\ndeleted refs/heads/old\nmoved refs/tags/v1 to another commit\nA forced update looks like any update; no file is shown.", block: { lines: 4 } }] } };
       await mockApi(page);
@@ -112,6 +112,9 @@ for (const scheme of ["light", "dark"] as const) {
       await page.goto("/o/acme/w/main/approvals");
       await expect(page.getByTestId("push-rows")).toBeVisible();
       await expect(page.getByRole("button", { name: /Always allow|Answer later/ })).toHaveCount(0);
+      // (P6-GL2-4C) The raw card's sentence is English and the app's "asks" line is said once.
+      await expect(page.getByText("send a request Aurora has no description for").first()).toBeVisible();
+      await expect(page.getByText(/This app (always )?asks before this action/)).toHaveCount(1);
       await expect(page.getByTestId("push-rows").locator('[data-tone="danger"]')).toHaveCount(2);
       await expect(page.getByRole("group", { name: "Body" })).toContainText("never cut");
       await check(page, "raw-and-push-cards", scheme);

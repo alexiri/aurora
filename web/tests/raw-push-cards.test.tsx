@@ -35,8 +35,14 @@ describe("the raw request card", () => {
       { label: "Query", value: "a=1" },
       { label: "Body", value: '{"x":1}' },
     ],
-    { tool: { id: "other_changes", name: "Other changes" }, asked_by: { kind: "package", app_id: "gitlab", tool_id: "other_changes", always: true } },
+    { tool: { id: "other_changes", name: "Other changes" }, asked_by: { kind: "package", app_id: "gitlab", tool_id: "other_changes", always: true }, summary: { title: "send a request Aurora has no description for", fields: [], source: "template", raw: true } },
   );
+  raw.summary.fields = [
+    { label: "Method", value: "POST" },
+    { label: "Path", value: "/api/v4/projects/1/some/very/long/path/that/must/wrap/at/narrow/widths" },
+    { label: "Query", value: "a=1" },
+    { label: "Body", value: '{"x":1}' },
+  ];
 
   it("shows Method and Path in monospace and Query and Body as quoted blocks, with the package's title and its subtitle", () => {
     show(raw);
@@ -51,6 +57,24 @@ describe("the raw request card", () => {
     expect(screen.queryByRole("button", { name: /Always allow|Answer later/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Block" })).toBeInTheDocument();
+  });
+
+  it("says that the app asks once, under the buttons", () => {
+    show(raw);
+    expect(screen.getAllByText(/asks before this action/)).toHaveLength(1);
+    expect(screen.getByTestId("always-asks")).toHaveTextContent("This app always asks before this action.");
+    expect(screen.queryByTestId("asked-by-package")).toBeNull();
+  });
+
+  it("is the raw card by the server's flag, not by its row labels; a card without the flag is not raw", () => {
+    const rows = [
+      { label: "Method", value: "POST" },
+      { label: "Path", value: "/x" },
+    ];
+    const named = base("Close issue", rows);
+    expect(isRawCard(named)).toBe(false);
+    expect(isRawCard({ ...named, summary: { ...named.summary, raw: false } })).toBe(false);
+    expect(isRawCard({ ...named, summary: { ...named.summary, raw: true } })).toBe(true);
   });
 
   it("a card of another kind, or an answer with no fields, is not the raw card", () => {

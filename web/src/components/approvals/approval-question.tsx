@@ -44,12 +44,12 @@ export function alwaysLabel(a: Pick<Approval, "always_allow">): string {
 }
 
 /**
- * (P6-GL2-4B, C-1264) The card of a request no route describes lists Method, Path and then Query / Body (or a GraphQL
- * Document) as the server wrote them. The API sends no flag for it, so the card is recognised by its first two rows.
+ * (P6-GL2-4C, C-1264) The card of a request no route describes lists Method, Path and then Query / Body (or a GraphQL
+ * Document) as the server wrote them. The server says so with `summary.raw`; an older approval has none and is not raw,
+ * and a package's rows named Method and Path never make a raw card.
  */
 export function isRawCard(a: Pick<Approval, "summary">): boolean {
-  const f = a.summary?.fields ?? [];
-  return f.length >= 2 && f[0]?.label === "Method" && f[1]?.label === "Path";
+  return a.summary?.raw === true;
 }
 
 /** The fixed last line of a push card (`09 §3.4`). */
@@ -227,7 +227,8 @@ export function ApprovalQuestion({ approval: a, now, onDecide, pending, message,
           .
         </p>
       ) : null}
-      {a.asked_by?.kind === "package" ? (
+      {a.asked_by?.kind === "package" && !(canApprove && !a.can_always_allow && "always" in a.asked_by && a.asked_by.always === true) ? (
+        // (P6-GL2-4C) Said once: a hold that always asks says it under the buttons, so not here as well.
         <p className="text-sm text-ink-2" data-testid="asked-by-package">
           This app asks before this action.
         </p>
