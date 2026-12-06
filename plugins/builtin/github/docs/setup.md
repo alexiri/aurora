@@ -165,20 +165,44 @@ If the server has a private address, the operator must allow it with `gateway.al
 (and the gateway's network policy) before registration and requests can reach it. Deleting an
 instance disables its connections and removes its OAuth clients.
 
+## Roles and what people allow
+
+What an agent may do is chosen from four **roles**, or line by line from fifteen things GitHub can do:
+
+- **Reader** reads everything the connected account can read, and changes nothing.
+- **Reviewer** is a Reader that also comments and reviews pull requests.
+- **Contributor** is a Reviewer that also opens and edits issues and pull requests, pushes code and runs
+  workflows.
+- **Maintainer** is a Contributor that also merges, deletes or overwrites, and makes any other change.
+  Merging, deleting or overwriting (a branch, a tag, a move by force, an issue, a comment, a file lock) and
+  every other change ask a person first.
+
+The lines are: Read issues and pull requests, Read code, Read workflows and checks, Look up people,
+organizations and repositories, **Read anything the account can read**, Comment, Change issues, Change
+pull requests, Review, Change code, Run workflows, Merge, Delete or overwrite, and two catch-alls: **Other
+reads** (any read that is not refused; off until someone turns it on) and **Other changes** (any other
+write; always asks and shows the raw request).
+
+**Read anything the account can read** is GitHub's query API (GraphQL), where one request reads issues,
+code and checks at once, so it cannot be split by what it reads. Allowing it lifts the limit of the other
+read lines: an agent with it can read whatever the account can, whichever of those lines a person left
+off. Every role from Reader up has it, because the `gh` command needs it.
+
 ## What agents can do
 
 Reading is allowed by default: your profile and repositories, users and organizations, repository
 metadata, branches, tags, commits and comparisons, Git references and objects, checks, repository
 files, issues and pull requests with their comments, labels, events, reviews and changed files,
 Actions workflows, runs, jobs, logs and artifacts, releases and their files, search, GraphQL
-queries, and `git clone` / `git fetch` with Git LFS downloads.
+queries (a query is read as a read only when the whole document is one), and `git clone` /
+`git fetch` with Git LFS downloads.
 
 Changing things is a separate permission and is held for approval: creating and updating issues,
 commenting, adding and removing labels, creating, changing and merging pull requests, reviewing them
 and commenting on their lines, asking for reviews, starting Actions workflows, re-running and
 cancelling Actions runs, creating releases, setting commit statuses, creating, changing or deleting
-repository files, creating branches and tags, GraphQL mutations, `git push`, and Git LFS uploads and
-file locks. The approval shows the repository, the item and, for JSON requests, the title or message.
+repository files, creating branches and tags, GraphQL changes, `git push`, and Git LFS uploads and
+file locks. Merging, and deleting or overwriting, ask by default. The approval shows the repository, the item and, for JSON requests, the title or message.
 For pull request changes, reviews, line comments, labels, review requests, Actions, releases and
 commit statuses it shows everything the request sends, in full; a request that does not fit an
 approval is refused. A workflow named by a file that starts with a digit cannot be shown (GitHub
@@ -189,20 +213,33 @@ root, in `docs/` or in `.github/`). A `git push` shows no files, so it carries n
 neither does a merge or a GraphQL mutation. Releasing another person's Git LFS lock
 (`git lfs unlock --force`) is asked about on its own, even where pushes are not.
 
-### Nothing else is sent
+### GraphQL changes
 
-**A request that is none of these operations is refused under every grant, full access included**
-(from version 2.9.0). Among what is therefore refused: administering repositories, organizations,
-teams, collaborators, webhooks, keys, secrets, variables and branch protection; creating, forking,
-transferring or deleting repositories; editing or deleting releases and uploading their files; check
-runs; enabling or disabling a workflow, forcing a cancel and deleting runs, logs, artifacts or
-caches; editing or deleting comments, labels and milestones, replacing or removing all
-labels, assignees through their own address (the issue update still sets them), dismissing reviews and
-removing review requests; changing or deleting references (use `git push` or GraphQL); source
-archives (`tarball`, `zipball`: use `git clone`); notifications, gists, projects, packages, security
-alerts and deployments; web pages and release download links on the website (use the releases API);
-`HEAD` and `OPTIONS`; and GraphQL requests that are neither one query nor one mutation. Where
-GitHub offers it through GraphQL, a GraphQL mutation (held for approval) still does it.
+A GraphQL change is shown, and decided on, as what it does: a mutation that merges a pull request is
+**Merge**, one that adds a comment is **Comment**, and so on for the forty-one changes the package
+names. A GraphQL document that is not exactly one such mutation field (two fields, an alias, a
+fragment, several operations, a field the package does not name, or a document that cannot be read) is
+**Other changes**: it always asks, under every grant, and shows the whole document and its variables.
+Projects and their fields, for example, are Other changes. No line is named after GraphQL.
+
+### Nothing else is sent unseen
+
+**Some requests are refused under every grant, full access included**: administering repositories,
+organizations, teams, collaborators, webhooks, keys, secrets, variables and branch protection; access
+and tokens, settings and security configuration. The refusal is by name, in any capitalization, and a
+path ending in a format suffix or written with a doubled `/api/v3` or without it on Enterprise Server is
+not another way round it. A request that is none of the named operations and is not refused is a read
+(**Other reads**, off unless allowed) or a change (**Other changes**, always asked about), never
+something that goes through unseen. Where a push or a GraphQL change does the same, it asks under its
+own line (Delete or overwrite for a push that deletes a branch or moves a tag).
+
+### The gh command
+
+The `gh` command works through the gateway like any other client; people never give it a token. Pull
+request and issue commands land in the line a person would expect (`gh pr merge` is Merge, `gh issue
+comment` is Comment), `gh pr merge` and deleting a branch ask first, and `gh project ...`, `gh repo create`
+and a `gh api graphql` mutation the package does not name ask every time under Other changes with the raw
+request. `gh` reads through *Read anything the account can read*.
 
 ### Git LFS
 
@@ -240,7 +277,8 @@ the old package. Nothing needs reconnecting. Until you approve, the old package 
 ## Limits
 
 - Installation tokens (GitHub App connections) cannot call endpoints that act as a user.
-- GraphQL: queries are read tools; any mutation is a write tool.
+- GraphQL: a query is *Read anything the account can read*; a mutation is the line of what it does
+  when it is exactly one named field, and Other changes otherwise.
 - Pushing a new file to github.com through Git LFS does not work (see *Git LFS*).
 - Hosts other than the ones above, such as `uploads.github.com`, `gist.github.com` or
   `ghcr.io`, are not covered.
