@@ -9,8 +9,8 @@ use aurora_policy::PathPattern;
 use super::Widening;
 use crate::manifest::{
     AnswerLeaf, AnswerShape, App, Approval, BodyCheck, Decoder, FileWarnings, Grants,
-    INSTANCE_HOST, MarkedFiles, RouteRef, Source, SummaryField, ToolItem, ToolRoute, WhenBody,
-    ToolDefaultApproval, file_pattern_covers, tail_covers, tails_may_meet,
+    INSTANCE_HOST, MarkedFiles, RouteRef, Source, SummaryField, ToolDefaultApproval, ToolItem,
+    ToolRoute, WhenBody, file_pattern_covers, tail_covers, tails_may_meet,
 };
 
 /// A tool of one version, with its group and its place in the order requests are matched in

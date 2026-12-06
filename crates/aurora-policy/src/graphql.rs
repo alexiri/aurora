@@ -198,10 +198,19 @@ mod tests {
     /// top-level field names that field.
     #[test]
     fn the_one_top_level_field() {
-        assert_eq!(f(r#"{"query":"mutation M($i: ID!) { addNote(id: $i) { id } }"}"#).as_deref(), Some("addNote"));
+        assert_eq!(
+            f(r#"{"query":"mutation M($i: ID!) { addNote(id: $i) { id } }"}"#).as_deref(),
+            Some("addNote")
+        );
         // The alias is ignored.
-        assert_eq!(f(r#"{"query":"mutation { x: addNote { id } }"}"#).as_deref(), Some("addNote"));
-        assert_eq!(f(r#"{"query":"{ viewer { id } }","operationName":null}"#).as_deref(), Some("viewer"));
+        assert_eq!(
+            f(r#"{"query":"mutation { x: addNote { id } }"}"#).as_deref(),
+            Some("addNote")
+        );
+        assert_eq!(
+            f(r#"{"query":"{ viewer { id } }","operationName":null}"#).as_deref(),
+            Some("viewer")
+        );
         // A fragment definition used below the field does not change the field.
         assert_eq!(
             f(r#"{"query":"mutation { addNote { ...F } } fragment F on N { id }"}"#).as_deref(),
@@ -224,8 +233,14 @@ mod tests {
         }
         let body = br#"{"query":"mutation { addNote { id } }"}"#;
         assert_eq!(top_level_field(body, true, None), None);
-        assert_eq!(top_level_field(body, false, Some("query=mutation%20%7B%20x%20%7D")), None);
-        let long = format!(r#"{{"query":"mutation {{ addNote {{ id }} }}","x":"{}"}}"#, "z".repeat(300_000));
+        assert_eq!(
+            top_level_field(body, false, Some("query=mutation%20%7B%20x%20%7D")),
+            None
+        );
+        let long = format!(
+            r#"{{"query":"mutation {{ addNote {{ id }} }}","x":"{}"}}"#,
+            "z".repeat(300_000)
+        );
         assert_eq!(top_level_field(long.as_bytes(), false, None), None);
     }
 }

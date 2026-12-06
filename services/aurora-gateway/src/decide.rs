@@ -978,6 +978,7 @@ impl PolicyHandler {
     /// Maps a non-allow verdict to its guidance error and log decision.
     ///
     /// `words` names the app and the route a near miss nearly took, for the agent's text.
+    #[allow(clippy::too_many_arguments)]
     fn verdict_error(
         &self,
         rv: &ResolvedHost,
@@ -1757,10 +1758,7 @@ impl PolicyHandler {
                         _ => None,
                     },
                 ),
-                (Some(_), None) => unmatched
-                    .as_ref()
-                    .map(|u| u.tags)
-                    .unwrap_or_default(),
+                (Some(_), None) => unmatched.as_ref().map(|u| u.tags).unwrap_or_default(),
                 _ => aurora_policy::facts::ToolTags::default(),
             },
             winning_credential: winner.as_ref().map(Cand::credential),

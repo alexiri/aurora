@@ -389,7 +389,9 @@ impl PolicyHandler {
         } else if released.is_some() && matches!(d.verdict, Verdict::Allow | Verdict::NeedsApproval)
         {
             ctx.decision = RequestDecision::Approved;
-        } else if let Some((err, decision)) = self.verdict_error(&rv, &d, "GET", "/", &host, None, super::AppWords::NONE) {
+        } else if let Some((err, decision)) =
+            self.verdict_error(&rv, &d, "GET", "/", &host, None, super::AppWords::NONE)
+        {
             return Outcome::Respond(self.refuse(ctx, &err, decision));
         }
         self.apply_hits(&d, &pk);

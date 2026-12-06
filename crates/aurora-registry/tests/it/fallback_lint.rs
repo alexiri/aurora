@@ -84,7 +84,10 @@ fn old_tools_of_reads_replaces() {
             .replacen("replaces: [old_change]", "", 1)
             .replacen("id: merge", "id: old_change", 1)
             .replace("merge: {", "old_change: {")
-            .replace("tools: [read_things, merge]", "tools: [read_things, old_change]"),
+            .replace(
+                "tools: [read_things, merge]",
+                "tools: [read_things, old_change]",
+            ),
         "0.1.0",
     )
     .unwrap();
@@ -104,15 +107,39 @@ fn fallback_rules() {
     // A fallback declared before a named tool of its group.
     let swapped = BASE
         .replacen("          - id: read_things", "          - id: ZZ", 1)
-        .replacen("          - id: other_reads", "          - id: read_things", 1)
+        .replacen(
+            "          - id: other_reads",
+            "          - id: read_things",
+            1,
+        )
         .replacen("          - id: ZZ", "          - id: other_reads", 1);
     assert!(swapped != BASE);
-    only("fallback_path_not_family", "path: \"/api/v4/**\"\n            methods: [GET]", "path: \"/api/v4/x\"\n            methods: [GET]");
-    only("fallback_number_segments", "path: \"/api/v4/**\"\n            methods: [GET]", "path: \"/api/v4/**\"\n            number_segments: [1]\n            methods: [GET]");
-    only("fallback_write_not_always", "            approval: always\n", "            approval: ask\n");
+    only(
+        "fallback_path_not_family",
+        "path: \"/api/v4/**\"\n            methods: [GET]",
+        "path: \"/api/v4/x\"\n            methods: [GET]",
+    );
+    only(
+        "fallback_number_segments",
+        "path: \"/api/v4/**\"\n            methods: [GET]",
+        "path: \"/api/v4/**\"\n            number_segments: [1]\n            methods: [GET]",
+    );
+    only(
+        "fallback_write_not_always",
+        "            approval: always\n",
+        "            approval: ask\n",
+    );
     only("fallback_read_not_off", "            default: off\n", "");
-    only("fallback_needs_block_untooled", "grants: { block_untooled: true }", "grants: { }");
-    only("fallback_write_needs_raw_card", "other_changes: { title: A request with no description, raw: true }", "other_changes: { title: A request with no description }");
+    only(
+        "fallback_needs_block_untooled",
+        "grants: { block_untooled: true }",
+        "grants: { }",
+    );
+    only(
+        "fallback_write_needs_raw_card",
+        "other_changes: { title: A request with no description, raw: true }",
+        "other_changes: { title: A request with no description }",
+    );
     // The fallback's first example is taken by a named route: a second spelling of it.
     only(
         "fallback_shadows_route",
@@ -120,7 +147,11 @@ fn fallback_rules() {
         "path: \"/api/v4/**\"",
     );
     // `git` and `tail` routes are no fallbacks.
-    only("fallback_route_kind", "            fallback: true\n            host: store.example.org\n            path: \"/api/v4/**\"\n            methods: [GET]", "            fallback: true\n            git: fetch\n            host: store.example.org\n            path: \"/api/v4/**\"\n            methods: [GET]");
+    only(
+        "fallback_route_kind",
+        "            fallback: true\n            host: store.example.org\n            path: \"/api/v4/**\"\n            methods: [GET]",
+        "            fallback: true\n            git: fetch\n            host: store.example.org\n            path: \"/api/v4/**\"\n            methods: [GET]",
+    );
     // Declared before the named tool of its group.
     let reordered = BASE.replacen(
         "          - id: read_things\n            name: Read things\n            description: Things\n            host: store.example.org\n            path: \"/api/v4/things/**\"\n            methods: [GET]\n",
@@ -139,17 +170,45 @@ fn fallback_rules() {
         "          - id: read_late\n            name: Read late\n            description: Late\n            host: store.example.org\n            path: \"/api/v4/late/**\"\n            methods: [GET]\n      write:",
         1,
     );
-    assert!(codes(&late).contains(&"fallback_not_last"), "{:?}", codes(&late));
+    assert!(
+        codes(&late).contains(&"fallback_not_last"),
+        "{:?}",
+        codes(&late)
+    );
 }
 
 #[test]
 fn tool_keys_rules() {
-    only("tool_approval_read", "            default: off\n", "            approval: always\n            default: off\n");
-    only("replaces_repeated", "replaces: [old_change]", "replaces: [old_change, old_change]");
-    only("replaces_current_tool", "replaces: [old_change]", "replaces: [merge]");
-    only("answer_drop_invalid", "            path: \"/api/v4/things/**\"\n            methods: [GET]", "            path: \"/api/v4/things/**\"\n            methods: [GET]\n            answer_drop: []");
-    only("answer_drop_invalid", "            path: \"/api/v4/things/**\"\n            methods: [GET]", "            path: \"/api/v4/things/**\"\n            methods: [GET]\n            answer_drop: [\"bad name\"]");
-    only("answer_drop_invalid", "            path: \"/api/v4/things/**\"\n            methods: [GET]", "            path: \"/api/v4/things/**\"\n            methods: [GET]\n            answer_drop: [a, a]");
+    only(
+        "tool_approval_read",
+        "            default: off\n",
+        "            approval: always\n            default: off\n",
+    );
+    only(
+        "replaces_repeated",
+        "replaces: [old_change]",
+        "replaces: [old_change, old_change]",
+    );
+    only(
+        "replaces_current_tool",
+        "replaces: [old_change]",
+        "replaces: [merge]",
+    );
+    only(
+        "answer_drop_invalid",
+        "            path: \"/api/v4/things/**\"\n            methods: [GET]",
+        "            path: \"/api/v4/things/**\"\n            methods: [GET]\n            answer_drop: []",
+    );
+    only(
+        "answer_drop_invalid",
+        "            path: \"/api/v4/things/**\"\n            methods: [GET]",
+        "            path: \"/api/v4/things/**\"\n            methods: [GET]\n            answer_drop: [\"bad name\"]",
+    );
+    only(
+        "answer_drop_invalid",
+        "            path: \"/api/v4/things/**\"\n            methods: [GET]",
+        "            path: \"/api/v4/things/**\"\n            methods: [GET]\n            answer_drop: [a, a]",
+    );
     let ok = BASE.replacen(
         "            path: \"/api/v4/things/**\"\n            methods: [GET]",
         "            path: \"/api/v4/things/**\"\n            methods: [GET]\n            answer_drop: [runners_token, import_url]",
@@ -174,14 +233,24 @@ fn graphql_fields_rules() {
     assert!(codes(&with("              - { id: add_note, path: \"/graphql\", methods: [POST], graphql: mutation, graphql_fields: [addNote] }")).iter().all(|c| !c.starts_with("graphql_fields")));
     assert!(codes(&with("              - { id: add_note, path: \"/graphql\", methods: [POST], graphql_fields: [addNote] }")).contains(&"graphql_fields_without_graphql"));
     for bad in ["[]", "[\"1bad\"]", "[a, a]", "[\"a b\"]"] {
-        let y = with(&format!("              - {{ id: add_note, path: \"/graphql\", methods: [POST], graphql: mutation, graphql_fields: {bad} }}"));
-        assert!(codes(&y).contains(&"graphql_fields_invalid"), "{bad}: {:?}", codes(&y));
+        let y = with(&format!(
+            "              - {{ id: add_note, path: \"/graphql\", methods: [POST], graphql: mutation, graphql_fields: {bad} }}"
+        ));
+        assert!(
+            codes(&y).contains(&"graphql_fields_invalid"),
+            "{bad}: {:?}",
+            codes(&y)
+        );
     }
 }
 
 #[test]
 fn raw_card_rules() {
-    only("raw_card_with_fields", "raw: true }", "raw: true, link: \"https://x.example.org/\" }");
+    only(
+        "raw_card_with_fields",
+        "raw: true }",
+        "raw: true, link: \"https://x.example.org/\" }",
+    );
     // A raw card on a route of a read tool.
     only(
         "raw_card_on_read",
@@ -204,7 +273,11 @@ fn refuse_path_rules() {
             &format!("        - {bad}"),
             1,
         );
-        assert!(codes(&y).contains(&"refuse_path_invalid"), "{bad}: {:?}", codes(&y));
+        assert!(
+            codes(&y).contains(&"refuse_path_invalid"),
+            "{bad}: {:?}",
+            codes(&y)
+        );
     }
     let many: String = (0..257)
         .map(|i| format!("        - {{ methods: [GET], path: \"/p{i}\" }}\n"))
@@ -220,16 +293,40 @@ fn refuse_path_rules() {
 #[test]
 fn role_rules() {
     only("role_duplicate_id", "id: changer,", "id: reader,");
-    only("role_unknown_tool", "tools: [read_things, merge] }", "tools: [read_things, merge, nothing] }");
+    only(
+        "role_unknown_tool",
+        "tools: [read_things, merge] }",
+        "tools: [read_things, merge, nothing] }",
+    );
     // A route id is no tool.
-    only("role_unknown_tool", "tools: [read_things, merge] }", "tools: [read_things, merge, other_reads_route] }");
-    only("role_misses_tool", "tools: [read_things, merge] }", "tools: [read_things] }");
+    only(
+        "role_unknown_tool",
+        "tools: [read_things, merge] }",
+        "tools: [read_things, merge, other_reads_route] }",
+    );
+    only(
+        "role_misses_tool",
+        "tools: [read_things, merge] }",
+        "tools: [read_things] }",
+    );
     only("role_empty", "tools: [read_things] }", "tools: [] }");
     only("role_text_invalid", "name: Reader,", "name: \"\",");
-    only("role_text_invalid", "description: Read only,", "description: \"a\\nb\",");
-    only("role_not_nested", "tools: [read_things, merge] }", "tools: [merge] }");
+    only(
+        "role_text_invalid",
+        "description: Read only,",
+        "description: \"a\\nb\",",
+    );
+    only(
+        "role_not_nested",
+        "tools: [read_things, merge] }",
+        "tools: [merge] }",
+    );
     let nine: String = (0..9)
-        .map(|i| format!("      - {{ id: r{i}, name: R, description: d, tools: [read_things, merge] }}\n"))
+        .map(|i| {
+            format!(
+                "      - {{ id: r{i}, name: R, description: d, tools: [read_things, merge] }}\n"
+            )
+        })
         .collect();
     let y = BASE.replacen(
         "      - { id: reader, name: Reader, description: Read only, tools: [read_things] }\n      - { id: changer, name: Changer, description: Read and merge, tools: [read_things, merge] }\n",

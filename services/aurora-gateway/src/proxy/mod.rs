@@ -721,14 +721,12 @@ impl Proxy {
                 }
             };
         }
-        let shaped = hook
-            .as_ref()
-            .is_some_and(|h| {
-                matches!(
-                    h.answer_filter(),
-                    Some(AnswerFilter::Shape(_) | AnswerFilter::Drop(_))
-                )
-            });
+        let shaped = hook.as_ref().is_some_and(|h| {
+            matches!(
+                h.answer_filter(),
+                Some(AnswerFilter::Shape(_) | AnswerFilter::Drop(_))
+            )
+        });
         if let Some(h) = hook
             && let Some(replacement) = h.on_response(resp.status(), resp.headers())
         {

@@ -819,24 +819,36 @@ fn raw_card(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>)
     row("Path", path, &mut fields);
     // The query pairs as sent, a name given twice shown twice.
     if let Some(q) = inp.query.filter(|q| !q.is_empty()) {
-        row("Query", q.split('&').collect::<Vec<_>>().join("\n"), &mut fields);
+        row(
+            "Query",
+            q.split('&').collect::<Vec<_>>().join("\n"),
+            &mut fields,
+        );
     }
     let mut refused: Option<&'static str> = None;
     if inp.truncated {
         refused = Some("the body is too long to be shown whole");
     } else if !inp.body_prefix.is_empty() {
-        let media = (inp.header)("content-type").unwrap_or_default().to_ascii_lowercase();
+        let media = (inp.header)("content-type")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let (essence, params) = media.split_once(';').unwrap_or((media.as_str(), ""));
         let essence = essence.trim();
         let utf8 = params
             .split(';')
             .map(str::trim)
             .filter(|p| !p.is_empty())
-            .all(|p| p.strip_prefix("charset=").is_some_and(|c| c.trim_matches('"') == "utf-8"));
+            .all(|p| {
+                p.strip_prefix("charset=")
+                    .is_some_and(|c| c.trim_matches('"') == "utf-8")
+            });
         let json_media = essence == "application/json" || essence.ends_with("+json");
         let encoded = (inp.header)("content-encoding")
             .is_some_and(|e| !e.trim().is_empty() && !e.trim().eq_ignore_ascii_case("identity"));
-        match (json_media && utf8 && !encoded, std::str::from_utf8(inp.body_prefix)) {
+        match (
+            json_media && utf8 && !encoded,
+            std::str::from_utf8(inp.body_prefix),
+        ) {
             (true, Ok(text)) => match json::parse(inp.body_prefix) {
                 Some(doc) if !repeats_a_name(&doc) => {
                     let mut shown = false;
@@ -845,7 +857,10 @@ fn raw_card(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>)
                         && let Some((_, Node::Scalar(serde_json::Value::String(q)))) =
                             members.iter().find(|(k, _)| k == "query")
                         && members.iter().all(|(k, _)| {
-                            matches!(k.as_str(), "query" | "variables" | "operationName" | "extensions")
+                            matches!(
+                                k.as_str(),
+                                "query" | "variables" | "operationName" | "extensions"
+                            )
                         })
                     {
                         row("Document", q.clone(), &mut fields);
@@ -927,8 +942,8 @@ fn whole_body_understood(a: &Approval, inp: &Input<'_>) -> bool {
 pub fn reads_whole_body(a: &Approval) -> bool {
     a.raw
         || a.fields
-        .iter()
-        .any(|f| f.whole && matches!(f.source, Source::Body { .. }))
+            .iter()
+            .any(|f| f.whole && matches!(f.source, Source::Body { .. }))
 }
 
 /// (FIX-331) Whether the card [`summarize`] builds leaves a `whole` value of the entry
@@ -1365,10 +1380,10 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
         // (P6-GL2-2) A `whole` member that is an object or a list is shown as compact JSON,
         // members in the order received; a name repeated at any depth has two readings.
         Node::Object(_) | Node::Array(_) if !list && !decoded => {
-            if repeats_a_name(&node) {
+            if repeats_a_name(node) {
                 Member::Unread
             } else {
-                Member::Compact(compact(&node))
+                Member::Compact(compact(node))
             }
         }
         _ => Member::Unread,
@@ -1400,11 +1415,7 @@ fn compact(node: &Node) -> String {
             "{{{}}}",
             members
                 .iter()
-                .map(|(k, v)| format!(
-                    "{}:{}",
-                    serde_json::Value::String(k.clone()),
-                    compact(v)
-                ))
+                .map(|(k, v)| format!("{}:{}", serde_json::Value::String(k.clone()), compact(v)))
                 .collect::<Vec<_>>()
                 .join(",")
         ),
@@ -3350,15 +3361,45 @@ mod tests {
         assert_eq!(row(&s, "variables"), Some(r#"{"id":1}"#));
         // Invisible characters in the path are written out.
         let (s, _) = raw("/a%E2%80%AEb", None, &[], b"", false);
-        assert!(row(&s, "Path").is_some_and(|p| p.contains("\\u{202E}")), "{s:?}");
+        assert!(
+            row(&s, "Path").is_some_and(|p| p.contains("\\u{202E}")),
+            "{s:?}"
+        );
         // What cannot be shown whole.
         for (headers, body, trunc) in [
-            (vec![("content-type", "application/x-www-form-urlencoded")], &b"a=1"[..], false),
-            (vec![("content-type", "multipart/form-data; boundary=x")], &b"--x--"[..], false),
-            (vec![("content-type", "application/json"), ("content-encoding", "gzip")], &b"{}"[..], false),
-            (vec![("content-type", "application/json")], &br#"{"a":1,"a":2}"#[..], false),
-            (vec![("content-type", "application/json")], &br#"{"o":{"k":1,"k":1}}"#[..], false),
-            (vec![("content-type", "application/json")], &b"\xff\xfe"[..], false),
+            (
+                vec![("content-type", "application/x-www-form-urlencoded")],
+                &b"a=1"[..],
+                false,
+            ),
+            (
+                vec![("content-type", "multipart/form-data; boundary=x")],
+                &b"--x--"[..],
+                false,
+            ),
+            (
+                vec![
+                    ("content-type", "application/json"),
+                    ("content-encoding", "gzip"),
+                ],
+                &b"{}"[..],
+                false,
+            ),
+            (
+                vec![("content-type", "application/json")],
+                &br#"{"a":1,"a":2}"#[..],
+                false,
+            ),
+            (
+                vec![("content-type", "application/json")],
+                &br#"{"o":{"k":1,"k":1}}"#[..],
+                false,
+            ),
+            (
+                vec![("content-type", "application/json")],
+                &b"\xff\xfe"[..],
+                false,
+            ),
             (vec![("content-type", "application/json")], &b"{}"[..], true),
             (vec![], &b"{}"[..], false),
         ] {
@@ -3384,11 +3425,20 @@ mod tests {
             false,
         );
         assert_eq!(
-            s.fields.iter().find(|f| f.label == "Options").map(|f| f.value.as_str()),
+            s.fields
+                .iter()
+                .find(|f| f.label == "Options")
+                .map(|f| f.value.as_str()),
             Some(r#"{"b":1,"a":["x","q\"r"],"c":{"d":null}}"#),
             "{s:?}"
         );
-        let s = run(card.clone(), "/", None, br#"{"o": [1, {"k":1,"k":2}]}"#, false);
+        let s = run(
+            card.clone(),
+            "/",
+            None,
+            br#"{"o": [1, {"k":1,"k":2}]}"#,
+            false,
+        );
         assert!(s.fields.iter().all(|f| f.label != "Options"), "{s:?}");
         let big = format!(r#"{{"o": {{"k": "{}"}}}}"#, "z".repeat(40_000));
         let s = run(card, "/", None, big.as_bytes(), false);

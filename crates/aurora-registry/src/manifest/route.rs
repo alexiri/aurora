@@ -391,9 +391,10 @@ impl ToolItem {
     pub fn filters_answer(&self) -> bool {
         self.project.is_some()
             || self.answer_drop.is_some()
-            || self.routes.iter().any(|r| {
-                r.answer_shape.is_some() || r.project.is_some() || r.answer_drop.is_some()
-            })
+            || self
+                .routes
+                .iter()
+                .any(|r| r.answer_shape.is_some() || r.project.is_some() || r.answer_drop.is_some())
     }
 }
 

@@ -294,16 +294,15 @@ impl PolicyHandler {
         if dry {
             // Nothing leaves, so an `ask` verdict does not hold it; a deny refuses it.
             if d.verdict != Verdict::NeedsApproval
-                && let Some((err, decision)) =
-                    self.verdict_error(
-                        rv,
-                        &d,
-                        method.as_str(),
-                        "/",
-                        &host,
-                        None,
-                        crate::decide::AppWords::NONE,
-                    )
+                && let Some((err, decision)) = self.verdict_error(
+                    rv,
+                    &d,
+                    method.as_str(),
+                    "/",
+                    &host,
+                    None,
+                    crate::decide::AppWords::NONE,
+                )
             {
                 return self.wh_refuse(ctx, &err, decision);
             }
@@ -426,17 +425,15 @@ impl PolicyHandler {
         } else if released.is_some() && matches!(d.verdict, Verdict::Allow | Verdict::NeedsApproval)
         {
             ctx.decision = RequestDecision::Approved;
-        } else if let Some((err, decision)) =
-            self.verdict_error(
-                rv,
-                &d,
-                method.as_str(),
-                "/",
-                &host,
-                None,
-                crate::decide::AppWords::NONE,
-            )
-        {
+        } else if let Some((err, decision)) = self.verdict_error(
+            rv,
+            &d,
+            method.as_str(),
+            "/",
+            &host,
+            None,
+            crate::decide::AppWords::NONE,
+        ) {
             return self.wh_refuse(ctx, &err, decision);
         }
         self.apply_hits(&d, &pk);

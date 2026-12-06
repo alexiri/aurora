@@ -292,7 +292,9 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
         ))));
     }
     if parts.uri.path() == "/drop/html" {
-        return Ok(Response::new(Full::new(Bytes::from_static(b"<html>RT</html>"))));
+        return Ok(Response::new(Full::new(Bytes::from_static(
+            b"<html>RT</html>",
+        ))));
     }
     if parts.uri.path() == "/drop/404" {
         let mut r = Response::new(Full::new(Bytes::from_static(br#"{"runners_token":"RT"}"#)));

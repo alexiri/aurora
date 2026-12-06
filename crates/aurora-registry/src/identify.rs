@@ -719,11 +719,7 @@ fn route_conditions_hold(r: &RouteRef<'_>, q: &RequestInput<'_>) -> bool {
 /// that is not plain digits, and a `when_body` that picks no route. Not a near miss: another
 /// host, method or path shape, a `params` condition or kind that does not hold, an
 /// `except_path` hit.
-fn near_miss<'a>(
-    app: &'a AppEntry,
-    instance: bool,
-    q: &RequestInput<'_>,
-) -> Option<RouteRef<'a>> {
+fn near_miss<'a>(app: &'a AppEntry, instance: bool, q: &RequestInput<'_>) -> Option<RouteRef<'a>> {
     routes(app).filter(|r| !r.tool.fallback).find(|r| {
         r.applies_to(q.connect_method)
             && !r.excepted(q.path)

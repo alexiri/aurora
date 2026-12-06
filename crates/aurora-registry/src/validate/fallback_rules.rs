@@ -385,7 +385,10 @@ fn roles(app: &App, base: &str, all: &[Placed<'_>], out: &mut Vec<Violation>) {
                 v(
                     "role_unknown_tool",
                     format!("{at}/tools"),
-                    format!("role `{}` names `{t}`, which is not a tool of the app (a role names tools, never routes)", r.id),
+                    format!(
+                        "role `{}` names `{t}`, which is not a tool of the app (a role names tools, never routes)",
+                        r.id
+                    ),
                 );
             }
         }

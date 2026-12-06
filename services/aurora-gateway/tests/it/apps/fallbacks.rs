@@ -23,7 +23,8 @@ fn store_tools() -> Value {
 
 fn store_snapshot() -> Value {
     let mut app = app_json("store", store_tools(), false);
-    app["grants"] = json!({"custom_only": false, "block_untooled": true, "refuse_format_suffix": true});
+    app["grants"] =
+        json!({"custom_only": false, "block_untooled": true, "refuse_format_suffix": true});
     app["refuse"] = json!({"paths": [
         {"methods": ["POST", "PUT", "PATCH", "DELETE"], "path": "/api/v4/settings/**"},
         {"methods": ["POST"], "path": "/api/v4/tokens/*/revoke"}
@@ -62,7 +63,10 @@ async fn store(tools: Option<Vec<&'static str>>) -> Env {
 
 fn reason(r: &Reply) -> String {
     serde_json::from_str::<Value>(&r.body).map_or(String::new(), |v| {
-        v["error"]["details"]["reason"].as_str().unwrap_or("").to_owned()
+        v["error"]["details"]["reason"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
     })
 }
 
@@ -72,7 +76,13 @@ async fn decisions(env: &Env) -> Vec<(String, Option<String>, Option<String>)> {
         .lock()
         .unwrap()
         .iter()
-        .map(|r| (r.decision.to_string(), r.tool_id.clone(), r.route_id.clone()))
+        .map(|r| {
+            (
+                r.decision.to_string(),
+                r.tool_id.clone(),
+                r.route_id.clone(),
+            )
+        })
         .collect()
 }
 
@@ -92,24 +102,47 @@ async fn a_refused_path_is_refused_under_a_full_grant_in_every_spelling() {
         let r = send(&env, method, path, "", "{}").await;
         assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
         assert_eq!(r.code(), "blocked_by_policy", "{method} {path}");
-        assert_eq!(reason(&r), "app_path_refused", "{method} {path}: {}", r.body);
+        assert_eq!(
+            reason(&r),
+            "app_path_refused",
+            "{method} {path}: {}",
+            r.body
+        );
         // No id, section or decision number in what the agent reads.
-        assert!(!r.body.contains("SEC-") && !r.body.contains("D-5"), "{}", r.body);
+        assert!(
+            !r.body.contains("SEC-") && !r.body.contains("D-5"),
+            "{}",
+            r.body
+        );
     }
     // The nearest requests it does not take go to the tools.
     let r = send(&env, "GET", "/api/v4/settings/x", "", "").await;
     assert_ne!(reason(&r), "app_path_refused", "{}", r.body);
     env.log.flush().await;
     let rows = env.rows.lock().unwrap().clone();
-    assert!(rows.iter().take(7).all(|r| r.decision.to_string() == "app_path_refused"));
+    assert!(
+        rows.iter()
+            .take(7)
+            .all(|r| r.decision.as_str() == "app_path_refused")
+    );
     // Nothing was injected for any of them.
-    assert!(rows.iter().take(7).all(|r| r.injected == 0 && r.connection_id.is_none()));
+    assert!(
+        rows.iter()
+            .take(7)
+            .all(|r| r.injected == 0 && r.connection_id.is_none())
+    );
 }
 
 #[tokio::test]
 async fn a_near_miss_is_refused_in_words_and_never_reaches_a_fallback() {
     // Even a grant that names the fallback tools does not let a near miss through.
-    let env = store(Some(vec!["merge", "other_changes", "other_reads", "read_things"])).await;
+    let env = store(Some(vec![
+        "merge",
+        "other_changes",
+        "other_reads",
+        "read_things",
+    ]))
+    .await;
     for path in [
         "/api/v4/things/5/merge.json",
         "/api/v4/things/007/merge",
@@ -120,14 +153,30 @@ async fn a_near_miss_is_refused_in_words_and_never_reaches_a_fallback() {
         assert_eq!(r.status, 403, "{path}: {}", r.body);
         assert_eq!(reason(&r), "app_untooled_blocked", "{path}: {}", r.body);
         let v: Value = serde_json::from_str(&r.body).unwrap();
-        assert_eq!(v["error"]["details"]["near_route"], "Merge a thing", "{path}");
-        assert!(v["error"]["message"].as_str().unwrap().contains("looks like an operation"));
-        assert!(!r.body.contains("merge_merge"), "no route id in words: {}", r.body);
+        assert_eq!(
+            v["error"]["details"]["near_route"], "Merge a thing",
+            "{path}"
+        );
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("looks like an operation")
+        );
+        assert!(
+            !r.body.contains("merge_merge"),
+            "no route id in words: {}",
+            r.body
+        );
     }
     let d = decisions(&env).await;
-    assert!(d.iter().all(|(dec, tool, route)| dec == "app_untooled_blocked"
-        && tool.is_none()
-        && route.as_deref() == Some("merge")), "{d:?}");
+    assert!(
+        d.iter()
+            .all(|(dec, tool, route)| dec == "app_untooled_blocked"
+                && tool.is_none()
+                && route.as_deref() == Some("merge")),
+        "{d:?}"
+    );
 }
 
 #[tokio::test]
@@ -171,7 +220,11 @@ async fn answer_drop_removes_the_names_for_every_caller_and_withholds_what_it_ca
     assert_eq!(r.status, 200, "{}", r.body);
     let v: Value = serde_json::from_str(&r.body).unwrap();
     assert_eq!(v, json!({"id": 1, "p": {"k": [{"n": 2}]}}), "{}", r.body);
-    assert!(!r.body.contains("RT") && !r.body.contains("pw@"), "{}", r.body);
+    assert!(
+        !r.body.contains("RT") && !r.body.contains("pw@"),
+        "{}",
+        r.body
+    );
     for path in ["/drop/dup", "/drop/html"] {
         let r = get(&env, path, "").await;
         assert_eq!(r.status, 502, "{path}: {}", r.body);

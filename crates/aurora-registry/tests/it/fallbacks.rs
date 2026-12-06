@@ -2,11 +2,11 @@
 //! (P6-GL2-2, docs/09 §3.4 Tools as capabilities) Matching order: refused paths, the named
 //! tools, the near-miss rule, then the fallback tools. A request a named route nearly takes
 //! never reaches a fallback.
+use aurora_registry::Manifest;
 use aurora_registry::diff::{Widening, widens};
 use aurora_registry::identify::{identify_app, identify_route, refused_path, unmatched_tags};
 use aurora_registry::index::Snapshot;
 use aurora_registry::snapshot::{ActivePackage, compile};
-use aurora_registry::Manifest;
 
 const BASE: &str = r#"package: { id: store-pkg, version: 1.0.0, contract: 1, min_core: 0.1.0, publisher: aurora, name: Store }
 apps:
@@ -155,23 +155,43 @@ fn a_graphql_field_route_takes_only_a_document_read_for_certain_and_the_catch_al
     let json = [("content-type", "application/json")];
     let pair = |t: &str, r: &str| Some((t.to_owned(), r.to_owned()));
     assert_eq!(
-        gql(&snap, r#"{"query":"mutation { n: addNote(id: 1) { id } }"}"#, &json),
+        gql(
+            &snap,
+            r#"{"query":"mutation { n: addNote(id: 1) { id } }"}"#,
+            &json
+        ),
         pair("notes", "add_note")
     );
     // Everything else that is a mutation goes to the fallback's catch-all.
     for (body, headers) in [
-        (r#"{"query":"mutation { addNote { id } __typename }"}"#, &json[..]),
+        (
+            r#"{"query":"mutation { addNote { id } __typename }"}"#,
+            &json[..],
+        ),
         (r#"{"query":"mutation { deleteAll { id } }"}"#, &json[..]),
-        (r#"{"query":"mutation { ... on M { addNote { id } } }"}"#, &json[..]),
+        (
+            r#"{"query":"mutation { ... on M { addNote { id } } }"}"#,
+            &json[..],
+        ),
         (r#"[{"query":"mutation { addNote { id } }"}]"#, &json[..]),
-        (r#"{"query":"mutation { addNote { id } }"}"#, &[("content-type", "text/plain")][..]),
+        (
+            r#"{"query":"mutation { addNote { id } }"}"#,
+            &[("content-type", "text/plain")][..],
+        ),
         (r#"{"query":"mutation { addNote { id } }"}"#, &[][..]),
         (
             r#"{"query":"mutation { addNote { id } }"}"#,
-            &[("content-type", "application/json"), ("content-encoding", "gzip")][..],
+            &[
+                ("content-type", "application/json"),
+                ("content-encoding", "gzip"),
+            ][..],
         ),
     ] {
-        assert_eq!(gql(&snap, body, headers), pair("other_changes", "graphql_any"), "{body} {headers:?}");
+        assert_eq!(
+            gql(&snap, body, headers),
+            pair("other_changes", "graphql_any"),
+            "{body} {headers:?}"
+        );
     }
 }
 
@@ -199,7 +219,10 @@ fn the_snapshot_emits_the_new_keys_in_declaration_order_and_only_when_declared()
     assert_eq!(app["refuse"]["paths"][1]["path"], "/api/v4/keys/*");
     assert_eq!(app["approvals"]["other_changes"]["raw"], true);
     let reads = &app["tools"]["read"]["items"][1];
-    assert_eq!((reads["default"].as_str(), reads["fallback"].as_bool()), (Some("off"), Some(true)));
+    assert_eq!(
+        (reads["default"].as_str(), reads["fallback"].as_bool()),
+        (Some("off"), Some(true))
+    );
     assert_eq!(app["tools"]["write"]["items"][1]["approval"], "always");
     // Nothing of it for a package that declares none.
     let plain = Manifest::parse(
@@ -219,7 +242,14 @@ fn the_snapshot_emits_the_new_keys_in_declaration_order_and_only_when_declared()
         hooks_digest: None,
     };
     let text = String::from_utf8(compile(&[p], &[], &[], 1).unwrap().json).unwrap();
-    for key in ["\"roles\"", "\"paths\"", "\"raw\"", "\"fallback\"", "\"replaces\"", "\"default\":\"off\""] {
+    for key in [
+        "\"roles\"",
+        "\"paths\"",
+        "\"raw\"",
+        "\"fallback\"",
+        "\"replaces\"",
+        "\"default\":\"off\"",
+    ] {
         assert!(!text.contains(key), "{key}");
     }
 }
@@ -250,15 +280,27 @@ fn answer_drop_removes_the_names_at_every_depth_and_withholds_what_it_cannot_rea
 #[test]
 fn a_named_route_beats_the_fallback_that_is_declared_after_it() {
     let snap = snapshot(&manifest(BASE));
-    assert_eq!(tool_of(&snap, "/api/v4/things/5/merge", "PUT").as_deref(), Some("merge"));
-    assert_eq!(tool_of(&snap, "/api/v4/things/5", "GET").as_deref(), Some("read_things"));
+    assert_eq!(
+        tool_of(&snap, "/api/v4/things/5/merge", "PUT").as_deref(),
+        Some("merge")
+    );
+    assert_eq!(
+        tool_of(&snap, "/api/v4/things/5", "GET").as_deref(),
+        Some("read_things")
+    );
 }
 
 #[test]
 fn what_no_named_route_could_be_goes_to_the_fallback_of_its_group() {
     let snap = snapshot(&manifest(BASE));
-    assert_eq!(tool_of(&snap, "/api/v4/users", "GET").as_deref(), Some("other_reads"));
-    assert_eq!(tool_of(&snap, "/api/v4/users", "POST").as_deref(), Some("other_changes"));
+    assert_eq!(
+        tool_of(&snap, "/api/v4/users", "GET").as_deref(),
+        Some("other_reads")
+    );
+    assert_eq!(
+        tool_of(&snap, "/api/v4/users", "POST").as_deref(),
+        Some("other_changes")
+    );
     // Another host of the app, or an address outside the API: no fallback takes it.
     assert_eq!(tool_of(&snap, "/web/page", "GET"), None);
 }
@@ -318,7 +360,15 @@ fn a_refused_path_takes_no_tool_whatever_the_fallbacks_say() {
 fn refused_path_reports_the_entry_that_refuses() {
     let snap = snapshot(&manifest(BASE));
     let m = identify_app(&snap, "store.example.org", 443, "/api/v4/keys/1").unwrap();
-    let e = refused_path(m.app, false, "store.example.org", 443, "/api/v4/keys/1", "get").unwrap();
+    let e = refused_path(
+        m.app,
+        false,
+        "store.example.org",
+        443,
+        "/api/v4/keys/1",
+        "get",
+    )
+    .unwrap();
     assert_eq!(e.path, "/api/v4/keys/*");
 }
 
@@ -329,7 +379,11 @@ fn an_upgrade_that_drops_default_off_or_always_or_a_refused_path_is_a_widening()
         &BASE
             .replacen("            default: off\n", "", 1)
             .replacen("            approval: always\n", "", 1)
-            .replacen("        - { methods: [GET], path: \"/api/v4/keys/*\" }\n", "", 1),
+            .replacen(
+                "        - { methods: [GET], path: \"/api/v4/keys/*\" }\n",
+                "",
+                1,
+            ),
     );
     let w = widens(&old, &weaker);
     let defaults: Vec<_> = w
@@ -337,9 +391,20 @@ fn an_upgrade_that_drops_default_off_or_always_or_a_refused_path_is_a_widening()
         .filter(|x| matches!(x, Widening::DefaultWidened { .. }))
         .collect();
     assert_eq!(defaults.len(), 2, "{w:?}");
-    assert!(w.iter().any(|x| matches!(x, Widening::Refusal { .. })), "{w:?}");
+    assert!(
+        w.iter().any(|x| matches!(x, Widening::Refusal { .. })),
+        "{w:?}"
+    );
     // A refused path narrowed in `methods` or `path` is one too; the same entry is not.
     assert!(widens(&old, &old).is_empty());
-    let narrower = manifest(&BASE.replacen("path: \"/api/v4/settings/**\"", "path: \"/api/v4/settings/x\"", 1));
-    assert!(widens(&old, &narrower).iter().any(|x| matches!(x, Widening::Refusal { .. })));
+    let narrower = manifest(&BASE.replacen(
+        "path: \"/api/v4/settings/**\"",
+        "path: \"/api/v4/settings/x\"",
+        1,
+    ));
+    assert!(
+        widens(&old, &narrower)
+            .iter()
+            .any(|x| matches!(x, Widening::Refusal { .. }))
+    );
 }
