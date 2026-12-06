@@ -113,8 +113,6 @@ fn check_query(q: &AccountsQuery) -> Result<(), ApiError> {
 struct Row {
     account: Account,
     tools: Vec<Tool>,
-    /// The app's roles (all of them, for reading a saved role grant).
-    roles: Vec<aurora_registry::manifest::Role>,
     limit: Option<Level>,
 }
 
@@ -453,7 +451,6 @@ fn connection_row(
     Row {
         account,
         tools,
-        roles: roles.to_vec(),
         limit,
     }
 }
@@ -542,7 +539,6 @@ fn secret_row(
             }),
         },
         tools: Vec::new(),
-        roles: Vec::new(),
         limit: None,
     }
 }
