@@ -301,6 +301,54 @@ fn check_path(o: &Operation, at: &str, out: &mut Vec<Violation>) {
     }
 }
 
+/// (P6-GL2-5, `24 §3.5`) `route` must be a route of the app (and of `tool`, when both are
+/// stated); neither the stated nor the computed route may belong to a fallback tool, and no
+/// operation may sit under a refused path.
+fn check_route(
+    entry: &crate::snapshot::AppEntry,
+    o: &Operation,
+    at: &str,
+    out: &mut Vec<Violation>,
+) {
+    use crate::app_folder::api_json::{computed_route, operation_refused};
+    let routes = || crate::identify::routes(entry);
+    let (tool, route) = if let Some(r) = &o.route {
+        match routes().find(|x| x.id() == r) {
+            Some(x) if o.tool.as_ref().is_none_or(|t| *t == x.tool.id) => {
+                (Some(x.tool), Some(r.as_str()))
+            }
+            _ => {
+                out.push(v(
+                    "agent_operations_route",
+                    format!("{at}/route"),
+                    format!("`{r}` is not a route of the app's catalogue (or not of its tool)"),
+                ));
+                return;
+            }
+        }
+    } else {
+        let c = computed_route(entry, o, None);
+        (c.map(|i| i.tool), c.map(|i| i.route_id))
+    };
+    if tool.is_some_and(|t| t.fallback) {
+        out.push(v(
+            "agent_operations_fallback",
+            at.to_owned(),
+            format!(
+                "the operation is a request of the fallback tool (route `{}`): an escape hatch is never advertised",
+                route.unwrap_or_default()
+            ),
+        ));
+    }
+    if operation_refused(entry, o, None) {
+        out.push(v(
+            "agent_operations_refused",
+            at.to_owned(),
+            "a `refuse.paths` entry covers this method and path",
+        ));
+    }
+}
+
 /// Lint one operations file of `app`. `path` is the archive path, used in the violations.
 pub fn rules(app: &App, path: &str, bytes: &[u8], out: &mut Vec<Violation>) {
     if bytes.len() > AGENT_OPERATIONS_FILE_MAX {
@@ -334,9 +382,26 @@ pub fn rules(app: &App, path: &str, bytes: &[u8], out: &mut Vec<Violation>) {
         .map(|h| h.matcher.host.as_str())
         .chain(std::iter::once(INSTANCE_HOST).filter(|_| app.instances.is_some()))
         .collect();
+    // (P6-GL2-5) Route, fallback and refused-path checks need the gateway's own matcher, and
+    // apply only to an app that has route ids, a fallback tool or refused paths.
+    let all_tools = || {
+        app.tools
+            .iter()
+            .flat_map(|t| [&t.read, &t.write])
+            .flatten()
+            .flat_map(|g| &g.items)
+    };
+    let uses_routes = all_tools().any(|t| t.routes.iter().any(|r| r.id.is_some()));
+    let matching = (uses_routes
+        || all_tools().any(|t| t.fallback)
+        || app.refuse.as_ref().is_some_and(|r| !r.paths.is_empty()))
+    .then(|| crate::snapshot::AppEntry::for_matching("", app));
     let mut ids = BTreeSet::new();
     for (i, o) in file.operations.iter().enumerate() {
         let at = format!("{path}#/operations/{i}");
+        if let Some(entry) = &matching {
+            check_route(entry, o, &at, out);
+        }
         if !id_ok(&o.id) {
             out.push(v(
                 "agent_operations_id",

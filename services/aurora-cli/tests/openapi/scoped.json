@@ -1,0 +1,33 @@
+{
+  "openapi": "3.0.0",
+  "info": { "title": "Widgets", "version": "1" },
+  "servers": [ { "url": "https://api.example.com/v1" } ],
+  "paths": {
+    "/things/{id}": {
+      "get": { "operationId": "getThing", "summary": "One thing", "tags": ["things"],
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": { "200": { "description": "ok" } } },
+      "put": { "operationId": "putThing", "summary": "Edit a thing", "tags": ["things"],
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": { "200": { "description": "ok" } } }
+    },
+    "/things/{id}/(-/)search": {
+      "get": { "operationId": "searchThing", "summary": "Search in a thing", "tags": ["things"],
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": { "200": { "description": "ok" } } }
+    },
+    "/secrets/{id}": {
+      "get": { "operationId": "getSecret", "summary": "A secret", "tags": ["secrets"],
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": { "200": { "description": "ok" } } }
+    },
+    "/other/{id}": {
+      "get": { "operationId": "getOther", "summary": "Another read", "tags": ["other"],
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": { "200": { "description": "ok" } } },
+      "delete": { "operationId": "deleteOther", "summary": "Another change", "tags": ["other"],
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "responses": { "204": { "description": "gone" } } }
+    }
+  }
+}

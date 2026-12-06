@@ -1,0 +1,15 @@
+{
+  "format": "aurora.operations/1",
+  "operations": [
+    {
+      "id": "get_the_thing",
+      "method": "GET",
+      "path": "/v1/things/{thing_id}",
+      "summary": "Reads one thing by its numeric id",
+      "tags": ["things"],
+      "params": [
+        { "name": "thing_id", "in": "path", "required": true, "type": "integer", "description": "Numeric id" }
+      ]
+    }
+  ]
+}

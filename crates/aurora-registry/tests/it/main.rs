@@ -2,6 +2,7 @@
 mod agent_api_json;
 mod agent_files;
 mod agent_operations;
+mod agent_operations_routes;
 mod app_folder_render;
 mod app_skills_lint;
 mod app_skills_package;
