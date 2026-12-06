@@ -195,7 +195,7 @@
   expect:
     tool: other_changes
     route: other_changes_graphql
-    summary: { title: "a GitHub change Aurora has no description for" }
+    summary: { title: "send a GraphQL change Aurora has no description for" }
 - name: "negative graphql_mutation: GET selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/graphql" }

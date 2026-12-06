@@ -658,7 +658,7 @@ fn the_raw_card_of_other_changes_graphql_shows_the_document_whole() {
         let body = serde_json::to_vec(&json!({ "query": query })).unwrap();
         let (s, why) = card_in(&m, app, "other_changes_graphql", "POST", path, path, &body);
         assert_eq!(why, None, "{app}: {s:?}");
-        assert_eq!(s.title, "a GitHub change Aurora has no description for");
+        assert_eq!(s.title, "send a GraphQL change Aurora has no description for");
         let text = format!("{s:?}");
         assert!(text.contains("createProjectV2"), "{app}: {text}");
     }

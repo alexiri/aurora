@@ -1066,8 +1066,8 @@ apps:
       gql_delete_issue: { title: "make a GraphQL change: delete an issue", fields: [ { label: Change, source: words, text: "deletes an issue" }, *gql_document, *gql_variables ] }
       gql_delete_issue_comment: { title: "make a GraphQL change: delete a comment", fields: [ { label: Change, source: words, text: "deletes a comment on an issue or pull request" }, *gql_document, *gql_variables ] }
       gql_delete_discussion_comment: { title: "make a GraphQL change: delete a discussion comment", fields: [ { label: Change, source: words, text: "deletes a comment on a discussion" }, *gql_document, *gql_variables ] }
-      other_changes_graphql: { title: "a GitHub change Aurora has no description for", raw: true }
-      other_changes: { title: "a GitHub request Aurora has no description for", raw: true }
+      other_changes_graphql: { title: "send a GraphQL change Aurora has no description for", raw: true }
+      other_changes: { title: "send a request Aurora has no description for", raw: true }
     agent:
       summary: "Repositories, issues, pull requests, files and search on github.com (REST, GraphQL, git over HTTPS) and the gh command."
       instructions: |
@@ -1972,8 +1972,8 @@ apps:
       gql_delete_issue: { title: "make a GraphQL change: delete an issue", fields: [ { label: Change, source: words, text: "deletes an issue" }, *gql_document, *gql_variables ] }
       gql_delete_issue_comment: { title: "make a GraphQL change: delete a comment", fields: [ { label: Change, source: words, text: "deletes a comment on an issue or pull request" }, *gql_document, *gql_variables ] }
       gql_delete_discussion_comment: { title: "make a GraphQL change: delete a discussion comment", fields: [ { label: Change, source: words, text: "deletes a comment on a discussion" }, *gql_document, *gql_variables ] }
-      other_changes_graphql: { title: "a GitHub change Aurora has no description for", raw: true }
-      other_changes: { title: "a GitHub request Aurora has no description for", raw: true }
+      other_changes_graphql: { title: "send a GraphQL change Aurora has no description for", raw: true }
+      other_changes: { title: "send a request Aurora has no description for", raw: true }
     agent:
       summary: "Repositories, issues, pull requests, files and search on a GitHub Enterprise Server (REST, GraphQL, git over HTTPS) and the gh command."
       instructions: |
