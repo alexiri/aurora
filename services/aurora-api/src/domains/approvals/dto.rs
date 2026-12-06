@@ -163,6 +163,11 @@ pub struct Approval {
     pub path: String,
     pub app_id: Option<String>,
     pub tool_id: Option<String>,
+    /// (P6-GL2-1, C-1264) The route of the tool the request took; the card is the route's.
+    /// Display only: Always allow and rules name the tool.
+    pub route_id: Option<String>,
+    /// (P6-GL2-1) The tool's description, for the Always allow text; filled with the app.
+    pub tool_description: Option<String>,
     pub connection_id: Option<Uuid>,
     pub rule_logical_id: Option<Uuid>,
     pub rule_name: Option<String>,
@@ -261,6 +266,8 @@ impl From<ApprovalRow> for Approval {
             path: r.path,
             app_id: r.app_id,
             tool_id: r.tool_id,
+            route_id: r.route_id,
+            tool_description: None,
             connection_id: r.connection_id,
             rule_logical_id: r.rule_logical_id,
             rule_name: r.rule_name,

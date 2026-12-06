@@ -210,6 +210,25 @@ pub struct Tool {
     /// (P5-TOOLASK, D-397, C-1042) The package's default for the tool: `ask` (held for approval
     /// unless a workspace or organization rule allows it) or `null`.
     pub approval: Option<String>,
+    /// (P6-GL2-1, C-1259) The tool's default decision: `on` for now.
+    pub default: String,
+    /// (P6-GL2-1, C-1259) Whether the tool takes the requests no other tool does; constant
+    /// `false` until fallbacks exist.
+    pub fallback: bool,
+    /// (P6-GL2-1, C-1259) The request shapes the tool covers ("What it covers"); read-only
+    /// information, never something a rule or grant names. A tool without routes has one,
+    /// with its own id.
+    pub routes: Vec<ToolRouteInfo>,
+}
+
+/// One route of a tool in the catalogue (information only).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ToolRouteInfo {
+    pub id: String,
+    /// The route's card title, else the tool's name.
+    pub summary: String,
+    pub methods: Vec<String>,
+    pub path: String,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

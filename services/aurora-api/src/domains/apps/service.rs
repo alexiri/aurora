@@ -315,6 +315,14 @@ pub fn tools(a: &AppEntry) -> Vec<Tool> {
                 graphql: None,
                 git: None,
                 approval: None,
+                default: "on".to_owned(),
+                fallback: false,
+                routes: vec![ToolRouteInfo {
+                    id: w.id.clone(),
+                    summary: w.name.clone(),
+                    methods: Vec::new(),
+                    path: "/*".to_owned(),
+                }],
             });
         }
         for i in &g.items {
@@ -332,6 +340,24 @@ pub fn tools(a: &AppEntry) -> Vec<Tool> {
                 graphql: i.graphql.as_ref().map(s),
                 git: i.git.as_ref().map(s),
                 approval: i.approval.as_ref().map(s),
+                default: "on".to_owned(),
+                fallback: false,
+                routes: i
+                    .routes_effective()
+                    .map(|r| ToolRouteInfo {
+                        id: r.id().to_owned(),
+                        // The route's card title, else the tool's name.
+                        summary: a
+                            .approvals
+                            .get(r.id())
+                            .map_or_else(|| i.name.clone(), |c| c.title.clone()),
+                        methods: r.methods().to_vec(),
+                        path: r
+                            .route
+                            .and_then(|x| x.path.clone().or_else(|| x.tail.clone()))
+                            .unwrap_or_else(|| i.path.clone()),
+                    })
+                    .collect(),
             });
         }
     }

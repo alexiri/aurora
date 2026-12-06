@@ -299,6 +299,7 @@ pub(crate) fn tool_eval(
         truncated: false,
         app_id: Some(c.app_id.clone()),
         tool_id: Some(t.id.clone()),
+        route_id: None,
         // (FIX-159, FIX-136, D-241) The gateway's tags: the group, the kind and
         // whether the token cannot serve the tool (shown blocked).
         tool_tags: aurora_registry::identify::tags(

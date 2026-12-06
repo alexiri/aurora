@@ -457,6 +457,7 @@ fn open_lane_admission_levels_and_path_entries() {
         truncated: false,
         app_id: None,
         tool_id: None,
+        route_id: None,
         tool_tags: Default::default(),
         winning_credential: None,
         is_llm_host: false,

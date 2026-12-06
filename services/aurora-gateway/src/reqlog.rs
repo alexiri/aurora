@@ -154,6 +154,7 @@ fn replace_nuls(row: &mut RequestLogRow) {
     let optional = [
         &mut row.app_id,
         &mut row.tool_id,
+        &mut row.route_id,
         &mut row.rule_name,
         &mut row.error_code,
         &mut row.context_label,
@@ -350,6 +351,7 @@ mod tests {
             path: "/secret/sk-abcdef".into(),
             app_id: None,
             tool_id: None,
+            route_id: None,
             connection_id: None,
             secret_id: None,
             decision: RequestDecision::Allow,

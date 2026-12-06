@@ -398,6 +398,9 @@ mod tests {
             graphql: None,
             git: None,
             approval: None,
+            default: "on".into(),
+            fallback: false,
+            routes: vec![],
         }
     }
 

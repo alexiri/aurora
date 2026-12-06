@@ -58,6 +58,8 @@ pub struct ApprovalRow {
     pub path: String,
     pub app_id: Option<String>,
     pub tool_id: Option<String>,
+    /// (P6-GL2-1) The route the request took; audit and display.
+    pub route_id: Option<String>,
     pub connection_id: Option<Uuid>,
     pub rule_logical_id: Option<Uuid>,
     pub rule_name: Option<String>,
@@ -84,7 +86,7 @@ pub struct ApprovalRow {
 
 const SELECT: &str = "SELECT a.id, a.org_id, a.workspace_id, a.agent_id, ag.name AS agent_name, \
     ag.handle AS agent_handle, a.conversation_id, a.turn_id, a.method, a.host, a.path, a.app_id, \
-    a.tool_id, a.connection_id, a.rule_logical_id, a.rule_name, a.summary, a.batch_id, \
+    a.tool_id, a.route_id, a.connection_id, a.rule_logical_id, a.rule_name, a.summary, a.batch_id, \
     a.batch_label, a.batch_total, a.context_label, a.status, a.decided_by_user_id, u.display_name AS decided_by_name, \
     a.decided_via, a.decided_at, a.deadline, a.created_at, a.parked, a.resume_state, \
     a.resume_expires_at, a.consumed_at \
