@@ -21,6 +21,7 @@ mod manifests;
 mod own_server;
 mod package_text;
 mod packages;
+mod route_ids;
 mod routes;
 mod secret_link;
 mod semver_precedence;

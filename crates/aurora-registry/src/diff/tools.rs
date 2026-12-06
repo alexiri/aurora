@@ -828,14 +828,17 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
     // one, and what named this tool no longer meets them.
     for (t, was) in &before {
         let now = after.get(t);
-        if now.is_some_and(|n| {
-            grew(&still_serving(new, n.item, was.item), was.item, &connect).is_empty()
-        }) {
+        let with_ids = !legacy(was.item) || now.is_none_or(|n| !legacy(n.item));
+        if !with_ids
+            && now.is_some_and(|n| {
+                grew(&still_serving(new, n.item, was.item), was.item, &connect).is_empty()
+            })
+        {
             continue;
         }
         // With route ids: every request a route of the old tool took is taken by a route of the
         // new tool (or, when the tool is gone, by a route that took its id).
-        if !legacy(was.item) || now.is_none_or(|n| !legacy(n.item)) {
+        if with_ids {
             let takers: Vec<RouteRef<'_>> = match now {
                 Some(n) => n.item.routes_effective().collect(),
                 None => after
