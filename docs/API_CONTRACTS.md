@@ -4657,7 +4657,7 @@ and one that always asks`, `§A role grant`, `§Tool and route on the approval`,
 `§Approval holds`, `§Guidance responses`, `03 §Planned changes` (`grants.role_id`, `ask_changes`,
 `app_connections.max_role_id`, `route_id`), `05` (no route is added or removed; the rows below change what existing
 routes carry), `14 §Access` (the Role control), `26`, `28`, `17` SEC-198..SEC-204. Briefs P6-GL2-1..P6-GL2-7
-(`docs/tasks/P6-GITLAB2.md`). Reserved numbers C-1259..C-1270 (reserved, unused: C-1270). **No route is added**: every
+(`docs/tasks/P6-GITLAB2.md`). Reserved numbers C-1259..C-1270. **No route is added**: every
 shape below extends a response or a body that exists. Additive in contract 1 for the manifest; the core that does
 not know a key refuses the package (`min_core`).
 
@@ -4753,7 +4753,10 @@ not know a key refuses the package (`min_core`).
   (routes of a converted tool that had no old tool and come with it, so the review says a tool now reaches
   further), `grants_asking_more: int` (grants
   where a tool of the new version asks where the old did not: **Merge** and **Delete or overwrite** under a converted
-  full grant, an `approval: always` tool), each with `by_app` and `grant_workspaces`, counts only. A version with
+  full grant, an `approval: always` tool), each with `by_app` and `grant_workspaces`, counts only; and per app
+  `PluginImpactApp.asking_more_tools: [{ id, name }]` (the new version's tools that ask where the tools they replace
+  did not, for the review's sentence "Merge and Delete or overwrite now ask first", `14 §17`; never agent or
+  workspace names). A version with
   `grants_to_convert > 0` is held `pending_approval` with `status_reason = "converts_grants"` (never auto-activated,
   built-ins included, C-412). `approve` converts in the activation transaction by the law of `07 §A role grant`
   (a tool is Allowed if all its old tools were, Asks you if at least one was Allowed or Asks you, blocked otherwise;
@@ -4804,7 +4807,15 @@ not know a key refuses the package (`min_core`).
   trace says which check refused a request before any rule, in the order of `07 §A tool that is off by default, and one
   that always asks` (refused paths, near miss, `block_untooled`, read-only, scopes). `guidance_code` is
   `app_path_refused`, `tool_default_off` or `app_untooled_blocked` for those verdicts. A dry run never holds.
-- C-1270 (reserved, unused).
+- C-1270 **The app folder and the import for capability tools** (`apps/<app_id>/api.json`, `tools.md`; `aurora plugin
+  import-openapi`; amends C-640..C-649, C-1138). An operation may carry `route` (a route id; its `tool` follows from
+  it); `api.json` gains `fallbacks: { "<tool id>": { "A": "<state>" } }` for the account's fallback tools (Other
+  reads, Other changes), and `tools.md` states both in one line each; fallback routes are never listed as
+  operations. `import-openapi` reads OpenAPI 3.x only and takes `--manifest <plugin.yaml>` (keep only the operations
+  a named route of the manifest reaches, each with its `route`) and `--overlay <file>` (hand-kept entries merged by
+  method and path, the overlay winning); more than `AGENT_OPERATIONS_MAX` operations or `AGENT_OPERATIONS_FILE_MAX`
+  bytes fails with the counts, nothing is cut. A reader that does not know `route` or `fallbacks` ignores them.
+  `24 §3.5`, `§3.6`, `§5.2`, `§5.4`, `§10`.
 
 ## Shared schemas
 

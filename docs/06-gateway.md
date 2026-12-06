@@ -1358,9 +1358,13 @@ app's name ("GitLab"), `<method> <path>` the request as sent. They are the `mess
   id): "<method> <path> looks like an operation <app> has, but it is written in a way Aurora does not pass on (an
   extra ending such as `.json`, a number that is not plain digits, or a part that is not allowed). Write the
   address exactly as the operation lists it (`aurora-agent search`) and try again."
+- **`blocked_by_policy`, `details.reason = "tool_default_off"`** (a tool such as **Other reads** that no rule
+  names; `details`: `reason`, `app_id`, `tool_id`): "<app> has this read, but it is switched off for you: a person
+  can turn it on in <Agent>'s access. If a named operation does what you need, use it (`aurora-agent search
+  <words>`)." (The same sentence as `24 §3.6`.)
 - **A hold on a request that has no description** (the **Other changes** tool): the agent is not told anything
   while it waits; the answers are the usual ones, and for this tool each carries one more sentence.
-  `manual_approval_denied` / `manual_approval_expired` / `approval_parked`: "This request has no description in
+  `manual_approval_denied` / `manual_approval_expired` (such a hold is never parked): "This request has no description in
   Aurora, so a person has to read the raw request to decide, every time. If what you want has a named
   operation, use it instead (`aurora-agent search <words>`): those are shown in plain words and a person can
   allow them ahead of time."
