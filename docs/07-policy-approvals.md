@@ -397,12 +397,12 @@ approval; none applies at `CONNECT` time). For a request whose winning credentia
    no credential included, for the app's hosts. It is the first refusal of the app, beside the refused
    inputs of FIX-339.
 2. **A near miss** (phase 6, P6-GITLAB2): a request that a **named** (non-fallback) route would match but for its
-   hardening (a format suffix, a number segment that is not plain digits or has a leading zero, a refused query,
-   a refused body) has no tool and **does not reach a fallback tool**. It is refused as `block_untooled`
+   hardening (a format suffix, a number segment that is not plain digits or has a leading zero, a `when_body`
+   that picks no route) has no tool and **does not reach a fallback tool**. It is refused as `block_untooled`
    refuses (403 `blocked_by_policy`, `details.reason = "app_untooled_blocked"`), whether or not the app sets
-   `block_untooled`, with the route it nearly matched named in the trace (`near_route`). A query or body
-   refusal the route declares keeps its own code (`tool_query_refused`, `tool_body_refused`,
-   `request_input_refused`). An `except_path` hit is not a near miss. SEC-198.
+   `block_untooled`, with the route it nearly matched named in the trace (`near_route`). A route that matched
+   and then refused the query or the body is no near miss: it keeps its own code (`tool_query_refused`,
+   `tool_body_refused`, `request_input_refused`). An `except_path` hit is not a near miss. SEC-198.
 3. `block_untooled` (above), then the read-only connection check, then tool scopes: as before.
 
 The order is the same in the gateway, the effective view and the simulator, which share the identification
@@ -668,10 +668,10 @@ above what the person may give. `custom_only` (`full_grant_forbidden`) is unaffe
 **Recompilation when a package version activates.** A role is a list in the manifest, so an activation that
 changes a role's tools, or an app's `default`/`approval` of a tool, recompiles every role grant of the app's
 connections in the activation transaction (derived rules rewritten, `agent` invalidation per grant, an
-`allow_tools` entry the role no longer lists dropped). A version in which **a role gains a tool** (or a new
-role is wider than before, or a tool a role lists loses `approval`, or a tool `default: off` becomes on) is a
-**widening of that package** and is reported as one (`Widening::RoleGainsTool { app, role, tool }` in the
-permission diff, `09 §10`, C-1267): an uploaded or addon version is held for an instance administrator like any
+`allow_tools` entry the role no longer lists dropped). A version in which **a role gains a tool** (or a role is
+added, or a tool loses `approval: always` or `default: off`) is a **widening of that package** and is reported
+as one (`Widening::RoleGainsTool { app, role, tool }`, `RoleAdded`, `DefaultWidened`; kinds `role_gains_tool`,
+`role_added`, `default_widened`, in the permission diff, `09 §10`, C-1267): an uploaded or addon version is held for an instance administrator like any
 widening, a built-in one activates by itself (D-381) and the audit row names the role changes. A role that
 **loses** a tool narrows the grants at activation, with no hold. A role removed from a version converts its
 grants to `custom` with the tools the role had that still exist (never more), audited `grant.converted_by_app`.
@@ -681,7 +681,9 @@ P6-GITLAB2, D-572, D-573, SEC-202, C-1266). A major version that replaces one-to
 capability tools converts every grant **and every rule made from one** in the same transaction as the
 activation (one audit row per converted grant or rule, `grant.converted_by_app`, with `grant: { from, to,
 tools }`). The mapping from an old tool id to a new tool is: the old id **is a route id** of the new tool, or it
-is listed in the new tool's `replaces`; an old id mapped to no new tool maps to nothing. Then:
+is listed in the new tool's `replaces`; an old id mapped to no new tool maps to nothing. **An old id may map
+to several new tools** (GitHub's `graphql_mutation`, GitLab's `git_push`); each new tool is judged on its own old tools
+by the law below, so a mixed or partly allowed old tool never allows more than it did. Then:
 - a **`full`** grant stays `full` (it is now every tool except those `default: off`; `approval: ask` and `always`
   tools ask, so **Merge** and **Delete or overwrite** ask first under a converted full grant, which they did not
   before);
@@ -692,8 +694,10 @@ is listed in the new tool's `replaces`; an old id mapped to no new tool maps to 
   `ask_tools` when its old tools were Allowed or Asks you). A `default: off` tool is converted by the same law,
   so a new tool whose old tools did not exist is blocked;
 - **"Always allow" rules** (the rule made by an Always allow answer, and the Allowed exceptions of an
-  Ask-before-changes grant): converted by the same law, which for a new tool made of several old ones means the
-  exception holds only when all of them were allowed;
+  Ask-before-changes grant): converted by the same law: a rule on each new tool *T* whose old tools are all
+  inside the rule's tools (with its other conditions, expiry and owner kept), and an ask rule on each *T* where
+  only part of its old tools were in it, so for a new tool made of several old ones the exception holds only
+  when all of them were allowed;
 - **hand-written block rules** that name old tool ids are **rewritten**: the `tools` list becomes every new tool
   that any of its old ids maps to (never fewer than it forbade; a mapped tool may now cover more routes), the
   rule keeps its other fields, and the count shows in the activation review (`rules_block_rewritten`, C-1266;

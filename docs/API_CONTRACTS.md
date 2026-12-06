@@ -4649,14 +4649,14 @@ Rules: `07 §Agent links across organizations` (Tasks).
   organizations allow it, link not paused), with their organization's name; each list capped
   at 200. No migration.
 
-### Phase 6 — P6-GITLAB2 (GitLab 2.0 and GitHub 3.0; D-572, D-573, SEC-198..SEC-203)
+### Phase 6 — P6-GITLAB2 (GitLab 2.0 and GitHub 3.0; D-572, D-573, SEC-198..SEC-204)
 
 Rule: `09 §3.4` (tools with routes, `roles`, `default`, `approval`, `fallback`, `replaces`, `refuse.paths`,
 `graphql_fields`, `push_updates`, the raw card), `09 §10` (activation, conversion), `07 §A tool that is off by default,
 and one that always asks`, `§A role grant`, `§Tool and route on the approval`, `06 §Per-request pipeline` steps 4 and 5,
 `§Approval holds`, `§Guidance responses`, `03 §Planned changes` (`grants.role_id`, `ask_changes`,
 `app_connections.max_role_id`, `route_id`), `05` (no route is added or removed; the rows below change what existing
-routes carry), `14 §Access` (the Role control), `26`, `28`, `17` SEC-198..SEC-203. Briefs P6-GL2-1..P6-GL2-7
+routes carry), `14 §Access` (the Role control), `26`, `28`, `17` SEC-198..SEC-204. Briefs P6-GL2-1..P6-GL2-7
 (`docs/tasks/P6-GITLAB2.md`). Reserved numbers C-1259..C-1270 (reserved, unused: C-1270). **No route is added**: every
 shape below extends a response or a body that exists. Additive in contract 1 for the manifest; the core that does
 not know a key refuses the package (`min_core`).
@@ -4761,15 +4761,20 @@ not know a key refuses the package (`min_core`).
   `metadata: { grant_id | rule_id, connection_id, app_id, package_id, version, from: { mode, tools: int },
   to: { mode, allowed: int, asks: int, blocked: int } }`, and the `plugin.approve` row's `grants_converted`,
   `rules_converted`, `rules_block_rewritten`, `rules_inert`. The law: no tool becomes allowed unless every old tool
-  that maps to it was allowed; its routes that had no old tool come with it. `GET /v1/agents/{agent}/grants` `converted_by_app` (C-413) keeps its shape and also
+  that maps to it was allowed; its routes that had no old tool come with it. An old id may map to several new tools
+  (`09 §10`; GitHub's `graphql_mutation`, GitLab's `git_push`): each new tool is judged on its own old tools. `GET /v1/agents/{agent}/grants` `converted_by_app` (C-413) keeps its shape and also
   lists converted rules by connection. The route-level upgrade comparison (`aurora-registry` diff) adds permission
   diff kinds: `Widening::RouteAdded { app, tool, route }` for a route added to a tool people may already allow
-  (including one that moves in from a fallback tool), carried in `widenings[]` as `{ kind: "route", detail: "<app>:
-  <tool> now also reaches <summary>" }`. A removed or identical route is not a widening.
+  (including one that moves in from a fallback tool), carried in `widenings[]` as `{ kind: "route_added", detail:
+  "<app>: <tool> now also reaches <summary>" }` (the kinds of `09 §10`: `route_added`, `role_gains_tool`, `role_added`,
+  `default_widened`, beside the existing `tool_reach`, `tool_escape`, `projection`, `refusal`, `scopes`, `new_tool` and the
+  rest; one set, named the same in both places). A removed or identical route is not a widening.
 - C-1267 **Roles in the permission diff and recompilation on activation** (`07 §A role grant`; amends C-1032).
-  `Widening::RoleGainsTool { app, role, tool }` (and `Widening::RoleAdded { app, role }` for a role wider than any
-  before, `Widening::DefaultWidened { app, tool }` for a tool that loses `approval` or becomes `default: "on"`),
-  as `widenings[]` `{ kind: "role", detail: "<app>: the role <name> now also allows <tool name>" }`. An uploaded or
+  `Widening::RoleGainsTool { app, role, tool }` (and `Widening::RoleAdded { app, role }` for a role the version adds,
+  listed so the review shows what people can now pick, `Widening::DefaultWidened { app, tool }` for a tool that loses
+  `default: off` or whose `approval: always` is dropped or turned into `ask` or nothing), as `widenings[]`
+  `{ kind: "role_gains_tool" | "role_added" | "default_widened", detail: "<app>: the role <name> now also allows <tool name>" }`
+  (the detail text of the other two reads accordingly). An uploaded or
   addon version with one is held like any widening; a built-in activates by itself with the audit row
   `plugin.auto_approved` naming the role changes (D-381). On every activation the API recompiles every role grant of
   the app's connections in the activation transaction (derived rules rewritten, `agent` invalidation per grant); a role
@@ -4781,7 +4786,10 @@ not know a key refuses the package (`min_core`).
   (`details`: `reason`, `method`, `path`, `app_id`) and `tool_default_off`; `403 push_too_many_refs` (a held push only; `details:
   { count, limit }`, `x-should-retry: false`; `CARD_PUSH_REFS_MAX` 50); a near miss is `403 blocked_by_policy`
   `app_untooled_blocked` with `details.near_route` (the route's name in words); `403 card_text_not_whole` and `403
-  tool_body_refused` for a raw card's body that does not fit or is not JSON. The `message` texts are agent-facing
+  tool_body_refused` for a raw card's body that does not fit or is not JSON. (SEC-204) A route's `answer_drop` (`09 §3.4`)
+  removes the named members at every depth of a successful JSON answer; one it cannot apply for certain (over 1 MiB, not
+  one JSON value, a repeated name) is withheld `502 tool_response_unprojectable`, as for `answer_shape` and `project`; the
+  `message` says that the answer held more than the agent may be given and nothing else. The `message` texts are agent-facing
   plain words with no internal id (D-483, `06 §Guidance responses`). **The push's update list:** read from the body
   prefix of a request that may match a `git: push` route with `push_updates`, at most `PUSH_UPDATES_PREFIX_MAX`
   (64 KiB after decoding; identity or `gzip` only); a list with a deletion, or one not read for certain, selects the
