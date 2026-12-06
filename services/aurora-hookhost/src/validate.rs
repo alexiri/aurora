@@ -183,6 +183,7 @@ pub fn validate(ctx: &Ctx<'_>, o: Outcome) -> Result<Outcome, CallError> {
                 link: s.link.clone(),
                 group: s.group.clone(),
                 source: SummarySource::Hook,
+                raw: false,
             }
             .clamp();
             return Ok(Outcome::Summarize(types::Summary {
