@@ -41,6 +41,8 @@ const REAL_STACK = [
   /add-people-journey\.spec\.ts$/,
   // (P6-ICH-4) Needs real Mattermost and GitLab CE too: scripts/e2e/instance-integrations.sh. Skipped without them.
   /instance-integrations-(mattermost|gitlab)\.spec\.ts$/,
+  // (P6-GL2-7) The screens of GitLab 2.0 on a throwaway stack with a real GitLab CE; skipped without AURORA_GL27_STATE.
+  /p6-gl2-7-gitlab2\.spec\.ts$/,
 ];
 
 // FIX-098: a project that runs against the PRODUCTION build (`next build` + `next start`), the only
