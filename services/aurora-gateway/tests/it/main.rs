@@ -30,6 +30,7 @@ mod policy_db;
 mod proxy;
 mod proxy_tls;
 mod proxy_wire;
+mod push_updates;
 
 mod refresh;
 mod refresh_proxy;

@@ -1020,7 +1020,9 @@ async fn cgi(
         .env("REMOTE_ADDR", "127.0.0.1")
         .env("CONTENT_LENGTH", body.len().to_string())
         // The server advertises `push-cert` (a signed push), and reads a gzip request body.
-        .env("GIT_CONFIG_COUNT", "3")
+        .env("GIT_CONFIG_COUNT", "4")
+        .env("GIT_CONFIG_KEY_3", "receive.advertisePushOptions")
+        .env("GIT_CONFIG_VALUE_3", "true")
         .env("GIT_CONFIG_KEY_2", "receive.certNonceSeed")
         .env("GIT_CONFIG_VALUE_2", "aurora-test-nonce-seed")
         .env("GIT_CONFIG_KEY_0", "uploadpack.allowFilter")

@@ -727,8 +727,9 @@ fn execute(
     let push_list = identified
         .filter(|i| i.route.is_some_and(|r| r.push_updates.is_some()))
         .map(|_| {
-            crate::apps::read_push(
+            crate::apps::push_list_for_card(
                 method.as_str(),
+                &app_path,
                 &param_headers,
                 body,
                 c.request.body_truncated,

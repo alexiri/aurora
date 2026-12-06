@@ -1603,7 +1603,15 @@ impl PolicyHandler {
         // a route that declares `push_updates`.
         let push_updates = identified
             .filter(|i| i.route.is_some_and(|r| r.push_updates.is_some()))
-            .map(|_| apps::read_push(method.as_str(), &param_headers, &body_prefix, truncated));
+            .map(|_| {
+                apps::push_list_for_card(
+                    method.as_str(),
+                    &app_path,
+                    &param_headers,
+                    &body_prefix,
+                    truncated,
+                )
+            });
         let tool = identified.map(|i| i.tool);
         ctx.tool_id = tool.map(|t| t.id.clone());
         ctx.route_id = identified.map(|i| i.route_id.to_owned());

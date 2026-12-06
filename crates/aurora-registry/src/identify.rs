@@ -563,6 +563,22 @@ pub fn read_push(
     aurora_policy::push::read_push_updates(content_type, joined.as_deref(), body_prefix, truncated)
 }
 
+/// (P6-GL2-3) The update list a push's card shows: the list [`read_push`] gives, and for the
+/// discovery of a push (which carries none and changes nothing) the empty list read for certain.
+#[must_use]
+pub fn push_list_for_card(
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body_prefix: &[u8],
+    truncated: bool,
+) -> aurora_policy::push::PushUpdates {
+    if is_push_discovery(method, path) {
+        return aurora_policy::push::PushUpdates::Read { commands: vec![] };
+    }
+    read_push(method, headers, body_prefix, truncated)
+}
+
 /// (P6-GL2-3) Some route of the app with `push_updates` may take the request: a push (a `POST`
 /// to a path git calls receive-pack, or its discovery) the app serves. The gateway then buffers
 /// the start of the body, enough to read the update list.

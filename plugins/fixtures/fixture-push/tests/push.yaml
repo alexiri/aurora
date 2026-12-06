@@ -1,7 +1,13 @@
 - name: the discovery of a push is Change code and changes nothing
   connection: { credentials: { token: "tk" } }
   request: { method: GET, url: "https://git.forge.example.test/o/r.git/info/refs?service=git-receive-pack" }
-  expect: { app: forge-demo, tool: change_code, upstream: { headers: { authorization: "Bearer tk" } } }
+  expect:
+    app: forge-demo
+    tool: change_code
+    upstream: { headers: { authorization: "Bearer tk" } }
+    summary:
+      fields:
+        Branches and tags: "No branch or tag is changed.\nA forced update looks like any update; no file is shown."
 - name: the probe of a large push is Change code and says nothing is changed
   connection: { credentials: { token: "tk" } }
   request:
