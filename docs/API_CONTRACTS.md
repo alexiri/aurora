@@ -4649,6 +4649,148 @@ Rules: `07 §Agent links across organizations` (Tasks).
   organizations allow it, link not paused), with their organization's name; each list capped
   at 200. No migration.
 
+### Phase 6 — P6-GITLAB2 (GitLab 2.0 and GitHub 3.0; D-572, D-573, SEC-198..SEC-203)
+
+Rule: `09 §3.4` (tools with routes, `roles`, `default`, `approval`, `fallback`, `replaces`, `refuse.paths`,
+`graphql_fields`, `push_updates`, the raw card), `09 §10` (activation, conversion), `07 §A tool that is off by default,
+and one that always asks`, `§A role grant`, `§Tool and route on the approval`, `06 §Per-request pipeline` steps 4 and 5,
+`§Approval holds`, `§Guidance responses`, `03 §Planned changes` (`grants.role_id`, `ask_changes`,
+`app_connections.max_role_id`, `route_id`), `05` (no route is added or removed; the rows below change what existing
+routes carry), `14 §Access` (the Role control), `26`, `28`, `17` SEC-198..SEC-203. Briefs P6-GL2-1..P6-GL2-7
+(`docs/tasks/P6-GITLAB2.md`). Reserved numbers C-1259..C-1270 (reserved, unused: C-1270). **No route is added**: every
+shape below extends a response or a body that exists. Additive in contract 1 for the manifest; the core that does
+not know a key refuses the package (`min_core`).
+
+- C-1259 **The app catalogue and detail** (`GET /v1/apps`, `GET /v1/apps/{app}`; amends C-414, C-1042).
+  `AppDetail.tools` is the list of **tools**, each
+  `Tool = { id, name, description, group: "read"|"write", default: "on"|"off", approval: "ask"|"always"|null,
+  fallback: bool, routes: ToolRoute[] }` where
+  `ToolRoute = { id, summary: string, methods: string[], path: string, push?: "no_delete"|"delete_or_unreadable",
+  graphql_fields?: string[] }` (`summary` is the route's one sentence in a person's words, falling back to the card
+  title; `path` is the pattern, shown as technical detail; a route of a fallback tool has the family path).
+  `default` and `approval` are always present (`"on"` and `null` for a tool that has neither). `AppDetail` also carries
+  `roles: AppRole[]` (empty when the app declares none) with `AppRole = { id, name, description, tools: string[]
+  }` (tool ids, ordered from the narrowest role to the widest, the order being the manifest's) and
+  `AppSummary.has_roles: bool`. An old-style tool is returned with one route whose `id` equals the tool's.
+  `permission_hints` (C-1031) and `summary` count tools. The list is read from the active snapshot; `routes` is
+  absent from `GET /v1/apps` items (detail only).
+- C-1260 **A role grant** (`PUT /v1/agents/{agent}/grants/connections/{conn}`, `POST /v1/connections/{id}/grants`;
+  amends C-980, C-504). Body `{ mode: "role", role_id: string, ask_changes: bool, allow_tools?: string[],
+  ask_timeout_secs? }`. The response `ConnectionGrant` gains `role_id: string | null`, `ask_changes: bool | null`
+  and, for `mode = role`, `role: { id, name }` and the expanded effect `compiled: { allowed: string[], asks:
+  string[] }` (tool ids, as the rules above compile them, `07 §A role grant`; informational, never written back).
+  `GET /v1/agents/{agent}/grants` items carry the same. **Refusals (422, standard envelope):**
+  `role_unknown` (`details: { role_id, app_id }`: not a role of the app's active version), `roles_not_supported`
+  (`details: { app_id }`: the app declares no roles), `role_grant_invalid` (`details.fields`: `allow_tools` names a
+  tool outside the role's write group or an `approval: always` tool, or `ask_tools` is not empty),
+  `tool_always_asks` (`details: { tool_id }`: an `approval: always` tool in `allow_tools` of a custom grant, C-1262),
+  `above_account_limit` (existing; for a role above the organization account's `max_role_id` it adds
+  `details: { limit_role_id, role_id }`, and for the level it keeps `details.limit`; always with `who_can`). `mode:
+  "role"` with `level` is refused `invalid_request`; `level` is still accepted for any app and expands as C-980
+  says. `AgentAccess` (C-917) gains `level: "role"` (beside `read|ask|act|custom|use`) with
+  `role?: { id, name }` and `ask_changes?: bool`; for a role grant `always_allowed` lists `allow_tools`. `Account`
+  gains `roles?: { id, name, description }[]` (the roles the account may still be given, cut to `max_role_id`).
+  Audit: `grant.create`/`grant.update` rows carry `{ mode: "role", role_id, ask_changes }`; the limit
+  lowering of C-1261 audits `via: "limit"`.
+- C-1261 **The organization account's role limit** (`PATCH /v1/connections/{id}` on an organization's connection,
+  org owner/admin; `GET /v1/connections/{id}/limit-preview`; amends C-990). The body takes
+  `{ limit?: "read"|"ask"|"act", max_role_id?: string | null }`; `Connection` and `Account` carry `max_role_id: string
+  | null` next to `limit` (present only for an organization's account of an app that declares roles). Refusals:
+  `role_unknown` and `roles_not_supported` as C-1260. A role-limit that is lowered lowers the saved role grants above
+  it **in the same transaction** (each becomes the widest role not above the limit, keeping `ask_changes`, with
+  `allow_tools` cut to what that role lists; audited `via: "limit"`, SEC-131), and `limit-preview` answers
+  `{ lowered: [{ agent, workspace, from, to }] }` with `from`/`to` as the role names for a role change. `levels` of an
+  account (C-917) are cut by `limit` as before; `roles` by `max_role_id`. A `max_role_id` that names a role the
+  active version no longer has reads as the narrowest role. No limit means the account's roles are all of them.
+- C-1262 **Tool defaults in decisions** (`07 §A tool that is off by default, and one that always asks`; amends C-1043).
+  (a) `default: "off"`: a tool outside every whole-connection allow; a request for it with no allow naming the tool
+  is `block`, `403 blocked_by_policy` with `details.reason = "tool_default_off"`, and the simulator's trace entry
+  `{ rule_logical_id: nil, rule_name: "Off unless turned on", source: "default", matched: true, reason:
+  "tool_default_off" }`. (b) `approval: "always"`: `needs_approval` even when a rule names the tool; the hold's
+  `rule_name` is "This app asks before this action"; `Approval.asked_by` is `{ kind: "package", app_id, tool_id,
+  always: true }`; `can_always_allow` is `false`; `POST /v1/approvals/{id}/decision` with `always` is `422
+  always_not_available` (existing code); the simulator adds `{ rule_logical_id: nil, rule_name: "App always asks",
+  source: "default", matched: true, reason: "package_always_ask" }`. (c) The access table offers `ask` and `block`
+  for an `always` tool: `PUT …/grants/…` with the tool in `allow_tools` is `422 tool_always_asks`; a stored custom
+  grant that has it there compiles it into the ask rule. No new route; `ToolTags` (snapshot) gain `default_off`,
+  `ask_always`.
+- C-1263 **The effective view and "What exactly" per tool, with routes** (`GET /v1/agents/{agent}/effective`,
+  `GET /v1/agents/{agent}/apps/{app}/access`; amends C-934, C-351). Each tool entry gains `default: "on"|"off"`,
+  `approval: "ask"|"always"|null` and `routes: [{ route_id, summary, methods, path, decision?, reason? }]`; the
+  tool's `decision` is the one of its first route that no pre-rule check blocks, and a route whose result differs
+  (scopes the account lacks, a read-only connection) carries its own `decision` and `reason`. For `default: "off"`
+  with no naming rule `decision` is `block` and `reason = { layer: "package", label: "Off until someone turns it
+  on." }`; for `approval: "always"` it is `ask` and `reason = { layer: "package", label: "A person always decides
+  this." }`. A role grant adds `reason.layer = "role"` with `label` "<Role>: <Ask before changes|Change without
+  asking>". `reason.layer` is `limit|workspace_rule|org_rule|organization|package|role`. Computed with the shared
+  identification function (`aurora-registry`), the C-930 code, one synthetic request per route; a test asserts the two
+  routes agree. The `own` field (C-934) keeps the agent's saved choice for the tool.
+- C-1264 **The approval record names tool and route** (`GET /v1/approvals`, `/pending`, `/stream`, the transcript
+  events; amends C-982, C-983). `Approval` gains `route_id: string | null` (next to `tool_id`),
+  `route: { id, title } | null` (`title` is the route's card title, or for a fallback tool the raw card's), and
+  `sentence.action` reads from the **route's** card title when the package provides one, else the tool's name.
+  `Approval.asked_by` of kind `package` gains `always: bool` (C-1262). `card` rows for the push card are the existing
+  `ApprovalSummary` fields, one row per ref (`created|updated|deleted <name>`) and the fixed line; the raw card's
+  rows are `Method`, `Path`, `Query` and `Body` (each whole, untrusted plain text; a body is a block). Nothing in
+  `ApprovalSummary` changes shape. The audit rows `approval.decided`, `approval.expired` and the transcript events
+  carry `route_id` with `tool_id`. Migration: `approvals.route_id` (`03 §Planned changes`).
+- C-1265 **"Always allow" names its coverage; the request log names the route** (amends C-982, C-1043).
+  `Approval` gains `always_allow?: { tool: { id, name }, covers: string }` when `can_always_allow` is true:
+  `covers` is the tool's one-sentence description from the catalogue (C-1259) ("comments, discussions and replies
+  on issues, merge requests and commits"), which the card writes as "Always allow: <Tool name> — <covers>". The
+  decision answer `always_applied` (C-982) adds `covers`. It moves **the tool** (never a route), and for a role
+  grant adds it to the grant's `allow_tools` (C-1260). `GET /v1/workspaces/{ws}/activity` (the request-log rows) gains `route_id` next to `tool_id` on each
+  request item, and the `decision` filter and field accept the values `app_path_refused`, `tool_default_off`,
+  `push_too_many_refs` (`03 §request_log`). The existing filters stay; `route_id` is a field and a filter
+  (`?route_id=`), not a metric label.
+- C-1266 **Package activation impact with conversion counts** (`GET /v1/admin/plugins/{id}`, `POST …/approve`;
+  amends C-340, C-412, C-413, C-1032). `PluginImpact` gains, for a version whose tool ids differ from the active
+  one's: `tools_converted: { from: int, to: int }` per app in `PluginImpactApp`, and the counts
+  `grants_to_convert` (existing, now also **custom** grants of apps whose tools were renamed or merged),
+  `rules_to_convert` (rules made by Always allow), `rules_inert` (hand-written rules naming ids that map to no new
+  tool: they match nothing afterwards and are listed in the warnings panel), `grants_asking_more: int` (grants
+  where a tool of the new version asks where the old did not: **Merge** and **Delete or overwrite** under a converted
+  full grant, an `approval: always` tool), each with `by_app` and `grant_workspaces`, counts only. A version with
+  `grants_to_convert > 0` is held `pending_approval` with `status_reason = "converts_grants"` (never auto-activated,
+  built-ins included, C-412). `approve` converts in the activation transaction by the law of `07 §A role grant`
+  (a tool is Allowed if all its old tools were, Asks you if at least one was Allowed or Asks you, blocked otherwise;
+  full grants stay full; `always` tools never Allowed), one `grant.converted_by_app` row per grant or rule with
+  `metadata: { grant_id | rule_id, connection_id, app_id, package_id, version, from: { mode, tools: int },
+  to: { mode, allowed: int, asks: int, blocked: int } }`, and the `plugin.approve` row's `grants_converted`,
+  `rules_converted`, `rules_inert`. `GET /v1/agents/{agent}/grants` `converted_by_app` (C-413) keeps its shape and also
+  lists converted rules by connection. The route-level upgrade comparison (`aurora-registry` diff) adds permission
+  diff kinds: `Widening::RouteAdded { app, tool, route }` for a route added to a tool people may already allow
+  (including one that moves in from a fallback tool), carried in `widenings[]` as `{ kind: "route", detail: "<app>:
+  <tool> now also reaches <summary>" }`. A removed or identical route is not a widening.
+- C-1267 **Roles in the permission diff and recompilation on activation** (`07 §A role grant`; amends C-1032).
+  `Widening::RoleGainsTool { app, role, tool }` (and `Widening::RoleAdded { app, role }` for a role wider than any
+  before, `Widening::DefaultWidened { app, tool }` for a tool that loses `approval` or becomes `default: "on"`),
+  as `widenings[]` `{ kind: "role", detail: "<app>: the role <name> now also allows <tool name>" }`. An uploaded or
+  addon version with one is held like any widening; a built-in activates by itself with the audit row
+  `plugin.auto_approved` naming the role changes (D-381). On every activation the API recompiles every role grant of
+  the app's connections in the activation transaction (derived rules rewritten, `agent` invalidation per grant); a role
+  that loses a tool narrows grants silently; a role the version drops converts its grants to `custom` with the tools
+  the role had that still exist (`grant.converted_by_app`, `from.mode = "role"`). The dashboard's grant notice reads
+  "Access for <app> changed with an update".
+- C-1268 **Gateway refusals, texts and the push** (`06 §Per-request pipeline` steps 4 and 5, `§Approval holds`,
+  `§Guidance responses`). New codes and reasons: `403 blocked_by_policy` with `details.reason` `app_path_refused`
+  (`details`: `reason`, `method`, `path`, `app_id`) and `tool_default_off`; `403 push_too_many_refs` (`details:
+  { count, limit }`, `x-should-retry: false`; `CARD_PUSH_REFS_MAX` 50); a near miss is `403 blocked_by_policy`
+  `app_untooled_blocked` with `details.near_route` (the route's name in words); `403 card_text_not_whole` and `403
+  tool_body_refused` for a raw card's body that does not fit or is not JSON. The `message` texts are agent-facing
+  plain words with no internal id (D-483, `06 §Guidance responses`). **The push's update list:** read from the body
+  prefix of a request that may match a `git: push` route with `push_updates`, at most `PUSH_UPDATES_PREFIX_MAX`
+  (64 KiB after decoding; identity or `gzip` only); a list with a deletion, or one not read for certain, selects the
+  `delete_or_unreadable` route (**Delete or overwrite**), never the `no_delete` one; more than 50 commands is
+  refused. Constants live in `02 §Limits`. No `/v1` route changes; the gateway answers the agent.
+- C-1269 **The simulator names the route** (`POST /v1/workspaces/{ws}/policy/simulate`; amends C-350, C-1043). The
+  request may carry a `body` and `content_type` as today; `Simulation` gains `route_id: string | null` next to the
+  tool, `near_route: string | null`, `fallback: bool`, and the trace reasons of C-1262 and `app_path_refused`; the
+  trace says which check refused a request before any rule, in the order of `07 §A tool that is off by default, and one
+  that always asks` (refused paths, near miss, `block_untooled`, read-only, scopes). `guidance_code` is
+  `app_path_refused`, `tool_default_off` or `app_untooled_blocked` for those verdicts. A dry run never holds.
+- C-1270 (reserved, unused).
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

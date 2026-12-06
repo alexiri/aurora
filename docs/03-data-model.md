@@ -2173,6 +2173,38 @@ lane has taken this number when the brief is placed, it takes the next free one 
 |---|---|---|---|
 | known_issue_text, known_issue_by, known_issue_at | text null, uuid null FK→users (set null), timestamptz null | the published known issue (C-1205); migration `000302` | 6 (P6-FRIC-4) |
 
+#### Roles, routes and the account's role limit (phase 6, P6-GITLAB2, D-572, D-573, C-1260, C-1261, C-1264, C-1265, SEC-202, SEC-203)
+One migration, placed by P6-GL2-4 (and P6-GL2-1 for the log columns; the later brief takes the next free number and says so in its report), which
+moves these rows into the level-3 sections above in the same commit. The gateway role's grants are unchanged apart from the two columns it already
+writes (`request_log` insert; `approvals` insert and status update): it gains no new table and reads no new column of `grants`
+or `app_connections` beyond what the snapshot already carries.
+
+**`grants`**: changed and added columns.
+| Planned column | Type | Notes | Phase |
+|---|---|---|---|
+| mode | (existing CHECK in (`full`,`custom`)) | gains **`role`** (connections only). For `role`, `allow_tools` holds only the always-allowed exceptions of an Ask-before-changes role (tools of the role's write group, never one with `approval: always`) and `ask_tools` is `{}`; the compiled rules are in `07 §A role grant` | 6 (P6-GITLAB2, D-572) |
+| role_id | text null | the id of a role in the app's `roles` (`09 §3.4`); not a foreign key (roles live in the manifest). Not null if and only if `mode = 'role'` (CHECK). The tools it names are read from the snapshot at compile time, so an activation that changes a role recompiles the grant (`07`) | 6 (P6-GITLAB2, D-572) |
+| ask_changes | bool null | for `role`: `true` = **Ask before changes**, `false` = **Change without asking** (D-344); null for other modes (CHECK: not null iff `mode = 'role'`). No effect for a role without write tools | 6 (P6-GITLAB2, D-573) |
+
+The existing CHECK that a custom grant has at least one tool does not apply to a role grant; a role grant is valid with both lists empty. The unique
+`(agent_id, connection_id)` is unchanged. `derived_rules.source_kind = 'grant'` rows of a role grant are rewritten on every activation of a
+package version that changes the app's roles or tool defaults, in the activation transaction.
+
+**`app_connections`**: added column.
+| Planned column | Type | Notes | Phase |
+|---|---|---|---|
+| max_role_id | text null | next to `limit_level` (C-990): the widest **role** an agent may be given on an organization's account of an app that declares roles (C-1261). Set only for organization scope (`workspace_id IS NULL`) and only when the app has roles, null otherwise (null = no role limit beyond `limit_level`). Not a foreign key; a value that the active version's roles no longer contain is read as the **narrowest** role. `access` and `limit_level` stay as they are and keep being what the gateway enforces for read and write; the role limit is enforced by the API when a grant is written, and lowering it lowers the grants above it in the same transaction | 6 (P6-GITLAB2, D-572) |
+
+**`request_log`** (the partitioned parent) and **`approvals`**: added column.
+| Planned column | Type | Notes | Phase |
+|---|---|---|---|
+| route_id | text null | next to `tool_id`: the route inside the tool that matched (`09 §3.4`); null with no tool; for an old-style tool equal to `tool_id`. Audit only, no decision reads it from the log. Added on the parent so every partition inherits it; ≤ 128 bytes, cut as the other gateway-written strings (`06 §Telemetry`). On `approvals` it is set at the hold with `tool_id` and survives the approval's history, no FK | 6 (P6-GITLAB2, D-572) |
+| decision (`request_log`) | (existing CHECK, `RequestDecision`) | gains `app_path_refused` (`refuse.paths`), `tool_default_off` (`07 §A tool that is off by default`) and `push_too_many_refs` (`06 §Per-request pipeline` step 4); the migration adds them to the CHECK and a test compares the list (`06 §Telemetry`) | 6 (P6-GITLAB2, D-573) |
+| approvals.summary | (existing jsonb `ApprovalSummary`) | the card may carry the raw-card rows and the push card's ref rows (`06 §The raw card, always holds and the push card`); the shape is the existing field list, so no schema change | 6 (P6-GITLAB2, D-572) |
+
+`audit_log` needs no column: `grant.converted_by_app` rows carry the mapped tool counts in `metadata`, and `approval.decided` rows carry `route_id`
+next to `tool_id` (`07 §Audit and logs`). No change to `app_instances` or `plugin_packages` (the `converts_grants` status reason exists, C-412).
+
 #### `secrets` (additional LLM providers; phase 5, D-138)
 | Planned column | Type | Notes | Phase |
 |---|---|---|---|
