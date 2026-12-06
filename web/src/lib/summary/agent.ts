@@ -1,5 +1,6 @@
 import type { Account } from "@/lib/api/accounts";
 import { healthClause, needsAttention } from "@/lib/account-health";
+import { isNarrowestRole, roleName, rolesOf } from "@/lib/accounts";
 
 import { askSentence, reachSentence, type InternetAccess } from "./internet";
 
@@ -80,14 +81,32 @@ export function agentSummary({ agent, agentId, accounts, internet, welcome }: Ag
   const broken = given.filter(needsAttention);
   const usable = given.filter((a) => !needsAttention(a));
 
-  const level = (a: Account) => entry(a)?.level ?? "use";
+  // (P6-GL2-4B, C-1260) A role entry reads as the level it behaves as: the narrowest role reads, a wider one asks or acts.
+  const roleOf = (a: Account) => {
+    const e = entry(a);
+    return e?.level === "role" && e.role_id ? e : undefined;
+  };
+  const level = (a: Account) => {
+    const r = roleOf(a);
+    if (!r) return entry(a)?.level ?? "use";
+    return isNarrowestRole(a, r.role_id) ? "read" : r.ask_changes === false ? "act" : "ask";
+  };
+  const asRole = (a: Account) => {
+    const r = roleOf(a);
+    if (!r || isNarrowestRole(a, r.role_id)) return "";
+    if (!rolesOf(a).some((x) => x.id === r.role_id)) return "";
+    const n = roleName(a, r.role_id);
+    return `, as ${/^[aeiou]/i.test(n) ? "an" : "a"} ${n}`;
+  };
   // (access summary) A send-only app (the Outgoing webhook) has nothing to read: it is "can send to …", never "can read".
   const isSend = (a: Account) => a.app?.send_only === true && (level(a) === "ask" || level(a) === "act");
   const sending = usable.filter(isSend);
   const rest = usable.filter((a) => !isSend(a));
   const reads = rest.filter((a) => level(a) !== "custom");
-  const asking = rest.filter((a) => level(a) === "ask");
-  const acting = rest.filter((a) => level(a) === "act");
+  const asking = rest.filter((a) => level(a) === "ask" && !roleOf(a));
+  const acting = rest.filter((a) => level(a) === "act" && !roleOf(a));
+  const roleAsking = rest.filter((a) => level(a) === "ask" && roleOf(a));
+  const roleActing = rest.filter((a) => level(a) === "act" && roleOf(a));
   const custom = rest.filter((a) => level(a) === "custom");
 
   const out: string[] = [];
@@ -110,6 +129,13 @@ export function agentSummary({ agent, agentId, accounts, internet, welcome }: Ag
   }
 
   if (acting.length > 0) out.push(`${subject()} can change ${nameList(unique(acting.map((a) => name.get(a)!)))} without asking.`);
+
+  // A role names itself: "It asks you before changing anything in GitLab, as a Contributor."
+  for (const a of roleAsking) {
+    const always = unique((entry(a)?.always_allowed ?? []).map((x) => x.name));
+    out.push(`${subject()} asks you before changing anything in ${name.get(a)!}${asRole(a)}${always.length > 0 ? `, except ${exceptions(always)}` : ""}.`);
+  }
+  for (const a of roleActing) out.push(`${subject()} can change ${name.get(a)!} without asking${asRole(a)}.`);
 
   for (const a of custom) out.push(`In ${name.get(a)!} ${out.length === 0 ? agent : "it"} has custom access.`);
 

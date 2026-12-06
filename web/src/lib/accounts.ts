@@ -34,15 +34,57 @@ export function levelSentence(level: Level, agent: string, sendOnly = false): st
   }
 }
 
+/** (P6-GL2-4B, C-1259) An app's roles, narrowest first; an answer from an older API has none and the three choices stay. */
+export type RoleInfo = { id: string; name: string; description: string; tools: string[] };
+export function rolesOf(account: { roles?: RoleInfo[] | null } | undefined): RoleInfo[] {
+  return account?.roles ?? [];
+}
+export function hasRoles(account: { roles?: RoleInfo[] | null } | undefined): boolean {
+  return rolesOf(account).length > 0;
+}
+
+/** A role picked in a control: the role and the "Ask before changes" choice (never shown for the narrowest role). */
+export type RolePick = { roleId: string; ask: boolean };
+
+/** The role's name for people; never its id (a role that is gone reads "A role"). */
+export function roleName(account: { roles?: RoleInfo[] | null } | undefined, roleId: string | null | undefined): string {
+  return rolesOf(account).find((r) => r.id === roleId)?.name ?? "A role";
+}
+
+/** The narrowest role has nothing to change, so it has no "ask" choice (Reader is Read only). */
+export function isNarrowestRole(account: { roles?: RoleInfo[] | null } | undefined, roleId: string | null | undefined): boolean {
+  const roles = rolesOf(account);
+  return roles.length > 0 && roles[0]!.id === roleId;
+}
+
+/** The `PUT` body of a role pick: `mode: "role"` with the ask choice (a narrowest role always says "ask"). */
+export function roleBody(account: { roles?: RoleInfo[] | null }, pick: RolePick): { mode: "role"; role_id: string; ask_changes: boolean } {
+  return { mode: "role", role_id: pick.roleId, ask_changes: isNarrowestRole(account, pick.roleId) ? true : pick.ask };
+}
+
+/** The first role (Reader) with Ask before changes: where a control starts. */
+export function defaultRolePick(account: { roles?: RoleInfo[] | null }): RolePick | null {
+  const first = rolesOf(account)[0];
+  return first ? { roleId: first.id, ask: true } : null;
+}
+
+/** What a saved role entry reads as: "Contributor, asks first", "Contributor, changes without asking", "Reader". */
+export function roleEntryLabel(account: { roles?: RoleInfo[] | null } | undefined, entry: Pick<AgentAccess, "role_id" | "ask_changes">): string {
+  const name = roleName(account, entry.role_id);
+  if (isNarrowestRole(account, entry.role_id)) return name;
+  return `${name}, ${entry.ask_changes === false ? "changes without asking" : "asks first"}`;
+}
+
 /** What one agent's entry says in the row: "Daneel · Read only". */
-export function entryText(entry: AgentAccess, account?: Pick<Account, "ref" | "levels"> & Partial<Pick<Account, "app">>): string {
+export function entryText(entry: AgentAccess, account?: (Pick<Account, "ref" | "levels"> & Partial<Pick<Account, "app" | "roles">>) | undefined): string {
   switch (entry.level) {
     case "read":
     case "ask":
     case "act":
       return `${entry.agent.name} · ${levelLabel(entry.level, account?.app?.send_only === true)}`;
+    case "role":
+      return `${entry.agent.name} · ${roleEntryLabel(account, entry)}`;
     case "custom":
-    case "role": // the words of a role entry are P6-GL2-4B's
       return `${entry.agent.name} · Custom`;
     case "use":
       // A read-only app has no levels and the grant level `use`: the pill still says "Read only".

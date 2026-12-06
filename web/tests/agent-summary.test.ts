@@ -221,3 +221,34 @@ describe("Welcome's reach clause (firstday-5)", () => {
     ]);
   });
 });
+
+describe("(P6-GL2-4B) a role in the summary", () => {
+  const ROLES = [
+    { id: "reader", name: "Reader", description: "", tools: [] },
+    { id: "contributor", name: "Contributor", description: "", tools: [] },
+    { id: "maintainer", name: "Maintainer", description: "", tools: [] },
+  ];
+  const withRole = (role_id: string, ask_changes: boolean | null, always: string[] = []) => {
+    const a = acct("GitLab", { level: "read", always }) as unknown as { agents: Record<string, unknown>[]; roles: unknown };
+    a.roles = ROLES;
+    Object.assign(a.agents[0]!, { level: "role", role_id, ask_changes });
+    return a as unknown as Account;
+  };
+  it("names the role, or reads it when it is the narrowest, never an id", () => {
+    expect(sum([withRole("reader", true)])).toEqual(["Daneel can read GitLab.", "It can reach any website."]);
+    expect(sum([withRole("contributor", true)])).toEqual([
+      "Daneel can read GitLab.",
+      "It asks you before changing anything in GitLab, as a Contributor.",
+      "It can reach any website.",
+    ]);
+    expect(sum([withRole("contributor", true, ["Comment"])])).toContain("It asks you before changing anything in GitLab, as a Contributor, except Comment.");
+    expect(sum([withRole("maintainer", false)])).toContain("It can change GitLab without asking, as a Maintainer.");
+  });
+  it("an answer that carries no roles still reads without an id", () => {
+    const a = withRole("contributor", true) as unknown as { roles?: unknown };
+    delete a.roles;
+    // Without roles nothing is known to be narrow: the account is treated as asking, with no role named and no id.
+    expect(sum([a as Account]).join(" ")).toContain("asks you before changing anything in GitLab.");
+    expect(sum([a as Account]).join(" ")).not.toContain("contributor");
+  });
+});
