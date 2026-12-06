@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -16 1080 582" width="1080" height="582" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">How a request leaves an Aurora agent, in six steps</title>
+  <desc id="d">1: the agent sends a request without any credential; the gateway is its only way out. The gateway works out which agent is asking and checks the rules. 2: when the rules say so, it asks a person. 3: the person answers. 4: only then the gateway reads the real credential from the secret store. 5: it sends the request with the credential to the app or model. 6: the answer goes back to the agent.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#3ED0B7"/>
+    </marker>
+  </defs>
+
+  <!-- The diagram carries its own background, so it reads the same on a light and on a dark page. -->
+  <rect x="0" y="-16" width="1080" height="582" rx="16" fill="#0E1525"/>
+
+  <!-- A person answers -->
+  <rect x="366" y="8" width="350" height="96" rx="12" fill="#1A2333" stroke="#3A4558"/>
+  <text x="382" y="30" font-size="11" fill="#A7B1C2" letter-spacing=".4">IN MATTERMOST, THE DASHBOARD OR ON YOUR PHONE</text>
+  <text x="382" y="53" font-size="14" font-weight="600" fill="#E8ECF3">Daneel wants to merge !91 into main</text>
+  <rect x="382" y="66" width="92" height="26" rx="6" fill="#3ED0B7"/>
+  <text x="428" y="83.5" font-size="12" font-weight="600" fill="#06211E" text-anchor="middle">Allow once</text>
+  <rect x="482.5" y="66.5" width="100" height="25" rx="6" fill="none" stroke="#3A4558"/>
+  <text x="532.5" y="83.5" font-size="12" fill="#E8ECF3" text-anchor="middle">Always allow</text>
+  <rect x="591.5" y="66.5" width="58" height="25" rx="6" fill="none" stroke="#3A4558"/>
+  <text x="620.5" y="83.5" font-size="12" fill="#E8ECF3" text-anchor="middle">Block</text>
+
+  <!-- 2: the gateway asks; 3: the person answers -->
+  <path d="M500 164 V109" stroke="#3ED0B7" stroke-width="1.8" fill="none" marker-end="url(#arrow)"/>
+  <circle cx="500" cy="138" r="10" fill="#3ED0B7"/>
+  <text x="500" y="142.5" font-size="12" font-weight="700" fill="#06211E" text-anchor="middle">2</text>
+  <text x="482" y="142" font-size="11.5" fill="#A7B1C2" text-anchor="end">asks, when your rules say so</text>
+  <path d="M582 108 V163" stroke="#3ED0B7" stroke-width="1.8" fill="none" marker-end="url(#arrow)"/>
+  <circle cx="582" cy="134" r="10" fill="#3ED0B7"/>
+  <text x="582" y="138.5" font-size="12" font-weight="700" fill="#06211E" text-anchor="middle">3</text>
+  <text x="600" y="138" font-size="11.5" fill="#A7B1C2">the person answers</text>
+
+  <!-- The agent's computer -->
+  <rect x="16" y="190" width="290" height="216" rx="14" fill="#131A28" stroke="#6B7689" stroke-width="1.4" stroke-dasharray="6 5"/>
+  <text x="34" y="220" font-size="16" font-weight="700" fill="#E8ECF3">The agent's computer</text>
+  <text x="34" y="238" font-size="12" fill="#A7B1C2">a sandbox of its own, with a home that stays</text>
+  <rect x="34" y="254" width="254" height="44" rx="8" fill="#1A2333" stroke="#3A4558"/>
+  <text x="48" y="273" font-size="13" font-weight="600" fill="#E8ECF3">Coding agent</text>
+  <text x="48" y="289" font-size="11" fill="#A7B1C2">Claude Code, Codex, Pi, goose or OpenCode</text>
+  <rect x="34" y="306" width="254" height="44" rx="8" fill="#1A2333" stroke="#3A4558"/>
+  <text x="48" y="325" font-size="13" font-weight="600" fill="#E8ECF3">Its work</text>
+  <text x="48" y="341" font-size="11" fill="#A7B1C2">files, memory, skills, running programs</text>
+  <text x="34" y="375" font-size="12.5" font-weight="600" fill="#3ED0B7">No real credentials inside.</text>
+  <text x="34" y="392" font-size="12.5" font-weight="600" fill="#3ED0B7">No network except the gateway.</text>
+  <text x="161" y="428" font-size="11.5" fill="#A7B1C2" text-anchor="middle">or your own agent, on a laptop or in CI</text>
+
+  <!-- 1: the request, without the key -->
+  <path d="M310 276 H402" stroke="#3ED0B7" stroke-width="1.8" fill="none" marker-end="url(#arrow)"/>
+  <circle cx="354" cy="276" r="10" fill="#3ED0B7"/>
+  <text x="354" y="280.5" font-size="12" font-weight="700" fill="#06211E" text-anchor="middle">1</text>
+  <text x="356" y="244" font-size="11.5" fill="#A7B1C2" text-anchor="middle">request</text>
+  <text x="356" y="258" font-size="11.5" font-weight="600" fill="#E8ECF3" text-anchor="middle">without the key</text>
+
+  <!-- 6: the answer, back to the agent -->
+  <path d="M402 322 H311" stroke="#3ED0B7" stroke-width="1.8" stroke-dasharray="5 4" fill="none" marker-end="url(#arrow)"/>
+  <circle cx="358" cy="322" r="10" fill="#3ED0B7"/>
+  <text x="358" y="326.5" font-size="12" font-weight="700" fill="#06211E" text-anchor="middle">6</text>
+  <text x="356" y="348" font-size="11.5" fill="#A7B1C2" text-anchor="middle">the answer</text>
+
+  <!-- Gateway -->
+  <rect x="406" y="168" width="270" height="260" rx="14" fill="#103230" stroke="#3ED0B7" stroke-width="1.6"/>
+  <text x="424" y="196" font-size="16" font-weight="700" fill="#E8ECF3">Gateway</text>
+  <text x="658" y="196" font-size="11.5" fill="#A7B1C2" text-anchor="end">what it does with request 1</text>
+
+  <rect x="420" y="208" width="242" height="46" rx="8" fill="#1A2333" stroke="#1F5650"/>
+  <text x="434" y="227" font-size="13" font-weight="600" fill="#E8ECF3">Who is asking?</text>
+  <text x="434" y="243" font-size="11" fill="#A7B1C2">the agent, the conversation, the turn</text>
+
+  <rect x="420" y="260" width="242" height="46" rx="8" fill="#1A2333" stroke="#1F5650"/>
+  <text x="434" y="279" font-size="13" font-weight="600" fill="#E8ECF3">Is it allowed?</text>
+  <text x="434" y="295" font-size="11" fill="#A7B1C2">what this agent was given, and the rules</text>
+
+  <rect x="420" y="312" width="242" height="46" rx="8" fill="#1A2333" stroke="#1F5650"/>
+  <text x="434" y="331" font-size="13" font-weight="600" fill="#E8ECF3">Should a person decide?</text>
+  <text x="434" y="347" font-size="11" fill="#A7B1C2">the request waits for the answer</text>
+  <text x="650" y="331" font-size="10.5" font-weight="600" fill="#3ED0B7" text-anchor="end">steps 2, 3</text>
+
+  <rect x="420" y="364" width="242" height="46" rx="8" fill="#1A2333" stroke="#1F5650"/>
+  <text x="434" y="383" font-size="13" font-weight="600" fill="#E8ECF3">Add the real credential</text>
+  <text x="434" y="399" font-size="11" fill="#A7B1C2">only now, then send it on</text>
+  <text x="650" y="383" font-size="10.5" font-weight="600" fill="#3ED0B7" text-anchor="end">steps 4, 5</text>
+
+  <!-- 5: the request, with the key -->
+  <path d="M680 276 H772" stroke="#3ED0B7" stroke-width="1.8" fill="none" marker-end="url(#arrow)"/>
+  <circle cx="724" cy="276" r="10" fill="#3ED0B7"/>
+  <text x="724" y="280.5" font-size="12" font-weight="700" fill="#06211E" text-anchor="middle">5</text>
+  <text x="726" y="244" font-size="11.5" fill="#A7B1C2" text-anchor="middle">request</text>
+  <text x="726" y="258" font-size="11.5" font-weight="600" fill="#E8ECF3" text-anchor="middle">with the key</text>
+
+  <!-- 6: the answer, from the app -->
+  <path d="M772 322 H681" stroke="#3ED0B7" stroke-width="1.8" stroke-dasharray="5 4" fill="none" marker-end="url(#arrow)"/>
+  <circle cx="728" cy="322" r="10" fill="#3ED0B7"/>
+  <text x="728" y="326.5" font-size="12" font-weight="700" fill="#06211E" text-anchor="middle">6</text>
+  <text x="726" y="348" font-size="11.5" fill="#A7B1C2" text-anchor="middle">the answer</text>
+
+  <!-- Apps and models -->
+  <rect x="776" y="190" width="288" height="216" rx="14" fill="#131A28" stroke="#3A4558" stroke-width="1.4"/>
+  <text x="794" y="220" font-size="16" font-weight="700" fill="#E8ECF3">Apps and models</text>
+  <text x="794" y="238" font-size="12" fill="#A7B1C2">what the agent works with</text>
+  <g font-size="12" fill="#E8ECF3" text-anchor="middle">
+    <rect x="794" y="254" width="76" height="28" rx="14" fill="#1A2333" stroke="#3A4558"/><text x="832" y="272.5">GitLab</text>
+    <rect x="878" y="254" width="76" height="28" rx="14" fill="#1A2333" stroke="#3A4558"/><text x="916" y="272.5">GitHub</text>
+    <rect x="962" y="254" width="84" height="28" rx="14" fill="#1A2333" stroke="#3A4558"/><text x="1004" y="272.5">Jira</text>
+    <rect x="794" y="290" width="118" height="28" rx="14" fill="#1A2333" stroke="#3A4558"/><text x="853" y="308.5">Microsoft 365</text>
+    <rect x="920" y="290" width="126" height="28" rx="14" fill="#1A2333" stroke="#3A4558"/><text x="983" y="308.5">Google Workspace</text>
+    <rect x="794" y="326" width="82" height="28" rx="14" fill="#1A2333" stroke="#3A4558"/><text x="835" y="344.5">Grafana</text>
+    <rect x="884" y="326" width="98" height="28" rx="14" fill="#1A2333" stroke="#3A4558"/><text x="933" y="344.5">PostgreSQL</text>
+    <rect x="990" y="326" width="56" height="28" rx="14" fill="#1A2333" stroke="#3A4558"/><text x="1018" y="344.5">more</text>
+  </g>
+  <text x="794" y="380" font-size="12" fill="#A7B1C2">and the model itself: LiteLLM, Anthropic,</text>
+  <text x="794" y="396" font-size="12" fill="#A7B1C2">OpenAI, Azure, Bedrock, Vertex</text>
+
+  <!-- 4: the real credential -->
+  <path d="M541 488 V433" stroke="#3ED0B7" stroke-width="1.8" fill="none" marker-end="url(#arrow)"/>
+  <circle cx="541" cy="463" r="10" fill="#3ED0B7"/>
+  <text x="541" y="467.5" font-size="12" font-weight="700" fill="#06211E" text-anchor="middle">4</text>
+  <text x="559" y="467" font-size="11.5" fill="#A7B1C2">the real credential, only after a yes</text>
+  <rect x="426" y="490" width="230" height="50" rx="10" fill="#1A2333" stroke="#3A4558"/>
+  <text x="541" y="511" font-size="13" font-weight="600" fill="#E8ECF3" text-anchor="middle">Secret store</text>
+  <text x="541" y="528" font-size="11" fill="#A7B1C2" text-anchor="middle">encrypted in Postgres, or HashiCorp Vault</text>
+</svg>

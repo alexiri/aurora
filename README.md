@@ -1,126 +1,179 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/design/ui-refresh/brand/aurora-lockup-dark.svg">
-    <img src="docs/design/ui-refresh/brand/aurora-lockup.svg" alt="Aurora — build · run · collaborate" width="320">
-  </picture>
+  <img src="docs/design/readme/banner.svg" alt="Aurora: build, run, collaborate" width="100%">
 </p>
 
-Aurora is a self-hosted platform for running AI agents as a team. Every agent gets its own identity, only
-the credentials and apps it was explicitly granted, and optionally a sandboxed computer. Agents never hold
-real secrets: all of their traffic goes through a gateway that authenticates each request, evaluates
-policy, can hold it for human approval, and only then injects the real credential. People work with agents
-from a web dashboard or from chat platforms such as Mattermost.
+<p align="center">
+  <b>AI agents that work in your team, each with its own computer and none of your keys.</b>
+</p>
 
-The backend is Rust and the dashboard is Next.js. The specification lives in
-[`docs/MASTER_SPEC.md`](docs/MASTER_SPEC.md).
+Aurora is a self-hosted platform for running AI agents as members of a team. Each agent has its own
+identity, its own sandboxed computer, and access to exactly the apps and accounts someone gave it. It
+never holds a real credential: everything it sends goes through a gateway that knows which agent is
+asking, checks your rules, asks a person when the rules say so, and only then adds the credential.
 
-## Run a local copy
+People work with agents where they already work: in a web dashboard, in Mattermost, or by mentioning
+the agent on a GitLab merge request or a Jira issue.
 
-Two ways to run Aurora on your machine. Both are for development and trying things out, not for
-production ([production install](docs/operator/install-helm.md)).
+## The idea in one picture
 
-### Full stack on kind (recommended for playing around)
+An agent is only useful when it can act: open a merge request, file a ticket, book a room, query
+production metrics. That normally means handing a language model real tokens and hoping no web page or
+ticket it reads talks it into misusing them. Aurora takes the tokens out of the agent's reach instead.
 
-The production Helm chart on a local Kubernetes cluster, built from your checkout. It includes hosted agents
-running in sandbox pods.
+<p align="center">
+  <img src="docs/design/readme/how-it-works.svg" alt="Six steps: 1, the agent sends a request without the key. 2, the gateway asks a person when the rules say so. 3, the person answers. 4, the gateway reads the real credential. 5, it sends the request with the key. 6, the answer goes back to the agent." width="100%">
+</p>
 
-You need `podman` (rootless), `kind` 0.30 or newer, `kubectl`, `helm` 3, `just`, and about 15 GB of free
-disk. Rust and Node are not needed on the host: everything is built in containers.
+The agent's computer has one route to the network, the gateway, and the network enforces that, not the
+agent's instructions. A prompt injection can make an agent ask for something. It cannot make the agent
+reveal a token it never had, and it cannot make the gateway skip the rules.
+
+## Why it is worth a look
+
+- **Credentials stay out of the agent.** The sandbox holds placeholders. The real token is read from
+  the secret store only after a request has passed the rules, and a blocked or unanswered request never
+  causes one to be decrypted.
+- **A person decides at the moment it matters.** For each agent and account you choose what is allowed,
+  what is blocked and what asks first. The question arrives in the chat thread where the work is
+  happening, in the dashboard or as a push notification, and it says what the request will do: for a
+  GitLab commit, each file, the branch and the whole message. A long wait can be parked, so
+  nothing is held open: the agent is told to stop, and carries on when the answer comes.
+- **Agents are teammates, not a chat box.** An agent has a name, a memory, skills, schedules and
+  webhooks. It can have its own bot in Mattermost and its own GitLab or Jira account: mention it on a
+  merge request and it answers in that discussion. Agents can hand work to each other, also across
+  organizations.
+- **Each agent has a real computer.** A sandbox with a home directory that is kept, running the coding
+  agent you choose: Claude Code, Codex, Pi, goose or OpenCode. You can open a terminal in it from the
+  browser, SSH into it, browse its files and preview a web app it started. It is parked when idle and
+  woken by the next message.
+- **Your own agents fit too.** An agent that runs on a laptop or in CI sends its traffic through the
+  same gateway (`aurora run --agent <name> -- your-command`) and gets the same rules, approvals and audit trail.
+- **Apps are packages, not core code.** An app (GitLab, Microsoft 365, Grafana…) is a signed,
+  declarative package: its hosts, how its credential is added, its permissions and what its approvals
+  show. Optional code runs as sandboxed WebAssembly. An upgrade that would widen what an app can do
+  waits for an administrator. The core has no app-specific and no chat-platform-specific code.
+- **Made for an organization.** Sign-in is OIDC, with SCIM for directory sync. Organizations contain
+  workspaces; limits set for the whole instance, an organization or a workspace can only be tightened
+  further down. Administrators decide which model accounts may be used, and an audit log records who
+  changed what.
+- **Small to operate.** Rust services and one PostgreSQL, which is also the work queue and the event
+  bus. No Redis or message broker is needed. One Helm chart for production, and the same chart on a
+  local kind cluster for development.
+- **A security model you can check.** [`docs/17-security.md`](docs/17-security.md) is a numbered list
+  of some 200 invariants, and [`docs/tests/security-coverage.md`](docs/tests/security-coverage.md)
+  tracks which test proves each one.
+
+## What people do with it
+
+Three agents from the [template repository](https://github.com/alexiri/aurora-agents) show the range.
+A template is a ready-made agent (instructions, skills, memories, automations and the apps it needs)
+that an administrator reviews and approves before anyone can use it.
+
+| Agent | What it does |
+|---|---|
+| **NightManager** | Watches a service through Grafana, writes situation reports with the evidence, and files a Jira ticket when something needs doing. |
+| **The Fixer** | Takes tickets marked ready, makes the fix in your configuration repositories and opens a draft merge request. |
+| **The Inspector** | Reviews merge requests when asked on GitLab, against your team's written standards, and comments a verdict with evidence. |
+
+Every new workspace also starts with a general-purpose agent, **Daneel**, ready to chat.
+
+## What is in the box
+
+| Area | What you get |
+|---|---|
+| **Where people meet agents** | Web dashboard (chat, approvals, files, terminal, usage), Mattermost, GitLab and Jira Data Center mentions, browser push notifications, a CLI and an HTTP API |
+| **What an agent has** | A sandbox and a home, one of five coding agents, memory (with entries people can lock), skills and git skill libraries, schedules, webhooks, watches on background programs, links to other agents |
+| **Apps** | GitLab, GitHub (also Enterprise Server), Jira and Confluence Cloud, Jira Data Center, Microsoft 365, Gmail, Google Calendar and Drive, Notion, Linear, Sentry, Grafana, PostgreSQL, AWS, CalDAV and ICS calendars, Indico, outgoing webhooks. Others come from [add-on repositories](docs/22-addon-repos.md) or your own [packages](docs/09-app-plugins.md) |
+| **Models** | LiteLLM, Anthropic, OpenAI, Azure OpenAI, Amazon Bedrock, Google Vertex and OpenAI-compatible endpoints. An agent's large, medium and small models can come from different keys |
+| **For administrators** | Roles, rules and approvals, model and egress governance, audit log, freeze, retention, usage, agent templates from git repositories, a list of the tool problems agents report |
+| **For operators** | Helm chart, podman or Kubernetes sandboxes, secrets encrypted in Postgres or kept in HashiCorp Vault, key rotation, metrics and OpenTelemetry traces, [operator guide](docs/operator/README.md) |
+
+## Architecture
+
+<p align="center">
+  <img src="docs/design/readme/architecture.svg" alt="Aurora's components in three planes, with the path of one chat message numbered 1 to 6 as listed below." width="100%">
+</p>
+
+Follow one message, for example someone writing to an agent in Mattermost:
+
+1. The platform's **connector** receives the message. A connector is a separate service that
+   translates one chat platform or tracker; it cannot act as a user or authorize anything.
+2. The connector hands the **API server** a neutral event. The API works out which agent is meant and
+   who is speaking, checks that this person may talk to it, and records the work in PostgreSQL.
+3. A **runner** asks the API for work. Runners and connectors always call the API, never the other way
+   round, so they can sit in another cluster or network.
+4. The runner wakes the agent's **sandbox**. Inside it, Aurora's supervisor runs the turn on the coding
+   agent and gives it its memory, skills and tools.
+5. Everything the coding agent sends out, to the model and to apps, goes to the **gateway**.
+6. The gateway applies the steps in the first picture and forwards the request.
+
+The answer travels back the same way and appears in the thread, and live in the dashboard.
+
+A few properties follow from this layout:
+
+- **The gateway does not wait for the API.** It reads its configuration from PostgreSQL and caches it
+  briefly, so the API is never on the path of an agent's request. If the database is unreachable it
+  keeps serving what it already knows for a short time and refuses everything else.
+- **Untrusted code is boxed in three places.** The agent runs in its sandbox. App hooks run in the hook
+  host as WebAssembly, with no database, no keys and only the hosts their package was approved for.
+  Connectors see only their own platform's credentials.
+- **One rule engine.** The API and the gateway link the same Rust crate, so what the dashboard says a
+  rule does is what the gateway does.
+- **It scales sideways.** The API, gateway, hook host, runners and connectors can each run as several
+  replicas, because shared state, including approvals in flight, is in PostgreSQL.
+
+More: [architecture](docs/01-architecture.md), [gateway](docs/06-gateway.md),
+[rules and approvals](docs/07-policy-approvals.md), [sandboxes](docs/11-runner-sandboxes.md).
+
+## Try it
+
+The whole platform runs on your machine in a local Kubernetes cluster, built from your checkout, with
+a mock model so you need no API key. You need `podman` (rootless), `kind` 0.30 or newer, `kubectl`,
+`helm` 3, `just` and about 15 GB of free disk. Rust and Node are not needed on the host.
 
 ```sh
-just kind-up --llm-mock --connector-fake   # first run takes about 20–25 min; later runs reuse the build cache
+just kind-up --llm-mock --connector-fake   # first run takes about 20–25 min
 ```
 
-Open **http://localhost:4000** and click **Development sign-in**: all sign-in is OIDC, and the dev stack ships
-a development identity provider (`aurora-dev-idp`) that lists a few users (`deploy/dev/dev-idp-users.json`
-and `devIdp.users` in the chart) and signs you in without a password. Sign-up is open on the dev stack, so
-your first sign-in creates your account with its own organization and a default agent. The development
-sign-in only runs on a `localhost` URL; never enable it anywhere else.
-
-To make someone an instance administrator (plugins, connectors, trusted keys), pre-provision them and then
-sign in with that e-mail, which binds the identity:
-
-```sh
-deploy/dev/kind-dev.sh bootstrap-admin you@example.test
-# the same thing by hand: the dev images call the binary /usr/local/bin/aurora-service, not aurora-api
-kubectl --context kind-aurora-dev -n aurora exec deploy/aurora-api -- \
-  /usr/local/bin/aurora-service bootstrap-admin --email you@example.test
-```
-
-- `--llm-mock` adds a mock LLM endpoint (LiteLLM in front of VidaiMock; it is not a real model) and makes
-  hosted agents run the **real claude-code harness** (see "Try it" below). Without it, hosted agents use a
-  fake harness. To use a real model, see [LLM endpoints](docs/operator/llm-endpoints.md).
-- `--connector-fake` adds a fake chat connector, to try the chat-channel features without a real chat
-  platform.
-
-#### Try it: say hello to your agent
-
-With `just kind-up --llm-mock` running, this is the whole first-run path (it is exactly what the Playwright
-journey `web/e2e/first-run.spec.ts` does, run nightly and by `bash scripts/e2e/first-run.sh`):
-
-1. Open **http://localhost:4000**, click **Development sign-in** and pick a user (or any e-mail). Your first
-   sign-in creates your organization, a workspace and the default agent, **Daneel**.
-2. **Credentials → LLM keys**: name it, choose the endpoint **LiteLLM (VidaiMock, dev only)** and paste the
-   dev key `sk-aurora-mock-dev`. Click **Add LLM key**.
+1. Open **http://localhost:4000**, click **Development sign-in** and pick a user. Your first sign-in
+   creates your organization, a workspace and the default agent, **Daneel**.
+2. **Credentials → LLM keys**: name it, choose the endpoint **LiteLLM (VidaiMock, dev only)** and paste
+   the dev key `sk-aurora-mock-dev`. Click **Add LLM key**.
 3. **Agents → Daneel → Access**: tick **Grant** next to your key.
-4. **Chat**: send `hello`. The first message starts a sandbox and the Claude Code CLI (under a minute). The
-   answer is **pong**: the mock's scripted reply, which went chat → API → runner → sandbox → gateway →
-   LiteLLM → VidaiMock and back.
-5. **Activity** shows the model call as an allowed request to `litellm.aurora-dev-mock.svc.cluster.local`,
-   and the checklist on **Overview** shows all three steps done.
+4. **Chat**: send `hello`. The first message starts a sandbox and the Claude Code CLI (under a minute).
+   The answer is **pong**, the mock's scripted reply, which went chat → API → runner → sandbox →
+   gateway → LiteLLM → mock and back.
+5. **Activity** shows the model call as an allowed request.
 
-To point the same stack at a real LiteLLM instead of the mock, skip `--llm-mock` and add your endpoint to
-the chart values (`config.llm.endpoints` with `provider: litellm` and your `base_url`; see
-[LLM endpoints](docs/operator/llm-endpoints.md)). A key's host must be reachable from the gateway: private
-addresses stay blocked unless listed in `gateway.allowed_private`, and the gateway's NetworkPolicy needs an
-egress rule (`networkPolicy.gatewayExtraEgress`), as `deploy/kind/values-llm-mock.yaml` does for the mock. The
-hosted claude-code harness needs a sandbox image that contains the CLI: build
-`scripts/e2e/llm.Containerfile` on your sandbox image and set `config.runner.image`.
+[Running Aurora locally](docs/ops/running-locally.md) has the rest: a real model instead of the mock,
+an instance administrator, the faster loop with host processes and live reload, and how tests run.
+For a real deployment see [Install with Helm](docs/operator/install-helm.md).
 
-A second cluster beside another one: `AURORA_DEV_CLUSTER=mine AURORA_DEV_PORT=4010 just kind-up --llm-mock`
-(open http://localhost:4010).
+## Status
 
-After changing code, rebuild and restart only what changed (about 40 s per service):
+Aurora is young and changes daily. Phases 0 to 5 of the [plan](docs/19-implementation-plan.md) are
+built and phase 6 is under way; [`docs/PROGRESS.md`](docs/PROGRESS.md) and
+[`docs/FEATURES.md`](docs/FEATURES.md) say what is done, with the evidence. The Mattermost, GitLab and
+Jira Data Center integrations are checked against real servers. Slack and Jira Cloud mentions are not
+built. There are no versioned releases of the server yet.
 
-```sh
-just kind-dev            # or name services: just kind-dev api gateway web
-just kind-live           # or let it watch your edits and run kind-dev for you
-just kind-status         # pods of the dev cluster
-just kind-down           # delete the cluster (the cargo cache volume is kept)
-```
+## Documentation
 
-### Lightweight loop on the host
+| Document | What it covers |
+|---|---|
+| [Specification](docs/MASTER_SPEC.md) | What Aurora does, in about thirty documents; start with the [overview and glossary](docs/00-overview.md) |
+| [Operator guide](docs/operator/README.md) | Install, sign-in, model endpoints, runners, backups, upgrades |
+| [Security model](docs/17-security.md) | Threat model and the numbered invariants |
+| [App packages](docs/09-app-plugins.md) | Writing and signing an app; [built-in packages](plugins/builtin/README.md) |
+| [Connector contract](docs/13-channels-connectors.md) | Adding a chat platform or tracker |
+| [Agent templates](docs/25-agent-templates.md) | Publishing ready-made agents from a git repository |
+| [Decision log](docs/90-decisions.md) | Why things are the way they are |
 
-The API, gateway, hook host, runner and dashboard as plain host processes, with live reload: a Rust service is
-rebuilt and restarted when you save, and the dashboard uses Next.js Fast Refresh. It needs the least setup.
-The runner uses a simulated sandbox backend by default; [live reload](docs/ops/live-reload.md) explains how
-to switch to real podman sandboxes.
+## Where it comes from
 
-You need Rust (stable, via `rustup`; `rust-toolchain.toml` selects it), Node 20.9 or newer with `pnpm`,
-`python3`, `podman` (for the dev Postgres) and `just`.
-
-```sh
-pnpm --dir web install   # once
-just dev                 # Postgres on 127.0.0.1:55432, migrations, then all services; Ctrl-C stops them
-```
-
-Open **http://localhost:4100** and click **Development sign-in**. `just dev` also starts the development
-identity provider on `http://localhost:4107` (all sign-in is OIDC); it lists the users of
-`deploy/dev/dev-idp-users.json`, and the first sign-in creates your account. For an instance administrator,
-run `. deploy/dev/env.sh && cargo run -p aurora-api -- bootstrap-admin --email you@example.test` and sign in
-with that e-mail.
-
-### More detail
-
-- [Dev stack on kind](docs/operator/install-kind-dev.md): profiles, fast iteration, tests against the stack,
-  troubleshooting.
-- [Development environments](docs/ops/dev-environments.md): why kind replaced compose, with measurements.
-- Tests run through `scripts/dev/test.sh` (one crate at a time against one shared test Postgres; `-h` for usage,
-  [docs/18 §Running tests](docs/18-testing.md#running-tests-on-a-development-machine-fix-255-d-491)). The whole
-  workspace is CI's job.
-- `just --list` shows every recipe, including `just quick` for the fast pre-commit gate (VEL-002: fmt + clippy + tests for what
-  changed, in 1–3 min on a quiet box — a development-loop tool, not a merge gate;
-  [docs/18 §Quick gate](docs/18-testing.md)).
+Aurora follows the design of [OneCLI](https://onecli.sh) and rebuilds it in Rust, with apps as signed
+packages and chat platforms as separate connector services. The decision log records each deliberate
+difference.
 
 ## License
 
