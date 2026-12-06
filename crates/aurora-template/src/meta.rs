@@ -103,6 +103,10 @@ struct AppRaw {
     level: LevelRaw,
     #[serde(default)]
     tools: Option<ToolsRaw>,
+    /// (P6-GL2-4A) A role id of the app's roles; the form is checked here, whether the installation's
+    /// app has it is decided when the template is offered.
+    #[serde(default)]
+    role: Option<String>,
     why: String,
 }
 
@@ -534,6 +538,26 @@ fn validate_apps(raw: Vec<AppRaw>, problems: &mut Vec<TemplateProblem>) -> Vec<A
                         "an app id may appear in at most one entry",
                     ));
                 }
+                if let Some(r) = &app.role {
+                    if app.tools.is_some() {
+                        problems.push(field(
+                            format!("{at}/role"),
+                            "role and tools together are not allowed: choose one",
+                        ));
+                    }
+                    if !id_ok(r)
+                        && !r.chars().all(|c| {
+                            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'
+                        })
+                        || r.is_empty()
+                    {
+                        problems.push(field(
+                            format!("{at}/role"),
+                            "the role id must be lowercase letters, digits, dashes or underscores",
+                        ));
+                    }
+                }
+                let role = app.role.clone();
                 let tools = app.tools.and_then(|t| {
                     let allow = t.allow;
                     let ask = t.ask;
@@ -560,10 +584,17 @@ fn validate_apps(raw: Vec<AppRaw>, problems: &mut Vec<TemplateProblem>) -> Vec<A
                     required: app.required,
                     level,
                     tools,
+                    role,
                     why,
                 });
             }
             (None, Some(any_of)) => {
+                if app.role.is_some() {
+                    problems.push(field(
+                        format!("{at}/role"),
+                        "a role is only allowed on an entry with one app",
+                    ));
+                }
                 if app.tools.is_some() {
                     problems.push(field(
                         format!("{at}/tools"),

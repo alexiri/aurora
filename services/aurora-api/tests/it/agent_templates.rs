@@ -3246,6 +3246,156 @@ async fn custom_only_caps_the_level_and_drops_unknown_tools() {
     assert_eq!(v["items"][0]["ready"], true, "{v}");
 }
 
+// ---- role entries (P6-GL2-4A, 25 §apps) ----------------------------------------------------------
+
+/// `template.yaml` naming the fixture app `store-demo` (roles `reader` and `changer`) with `extra`
+/// lines under the entry.
+fn role_yaml(id: &str, level: &str, extra: &str) -> String {
+    format!(
+        "format: 1\nid: {id}\nversion: 1.0.0\nname: Role template\nsummary: One app.\n\
+         inputs:\n  - id: zone\n    label: Zone\n    pattern: \"^[a-z]+$\"\n\
+         apps:\n  - app: store-demo\n    required: true\n    level: {level}\n    why: Needs the store.\n{extra}"
+    )
+}
+
+/// Installs the roles app, offers `yaml` as template `id`, and returns the world with one
+/// account of the app in the workspace.
+async fn role_world(id: &str, yaml: String) -> (W, Uuid, Uuid, String, Uuid) {
+    let w = world().await;
+    let (org, ws, owner) = w.ws_owner().await;
+    let admin = crate::plugins_lifecycle::Admin::trust(&w.h, w.root.clone()).await;
+    admin
+        .install_with(
+            &crate::grants_roles::YAML.replace("publisher: fixtures", "publisher: acme"),
+            &[
+                ("tests/fallbacks.yaml", crate::grants_roles::FALLBACK_TESTS),
+                ("docs/setup.md", crate::grants_roles::SETUP_DOC),
+            ],
+        )
+        .await;
+    seed_yaml(&w, "acme/tpl", id, yaml.clone());
+    w.git
+        .serve_file(&format!("pkg/{id}-1.0.0.zip"), pack_yaml(id, yaml));
+    let src = w.add_source("acme/tpl", json!({})).await;
+    let sid: Uuid = src["id"].as_str().unwrap().parse().unwrap();
+    w.check(sid).await;
+    let conn = Uuid::now_v7();
+    sqlx::query("INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref, access) VALUES ($1,$2,$3,'store-demo','fixture-fallbacks','1.0.0','Store','active','x','write')")
+        .bind(conn).bind(org).bind(ws).execute(w.h.pool()).await.unwrap();
+    (w, ws, conn, owner, org)
+}
+
+async fn template_status(w: &W, id: &str) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT v.status FROM agent_template_versions v JOIN agent_templates t ON t.id = v.agent_template_id WHERE t.template_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(w.h.pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_role_entry_becomes_a_role_grant() {
+    let (w, ws, conn, owner, _) =
+        role_world("rt1", role_yaml("rt1", "ask", "    role: changer\n")).await;
+    w.approve("rt1", "1.0.0").await;
+    let plan = w.plan(ws, &owner, "rt1").await;
+    let choice = &plan["entries"][0]["choices"][0];
+    assert_eq!(choice["role"], "changer", "{plan}");
+    assert_eq!(choice["fits"], true, "{plan}");
+    assert_eq!(choice["level"], "ask", "{plan}");
+    let (s, v) = w
+        .create_body(
+            ws,
+            &owner,
+            json!({
+                "template_id": "rt1", "version": "1.0.0",
+                "content_sha256": plan["content_sha256"],
+                "name": "Shopper", "inputs": {"zone": "eu"},
+                "accounts": [{"entry": 0, "app_id": "store-demo", "connection_id": conn}],
+            }),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let agent: Uuid = v["agent"]["id"].as_str().unwrap().parse().unwrap();
+    let g: (String, Option<String>, Option<bool>) = sqlx::query_as(
+        "SELECT mode, role_id, ask_changes FROM grants WHERE agent_id = $1 AND connection_id = $2",
+    )
+    .bind(agent)
+    .bind(conn)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        g,
+        ("role".to_owned(), Some("changer".to_owned()), Some(true))
+    );
+}
+
+#[tokio::test]
+async fn a_tools_split_with_ids_the_app_no_longer_has_is_offered_read_only_and_the_agent_is_created()
+ {
+    let (w, ws, conn, owner, _) = role_world(
+        "rt2",
+        role_yaml(
+            "rt2",
+            "ask",
+            "    tools:\n      allow: [read_things, old_change]\n      ask: [add_note]\n",
+        ),
+    )
+    .await;
+    w.approve("rt2", "1.0.0").await;
+    let plan = w.plan(ws, &owner, "rt2").await;
+    let choice = &plan["entries"][0]["choices"][0];
+    assert_eq!(choice["fits"], false, "{plan}");
+    assert_eq!(choice["level"], "read", "{plan}");
+    assert!(choice["custom"].is_null(), "{plan}");
+    assert!(choice["role"].is_null(), "{plan}");
+    let (s, v) = w
+        .create_body(
+            ws,
+            &owner,
+            json!({
+                "template_id": "rt2", "version": "1.0.0",
+                "content_sha256": plan["content_sha256"],
+                "name": "Shopper", "inputs": {"zone": "eu"},
+                "accounts": [{"entry": 0, "app_id": "store-demo", "connection_id": conn}],
+            }),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let agent: Uuid = v["agent"]["id"].as_str().unwrap().parse().unwrap();
+    // Never widened: Read only, no change tool in either list.
+    let (mode, allow, ask): (String, Vec<String>, Vec<String>) = sqlx::query_as(
+        "SELECT mode, allow_tools, ask_tools FROM grants WHERE agent_id = $1 AND connection_id = $2",
+    )
+    .bind(agent)
+    .bind(conn)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(mode, "custom");
+    assert_eq!(allow, vec!["read_things".to_owned()]);
+    assert!(ask.is_empty(), "{ask:?}");
+}
+
+#[tokio::test]
+async fn a_role_with_a_tools_split_is_refused_by_the_check() {
+    let (w, _, _, _, _) = role_world(
+        "rt3",
+        role_yaml(
+            "rt3",
+            "ask",
+            "    role: changer\n    tools:\n      allow: [read_things]\n",
+        ),
+    )
+    .await;
+    let status = template_status(&w, "rt3").await;
+    assert_ne!(status.as_deref(), Some("pending_approval"), "{status:?}");
+    assert_ne!(status.as_deref(), Some("approved"), "{status:?}");
+}
+
 // ---- the updates (C-1112, P6-TPL-3) -------------------------------------------------------------
 
 fn skill_md(description: &str, body: &str) -> Vec<u8> {

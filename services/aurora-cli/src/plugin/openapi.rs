@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 mod ops;
+mod scoped;
 
 const METHODS: [&str; 8] = [
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
@@ -367,6 +368,17 @@ fn tool_id_base(op: &Operation) -> String {
     id.trim_end_matches('_').to_owned()
 }
 
+/// `/a/(-/)b` → `/a/-/b` and `/a/b`; a path without the marker is itself.
+fn expand_optional(path: &str) -> Vec<String> {
+    match path.split_once("(-/)") {
+        None => vec![path.to_owned()],
+        Some((head, tail)) => expand_optional(tail)
+            .into_iter()
+            .flat_map(|t| [format!("{head}-/{t}"), format!("{head}{t}")])
+            .collect(),
+    }
+}
+
 pub(crate) fn parse(doc: &str, host_override: Option<&str>) -> Result<Model> {
     let root = load(doc)?;
     if root.get("swagger").is_some() {
@@ -387,52 +399,56 @@ pub(crate) fn parse(doc: &str, host_override: Option<&str>) -> Result<Model> {
     for (path, item) in paths {
         let item = resolve(&root, item)?;
         let shared = param_fields(&root, item.get("parameters"))?;
-        for m in METHODS {
-            let Some(op) = item.get(m) else { continue };
-            let op = resolve(&root, op)?;
-            let mut params = shared.clone();
-            for p in param_fields(&root, op.get("parameters"))? {
-                params.retain(|q| !(q.name == p.name && q.loc == p.loc));
-                params.push(p);
-            }
-            let rank = |l: &str| {
-                ["path", "query", "header", "cookie"]
-                    .iter()
-                    .position(|x| *x == l)
-            };
-            params.sort_by(|a, b| (rank(&a.loc), &a.name).cmp(&(rank(&b.loc), &b.name)));
-            let tag = op
-                .get("tags")
-                .and_then(Value::as_array)
-                .and_then(|t| t.first())
-                .and_then(Value::as_str)
-                .map(|t| text(t, 48))
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "other".into());
-            let operation_id = op
-                .get("operationId")
-                .and_then(Value::as_str)
-                .map(|s| text(s, 64))
-                .filter(|s| !s.is_empty());
-            let summary = text(
-                op.get("summary")
+        // (P6-GL2-5) A description path written with an optional segment (`(-/)`) is
+        // the two real paths: one operation each.
+        for path in expand_optional(path) {
+            for m in METHODS {
+                let Some(op) = item.get(m) else { continue };
+                let op = resolve(&root, op)?;
+                let mut params = shared.clone();
+                for p in param_fields(&root, op.get("parameters"))? {
+                    params.retain(|q| !(q.name == p.name && q.loc == p.loc));
+                    params.push(p);
+                }
+                let rank = |l: &str| {
+                    ["path", "query", "header", "cookie"]
+                        .iter()
+                        .position(|x| *x == l)
+                };
+                params.sort_by(|a, b| (rank(&a.loc), &a.name).cmp(&(rank(&b.loc), &b.name)));
+                let tag = op
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .and_then(|t| t.first())
                     .and_then(Value::as_str)
-                    .or_else(|| op.get("description").and_then(Value::as_str))
-                    .unwrap_or_default(),
-                SUMMARY_MAX,
-            );
-            ops.push(Operation {
-                method: m.to_uppercase(),
-                path: format!("{base}{}", text(path, 300)),
-                tag,
-                summary,
-                operation_id,
-                params,
-                tool_id: String::new(),
-                op_body: any_body(&root, op)?,
-                items: success_items(&root, op),
-                link_header: success_has_link(&root, op),
-            });
+                    .map(|t| text(t, 48))
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| "other".into());
+                let operation_id = op
+                    .get("operationId")
+                    .and_then(Value::as_str)
+                    .map(|s| text(s, 64))
+                    .filter(|s| !s.is_empty());
+                let summary = text(
+                    op.get("summary")
+                        .and_then(Value::as_str)
+                        .or_else(|| op.get("description").and_then(Value::as_str))
+                        .unwrap_or_default(),
+                    SUMMARY_MAX,
+                );
+                ops.push(Operation {
+                    method: m.to_uppercase(),
+                    path: format!("{base}{}", text(&path, 300)),
+                    tag,
+                    summary,
+                    operation_id,
+                    params,
+                    tool_id: String::new(),
+                    op_body: any_body(&root, op)?,
+                    items: success_items(&root, op),
+                    link_header: success_has_link(&root, op),
+                });
+            }
         }
     }
     if ops.is_empty() {
@@ -560,7 +576,14 @@ fn clear_generated(dir: &Path) -> Result<()> {
 /// (C-1138) Writes `agent/<app>/operations.json` (what `aurora-agent search` and `describe` serve)
 /// and prints the `operations:` key and a `tools:` skeleton on stdout. No reference files and no
 /// `guide:` entries: guides are skills now.
-pub fn import(file: &Path, app: &str, host: Option<&str>, dir: &Path) -> Result<i32> {
+pub fn import(
+    file: &Path,
+    app: &str,
+    host: Option<&str>,
+    dir: &Path,
+    manifest: Option<&Path>,
+    overlay: Option<&Path>,
+) -> Result<i32> {
     if !valid_app_id(app) {
         bail!("`{app}` is not an app id ([a-z][a-z0-9_-]{{1,47}})");
     }
@@ -568,6 +591,35 @@ pub fn import(file: &Path, app: &str, host: Option<&str>, dir: &Path) -> Result<
         std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let model = parse(&doc, host)?;
     let out_dir = dir.join("agent").join(app);
+    if overlay.is_some() && manifest.is_none() {
+        bail!("--overlay needs --manifest");
+    }
+    if let Some(manifest) = manifest {
+        // (P6-GL2-5) Only what the manifest's named routes reach, merged with the overlay.
+        let entry = scoped::app_entry(manifest, app)?;
+        let overlay = overlay
+            .map(scoped::read_overlay)
+            .transpose()?
+            .unwrap_or_default();
+        let s = scoped::generate(&model, &entry, overlay)?;
+        std::fs::create_dir_all(&out_dir)?;
+        clear_generated(&out_dir)?;
+        std::fs::write(out_dir.join("operations.json"), &s.text)
+            .context("writing operations.json")?;
+        for n in &s.notes {
+            eprintln!("import-openapi: {n}");
+        }
+        eprintln!(
+            "import-openapi: wrote operations.json: {} operations ({} generated, {} from the overlay), {} bytes, to {}",
+            s.total,
+            s.generated,
+            s.total - s.generated,
+            s.text.len(),
+            out_dir.display()
+        );
+        println!("operations: operations.json");
+        return Ok(0);
+    }
     std::fs::create_dir_all(&out_dir)?;
     clear_generated(&out_dir)?;
     // (C-656) The operations file `aurora-agent` reads through `api.json`.

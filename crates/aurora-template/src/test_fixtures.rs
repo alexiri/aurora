@@ -165,6 +165,7 @@ pub(crate) fn hash_meta() -> TemplateMeta {
             required: true,
             level: Level::Ask,
             tools: None,
+            role: None,
             why: "Tickets.".into(),
         }],
         skill_refs: vec![SkillRef::Organization {

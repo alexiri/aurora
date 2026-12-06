@@ -113,6 +113,9 @@ pub enum AskedBy {
         agent_id: Uuid,
         connection_id: Uuid,
         tool_id: Option<String>,
+        /// (P6-GL2-4A) The tool is `approval: always`: Always allow is never offered. Absent = false.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        always: bool,
     },
     Rule {
         rule_id: Uuid,
@@ -137,6 +140,25 @@ pub struct AlwaysApplied {
     pub tool: AlwaysTool,
     /// Other pending approvals of the same agent, account and tool that went ahead too.
     pub also_approved: u32,
+    /// (P6-GL2-4A, C-1265) What the allowance covers: the tool's one-sentence description. It is
+    /// the tool that was allowed, never the one route that was asked about.
+    pub covers: Option<String>,
+}
+
+/// (C-1265) What "Always allow" offers on a card: the tool and what it covers.
+#[derive(Serialize, ToSchema)]
+pub struct AlwaysAllowOffer {
+    pub tool: AlwaysTool,
+    /// The tool's description ("comments, discussions and replies on issues, merge requests and commits").
+    pub covers: Option<String>,
+}
+
+/// (C-1264) The route of the tool the request took, in the card's words.
+#[derive(Serialize, ToSchema)]
+pub struct ApprovalRoute {
+    pub id: String,
+    /// The route's card title, else the tool's name.
+    pub title: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -155,6 +177,9 @@ pub struct Approval {
     pub asked_by: Option<AskedBy>,
     /// Whether the caller may choose Always allow for this question (SEC-131).
     pub can_always_allow: bool,
+    /// (C-1265) Present exactly when `can_always_allow`: the tool and what it covers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub always_allow: Option<AlwaysAllowOffer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub always_applied: Option<AlwaysApplied>,
     pub org_id: Uuid,
@@ -170,6 +195,12 @@ pub struct Approval {
     /// (P6-GL2-1, C-1264) The route of the tool the request took; the card is the route's.
     /// Display only: Always allow and rules name the tool.
     pub route_id: Option<String>,
+    /// (C-1264) `tool_id` read against the active version: the tool, and the route when the stored
+    /// id is a route id now; `null` for an id that is neither (shown as stored).
+    pub tool: Option<crate::domains::apps::dto::ResolvedTool>,
+    /// (C-1264) The route in the card's words; `null` with no route, or one the active version
+    /// no longer has.
+    pub route: Option<ApprovalRoute>,
     /// (P6-GL2-1) The tool's description, for the Always allow text; filled with the app.
     pub tool_description: Option<String>,
     pub connection_id: Option<Uuid>,
@@ -251,6 +282,7 @@ impl From<ApprovalRow> for Approval {
             sentence,
             asked_by: None,
             can_always_allow: false,
+            always_allow: None,
             always_applied: None,
             id: r.id,
             org_id: r.org_id,
@@ -271,6 +303,8 @@ impl From<ApprovalRow> for Approval {
             app_id: r.app_id,
             tool_id: r.tool_id,
             route_id: r.route_id,
+            tool: None,
+            route: None,
             tool_description: None,
             connection_id: r.connection_id,
             rule_logical_id: r.rule_logical_id,

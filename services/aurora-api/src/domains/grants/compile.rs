@@ -80,15 +80,29 @@ pub async fn compile_connection_grant(
     allow_tools: &[String],
     ask_tools: &[String],
     ask_timeout_secs: Option<i32>,
+    role_name: Option<&str>,
 ) -> Result<(), ApiError> {
-    let name = format!("Grant: {label}");
+    // (P6-GL2-4A, 07 §A role grant) A role grant is written as a custom one over the lists its
+    // role compiles to (the caller passes them); only the rule names differ, for the traces.
+    let (name, ask_name, block_name) = match role_name {
+        Some(r) => (
+            format!("{r}: allowed"),
+            format!("{r}: asks first"),
+            format!("{r}: everything else is blocked"),
+        ),
+        None => (
+            format!("Grant: {label}"),
+            format!("Grant: {label} (ask)"),
+            format!("Grant: {label} (block rest)"),
+        ),
+    };
     let mut rules: Vec<(i32, serde_json::Value)> = Vec::new();
     match mode {
         GrantMode::Full => rules.push((
             0,
             conn_rule(name, agent_id, connection_id, None, "allow", false),
         )),
-        GrantMode::Custom => {
+        GrantMode::Custom | GrantMode::Role => {
             if !allow_tools.is_empty() {
                 rules.push((
                     0,
@@ -104,7 +118,7 @@ pub async fn compile_connection_grant(
             }
             if !ask_tools.is_empty() {
                 let mut ask_rule = conn_rule(
-                    format!("{name} (ask)"),
+                    ask_name,
                     agent_id,
                     connection_id,
                     Some(ask_tools),
@@ -119,14 +133,7 @@ pub async fn compile_connection_grant(
             }
             rules.push((
                 2,
-                conn_rule(
-                    format!("{name} (block rest)"),
-                    agent_id,
-                    connection_id,
-                    None,
-                    "block",
-                    false,
-                ),
+                conn_rule(block_name, agent_id, connection_id, None, "block", false),
             ));
         }
     }

@@ -89,6 +89,8 @@ pub enum AppEntry {
         required: bool,
         level: Level,
         tools: Option<AppTools>,
+        /// (P6-GL2-4A, 25 §apps) A role of the app instead of a tool list; never with `tools`.
+        role: Option<String>,
         why: String,
     },
     AnyOf {

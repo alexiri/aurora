@@ -25,6 +25,7 @@ fn web_saved_template_parses() {
         level,
         tools,
         why,
+        ..
     } = &c.meta.apps[0]
     else {
         panic!("the first app entry is a single app");

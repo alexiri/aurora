@@ -248,6 +248,10 @@ pub enum RuleOrigin {
         connection_id: Uuid,
         mode: String,
         ask_tools: Vec<String>,
+        /// (P6-GL2-4A) For a role grant: its always-allowed exceptions, the role and the choice.
+        allow_tools: Vec<String>,
+        role_id: Option<String>,
+        ask_changes: Option<bool>,
     },
     /// A policy rule of a workspace (`organization = false`) or of the organization.
     Rule { name: String, organization: bool },
@@ -267,22 +271,37 @@ pub async fn rule_origin(
         if kind != "grant" || ordinal != 1 {
             return Ok(None);
         }
-        let g: Option<(Uuid, Option<Uuid>, String, Vec<String>)> = sqlx::query_as(
-            "SELECT agent_id, connection_id, COALESCE(mode, 'full'), ask_tools \
+        #[allow(clippy::type_complexity)]
+        let g: Option<(
+            Uuid,
+            Option<Uuid>,
+            String,
+            Vec<String>,
+            Vec<String>,
+            Option<String>,
+            Option<bool>,
+        )> = sqlx::query_as(
+            "SELECT agent_id, connection_id, COALESCE(mode, 'full'), ask_tools, allow_tools, \
+                    role_id, ask_changes \
              FROM grants WHERE id = $1",
         )
         .bind(source)
         .fetch_optional(&mut *exec)
         .await?;
-        return Ok(g.and_then(|(agent_id, connection_id, mode, ask_tools)| {
-            connection_id.map(|connection_id| RuleOrigin::Access {
-                grant_id: source,
-                agent_id,
-                connection_id,
-                mode,
-                ask_tools,
-            })
-        }));
+        return Ok(g.and_then(
+            |(agent_id, connection_id, mode, ask_tools, allow_tools, role_id, ask_changes)| {
+                connection_id.map(|connection_id| RuleOrigin::Access {
+                    grant_id: source,
+                    agent_id,
+                    connection_id,
+                    mode,
+                    ask_tools,
+                    allow_tools,
+                    role_id,
+                    ask_changes,
+                })
+            },
+        ));
     }
     let r: Option<(String, Option<Uuid>)> = sqlx::query_as(
         "SELECT r.name, g.workspace_id FROM policy_rules r \
@@ -1026,6 +1045,59 @@ pub async fn abandon_pending_depending_on(
         notify_tx(&mut *tx, e.id, e.workspace_id, "abandoned").await?;
     }
     all.extend(revoked);
+    Ok(all)
+}
+
+/// How many approvals of these connections are still waiting: `pending` (held or parked) and
+/// `ready` grants of an approved park (what [`expire_for_app_update`] ends).
+pub async fn count_waiting(
+    conn: &mut sqlx::PgConnection,
+    connection_ids: &[Uuid],
+) -> Result<i64, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM approvals WHERE connection_id = ANY($1) \
+         AND (status = 'pending' OR resume_state = 'ready')",
+    )
+    .bind(connection_ids)
+    .fetch_one(conn)
+    .await?)
+}
+
+/// (P6-GL2-4A, C-1266, SEC-202) An activation that changed an app's tool ids expires every approval
+/// of the app's connections that is still waiting: `pending` (held or parked) -> `expired` with
+/// `expired_reason = 'app_updated'`, and a `ready` grant of an approved park -> `resume_state =
+/// 'expired'`. None is released, carried over or re-labelled: the request is identified again under
+/// the new version when the agent repeats it. In the caller's transaction (the activation's);
+/// returns the rows ended for the caller's notices.
+pub async fn expire_for_app_update(
+    tx: &mut sqlx::PgConnection,
+    connection_ids: &[Uuid],
+) -> Result<Vec<Ended>, DbError> {
+    let pred = format!("connection_id = ANY($1) AND {ENDABLE}");
+    lock_conversations(&mut *tx, &pred, LockBind::List(connection_ids)).await?;
+    let expired: Vec<EndedRow> = sqlx::query_as(
+        "UPDATE approvals SET status = 'expired', expired_reason = 'app_updated', \
+         decided_at = now(), resolved_at = now(), updated_at = now() \
+         WHERE status = 'pending' AND connection_id = ANY($1) \
+         RETURNING id, workspace_id, conversation_id, parked",
+    )
+    .bind(connection_ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    let ready: Vec<EndedRow> = sqlx::query_as(
+        "UPDATE approvals SET resume_state = 'expired', expired_reason = 'app_updated', \
+         resolved_at = now(), updated_at = now() \
+         WHERE resume_state = 'ready' AND connection_id = ANY($1) \
+         RETURNING id, workspace_id, conversation_id, parked",
+    )
+    .bind(connection_ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut all = ended(expired, false);
+    all.extend(ended(ready, true));
+    for e in &all {
+        notify_tx(&mut *tx, e.id, e.workspace_id, "expired").await?;
+    }
     Ok(all)
 }
 

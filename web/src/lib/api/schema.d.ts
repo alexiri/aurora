@@ -8360,8 +8360,15 @@ export interface components {
             levels: components["schemas"]["Level"][];
             limit?: components["schemas"]["Level"] | null;
             managed_by?: components["schemas"]["WhoCan"] | null;
+            /** @description The widest role an agent may be given on an organization's account; null = none. */
+            max_role_id?: string | null;
             name: string;
             ref: components["schemas"]["AccountRef"];
+            /**
+             * @description (P6-GL2-4A, C-1260, C-1261) The app's roles, narrowest first, cut to the account's role
+             *     limit; empty for an app without roles.
+             */
+            roles: components["schemas"]["AccountRole"][];
             /** @description `workspace` | `organization`. */
             scope: string;
             /**
@@ -8432,6 +8439,14 @@ export interface components {
         };
         /** @enum {string} */
         AccountRefType: "connection" | "secret";
+        /** @description A role of an app (09 §3.4), narrowest first in `Account.roles`. */
+        AccountRole: {
+            description: string;
+            id: string;
+            name: string;
+            /** @description The tools the role lists (never routes). */
+            tools: string[];
+        };
         /** @description C-943: the answer of `POST /v1/accounts/{type}/{id}/test`. */
         AccountTestAnswer: {
             /** Format: date-time */
@@ -8849,6 +8864,7 @@ export interface components {
             agent: components["schemas"]["AccountAgent"];
             /** @description Under `ask`: the changes the saved choice allows without asking. */
             always_allowed?: components["schemas"]["AlwaysAllowed"][] | null;
+            ask_changes?: boolean | null;
             custom?: components["schemas"]["CustomChoice"] | null;
             level: components["schemas"]["AgentAccessLevel"];
             /**
@@ -8856,13 +8872,15 @@ export interface components {
              *     uses through the key.
              */
             model?: string | null;
+            /** @description For `level = role`: the role and the Ask before changes choice. */
+            role_id?: string | null;
             workspace: components["schemas"]["AccountWorkspace"];
         };
         /**
          * @description What one agent's saved choice reads as. `use` is the level of accounts with no choice.
          * @enum {string}
          */
-        AgentAccessLevel: "read" | "ask" | "act" | "custom" | "use";
+        AgentAccessLevel: "read" | "ask" | "act" | "custom" | "use" | "role";
         /**
          * @description (FIX-249, C-1168) One AI key that exists in the agent's organization or workspace and is not
          *     granted to the agent yet. Metadata only: never the value, never an endpoint address.
@@ -9083,6 +9101,12 @@ export interface components {
             host: string;
             path?: string | null;
         };
+        /** @description (C-1265) What "Always allow" offers on a card: the tool and what it covers. */
+        AlwaysAllowOffer: {
+            /** @description The tool's description ("comments, discussions and replies on issues, merge requests and commits"). */
+            covers?: string | null;
+            tool: components["schemas"]["AlwaysTool"];
+        };
         AlwaysAllowed: {
             name: string;
             tool_id: string;
@@ -9094,6 +9118,11 @@ export interface components {
              * @description Other pending approvals of the same agent, account and tool that went ahead too.
              */
             also_approved: number;
+            /**
+             * @description (P6-GL2-4A, C-1265) What the allowance covers: the tool's one-sentence description. It is
+             *     the tool that was allowed, never the one route that was asked about.
+             */
+            covers?: string | null;
             tool: components["schemas"]["AlwaysTool"];
         };
         AlwaysTool: {
@@ -9164,8 +9193,12 @@ export interface components {
         AppAccessTool: {
             /** @description `read` | `write`. */
             access: string;
+            /** @description `ask` | `always`; absent = none. */
+            approval?: string | null;
             /** @description What actually happens: `allow` | `ask` | `block`. */
             decision: string;
+            /** @description (C-1263) `off` for a tool outside every whole-connection allow; absent = on. */
+            default?: string | null;
             description?: string | null;
             name: string;
             /**
@@ -9174,6 +9207,7 @@ export interface components {
              */
             own: string;
             reason?: components["schemas"]["ToolReason"] | null;
+            routes: components["schemas"]["EffectiveRoute"][];
             tool_id: string;
         };
         /** @description (C-1029) An account of an app, with the agents that already use it. */
@@ -9474,6 +9508,7 @@ export interface components {
         };
         Approval: {
             agent?: components["schemas"]["ApprovalAgent"] | null;
+            always_allow?: components["schemas"]["AlwaysAllowOffer"] | null;
             always_applied?: components["schemas"]["AlwaysApplied"] | null;
             app_id?: string | null;
             asked_by?: components["schemas"]["AskedBy"] | null;
@@ -9517,6 +9552,7 @@ export interface components {
             resume_expires_at?: string | null;
             /** @description `ready` | `consumed` | `expired` | `revoked`; only for approved parked approvals. */
             resume_state?: string | null;
+            route?: components["schemas"]["ApprovalRoute"] | null;
             /**
              * @description (P6-GL2-1, C-1264) The route of the tool the request took; the card is the route's.
              *     Display only: Always allow and rules name the tool.
@@ -9530,6 +9566,7 @@ export interface components {
             /** @description `pending` | `approved` | `denied` | `expired` | `abandoned` */
             status: string;
             summary: components["schemas"]["ApprovalSummary"];
+            tool?: components["schemas"]["ResolvedTool"] | null;
             /** @description (P6-GL2-1) The tool's description, for the Always allow text; filled with the app. */
             tool_description?: string | null;
             tool_id?: string | null;
@@ -9616,6 +9653,12 @@ export interface components {
             /** @description `ready` */
             state: string;
         };
+        /** @description (C-1264) The route of the tool the request took, in the card's words. */
+        ApprovalRoute: {
+            id: string;
+            /** @description The route's card title, else the tool's name. */
+            title: string;
+        };
         /** @description (P5-UX-16, C-982) The sentence an approval reads as: "<agent> wants to <action> in <app>". */
         ApprovalSentence: {
             account?: components["schemas"]["SentenceAccount"] | null;
@@ -9670,6 +9713,8 @@ export interface components {
         AskedBy: {
             /** Format: uuid */
             agent_id: string;
+            /** @description (P6-GL2-4A) The tool is `approval: always`: Always allow is never offered. Absent = false. */
+            always?: boolean;
             /** Format: uuid */
             connection_id: string;
             /** @enum {string} */
@@ -9996,10 +10041,13 @@ export interface components {
             /** @description 1–`GRANT_BULK_MAX` distinct agent ids. */
             agent_ids: string[];
             allow_tools?: string[];
+            ask_changes?: boolean | null;
             /** Format: int64 */
             ask_timeout_secs?: number | null;
             ask_tools?: string[];
             mode: components["schemas"]["GrantMode"];
+            /** @description `mode = role` only (P6-GL2-4A). */
+            role_id?: string | null;
         };
         BulkConnectionGrantResponse: {
             /** @description (phase 4, P4-GRANTS, C-504) the connection's app restrictions (also on each grant). */
@@ -10286,6 +10334,14 @@ export interface components {
          * @enum {string}
          */
         ClosedReason: "denied" | "not_allowed" | "too_many_members" | "member_count_unknown";
+        /**
+         * @description What a role grant compiles to now: the tools it allows and the ones it asks about (every other
+         *     tool of the app is blocked). Read only; never accepted in a request.
+         */
+        CompiledAccess: {
+            allow_tools: string[];
+            ask_tools: string[];
+        };
         /** @description (P5-REFINE-4, C-1059) What a person sees of the computer (the header and the Computer page). */
         ComputerView: {
             /** @description `stopped` or `unprovisioned` with no failure (the header's "Asleep"). */
@@ -10516,6 +10572,11 @@ export interface components {
             /** Format: date-time */
             last_used_at?: string | null;
             limit?: components["schemas"]["Level"] | null;
+            /**
+             * @description (P6-GL2-4A, C-1261) The widest role an agent may be given on an organization's account of
+             *     an app with roles; `null` = no role limit (and for a workspace's account).
+             */
+            max_role_id?: string | null;
             metadata: {
                 [key: string]: string;
             };
@@ -10545,12 +10606,14 @@ export interface components {
             allow_tools: string[];
             /** @description (phase 4, P4-GRANTS, C-410) restrictions of the connection's app. */
             app_restrictions: components["schemas"]["AppRestrictions"];
+            ask_changes?: boolean | null;
             /**
              * Format: int32
              * @description (phase 2, RFE-011a) hold deadline preference of the ask tools in seconds; `null` = none.
              */
             ask_timeout_secs?: number | null;
             ask_tools: string[];
+            compiled?: components["schemas"]["CompiledAccess"] | null;
             /** Format: uuid */
             connection_id: string;
             /** Format: date-time */
@@ -10558,6 +10621,9 @@ export interface components {
             /** Format: uuid */
             id: string;
             mode: components["schemas"]["GrantMode"];
+            role?: components["schemas"]["GrantRole"] | null;
+            /** @description (P6-GL2-4A, C-1260) For `mode = role`: the role id and the Ask before changes choice; null otherwise. */
+            role_id?: string | null;
         };
         ConnectionGrantList: {
             items: components["schemas"]["ConnectionGrantView"][];
@@ -11763,6 +11829,20 @@ export interface components {
             /** @description `instance` | `org` | `connection`. */
             source: string;
         };
+        /** @description (C-1263) One route of a tool in the effective view. */
+        EffectiveRoute: {
+            /**
+             * @description Only when this route's result differs from its tool's (the token lacks a scope this route
+             *     needs, the connection is read-only): `allow` | `ask` | `block` as on the access table.
+             */
+            decision?: string | null;
+            methods: string[];
+            path: string;
+            reason?: components["schemas"]["ToolReason"] | null;
+            route_id: string;
+            /** @description The route's card title, else the tool's name. */
+            summary: string;
+        };
         EffectiveSkill: {
             app?: components["schemas"]["AppRef"] | null;
             /** @description Always true: a disabled skill never wins. */
@@ -11784,6 +11864,8 @@ export interface components {
         };
         EffectiveTool: {
             app_id: string;
+            /** @description (C-1263) The package's own default of asking: `ask` | `always`; absent = none. */
+            approval?: string | null;
             /** @description (P4-011B-2, C-829) Only for `needs_approval`: the call parks (see `Simulation`). */
             approval_parks: boolean;
             /** @description (P4-011B-2, C-829) Only for `needs_approval`: the wanted timeout was cut to the maximum. */
@@ -11804,8 +11886,16 @@ export interface components {
              *     that no longer exists in the app's catalogue.
              */
             decision: string;
+            /** @description (C-1263) `off` for a tool outside every whole-connection allow; absent = on. */
+            default?: string | null;
             inert: boolean;
             org_ceiling?: string | null;
+            reason?: components["schemas"]["ToolReason"] | null;
+            /**
+             * @description (C-1263) The tool's routes, for people who want the detail. One decision belongs to the
+             *     tool; a route carries its own only when a technical check makes it differ.
+             */
+            routes: components["schemas"]["EffectiveRoute"][];
             tool_id: string;
         };
         /**
@@ -12409,7 +12499,13 @@ export interface components {
             converted_at: string;
         };
         /** @enum {string} */
-        GrantMode: "full" | "custom";
+        GrantMode: "full" | "custom" | "role";
+        /** @description The role a role grant names, in the active version's words. */
+        GrantRole: {
+            description: string;
+            id: string;
+            name: string;
+        };
         /** @description (FIX-154, C-896) Answer of `PUT /agents/{agent}/grants/apps/{app}`. */
         GrantedApp: {
             /** @description The workspace's connection of the app (reused or created by this call). */
@@ -14497,8 +14593,15 @@ export interface components {
                 levels: components["schemas"]["Level"][];
                 limit?: components["schemas"]["Level"] | null;
                 managed_by?: components["schemas"]["WhoCan"] | null;
+                /** @description The widest role an agent may be given on an organization's account; null = none. */
+                max_role_id?: string | null;
                 name: string;
                 ref: components["schemas"]["AccountRef"];
+                /**
+                 * @description (P6-GL2-4A, C-1260, C-1261) The app's roles, narrowest first, cut to the account's role
+                 *     limit; empty for an app without roles.
+                 */
+                roles: components["schemas"]["AccountRole"][];
                 /** @description `workspace` | `organization`. */
                 scope: string;
                 /**
@@ -14763,6 +14866,7 @@ export interface components {
         Page_Approval: {
             items: {
                 agent?: components["schemas"]["ApprovalAgent"] | null;
+                always_allow?: components["schemas"]["AlwaysAllowOffer"] | null;
                 always_applied?: components["schemas"]["AlwaysApplied"] | null;
                 app_id?: string | null;
                 asked_by?: components["schemas"]["AskedBy"] | null;
@@ -14806,6 +14910,7 @@ export interface components {
                 resume_expires_at?: string | null;
                 /** @description `ready` | `consumed` | `expired` | `revoked`; only for approved parked approvals. */
                 resume_state?: string | null;
+                route?: components["schemas"]["ApprovalRoute"] | null;
                 /**
                  * @description (P6-GL2-1, C-1264) The route of the tool the request took; the card is the route's.
                  *     Display only: Always allow and rules name the tool.
@@ -14819,6 +14924,7 @@ export interface components {
                 /** @description `pending` | `approved` | `denied` | `expired` | `abandoned` */
                 status: string;
                 summary: components["schemas"]["ApprovalSummary"];
+                tool?: components["schemas"]["ResolvedTool"] | null;
                 /** @description (P6-GL2-1) The tool's description, for the Always allow text; filled with the app. */
                 tool_description?: string | null;
                 tool_id?: string | null;
@@ -14932,6 +15038,11 @@ export interface components {
                 /** Format: date-time */
                 last_used_at?: string | null;
                 limit?: components["schemas"]["Level"] | null;
+                /**
+                 * @description (P6-GL2-4A, C-1261) The widest role an agent may be given on an organization's account of
+                 *     an app with roles; `null` = no role limit (and for a workspace's account).
+                 */
+                max_role_id?: string | null;
                 metadata: {
                     [key: string]: string;
                 };
@@ -15555,6 +15666,7 @@ export interface components {
                 secret_id?: string | null;
                 /** Format: int32 */
                 status: number;
+                tool?: components["schemas"]["ResolvedTool"] | null;
                 tool_id?: string | null;
                 /** Format: date-time */
                 ts: string;
@@ -16063,6 +16175,12 @@ export interface components {
             label?: string | null;
             limit?: components["schemas"]["Level"] | null;
             /**
+             * @description (P6-GL2-4A, C-1261, SEC-203) The widest role an agent may be given on an organization's
+             *     account of an app with roles (org owner/admin); `null` removes the role limit. Absent =
+             *     unchanged. Lowering it lowers the role grants above it, in the same transaction.
+             */
+            max_role_id?: string | null;
+            /**
              * @description (FIX-136, D-241) Replace the scopes the connection has: only for a connection made with a
              *     `fields` method that declares scopes (a pasted token's scopes are declared by the person, an
              *     OAuth connection's are what the provider granted), each one of that method's scopes.
@@ -16432,10 +16550,20 @@ export interface components {
             app_name: string;
             available: boolean;
             custom?: components["schemas"]["CustomToolsView"] | null;
+            /**
+             * @description (P6-GL2-4A) `false` when the template's detailed access no longer fits the app (a `role`
+             *     or a tool the app does not have): the choice is then Read only, `custom` and `role` null.
+             */
+            fits: boolean;
             /** @description The template's, except `act` on a `custom_only` app, which becomes `ask`. */
             level: string;
             /** @description `custom_only` when the level was cut, else null. */
             level_note?: string | null;
+            /**
+             * @description (P6-GL2-4A) The template's `role` when the installed app has it (and it goes with the
+             *     level); creating gives a role grant. Null otherwise.
+             */
+            role?: string | null;
             /** @description `not_installed` | `not_available_here` | null. */
             unavailable_reason?: string | null;
         };
@@ -16538,6 +16666,8 @@ export interface components {
          *     the activation recomputes. Counts only: no organization, workspace, connection id or label.
          */
         PluginImpact: {
+            /** Format: int64 */
+            approvals_expired?: number;
             /** @description The apps of the new version, ordered by `app_id`. */
             by_app: components["schemas"]["PluginImpactApp"][];
             /** Format: int64 */
@@ -16546,6 +16676,8 @@ export interface components {
             connections_total: number;
             /** @description The currently active version of the package (`null` for a first install). */
             from_version?: string | null;
+            /** Format: int64 */
+            grants_asking_more?: number;
             /**
              * Format: int64
              * @description (phase 4, P4-GRANTS, C-412) Agent grants activation converts from full to custom access
@@ -16554,10 +16686,31 @@ export interface components {
              */
             grants_to_convert?: number;
             major_upgrade: boolean;
+            /** Format: int64 */
+            routes_added?: number;
+            /** Format: int64 */
+            rules_block_rewritten?: number;
+            /** Format: int64 */
+            rules_inert?: number;
+            /**
+             * Format: int64
+             * @description (P6-GL2-4A, C-1266) The sums of the per-app counts of the same names. `rules_to_convert`
+             *     is always `0` today: an Always allow is stored in the grant's own list, not as a rule.
+             */
+            rules_to_convert?: number;
+            /** Format: int64 */
+            tools_converted?: number;
         };
         /** @description Per-app share of a [`PluginImpact`]: counts only (C-340). */
         PluginImpactApp: {
             app_id: string;
+            /**
+             * Format: int64
+             * @description Waiting approvals of the app's accounts that the activation expires.
+             */
+            approvals_expired?: number;
+            /** @description The tools (ids) that ask more than before, for the review's sentence. */
+            asking_more_tools?: string[];
             /**
              * Format: int64
              * @description Live connections (`active`, `reauth_required`) of this app in every organization.
@@ -16571,6 +16724,11 @@ export interface components {
             grant_workspaces?: number;
             /**
              * Format: int64
+             * @description Converted grants that now ask where an old tool of theirs was allowed.
+             */
+            grants_asking_more?: number;
+            /**
+             * Format: int64
              * @description (phase 4, P4-GRANTS, C-412) `full` agent grants of this app's connections that activation
              *     converts to custom grants; absent unless the version introduces `grants.custom_only`.
              */
@@ -16580,6 +16738,27 @@ export interface components {
              * @description Of those, the ones failing the required-field check (`0` unless a major upgrade).
              */
             needing_reauth: number;
+            /**
+             * Format: int64
+             * @description Routes that come with a tool that had no old tool for them.
+             */
+            routes_added?: number;
+            /**
+             * Format: int64
+             * @description (P6-GL2-4A, C-1266) What a version that changes this app's tool ids does; each count is
+             *     absent when `0`. Counts only: never a name of an agent, workspace or account.
+             */
+            rules_block_rewritten?: number;
+            /**
+             * Format: int64
+             * @description Hand-written allow and ask rules that name old tool ids: they match nothing afterwards.
+             */
+            rules_inert?: number;
+            /**
+             * Format: int64
+             * @description Tools in the converted grants' lists.
+             */
+            tools_converted?: number;
         };
         PluginPackage: {
             /**
@@ -17175,14 +17354,18 @@ export interface components {
          */
         PutConnectionAccess: {
             allow_tools?: string[];
+            ask_changes?: boolean | null;
             /** Format: int64 */
             ask_timeout_secs?: number | null;
             ask_tools?: string[];
             level?: components["schemas"]["Level"] | null;
             mode?: components["schemas"]["GrantMode"] | null;
+            /** @description `mode = role` only (P6-GL2-4A). */
+            role_id?: string | null;
         };
         PutConnectionGrant: {
             allow_tools?: string[];
+            ask_changes?: boolean | null;
             /**
              * Format: int64
              * @description (phase 2, RFE-011a) custom grants with `ask_tools` only; validated like a rule's timeout
@@ -17191,6 +17374,11 @@ export interface components {
             ask_timeout_secs?: number | null;
             ask_tools?: string[];
             mode: components["schemas"]["GrantMode"];
+            /**
+             * @description `mode = role` only (P6-GL2-4A, C-1260): a role of the app's active version. Missing
+             *     `ask_changes` reads as `true` (Ask before changes).
+             */
+            role_id?: string | null;
         };
         PutDefault: {
             /** Format: int64 */
@@ -17518,6 +17706,7 @@ export interface components {
             secret_id?: string | null;
             /** Format: int32 */
             status: number;
+            tool?: components["schemas"]["ResolvedTool"] | null;
             tool_id?: string | null;
             /** Format: date-time */
             ts: string;
@@ -17563,6 +17752,21 @@ export interface components {
             /** @description `branch` | `tag` | `commit`. */
             kind: string;
             name: string;
+        };
+        ResolvedRoute: {
+            id: string;
+            title: string;
+        };
+        /**
+         * @description (P6-GL2-4A, C-1264) A stored `tool_id` read against the active version: the tool it names or,
+         *     for an id that was a tool of an earlier version and is a route id now, that route and the tool
+         *     it belongs to. A stored id that is neither resolves to nothing (and is shown as stored).
+         */
+        ResolvedTool: {
+            /** @description The tool's id in the active version. */
+            id: string;
+            name: string;
+            route?: components["schemas"]["ResolvedRoute"] | null;
         };
         ResolvedWorkspace: {
             /** Format: uuid */
@@ -20020,7 +20224,7 @@ export interface components {
         ToolReason: {
             /** @description A sentence: "Limited by <org>", a rule's name, …. */
             label: string;
-            /** @description `limit` | `workspace_rule` | `org_rule` | `organization` | `package`. */
+            /** @description `limit` | `workspace_rule` | `org_rule` | `organization` | `package` | `role`. */
             layer: string;
             /** @description `internet_access` for a rule people wrote (the dashboard builds the address). */
             link?: string | null;
@@ -38001,6 +38205,8 @@ export interface operations {
             query?: {
                 /** @description The limit being considered (required; checked after the caller is authorized). */
                 limit?: components["schemas"]["Level"] | null;
+                /** @description (C-1261) The role limit being considered (an organization's account of an app with roles). */
+                max_role_id?: string | null;
             };
             header?: never;
             path: {

@@ -545,9 +545,21 @@ fn a_value_the_card_would_clean_is_shown_as_sent() {
     assert_eq!(s.fields[0].label, "Warning", "{s:?}");
 }
 
-/// The card of a `git_lfs_push` request, from its method, path and body bytes.
+/// The card of a Git LFS write, from its method, path and body bytes: in 2.0.0 each request shape
+/// is a route of Change code with a card of its own, named by the route.
 fn lfs_card(method: &str, path: &str, body: &[u8]) -> (ApprovalSummary, Option<Unshown>) {
-    card_of_lfs("git_lfs_push", method, path, body)
+    let route = if path.ends_with("/info/lfs/objects/batch") {
+        "git_lfs_push_batch"
+    } else if path.contains("/gitlab-lfs/objects/") {
+        "git_lfs_push_object"
+    } else if path.ends_with("/info/lfs/objects/verify") {
+        "git_lfs_push_verify"
+    } else if path.ends_with("/unlock") {
+        "git_lfs_push_unlock"
+    } else {
+        "git_lfs_push_lock"
+    };
+    card_of_lfs(route, method, path, body)
 }
 
 /// The card of a Git LFS request under `tool`.

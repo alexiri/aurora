@@ -57,13 +57,17 @@ async fn list_grants(
     Ok(Json(GrantsResponse {
         converted_by_app,
         secrets: secrets.into_iter().map(Into::into).collect(),
-        connections: conns
-            .into_iter()
-            .map(|c| {
-                let r = restr.get(&c.connection_id).copied().unwrap_or_default();
-                ConnectionGrant::from(c).restricted(r)
-            })
-            .collect(),
+        connections: service::resolve_roles(
+            &state,
+            conns
+                .into_iter()
+                .map(|c| {
+                    let r = restr.get(&c.connection_id).copied().unwrap_or_default();
+                    ConnectionGrant::from(c).restricted(r)
+                })
+                .collect(),
+        )
+        .await?,
     }))
 }
 

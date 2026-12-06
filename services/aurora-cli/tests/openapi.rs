@@ -309,3 +309,160 @@ fn hostile_strings_stay_inside_their_lines() {
         }
     }
 }
+
+// ---- (P6-GL2-5) the import limited to a manifest's named routes, with an overlay
+
+fn scoped_import(doc_file: &Path, overlay: Option<&Path>, dir: &Path) -> Output {
+    let manifest = doc("scoped-plugin.yaml");
+    let mut args = vec![
+        "plugin",
+        "import-openapi",
+        s(doc_file),
+        "--app",
+        "widgets",
+        "--dir",
+        s(dir),
+        "--manifest",
+        s(&manifest),
+    ];
+    if let Some(o) = overlay {
+        args.extend(["--overlay", s(o)]);
+    }
+    aurora(&args)
+}
+
+#[test]
+fn a_scoped_import_keeps_named_routes_expands_the_optional_segment_and_merges_the_overlay() {
+    let d = tmp();
+    let ov = doc("scoped-overlay.json");
+    let o = scoped_import(&doc("scoped.json"), Some(&ov), &d);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let text = std::fs::read_to_string(d.join("agent/widgets/operations.json")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let ops = v["operations"].as_array().unwrap();
+    let row = |id: &str| {
+        ops.iter()
+            .find(|o| o["id"] == id)
+            .unwrap_or_else(|| panic!("{id}: {text}"))
+    };
+    // The overlay wins field by field and names the route; the tool follows from it.
+    let t = row("get_the_thing");
+    assert_eq!(t["path"], "/v1/things/{thing_id}");
+    assert_eq!(t["route"], "things_family");
+    assert!(t.get("tool").is_none());
+    // The optional segment is both real paths.
+    let paths: Vec<&str> = ops.iter().map(|o| o["path"].as_str().unwrap()).collect();
+    assert!(paths.contains(&"/v1/things/{id}/-/search"), "{paths:?}");
+    assert!(paths.contains(&"/v1/things/{id}/search"), "{paths:?}");
+    // The named write is there; a refused path and the fallbacks' space are not.
+    assert_eq!(row("put_thing")["route"], "update_thing");
+    assert!(
+        !paths
+            .iter()
+            .any(|p| p.contains("secrets") || p.contains("other")),
+        "{paths:?}"
+    );
+    // Deterministic.
+    let d2 = tmp();
+    assert!(
+        scoped_import(&doc("scoped.json"), Some(&ov), &d2)
+            .status
+            .success()
+    );
+    assert_eq!(
+        text,
+        std::fs::read_to_string(d2.join("agent/widgets/operations.json")).unwrap()
+    );
+}
+
+#[test]
+fn an_overlay_entry_on_a_fallback_or_refused_path_fails_the_import() {
+    for (path, word) in [
+        ("/v1/other/{id}", "fallback"),
+        ("/v1/secrets/{id}", "refused"),
+    ] {
+        let d = tmp();
+        let ov = d.join("overlay.json");
+        std::fs::write(
+            &ov,
+            format!(
+                r#"{{"format":"aurora.operations/1","operations":[{{"id":"x_op","method":"GET","path":"{path}","summary":"x","params":[{{"name":"id","in":"path","required":true,"type":"integer"}}]}}]}}"#
+            ),
+        )
+        .unwrap();
+        let o = scoped_import(&doc("scoped.json"), Some(&ov), &d);
+        assert!(!o.status.success());
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains(word),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(!d.join("agent/widgets/operations.json").exists());
+    }
+}
+
+#[test]
+fn a_scoped_import_over_the_limit_fails_with_the_counts_and_writes_nothing() {
+    let mut paths = Vec::new();
+    for n in 0..2001 {
+        paths.push(format!(
+            r#""/things/{{id}}/x{n}": {{"get": {{"operationId": "op{n}", "summary": "s", "parameters": [{{"name":"id","in":"path","required":true,"schema":{{"type":"integer"}}}}], "responses": {{"200": {{"description": "ok"}}}}}}}}"#
+        ));
+    }
+    let d = tmp();
+    let big = d.join("big.json");
+    std::fs::write(
+        &big,
+        format!(
+            r#"{{"openapi":"3.0.0","info":{{"title":"w","version":"1"}},"servers":[{{"url":"https://api.example.com/v1"}}],"paths":{{{}}}}}"#,
+            paths.join(",")
+        ),
+    )
+    .unwrap();
+    let o = scoped_import(&big, None, &d);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success());
+    assert!(
+        err.contains("2001 operations") && err.contains("2000 operations"),
+        "{err}"
+    );
+    assert!(!d.join("agent/widgets/operations.json").exists());
+}
+
+/// (P6-GL2-5) The shipped GitLab operations index is what the import makes of GitLab's OpenAPI 3
+/// description, the shipped manifest and the overlay: regenerating changes nothing. Needs the
+/// description (the URL in the package's `about.api_spec`), so it is opt-in.
+///
+/// ```sh
+/// AURORA_GITLAB_OPENAPI=/path/to/openapi_v3.yaml \
+///   scripts/dev/test.sh <lane> rust -p aurora-cli regenerating_the_gitlab --run-ignored only
+/// ```
+#[test]
+#[ignore = "needs GitLab's OpenAPI description (AURORA_GITLAB_OPENAPI)"]
+fn regenerating_the_gitlab_operations_index_changes_nothing() {
+    let spec = std::env::var("AURORA_GITLAB_OPENAPI").expect("AURORA_GITLAB_OPENAPI");
+    let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/builtin/gitlab");
+    let d = tmp();
+    let o = aurora(&[
+        "plugin",
+        "import-openapi",
+        &spec,
+        "--app",
+        "gitlab",
+        "--host",
+        "gitlab.com",
+        "--dir",
+        s(&d),
+        "--manifest",
+        s(&pkg.join("plugin.yaml")),
+        "--overlay",
+        s(&pkg.join("overlay/operations.overlay.json")),
+    ]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let made = std::fs::read(d.join("agent/gitlab/operations.json")).unwrap();
+    let shipped = std::fs::read(pkg.join("agent/gitlab/operations.json")).unwrap();
+    assert!(
+        made == shipped,
+        "the shipped operations.json is stale: regenerate it"
+    );
+}

@@ -1,0 +1,881 @@
+# Generated from refuse.paths: every entry refuses the request it names, and the nearest request it does not take is not refused.
+- name: "refused path 1: GET /api/graphql"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/graphql" }
+  expect: { refused: app_path_refused }
+- name: "refused path 2: GET /api/graphql/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/graphql/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 3: GET /api/v4/personal_access_tokens/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/personal_access_tokens/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 4: GET /api/v4/user/personal_access_tokens/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/user/personal_access_tokens/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 5: GET /api/v4/users/*/personal_access_tokens/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/users/1/personal_access_tokens/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 6: GET /api/v4/users/*/impersonation_tokens/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/users/1/impersonation_tokens/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 7: GET /api/v4/projects/*/access_tokens/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/access_tokens/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 8: GET /api/v4/groups/*/access_tokens/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/access_tokens/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 9: GET /api/v4/projects/*/deploy_tokens/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/deploy_tokens/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 10: GET /api/v4/groups/*/deploy_tokens/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/deploy_tokens/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 11: GET /api/v4/deploy_tokens"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/deploy_tokens" }
+  expect: { refused: app_path_refused }
+- name: "refused path 12: GET /api/v4/deploy_keys/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/deploy_keys/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 13: GET /api/v4/projects/*/deploy_keys/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/deploy_keys/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 14: GET /api/v4/users/*/project_deploy_keys"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/users/1/project_deploy_keys" }
+  expect: { refused: app_path_refused }
+- name: "refused path 15: GET /api/v4/user/keys/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/user/keys/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 16: GET /api/v4/user/gpg_keys/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/user/gpg_keys/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 17: GET /api/v4/users/*/keys/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/users/1/keys/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 18: GET /api/v4/users/*/gpg_keys/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/users/1/gpg_keys/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 19: GET /api/v4/keys/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/keys/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 20: GET /api/v4/applications/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/applications/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 21: GET /api/v4/user/applications/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/user/applications/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 22: GET /api/v4/user/support_pin/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/user/support_pin/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 23: GET /api/v4/users/*/support_pin/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/users/1/support_pin/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 24: GET /api/v4/projects/*/cluster_agents/*/tokens/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/cluster_agents/1/tokens/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 25: GET /api/v4/projects/*/service_accounts/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/service_accounts/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 26: GET /api/v4/groups/*/service_accounts/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/service_accounts/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 27: GET /api/v4/service_accounts/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/service_accounts/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 28: GET /api/v4/runner_controllers/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/runner_controllers/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 29: GET /api/v4/token_exchange/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/token_exchange/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 30: GET /api/v4/job"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/job" }
+  expect: { refused: app_path_refused }
+- name: "refused path 31: GET /api/v4/job/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/job/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 32: GET /api/v4/jobs/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/jobs/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 33: GET /api/v4/admin/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/admin/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 34: GET /api/v4/application/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/application/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 35: GET /api/v4/features/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/features/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 36: GET /api/v4/license/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/license/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 37: GET /api/v4/hooks/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/hooks/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 38: GET /api/v4/ldap/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/ldap/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 39: GET /api/v4/sidekiq/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/sidekiq/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 40: GET /api/v4/geo/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/geo/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 41: GET /api/v4/geo_nodes/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/geo_nodes/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 42: GET /api/v4/geo_sites/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/geo_sites/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 43: GET /api/v4/usage_data/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/usage_data/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 44: GET /api/v4/projects/*/variables/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/variables/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 45: GET /api/v4/groups/*/variables/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/variables/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 46: GET /api/v4/projects/*/pipelines/*/variables"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/pipelines/1/variables" }
+  expect: { refused: app_path_refused }
+- name: "refused path 47: GET /api/v4/projects/*/pipeline_schedules/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/pipeline_schedules/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 48: GET /api/v4/projects/*/triggers/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/triggers/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 49: GET /api/v4/projects/*/trigger/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/trigger/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 50: GET /api/v4/projects/*/ref/*/trigger/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/ref/1/trigger/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 51: GET /api/v4/projects/*/hooks/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/hooks/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 52: GET /api/v4/groups/*/hooks/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/hooks/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 53: GET /api/v4/projects/*/integrations/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/integrations/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 54: GET /api/v4/projects/*/services/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/services/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 55: GET /api/v4/groups/*/integrations/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/integrations/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 56: GET /api/v4/integrations/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/integrations/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 57: GET /api/v4/projects/*/secure_files/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/secure_files/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 58: GET /api/v4/runners/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/runners/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 59: GET /api/v4/projects/*/runners/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/runners/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 60: GET /api/v4/groups/*/runners/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/runners/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 61: GET /api/v4/user/runners/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/user/runners/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 62: GET /api/v4/projects/*/terraform/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/terraform/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 63: GET /api/v4/projects/*/invitations/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/invitations/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 64: GET /api/v4/groups/*/invitations/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/invitations/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 65: GET /api/v4/projects/*/remote_mirrors/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/remote_mirrors/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 66: GET /api/v4/projects/*/clusters/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/clusters/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 67: GET /api/v4/groups/*/clusters/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/clusters/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 68: GET /api/v4/projects/*/export/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/export/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 69: GET /api/v4/groups/*/export/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/export/x" }
+  expect: { refused: app_path_refused }
+- name: "refused path 70: GET /api/v4/projects/*/issues/*/user_agent_detail"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/issues/1/user_agent_detail" }
+  expect: { refused: app_path_refused }
+- name: "refused path 71: GET /api/v4/projects/*/snippets/*/user_agent_detail"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/snippets/1/user_agent_detail" }
+  expect: { refused: app_path_refused }
+- name: "refused path 72: POST /api/v4/projects/*/members/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/members/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 72: GET /api/v4/projects/*/members/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/members/x" }
+  expect: { app: gitlab, tool: look_up, route: project_members }
+- name: "refused path 73: POST /api/v4/groups/*/members/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/members/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 73: GET /api/v4/groups/*/members/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/members/x" }
+  expect: { app: gitlab, tool: look_up, route: group_members }
+- name: "refused path 74: POST /api/v4/projects/*/access_requests/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/access_requests/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 74: GET /api/v4/projects/*/access_requests/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/access_requests/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 75: POST /api/v4/groups/*/access_requests/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/access_requests/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 75: GET /api/v4/groups/*/access_requests/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/access_requests/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 76: POST /api/v4/projects/*/share/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/share/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 76: GET /api/v4/projects/*/share/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/share/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 77: POST /api/v4/groups/*/share/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/share/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 77: GET /api/v4/groups/*/share/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/share/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 78: POST /api/v4/groups/*/shared_projects/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/shared_projects/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 78: GET /api/v4/groups/*/shared_projects/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/shared_projects/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 79: POST /api/v4/projects/*/import_project_members/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/import_project_members/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 79: GET /api/v4/projects/*/import_project_members/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/import_project_members/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 80: POST /api/v4/groups/*/billable_members/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/billable_members/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 80: GET /api/v4/groups/*/billable_members/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/billable_members/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 81: POST /api/v4/groups/*/ldap_group_links/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/ldap_group_links/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 81: GET /api/v4/groups/*/ldap_group_links/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/ldap_group_links/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 82: POST /api/v4/groups/*/ldap_sync"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/ldap_sync" }
+  expect: { refused: app_path_refused }
+- name: "not refused 82: GET /api/v4/groups/*/ldap_sync is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/ldap_sync" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 83: POST /api/v4/groups/*/saml_group_links/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/saml_group_links/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 83: GET /api/v4/groups/*/saml_group_links/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/saml_group_links/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 84: POST /api/v4/groups/*/saml/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/saml/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 84: GET /api/v4/groups/*/saml/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/saml/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 85: POST /api/v4/groups/*/scim/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/scim/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 85: GET /api/v4/groups/*/scim/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/scim/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 86: POST /api/v4/groups/*/member_roles/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/member_roles/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 86: GET /api/v4/groups/*/member_roles/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/member_roles/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 87: POST /api/v4/groups/*/enterprise_users/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/enterprise_users/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 87: GET /api/v4/groups/*/enterprise_users/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/enterprise_users/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 88: POST /api/v4/projects/*/protected_branches/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/protected_branches/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 88: GET /api/v4/projects/*/protected_branches/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/protected_branches/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 89: POST /api/v4/groups/*/protected_branches/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/protected_branches/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 89: GET /api/v4/groups/*/protected_branches/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/protected_branches/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 90: POST /api/v4/projects/*/protected_tags/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/protected_tags/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 90: GET /api/v4/projects/*/protected_tags/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/protected_tags/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 91: POST /api/v4/projects/*/protected_environments/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/protected_environments/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 91: GET /api/v4/projects/*/protected_environments/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/protected_environments/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 92: POST /api/v4/groups/*/protected_environments/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/protected_environments/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 92: GET /api/v4/groups/*/protected_environments/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/protected_environments/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 93: POST /api/v4/projects/*/approval_rules/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/approval_rules/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 93: GET /api/v4/projects/*/approval_rules/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/approval_rules/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 94: POST /api/v4/projects/*/approval_settings/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/approval_settings/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 94: GET /api/v4/projects/*/approval_settings/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/approval_settings/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 95: POST /api/v4/projects/*/approvals"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/approvals" }
+  expect: { refused: app_path_refused }
+- name: "not refused 95: GET /api/v4/projects/*/approvals is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/approvals" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 96: POST /api/v4/projects/*/merge_request_approval_setting"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/merge_request_approval_setting" }
+  expect: { refused: app_path_refused }
+- name: "not refused 96: GET /api/v4/projects/*/merge_request_approval_setting is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/merge_request_approval_setting" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 97: POST /api/v4/groups/*/approval_rules/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/approval_rules/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 97: GET /api/v4/groups/*/approval_rules/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/approval_rules/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 98: POST /api/v4/groups/*/merge_request_approval_setting"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/merge_request_approval_setting" }
+  expect: { refused: app_path_refused }
+- name: "not refused 98: GET /api/v4/groups/*/merge_request_approval_setting is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/merge_request_approval_setting" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 99: POST /api/v4/projects/*/merge_requests/*/approval_rules/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/merge_requests/1/approval_rules/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 99: GET /api/v4/projects/*/merge_requests/*/approval_rules/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/merge_requests/1/approval_rules/x" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: merge_requests_project }
+- name: "refused path 100: POST /api/v4/projects/*/external_status_checks/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/external_status_checks/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 100: GET /api/v4/projects/*/external_status_checks/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/external_status_checks/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 101: POST /api/v4/projects/*/push_rule"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/push_rule" }
+  expect: { refused: app_path_refused }
+- name: "not refused 101: GET /api/v4/projects/*/push_rule is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/push_rule" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 102: POST /api/v4/groups/*/push_rule"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/push_rule" }
+  expect: { refused: app_path_refused }
+- name: "not refused 102: GET /api/v4/groups/*/push_rule is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/push_rule" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 103: POST /api/v4/projects/*/job_token_scope/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/job_token_scope/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 103: GET /api/v4/projects/*/job_token_scope/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/job_token_scope/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 104: POST /api/v4/projects/*/security_settings"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/security_settings" }
+  expect: { refused: app_path_refused }
+- name: "not refused 104: GET /api/v4/projects/*/security_settings is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/security_settings" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 105: POST /api/v4/groups/*/security_settings"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/security_settings" }
+  expect: { refused: app_path_refused }
+- name: "not refused 105: GET /api/v4/groups/*/security_settings is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/security_settings" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 106: POST /api/v4/projects/*"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1" }
+  expect: { refused: app_path_refused }
+- name: "not refused 106: GET /api/v4/projects/* is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1" }
+  expect: { app: gitlab, tool: look_up, route: get_project }
+- name: "refused path 107: POST /api/v4/groups/*"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1" }
+  expect: { refused: app_path_refused }
+- name: "not refused 107: GET /api/v4/groups/* is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1" }
+  expect: { app: gitlab, tool: look_up, route: lookup_group }
+- name: "refused path 108: POST /api/v4/projects/*/archive"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/archive" }
+  expect: { refused: app_path_refused }
+- name: "not refused 108: GET /api/v4/projects/*/archive is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/archive" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 109: POST /api/v4/projects/*/unarchive"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/unarchive" }
+  expect: { refused: app_path_refused }
+- name: "not refused 109: GET /api/v4/projects/*/unarchive is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/unarchive" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 110: POST /api/v4/projects/*/transfer"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/transfer" }
+  expect: { refused: app_path_refused }
+- name: "not refused 110: GET /api/v4/projects/*/transfer is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/transfer" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 111: POST /api/v4/projects/*/restore"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/restore" }
+  expect: { refused: app_path_refused }
+- name: "not refused 111: GET /api/v4/projects/*/restore is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/restore" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 112: POST /api/v4/groups/*/archive"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/archive" }
+  expect: { refused: app_path_refused }
+- name: "not refused 112: GET /api/v4/groups/*/archive is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/archive" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 113: POST /api/v4/groups/*/unarchive"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/unarchive" }
+  expect: { refused: app_path_refused }
+- name: "not refused 113: GET /api/v4/groups/*/unarchive is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/unarchive" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 114: POST /api/v4/groups/*/transfer"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/transfer" }
+  expect: { refused: app_path_refused }
+- name: "not refused 114: GET /api/v4/groups/*/transfer is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/transfer" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 115: POST /api/v4/groups/*/transfer_to_organization"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/transfer_to_organization" }
+  expect: { refused: app_path_refused }
+- name: "not refused 115: GET /api/v4/groups/*/transfer_to_organization is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/transfer_to_organization" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 116: POST /api/v4/groups/*/restore"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/restore" }
+  expect: { refused: app_path_refused }
+- name: "not refused 116: GET /api/v4/groups/*/restore is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/restore" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 117: POST /api/v4/projects/*/mirror/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/mirror/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 117: GET /api/v4/projects/*/mirror/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/mirror/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 118: POST /api/v4/projects/*/housekeeping"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/housekeeping" }
+  expect: { refused: app_path_refused }
+- name: "not refused 118: GET /api/v4/projects/*/housekeeping is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/housekeeping" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 119: POST /api/v4/import/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/import/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 119: GET /api/v4/import/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/import/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 120: POST /api/v4/bulk_imports/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/bulk_imports/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 120: GET /api/v4/bulk_imports/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/bulk_imports/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 121: POST /api/v4/projects/*/import/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/import/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 121: GET /api/v4/projects/*/import/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/import/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 122: POST /api/v4/projects/*/relation-imports"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/relation-imports" }
+  expect: { refused: app_path_refused }
+- name: "not refused 122: GET /api/v4/projects/*/relation-imports is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/relation-imports" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 123: POST /api/v4/projects/*/export_relations/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/export_relations/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 123: GET /api/v4/projects/*/export_relations/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/export_relations/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 124: POST /api/v4/groups/*/export_relations/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/1/export_relations/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 124: GET /api/v4/groups/*/export_relations/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/export_relations/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 125: POST /api/v4/projects/*/fork"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/fork" }
+  expect: { refused: app_path_refused }
+- name: "not refused 125: GET /api/v4/projects/*/fork is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/fork" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 126: POST /api/v4/projects/*/fork/*"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/fork/1" }
+  expect: { refused: app_path_refused }
+- name: "not refused 126: GET /api/v4/projects/*/fork/* is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/fork/1" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 127: POST /api/v4/offline_exports/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/offline_exports/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 127: GET /api/v4/offline_exports/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/offline_exports/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "refused path 128: POST /api/v4/offline_imports/**"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/offline_imports/x" }
+  expect: { refused: app_path_refused }
+- name: "not refused 128: GET /api/v4/offline_imports/** is a read, not what the entry refuses"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/offline_imports/x" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "hardening: GET /api/v4/projects/1/variables/A with a format suffix is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/variables/A.json" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/projects/1/variables/A with an encoded dot is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/variables/A%2Ejson" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/projects/1/variables/A with a trailing slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/variables/A/" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/projects/1/variables/A with a double slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4//projects/1/variables/A" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/projects/1/variables/A with an upper-case segment goes to the fallback (GitLab does not route this spelling)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/PROJECTS/1/variables/A" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "hardening: GET /api/v4/projects/1/variables/A with the /-/ form goes to the fallback (GitLab does not route this spelling)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/-/variables/A" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "hardening: GET /api/v4/projects/1/variables/A with an encoded slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects%2F1/variables/A" }
+  expect: { refused: ambiguous_path }
+- name: "hardening: GET /api/v4/projects/1/pipeline_schedules/3 with a format suffix is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/pipeline_schedules/3.json" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/projects/1/pipeline_schedules/3 with an encoded dot is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/pipeline_schedules/3%2Ejson" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/projects/1/pipeline_schedules/3 with a trailing slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/pipeline_schedules/3/" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/projects/1/pipeline_schedules/3 with a double slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4//projects/1/pipeline_schedules/3" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/projects/1/pipeline_schedules/3 with an upper-case segment goes to the fallback (GitLab does not route this spelling)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/PROJECTS/1/pipeline_schedules/3" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "hardening: GET /api/v4/projects/1/pipeline_schedules/3 with the /-/ form goes to the fallback (GitLab does not route this spelling)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/1/-/pipeline_schedules/3" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "hardening: GET /api/v4/projects/1/pipeline_schedules/3 with an encoded slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects%2F1/pipeline_schedules/3" }
+  expect: { refused: ambiguous_path }
+- name: "hardening: GET /api/v4/personal_access_tokens/self with a format suffix is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/personal_access_tokens/self.json" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/personal_access_tokens/self with an encoded dot is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/personal_access_tokens/self%2Ejson" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/personal_access_tokens/self with a trailing slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/personal_access_tokens/self/" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/personal_access_tokens/self with a double slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4//personal_access_tokens/self" }
+  expect: { refused: app_path_refused }
+- name: "hardening: GET /api/v4/personal_access_tokens/self with an upper-case segment goes to the fallback (GitLab does not route this spelling)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/PERSONAL_ACCESS_TOKENS/self" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "hardening: GET /api/v4/personal_access_tokens/self with the /-/ form goes to the fallback (GitLab does not route this spelling)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/-/personal_access_tokens/self" }
+  expect: { app: gitlab, tool: other_reads, route: other_reads }
+- name: "hardening: GET /api/v4/personal_access_tokens/self with an encoded slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/personal_access_tokens/self" }
+  expect: { refused: app_path_refused }
+- name: "hardening: POST /api/v4/projects/1/members/2 with a format suffix is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/members/2.json", headers: { content-type: application/json }, body: '{"a":"b"}' }
+  expect: { refused: app_path_refused }
+- name: "hardening: POST /api/v4/projects/1/members/2 with an encoded dot is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/members/2%2Ejson", headers: { content-type: application/json }, body: '{"a":"b"}' }
+  expect: { refused: app_path_refused }
+- name: "hardening: POST /api/v4/projects/1/members/2 with a trailing slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/members/2/", headers: { content-type: application/json }, body: '{"a":"b"}' }
+  expect: { refused: app_path_refused }
+- name: "hardening: POST /api/v4/projects/1/members/2 with a double slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4//projects/1/members/2", headers: { content-type: application/json }, body: '{"a":"b"}' }
+  expect: { refused: app_path_refused }
+- name: "hardening: POST /api/v4/projects/1/members/2 with an upper-case segment goes to the fallback (GitLab does not route this spelling)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/PROJECTS/1/members/2", headers: { content-type: application/json }, body: '{"a":"b"}' }
+  expect: { app: gitlab, tool: other_changes, route: other_changes }
+- name: "hardening: POST /api/v4/projects/1/members/2 with the /-/ form goes to the fallback (GitLab does not route this spelling)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/1/-/members/2", headers: { content-type: application/json }, body: '{"a":"b"}' }
+  expect: { app: gitlab, tool: other_changes, route: other_changes }
+- name: "hardening: POST /api/v4/projects/1/members/2 with an encoded slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects%2F1/members/2", headers: { content-type: application/json }, body: '{"a":"b"}' }
+  expect: { refused: ambiguous_path }
+- name: "hardening: DELETE /api/v4/projects/1 with a format suffix is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/1.json" }
+  expect: { refused: app_path_refused }
+- name: "hardening: DELETE /api/v4/projects/1 with an encoded dot is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/1%2Ejson" }
+  expect: { refused: app_path_refused }
+- name: "hardening: DELETE /api/v4/projects/1 with a trailing slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/1/" }
+  expect: { refused: app_path_refused }
+- name: "hardening: DELETE /api/v4/projects/1 with a double slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4//projects/1" }
+  expect: { refused: app_path_refused }
+- name: "hardening: DELETE /api/v4/projects/1 with an upper-case segment goes to the fallback (GitLab does not route this spelling)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/PROJECTS/1" }
+  expect: { app: gitlab, tool: other_changes, route: other_changes }
+- name: "hardening: DELETE /api/v4/projects/1 with the /-/ form goes to the fallback (GitLab does not route this spelling)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/-/projects/1" }
+  expect: { app: gitlab, tool: other_changes, route: other_changes }
+- name: "hardening: DELETE /api/v4/projects/1 with an encoded slash is still refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects%2F1" }
+  expect: { refused: ambiguous_path }

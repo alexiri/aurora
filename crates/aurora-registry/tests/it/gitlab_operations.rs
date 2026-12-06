@@ -1,47 +1,33 @@
-//! (FIX-336, D-558, `24 §5.4`) The GitLab package's typed operations as `api.json` shows them: the
-//! operations that replaced a URI-pattern catalogue entry keep exactly that entry's tool, method,
-//! read/write class and access per account; the entries that stay patterns are still patterns; and
-//! every body field a write card reads is a field the operation declares.
+//! (FIX-336, D-558, `24 §3.5`, §3.6, §5.4; P6-GL2-5) The GitLab package's operations index as `api.json`
+//! shows it: every operation names its route and the route's tool, the gateway's own matcher
+//! picks the same route for its request, every old tool id is still a route (or listed in
+//! `replaces`), the fallback tools are never advertised, and every body field a write card
+//! reads is a field the operation declares.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use aurora_core::limits::{AGENT_OPERATIONS_FILE_MAX, AGENT_OPERATIONS_MAX};
 use aurora_registry::app_folder::AppSkills;
 use aurora_registry::app_folder::{AppAccount, GrantAccess, render_with_operations};
 use aurora_registry::snapshot::{ActivePackage, Snapshot, agent_files, compile_with_agent_files};
 use aurora_registry::{Manifest, Package, operations};
 use serde_json::{Value, json};
 
-/// (tool, write) of every operation that was a pattern entry before the package was 1.11.0.
-const REPLACED: [(&str, &str, bool); 17] = [
-    ("list_branches", "GET", false),
-    ("list_commits", "GET", false),
-    ("list_issue_notes", "GET", false),
-    ("list_merge_request_notes", "GET", false),
-    ("list_groups", "GET", false),
-    ("search_projects", "GET", false),
-    ("create_merge_request", "POST", true),
-    ("update_merge_request", "PUT", true),
-    ("merge_merge_request", "PUT", true),
-    ("create_merge_request_note", "POST", true),
-    ("create_issue_note", "POST", true),
-    ("update_issue", "PUT", true),
-    ("create_branch", "POST", true),
-    ("delete_branch", "DELETE", true),
-    ("create_pipeline", "POST", true),
-    ("cancel_pipeline", "POST", true),
-    ("create_commit", "POST", true),
-];
+/// The tool ids of 1.20.0: each is a route id of exactly one tool of 2.0.0, or is in a tool's
+/// `replaces` (the five that became several routes or split).
+const OLD_TOOLS_REPLACED: [&str; 4] =
+    ["git_lfs_fetch", "git_lfs_push", "git_push", "create_commit"];
 
-/// Tools that stay URI patterns.
-const PATTERNS: [&str; 7] = [
-    "get_repository_file",
-    "git_fetch",
-    "git_lfs_fetch",
-    "git_lfs_force_unlock",
-    "git_lfs_push",
-    "git_push",
-    "write_repository_file",
+/// The writes the index names, with their card (the route id is the card's key).
+const NEW_ENTRIES: [(&str, &str); 7] = [
+    ("create_issue_discussion", "comment"),
+    ("play_job", "run_pipelines"),
+    ("retry_job", "run_pipelines"),
+    ("cancel_job", "run_pipelines"),
+    ("delete_tag", "delete_or_overwrite"),
+    ("create_tag", "change_code"),
+    ("create_release", "change_code"),
 ];
 
 fn root() -> PathBuf {
@@ -71,17 +57,42 @@ fn snapshot() -> (Manifest, Snapshot) {
     (m, Snapshot::from_slice(&c.json).unwrap())
 }
 
-fn tool_ids(m: &Manifest, write: bool) -> BTreeSet<String> {
+/// Every tool of the app, with its group and whether it is a fallback.
+fn tools(m: &Manifest) -> Vec<(String, bool, bool)> {
     let t = m.apps[0].tools.as_ref().unwrap();
-    let g = if write { &t.write } else { &t.read };
-    g.iter()
-        .flat_map(|g| g.items.iter().map(|i| i.id.clone()))
+    [(&t.read, false), (&t.write, true)]
+        .into_iter()
+        .flat_map(|(g, w)| {
+            g.iter()
+                .flat_map(move |g| g.items.iter().map(move |i| (i.id.clone(), w, i.fallback)))
+        })
         .collect()
 }
 
-/// The `api.json` operations for an account whose grant allows every read tool and asks for every
-/// write tool.
-fn rendered(m: &Manifest, snap: &Snapshot, ops: &operations::OperationsFile) -> Vec<Value> {
+/// route id -> tool id.
+fn route_tools(m: &Manifest) -> BTreeMap<String, String> {
+    let t = m.apps[0].tools.as_ref().unwrap();
+    [&t.read, &t.write]
+        .into_iter()
+        .flatten()
+        .flat_map(|g| &g.items)
+        .flat_map(|i| {
+            i.routes
+                .iter()
+                .filter_map(|r| r.id.clone().map(|id| (id, i.id.clone())))
+        })
+        .collect()
+}
+
+/// The `api.json` for an account that allows the reads, asks for the writes and names no fallback.
+fn rendered_json(m: &Manifest, snap: &Snapshot, ops: &operations::OperationsFile) -> Value {
+    let named = |write: bool| -> BTreeSet<String> {
+        tools(m)
+            .into_iter()
+            .filter(|(_, w, fb)| *w == write && !fb)
+            .map(|(id, _, _)| id)
+            .collect()
+    };
     let account = AppAccount {
         id: "c_1".into(),
         label: "GitLab".into(),
@@ -89,8 +100,8 @@ fn rendered(m: &Manifest, snap: &Snapshot, ops: &operations::OperationsFile) -> 
         base_path: None,
         service: None,
         access: GrantAccess::Custom {
-            allow: tool_ids(m, false),
-            ask: tool_ids(m, true),
+            allow: named(false),
+            ask: named(true),
         },
         webhook: None,
     };
@@ -107,7 +118,14 @@ fn rendered(m: &Manifest, snap: &Snapshot, ops: &operations::OperationsFile) -> 
         v.get("truncated").is_none_or(|t| t == false),
         "api.json cut"
     );
-    v["operations"].as_array().unwrap().clone()
+    v
+}
+
+fn rendered(m: &Manifest, snap: &Snapshot, ops: &operations::OperationsFile) -> Vec<Value> {
+    rendered_json(m, snap, ops)["operations"]
+        .as_array()
+        .unwrap()
+        .clone()
 }
 
 fn shipped_ops() -> operations::OperationsFile {
@@ -121,66 +139,167 @@ fn find<'a>(ops: &'a [Value], id: &str) -> &'a Value {
 }
 
 #[test]
-fn the_merge_request_workflow_is_typed_and_keeps_its_tool_class_and_access() {
-    let (m, snap) = snapshot();
-    let shipped = shipped_ops();
-    let now = rendered(&m, &snap, &shipped);
-    // Before: with no typed operation, every tool is its catalogue pattern entry.
-    let none = operations::parse(br#"{"format":"aurora.operations/1","operations":[]}"#).unwrap();
-    let before = rendered(&m, &snap, &none);
-    // The gateway's own matcher, told nothing about the tool the file states.
-    let mut unstated = shipped.clone();
-    for o in &mut unstated.operations {
-        o.tool = None;
-    }
-    let matched = rendered(&m, &snap, &unstated);
-    let (reads, writes) = (tool_ids(&m, false), tool_ids(&m, true));
-    for (id, method, write) in REPLACED {
-        let old = find(&before, id);
-        assert_eq!(old["source"], "catalogue", "{id}");
-        let new = find(&now, id);
-        assert_eq!(new["source"], "package", "{id}");
-        assert_eq!(new["tool"], id, "{id}");
-        assert_eq!(new["method"], method, "{id}");
-        assert_eq!(old["method"], method, "{id}");
-        assert_eq!(new["access"], old["access"], "{id}: access changed");
-        assert_eq!(
-            new["access"],
-            json!({"A": if write { "approval" } else { "allowed" }}),
-            "{id}"
+fn the_index_is_within_the_limits_and_every_operation_names_a_route() {
+    let (m, _) = package();
+    let ops = shipped_ops();
+    let size = std::fs::metadata(root().join("agent/gitlab/operations.json"))
+        .unwrap()
+        .len() as usize;
+    assert!(ops.operations.len() <= AGENT_OPERATIONS_MAX && size <= AGENT_OPERATIONS_FILE_MAX);
+    let routes = route_tools(&m);
+    for o in &ops.operations {
+        let r = o
+            .route
+            .as_deref()
+            .unwrap_or_else(|| panic!("{} has no route", o.id));
+        assert!(routes.contains_key(r), "{}: `{r}` is no route", o.id);
+        assert!(
+            o.tool.is_none(),
+            "{}: the tool follows from the route",
+            o.id
         );
-        assert_eq!(writes.contains(id), write, "{id}");
-        assert_eq!(reads.contains(id), !write, "{id}");
-        assert_eq!(
-            find(&matched, id)["tool"],
-            id,
-            "{id}: the gateway classifies this request as another tool"
-        );
-    }
-    // Every operation of the file is the tool the gateway would pick for its request.
-    for o in &shipped.operations {
-        assert_eq!(
-            find(&matched, &o.id)["tool"],
-            o.tool.as_deref().unwrap(),
-            "{}",
+        let tool = &routes[r];
+        assert!(
+            tools(&m).iter().any(|(id, _, fb)| id == tool && !fb),
+            "{}: a fallback's route is never advertised",
             o.id
         );
     }
-    // What stays a pattern, and nothing else.
-    let left: BTreeSet<&str> = now
+    // About 176 reads in the named read families, plus the writes and the overlay.
+    let reads = ops.operations.iter().filter(|o| o.method == "GET").count();
+    assert!(reads >= 176, "{reads} reads");
+}
+
+#[test]
+fn every_tool_of_1_20_0_is_still_a_route_or_replaced() {
+    let (m, _) = package();
+    let old: Manifest = {
+        let y = std::fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/previous/gitlab-1.20.0.yaml"),
+        )
+        .unwrap();
+        Manifest::parse(&y, "9.9.9").unwrap()
+    };
+    let routes = route_tools(&m);
+    let replaced: BTreeSet<String> = m.apps[0]
+        .tools
+        .as_ref()
+        .unwrap()
+        .read
         .iter()
-        .filter(|o| o["source"] == "catalogue")
-        .map(|o| o["id"].as_str().unwrap())
+        .chain(m.apps[0].tools.as_ref().unwrap().write.iter())
+        .flat_map(|g| &g.items)
+        .flat_map(|i| i.replaces.clone())
         .collect();
-    assert_eq!(left, BTreeSet::from(PATTERNS));
-    // A pattern entry with several methods names them all; any other entry carries no list.
-    assert_eq!(
-        find(&now, "write_repository_file")["methods"],
-        json!(["POST", "PUT", "DELETE"])
-    );
-    assert_eq!(find(&now, "git_push")["methods"], json!(["GET", "POST"]));
-    assert!(find(&now, "get_repository_file").get("methods").is_none());
-    assert!(find(&now, "create_merge_request").get("methods").is_none());
+    for (id, _, _) in tools(&old) {
+        let new_tools: BTreeSet<&String> = routes.get(&id).into_iter().collect();
+        assert!(
+            new_tools.len() == 1 || replaced.contains(&id),
+            "{id} is neither a route of one tool nor replaced"
+        );
+        if OLD_TOOLS_REPLACED.contains(&id.as_str()) {
+            assert!(replaced.contains(&id), "{id}");
+        }
+    }
+}
+
+/// The overlay's operations keep their ids; the gateway's matcher, told nothing, picks the same
+/// route for each (a commit's route is told by its body, so the index names it).
+#[test]
+fn the_gateways_matcher_picks_the_route_an_operation_names() {
+    let (m, snap) = snapshot();
+    let shipped = shipped_ops();
+    let mut unstated = shipped.clone();
+    for o in &mut unstated.operations {
+        o.tool = None;
+        o.route = None;
+    }
+    let now = rendered(&m, &snap, &shipped);
+    let matched = rendered(&m, &snap, &unstated);
+    for o in &shipped.operations {
+        let stated = find(&now, &o.id);
+        assert_eq!(stated["route"], json!(o.route), "{}", o.id);
+        assert_eq!(stated["source"], "package", "{}", o.id);
+        let got = find(&matched, &o.id);
+        if o.id == "create_commit" {
+            assert_eq!(got["route"], Value::Null);
+            continue;
+        }
+        assert_eq!(
+            got["route"], stated["route"],
+            "{}: another route takes it",
+            o.id
+        );
+        assert_eq!(got["tool"], stated["tool"], "{}", o.id);
+    }
+}
+
+#[test]
+fn the_new_writes_are_named_with_their_tool_and_ask() {
+    let (m, snap) = snapshot();
+    let now = rendered(&m, &snap, &shipped_ops());
+    let routes = route_tools(&m);
+    for (id, tool) in NEW_ENTRIES {
+        let op = find(&now, id);
+        assert_eq!(op["tool"], tool, "{id}");
+        assert_eq!(op["route"], id, "{id}");
+        assert_eq!(routes[id], tool);
+        assert_eq!(op["access"], json!({"A": "approval"}), "{id}");
+        assert!(m.apps[0].approvals.contains_key(id), "{id} has no card");
+    }
+    // The old reads keep their ids under the new tools, allowed with the other reads.
+    for (id, tool) in [
+        ("list_branches", "read_code"),
+        ("list_group_merge_requests", "read_issues_mrs"),
+        ("search_group", "read_issues_mrs"),
+        ("get_job_log", "read_pipelines"),
+        ("get_current_user", "look_up"),
+    ] {
+        let op = find(&now, id);
+        assert_eq!(
+            (op["tool"].as_str(), op["method"].as_str()),
+            (Some(tool), Some("GET")),
+            "{id}"
+        );
+        assert_eq!(op["access"], json!({"A": "allowed"}), "{id}");
+    }
+    assert_eq!(find(&now, "approve_merge_request")["tool"], "review");
+    assert_eq!(find(&now, "unapprove_merge_request")["tool"], "review");
+    assert_eq!(find(&now, "merge_merge_request")["tool"], "merge");
+    assert_eq!(find(&now, "delete_branch")["tool"], "delete_or_overwrite");
+}
+
+#[test]
+fn unnamed_routes_are_listed_once_and_the_fallbacks_never() {
+    let (m, snap) = snapshot();
+    let v = rendered_json(&m, &snap, &shipped_ops());
+    let list = v["operations"].as_array().unwrap();
+    let ids: BTreeSet<&str> = list.iter().map(|o| o["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), list.len(), "an id twice");
+    // A route is reached by an operation that names it, else it has one catalogue entry.
+    let named: BTreeSet<&str> = list.iter().filter_map(|o| o["route"].as_str()).collect();
+    for (id, tool) in &route_tools(&m) {
+        let fallback = tools(&m).iter().any(|(t, _, fb)| t == tool && *fb);
+        assert_eq!(named.contains(id.as_str()), !fallback, "{id} of {tool}");
+        let entry = list
+            .iter()
+            .any(|o| o["id"] == id.as_str() && o["source"] == "catalogue");
+        let operation = list
+            .iter()
+            .any(|o| o["route"] == id.as_str() && o["source"] == "package");
+        assert_eq!(entry || operation, !fallback, "{id} of {tool}");
+        assert!(!(entry && operation), "{id} listed twice");
+    }
+    // A git route is a catalogue entry, called with an explicit path.
+    assert_eq!(find(list, "git_fetch")["source"], "catalogue");
+    assert_eq!(find(list, "git_push")["methods"], json!(["GET", "POST"]));
+    assert_eq!(find(list, "git_push")["tool"], "change_code");
+    assert_eq!(find(list, "git_push_delete")["tool"], "delete_or_overwrite");
+    // What a request without an operation would meet: switched off, held.
+    assert_eq!(v["fallbacks"]["other_reads"]["A"], "blocked");
+    assert_eq!(v["fallbacks"]["other_changes"]["A"], "blocked");
+    assert_eq!(v["untooled"]["A"], "blocked");
 }
 
 /// The top-level JSON body keys a card entry reads (`json: /title`, `json_count: /ids`, …).
@@ -188,7 +307,7 @@ fn card_keys(v: &Value, out: &mut BTreeSet<String>) {
     match v {
         Value::Object(o) => {
             for (k, x) in o {
-                if matches!(k.as_str(), "json" | "json_count")
+                if matches!(k.as_str(), "json" | "json_count" | "variables")
                     && let Some(p) = x.as_str()
                 {
                     out.insert(p.split('/').nth(1).unwrap_or_default().to_owned());
@@ -206,33 +325,36 @@ fn every_body_key_a_write_card_reads_is_a_field_of_its_operation() {
     let (m, _) = package();
     let ops = shipped_ops();
     let mut checked = 0;
-    for (id, _, write) in REPLACED {
-        let o = ops
+    // The hand-kept entries (the overlay): the generated ones follow the vendor's description.
+    let overlay: BTreeSet<String> =
+        operations::parse(&std::fs::read(root().join("overlay/operations.overlay.json")).unwrap())
+            .unwrap()
             .operations
-            .iter()
-            .find(|o| o.id == id)
-            .unwrap_or_else(|| panic!("{id} missing"));
+            .into_iter()
+            .map(|o| o.id)
+            .collect();
+    for o in ops
+        .operations
+        .iter()
+        .filter(|o| o.method != "GET" && overlay.contains(&o.id))
+    {
+        let id = o.route.as_deref().unwrap();
+        let Some(card) = m.apps[0].approvals.get(id) else {
+            continue;
+        };
         let declared: BTreeSet<&str> = o
             .body
             .iter()
             .flat_map(|b| b.fields.iter().map(|f| f.name.as_str()))
             .collect();
         // A commit's `actions` are nested: the whole body is passed with `--body @file`.
-        if id == "create_commit" {
-            assert!(o.body.is_some() && declared.is_empty());
+        if declared.is_empty() && o.body.is_some() {
+            // Nested or long bodies (a commit's actions, a position) go with `--body @file`.
             continue;
         }
-        if !write {
-            assert!(o.body.is_none(), "{id}");
-            continue;
-        }
-        let Some(card) = m.apps[0].approvals.get(id) else {
-            panic!("{id} has no card");
-        };
         let mut read = BTreeSet::new();
         card_keys(&serde_json::to_value(card).unwrap(), &mut read);
         for k in read {
-            // `create_pipeline`'s card also reads `ref` from the address; the body field is it.
             assert!(
                 declared.contains(k.as_str()),
                 "{id}: the card reads /{k}, which the operation does not declare"
@@ -257,105 +379,39 @@ fn every_body_key_a_write_card_reads_is_a_field_of_its_operation() {
     );
 }
 
-/// (FIX-354) The two group-wide reads are typed reads with their own tool, allowed with the
-/// other reads, declare a path `group` and no body, and the search needs a scope and a term.
+/// Withdrawing an approval sends nothing, and approving reads only `sha`.
 #[test]
-fn the_group_wide_reads_are_typed_reads_with_their_own_tool() {
-    let (m, snap) = snapshot();
+fn approving_reads_only_sha_and_withdrawing_nothing() {
+    let (m, _) = package();
     let shipped = shipped_ops();
-    let mut unstated = shipped.clone();
-    for o in &mut unstated.operations {
-        o.tool = None;
-    }
-    let now = rendered(&m, &snap, &shipped);
-    let matched = rendered(&m, &snap, &unstated);
-    for id in ["list_group_merge_requests", "search_group"] {
-        let op = find(&now, id);
-        assert_eq!(op["source"], "package", "{id}");
-        assert_eq!(op["tool"], id, "{id}");
-        assert_eq!(op["method"], "GET", "{id}");
-        assert_eq!(op["access"], json!({"A": "allowed"}), "{id}");
-        assert_eq!(find(&matched, id)["tool"], id, "{id}");
-        assert!(tool_ids(&m, false).contains(id) && !tool_ids(&m, true).contains(id));
-        let o = shipped.operations.iter().find(|o| o.id == id).unwrap();
-        assert!(o.body.is_none(), "{id} declares a body");
-    }
-    let o = shipped
+    let key = |id: &str| -> BTreeSet<String> {
+        let mut read = BTreeSet::new();
+        card_keys(
+            &serde_json::to_value(m.apps[0].approvals.get(id).expect("a card")).unwrap(),
+            &mut read,
+        );
+        read
+    };
+    let un = shipped
         .operations
         .iter()
-        .find(|o| o.id == "search_group")
+        .find(|o| o.id == "unapprove_merge_request")
         .unwrap();
-    let required: BTreeSet<&str> = o
-        .params
+    assert!(un.body.is_none());
+    assert!(key("unapprove_merge_request").is_empty());
+    let ap = shipped
+        .operations
         .iter()
-        .filter(|p| p.required == Some(true))
-        .map(|p| p.name.as_str())
-        .collect();
-    assert_eq!(required, BTreeSet::from(["group", "scope", "search"]));
-}
-
-/// (FIX-353) Withdrawing an approval is a typed write that sends nothing: no body fields, and a
-/// card that reads no body.
-#[test]
-fn withdrawing_an_approval_is_a_typed_write_without_a_body() {
-    let (m, snap) = snapshot();
-    let shipped = shipped_ops();
-    let mut unstated = shipped.clone();
-    for o in &mut unstated.operations {
-        o.tool = None;
-    }
-    let now = rendered(&m, &snap, &shipped);
-    let matched = rendered(&m, &snap, &unstated);
-    let id = "unapprove_merge_request";
-    let op = find(&now, id);
-    assert_eq!(op["source"], "package");
-    assert_eq!(op["tool"], id);
-    assert_eq!(op["method"], "POST");
-    assert_eq!(op["access"], json!({"A": "approval"}));
-    assert_eq!(find(&matched, id)["tool"], id);
-    assert!(tool_ids(&m, true).contains(id) && !tool_ids(&m, false).contains(id));
-    let o = shipped.operations.iter().find(|o| o.id == id).unwrap();
-    assert!(o.body.is_none(), "{id} declares a body");
-    let mut read = BTreeSet::new();
-    card_keys(
-        &serde_json::to_value(m.apps[0].approvals.get(id).expect("a card")).unwrap(),
-        &mut read,
-    );
-    assert!(read.is_empty(), "{read:?}");
-}
-
-/// (FIX-352) Approving a merge request is a typed write like the merge: the gateway picks its tool
-/// from the request, a grant that asks for writes asks for it, and its card reads only `sha`, a
-/// field the operation declares.
-#[test]
-fn approving_a_merge_request_is_a_typed_write_with_its_own_card() {
-    let (m, snap) = snapshot();
-    let shipped = shipped_ops();
-    let mut unstated = shipped.clone();
-    for o in &mut unstated.operations {
-        o.tool = None;
-    }
-    let now = rendered(&m, &snap, &shipped);
-    let matched = rendered(&m, &snap, &unstated);
-    let id = "approve_merge_request";
-    let op = find(&now, id);
-    assert_eq!(op["source"], "package");
-    assert_eq!(op["tool"], id);
-    assert_eq!(op["method"], "POST");
-    assert_eq!(op["access"], json!({"A": "approval"}));
-    assert_eq!(find(&matched, id)["tool"], id);
-    assert!(tool_ids(&m, true).contains(id) && !tool_ids(&m, false).contains(id));
-    let o = shipped.operations.iter().find(|o| o.id == id).unwrap();
-    let declared: BTreeSet<&str> = o
+        .find(|o| o.id == "approve_merge_request")
+        .unwrap();
+    let declared: BTreeSet<&str> = ap
         .body
         .iter()
         .flat_map(|b| b.fields.iter().map(|f| f.name.as_str()))
         .collect();
     assert_eq!(declared, BTreeSet::from(["sha"]));
-    let mut read = BTreeSet::new();
-    card_keys(
-        &serde_json::to_value(m.apps[0].approvals.get(id).expect("a card")).unwrap(),
-        &mut read,
+    assert_eq!(
+        key("approve_merge_request"),
+        BTreeSet::from(["sha".to_owned()])
     );
-    assert_eq!(read, BTreeSet::from(["sha".to_owned()]));
 }

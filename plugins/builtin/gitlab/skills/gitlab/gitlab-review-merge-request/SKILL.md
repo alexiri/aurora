@@ -15,6 +15,10 @@ description, labels or reviewers. `$P` is the project's numeric id and `<iid>` t
   (`gitlab-api-conventions`).
 - The merge request (`get_merge_request`), its diffs (`get_merge_request_diffs`) and the pipeline of its last
   commit (`gitlab-pipeline-failed` shows how to read jobs and logs).
+- Everything at once: `scripts/mr-review-pack $P <iid>` (in this skill's folder) prints the merge request, the
+  files it changes with their diffs, the discussions and the last pipeline with its failed jobs, using only
+  `aurora-agent`. Read the whole of what it prints before you judge; a long diff is cut where it says so, and the
+  operations above give the rest.
 - The code around a change when the diff is not enough: the whole file at the head commit
   (`gitlab-api-conventions`, "A file in a folder").
 - The description is the author's claim. Check the code does what it says, and that tests cover the change.

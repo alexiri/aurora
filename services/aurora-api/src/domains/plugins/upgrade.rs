@@ -30,6 +30,8 @@ pub struct Flip {
 pub struct Convert {
     pub grant: FullGrantRow,
     pub allow_tools: Vec<String>,
+    /// (SEC-202) The tools the app always asks about: a converted full grant asks for them.
+    pub ask_tools: Vec<String>,
 }
 
 pub struct Computed {
@@ -44,34 +46,94 @@ pub struct Computed {
     /// (P4-GRANTS, D-123) The full grants activation converts to custom grants: those on
     /// connections of an app the new version marks `grants.custom_only`.
     pub converts: Vec<Convert>,
+    /// (P6-GL2-4A, C-1266, C-1267) Per app: the conversion of grants and rules when the version
+    /// changes tool ids, and the recompilation of role grants.
+    pub app_plans: Vec<super::convert::AppPlan>,
 }
 
 impl Computed {
+    /// Whether the conversion of tool ids has something an admin must review (the version is then
+    /// held, built-ins included).
+    #[must_use]
+    pub fn converts_tool_ids(&self) -> bool {
+        self.app_plans
+            .iter()
+            .any(super::convert::AppPlan::needs_review)
+    }
+
     pub fn into_dto(self) -> PluginImpact {
+        let sum =
+            |f: fn(&super::convert::AppPlan) -> i64| self.app_plans.iter().map(f).sum::<i64>();
+        let tool_grants = sum(super::convert::AppPlan::grants_converted);
         PluginImpact {
             major_upgrade: self.major,
             from_version: self.from_version,
             connections_total: self.total,
             connections_needing_reauth: self.needing,
-            grants_to_convert: i64::try_from(self.converts.len()).unwrap_or(i64::MAX),
-            by_app: self.by_app,
+            grants_to_convert: i64::try_from(self.converts.len()).unwrap_or(i64::MAX) + tool_grants,
+            rules_to_convert: 0,
+            rules_block_rewritten: sum(super::convert::AppPlan::rules_block_rewritten),
+            rules_inert: sum(super::convert::AppPlan::rules_inert),
+            routes_added: sum(|p| p.routes_added),
+            grants_asking_more: sum(super::convert::AppPlan::grants_asking_more),
+            tools_converted: sum(super::convert::AppPlan::tools_converted),
+            approvals_expired: sum(|p| {
+                if p.ids_changed {
+                    p.approvals_waiting
+                } else {
+                    0
+                }
+            }),
+            by_app: self
+                .by_app
+                .into_iter()
+                .map(|mut a| {
+                    if let Some(p) = self.app_plans.iter().find(|p| p.app_id == a.app_id) {
+                        a.grants_to_convert += p.grants_converted();
+                        a.rules_block_rewritten = p.rules_block_rewritten();
+                        a.rules_inert = p.rules_inert();
+                        a.routes_added = p.routes_added;
+                        a.grants_asking_more = p.grants_asking_more();
+                        a.tools_converted = p.tools_converted();
+                        a.approvals_expired = if p.ids_changed {
+                            p.approvals_waiting
+                        } else {
+                            0
+                        };
+                        a.asking_more_tools = p.asking_more_tools();
+                    }
+                    a
+                })
+                .collect(),
         }
     }
 }
 
-/// Every tool id of an app's catalogue in the manifest (items and group wildcards): what a
-/// converted grant allows, so that what an agent can do with catalogued tools stays the same.
-fn catalogue_ids(app: &aurora_registry::manifest::App) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+/// The tools a converted full grant allows and asks (07 §Conversion: a full grant is every tool
+/// except those `default: off`; a tool with `approval: always` asks, it is never allowed):
+/// `(allow, ask)`. Group wildcards are tools too.
+fn catalogue_ids(app: &aurora_registry::manifest::App) -> (Vec<String>, Vec<String>) {
+    let (mut allow, mut ask): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     if let Some(t) = &app.tools {
         for g in [&t.read, &t.write].into_iter().flatten() {
-            out.extend(g.wildcard.iter().map(|w| w.id.clone()));
-            out.extend(g.items.iter().map(|i| i.id.clone()));
+            allow.extend(g.wildcard.iter().map(|w| w.id.clone()));
+            for i in &g.items {
+                if i.default.is_some() {
+                    continue;
+                }
+                if i.approval == Some(aurora_registry::manifest::ToolDefaultApproval::Always) {
+                    ask.push(i.id.clone());
+                } else {
+                    allow.push(i.id.clone());
+                }
+            }
         }
     }
-    out.sort_unstable();
-    out.dedup();
-    out
+    allow.sort_unstable();
+    allow.dedup();
+    ask.sort_unstable();
+    ask.dedup();
+    (allow, ask)
 }
 
 /// A grant rewritten inside the activation transaction (for the audit row, one per grant).
@@ -91,6 +153,9 @@ pub struct Applied {
     pub total: i64,
     pub by_app: BTreeMap<String, i64>,
     pub converted: Vec<Converted>,
+    /// (P6-GL2-4A) Grants and rules the tool-id conversion and role recompilation wrote.
+    pub changed: Vec<super::convert::Changed>,
+    pub approvals_expired: i64,
 }
 
 impl Applied {
@@ -100,7 +165,10 @@ impl Applied {
             *by_app_grants.entry(c.app_id.as_str()).or_default() += 1;
         }
         json!({ "connections_reauth": self.total, "by_app": self.by_app,
-                "grants_converted": self.converted.len(), "grants_converted_by_app": by_app_grants })
+                "grants_converted": self.converted.len() + self.changed.iter().filter(|c| c.kind == "grant").count(),
+                "grants_converted_by_app": by_app_grants,
+                "rules_converted": self.changed.iter().filter(|c| c.kind == "rule").count(),
+                "approvals_expired": self.approvals_expired })
     }
 }
 
@@ -194,10 +262,11 @@ pub async fn compute_for(
         let ids: Vec<String> = custom_only.iter().map(|a| a.about.id.clone()).collect();
         for g in grants::full_for_apps(&mut *conn, &ids).await? {
             if let Some(app) = custom_only.iter().find(|a| a.about.id == g.app_id) {
-                let allow_tools = catalogue_ids(app);
+                let (allow_tools, ask_tools) = catalogue_ids(app);
                 converts.push(Convert {
                     grant: g,
                     allow_tools,
+                    ask_tools,
                 });
             }
         }
@@ -208,6 +277,7 @@ pub async fn compute_for(
         e.0 += 1;
         e.1.insert(c.grant.workspace_id);
     }
+    let app_plans = super::convert::plan(&mut *conn, package_id, from.as_deref(), manifest).await?;
     Ok(Computed {
         major,
         from_version: from,
@@ -226,11 +296,13 @@ pub async fn compute_for(
                     needing_reauth,
                     grants_to_convert,
                     grant_workspaces: ws,
+                    ..PluginImpactApp::default()
                 }
             })
             .collect(),
         flips,
         converts,
+        app_plans,
     })
 }
 
@@ -250,7 +322,7 @@ pub async fn apply(conn: &mut PgConnection, c: &Computed) -> Result<Applied, Api
     // activation and the snapshot (SEC-67).
     for c in &c.converts {
         let g = &c.grant;
-        if !grants::convert_full_to_custom(&mut *conn, g.id, &c.allow_tools).await? {
+        if !grants::convert_full_to_custom(&mut *conn, g.id, &c.allow_tools, &c.ask_tools).await? {
             continue;
         }
         compile_connection_grant(
@@ -263,7 +335,8 @@ pub async fn apply(conn: &mut PgConnection, c: &Computed) -> Result<Applied, Api
             &g.label,
             GrantMode::Custom,
             &c.allow_tools,
-            &[],
+            &c.ask_tools,
+            None,
             None,
         )
         .await?;
@@ -275,8 +348,17 @@ pub async fn apply(conn: &mut PgConnection, c: &Computed) -> Result<Applied, Api
             agent_id: g.agent_id,
             connection_id: g.connection_id,
             app_id: g.app_id.clone(),
-            tools: c.allow_tools.len(),
+            tools: c.allow_tools.len() + c.ask_tools.len(),
         });
     }
+    // (P6-GL2-4A, C-1266, C-1267) Tool-id conversion, rules, waiting approvals and role
+    // recompilation: the same transaction, so a failure rolls all of it back.
+    out.changed = super::convert::apply(&mut *conn, &c.app_plans).await?;
+    out.approvals_expired = c
+        .app_plans
+        .iter()
+        .filter(|p| p.ids_changed)
+        .map(|p| p.approvals_waiting)
+        .sum();
     Ok(out)
 }

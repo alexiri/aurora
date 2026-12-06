@@ -60,12 +60,12 @@ const app = (over: Record<string, unknown> = {}): Account =>
   }) as Account;
 const website = (over: Record<string, unknown> = {}): Account =>
   ({
-    ref: { type: "secret", id: "s1" }, kind: "website", name: "Stripe API", scope: "workspace", levels: [], health: { state: "not_used" },
+    ref: { type: "secret", id: "s1" }, kind: "website", name: "Stripe API", scope: "workspace", levels: [], roles: [], health: { state: "not_used" },
     agents: [entry({ level: "use" })], can: OWNER, backs_presences: UNBACKED, ...over,
   }) as Account;
 const aiKey = (over: Record<string, unknown> = {}): Account =>
   ({
-    ref: { type: "secret", id: "s2" }, kind: "ai_key", name: "Team key", scope: "workspace", levels: [], health: { state: "not_used" },
+    ref: { type: "secret", id: "s2" }, kind: "ai_key", name: "Team key", scope: "workspace", levels: [], roles: [], health: { state: "not_used" },
     agents: [entry({ level: "use" })], can: OWNER, backs_presences: UNBACKED, ...over,
   }) as Account;
 

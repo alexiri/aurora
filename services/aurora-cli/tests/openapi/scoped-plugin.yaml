@@ -1,0 +1,70 @@
+package: { id: widgets, version: 2.0.0, contract: 1, min_core: 0.1.0, publisher: aurora, name: widgets }
+apps:
+  - about: { id: widgets, name: Widgets }
+    credentials: [ { name: api_token, secret: true } ]
+    connect:
+      - id: api_key
+        kind: fields
+        fields: [ { name: api_token, label: API token, type: secret, required: true } ]
+    hosts:
+      - match: { host: api.example.com }
+        inject:
+          - bearer: "{credentials.api_token}"
+    grants: { block_untooled: true }
+    refuse:
+      paths:
+        - { methods: [GET, POST, PUT, PATCH, DELETE], path: "/v1/secrets/**" }
+      message: "Secrets are not for agents."
+    tools:
+      read:
+        items:
+          - id: read_things
+            name: Read things
+            description: "Reads things and searches them."
+            host: api.example.com
+            path: "/v1/**"
+            routes:
+              - { id: things_family, host: api.example.com, path: "/v1/things/**", methods: [GET] }
+          - id: other_reads
+            name: Other reads
+            description: "Any other read."
+            host: api.example.com
+            path: "/v1/**"
+            default: off
+            fallback: true
+            routes:
+              - { id: other_reads, host: api.example.com, path: "/v1/**", methods: [GET] }
+      write:
+        items:
+          - id: change_things
+            name: Change things
+            description: "Edits a thing."
+            host: api.example.com
+            path: "/v1/**"
+            routes:
+              - id: update_thing
+                host: api.example.com
+                path: "/v1/things/*"
+                methods: [PUT]
+                refuse_query: true
+                body_check: { json_only: true, allow_keys: [name], kinds: { name: [string] } }
+          - id: other_changes
+            name: Other changes
+            description: "Any other change."
+            host: api.example.com
+            path: "/v1/**"
+            approval: always
+            fallback: true
+            routes:
+              - { id: other_changes, host: api.example.com, path: "/v1/**", methods: [POST, PUT, PATCH, DELETE], body_check: { json_only: true, empty_ok: true } }
+    approvals:
+      update_thing:
+        title: Edit a thing
+        fields:
+          - { label: Thing, source: path, segment: 3 }
+          - { label: Name, source: body, steps: [ { json: /name } ], whole: true }
+      other_changes: { title: "a request Aurora has no description for", raw: true }
+    agent:
+      summary: "Things."
+      instructions: |
+        Things are addressed by numeric id.

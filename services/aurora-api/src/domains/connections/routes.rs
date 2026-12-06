@@ -46,29 +46,45 @@ async fn limit_preview(
             )],
         ));
     }
-    let Some(limit) = q.limit else {
-        return Err(ApiError::invalid_request(
-            "Invalid limit.",
-            vec![aurora_core::FieldError::new("/limit", "required")],
-        ));
+    // (C-1261) A preview of a role limit alone keeps the current level limit.
+    let limit = match (q.limit, q.max_role_id.is_some()) {
+        (Some(l), _) => l,
+        (None, true) => crate::domains::grants::levels::connection_limit(
+            row.limit_level.as_deref(),
+            &row.access,
+        ),
+        (None, false) => {
+            return Err(ApiError::invalid_request(
+                "Invalid limit.",
+                vec![aurora_core::FieldError::new("/limit", "required")],
+            ));
+        }
     };
-    let lowered = crate::domains::grants::service::limit_preview(&state, &row, limit)
-        .await?
-        .into_iter()
-        .map(|l| LoweredAgentView {
-            agent: LoweredAgentRef {
-                id: l.agent_id,
-                name: l.agent_name,
-                handle: l.agent_handle,
-            },
-            workspace: LoweredWorkspaceRef {
-                id: l.workspace_id,
-                name: l.workspace_name,
-            },
-            from: l.from.to_owned(),
-            to: l.to.to_owned(),
-        })
-        .collect();
+    if let Some(m) = q.max_role_id.as_deref() {
+        crate::domains::grants::service::check_max_role(&state, &row, m).await?;
+    }
+    let lowered = crate::domains::grants::service::limit_preview(
+        &state,
+        &row,
+        limit,
+        q.max_role_id.as_deref().or(row.max_role_id.as_deref()),
+    )
+    .await?
+    .into_iter()
+    .map(|l| LoweredAgentView {
+        agent: LoweredAgentRef {
+            id: l.agent_id,
+            name: l.agent_name,
+            handle: l.agent_handle,
+        },
+        workspace: LoweredWorkspaceRef {
+            id: l.workspace_id,
+            name: l.workspace_name,
+        },
+        from: l.from,
+        to: l.to,
+    })
+    .collect();
     Ok(Json(LimitPreview { lowered }))
 }
 

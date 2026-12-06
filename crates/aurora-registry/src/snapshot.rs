@@ -339,6 +339,33 @@ impl Snapshot {
 }
 
 impl AppEntry {
+    /// (P6-GL2-5) The part of an app the request matcher reads, without any agent files: what the
+    /// operations-file linter and the import match an operation's method and path against.
+    #[must_use]
+    pub fn for_matching(package_id: &str, a: &crate::manifest::App) -> Self {
+        Self {
+            app_id: a.about.id.clone(),
+            package_id: package_id.to_owned(),
+            about: a.about.clone(),
+            instances: a.instances.clone(),
+            credentials: Vec::new(),
+            metadata: Vec::new(),
+            connect: Vec::new(),
+            token: None,
+            tools: a.tools.clone(),
+            approvals: a.approvals.clone(),
+            agent: None,
+            database: None,
+            ldap: None,
+            secret_link: None,
+            own_server: None,
+            grants: a.grants,
+            library: None,
+            refuse: a.refuse.clone(),
+            roles: a.roles.clone(),
+        }
+    }
+
     /// (FIX-123, D-195) The `token` of a connection made with `method` (the method's own, else
     /// the app's); `None` method = the app's.
     pub fn token_for(&self, method: Option<&str>) -> Option<&Token> {

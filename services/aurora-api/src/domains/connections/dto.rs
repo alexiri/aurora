@@ -132,6 +132,9 @@ pub struct Connection {
     /// (P5-UX-11, C-990) The limit of an organization's account: no agent's access may exceed it;
     /// `null` for a workspace's account.
     pub limit: Option<crate::domains::grants::levels::Level>,
+    /// (P6-GL2-4A, C-1261) The widest role an agent may be given on an organization's account of
+    /// an app with roles; `null` = no role limit (and for a workspace's account).
+    pub max_role_id: Option<String>,
     /// The registered instance of an instance-bound app; `null` for `default_host` and other apps.
     pub instance: Option<InstanceRef>,
     pub credentials_expires_at: Option<DateTime<Utc>>,
@@ -225,6 +228,11 @@ impl Connection {
                     &r.access,
                 )
             }),
+            max_role_id: r
+                .workspace_id
+                .is_none()
+                .then(|| r.max_role_id.clone())
+                .flatten(),
             access: r.access,
             instance,
             credentials_expires_at: r.credentials_expires_at,
@@ -282,6 +290,8 @@ pub struct ListQuery {
 pub struct LimitPreviewQuery {
     /// The limit being considered (required; checked after the caller is authorized).
     pub limit: Option<crate::domains::grants::levels::Level>,
+    /// (C-1261) The role limit being considered (an organization's account of an app with roles).
+    pub max_role_id: Option<String>,
 }
 
 /// An agent a lower limit would change (C-990). `from` and `to` are `read` | `ask` | `act` |
@@ -312,6 +322,15 @@ pub struct LimitPreview {
     pub lowered: Vec<LoweredAgentView>,
 }
 
+/// Present (even as `null`) is `Some`; absent is `None`.
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PatchConnectionRequest {
@@ -324,6 +343,12 @@ pub struct PatchConnectionRequest {
     /// Lowering it lowers every agent's access above it, in the same transaction. `access` on an
     /// organization's account maps to a limit (`read` → `read`, `write` → `act`).
     pub limit: Option<crate::domains::grants::levels::Level>,
+    /// (P6-GL2-4A, C-1261, SEC-203) The widest role an agent may be given on an organization's
+    /// account of an app with roles (org owner/admin); `null` removes the role limit. Absent =
+    /// unchanged. Lowering it lowers the role grants above it, in the same transaction.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub max_role_id: Option<Option<String>>,
     /// (FIX-136, D-241) Replace the scopes the connection has: only for a connection made with a
     /// `fields` method that declares scopes (a pasted token's scopes are declared by the person, an
     /// OAuth connection's are what the provider granted), each one of that method's scopes.

@@ -149,7 +149,7 @@ pub(super) fn items_path(root: &Value, schema: &Value) -> Option<String> {
     }
 }
 
-fn convert(op: &Operation, notes: &mut Vec<String>) -> Option<OOperation> {
+pub(super) fn convert(op: &Operation, notes: &mut Vec<String>) -> Option<OOperation> {
     let id = &op.tool_id;
     if !path_ok(&op.path) {
         notes.push(format!(
@@ -266,10 +266,11 @@ fn convert(op: &Operation, notes: &mut Vec<String>) -> Option<OOperation> {
         items: op.items.clone(),
         project: None,
         tool: Some(id.clone()),
+        route: None,
     })
 }
 
-fn render(f: &OperationsFile, compact: bool) -> String {
+pub(super) fn render(f: &OperationsFile, compact: bool) -> String {
     let mut s = if compact {
         serde_json::to_string(f)
     } else {

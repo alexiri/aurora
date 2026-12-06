@@ -208,7 +208,8 @@ function Editable({
       agentName={agentName}
       tools={app.data.tools}
       rows={rows}
-      saved={saved}
+      // A role grant has no tool table yet (P6-GL2-4B): the editor starts as if nothing was saved.
+      saved={saved && saved.mode !== "role" ? { ...saved, mode: saved.mode } : undefined}
       customOnly={account.app?.custom_only ?? false}
       onClose={onClose}
     />

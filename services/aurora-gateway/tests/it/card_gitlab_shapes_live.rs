@@ -23,17 +23,17 @@ use uuid::Uuid;
 
 /// A group with one private project, a person (`ann`, owner) and the agent's account (`nm`,
 /// maintainer).
-struct Shop {
-    g: Gitlab,
-    project: u64,
-    ann: String,
-    ann_name: String,
-    nm: String,
-    nm_name: String,
-    db: TestDb,
+pub(crate) struct Shop {
+    pub(crate) g: Gitlab,
+    pub(crate) project: u64,
+    pub(crate) ann: String,
+    pub(crate) ann_name: String,
+    pub(crate) nm: String,
+    pub(crate) nm_name: String,
+    pub(crate) db: TestDb,
 }
 
-async fn shop() -> Shop {
+pub(crate) async fn shop() -> Shop {
     let (Ok(base), Ok(admin)) = (
         std::env::var("AURORA_GITLAB_CE_URL"),
         std::env::var("AURORA_GITLAB_CE_ADMIN_TOKEN"),
@@ -86,17 +86,17 @@ async fn shop() -> Shop {
 }
 
 impl Shop {
-    fn p(&self, rest: &str) -> String {
+    pub(crate) fn p(&self, rest: &str) -> String {
         format!("/projects/{}{rest}", self.project)
     }
 
     /// The same path as the agent sends it through the gateway.
-    fn api(&self, rest: &str) -> String {
+    pub(crate) fn api(&self, rest: &str) -> String {
         format!("/api/v4{}", self.p(rest))
     }
 
     /// GitLab's own answer to a request, without the gateway.
-    async fn direct(
+    pub(crate) async fn direct(
         &self,
         token: &str,
         method: Method,
@@ -204,7 +204,7 @@ impl Shop {
     }
 
     /// A gateway under a grant of the whole GitLab connection (the Act level).
-    async fn full(&self) -> Arc<Gw> {
+    pub(crate) async fn full(&self) -> Arc<Gw> {
         Arc::new(
             gateway_with(
                 self.db.pool().clone(),
@@ -230,7 +230,7 @@ impl Shop {
     }
 
     /// A gateway under which every one of `tools` asks a person.
-    async fn asking(&self, tools: &[&str]) -> Arc<Gw> {
+    pub(crate) async fn asking(&self, tools: &[&str]) -> Arc<Gw> {
         Arc::new(
             gateway_with(
                 self.db.pool().clone(),
@@ -248,7 +248,7 @@ impl Shop {
 }
 
 /// The agent's request through the gateway; a body is sent as JSON.
-async fn send(gw: &Gw, method: &str, path: &str, body: Option<Value>) -> (u16, String) {
+pub(crate) async fn send(gw: &Gw, method: &str, path: &str, body: Option<Value>) -> (u16, String) {
     let mut s = crate::common::connect(gw.proxy).await;
     let auth = base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"));
     let (kind, body) = match body {
@@ -283,7 +283,7 @@ fn short(s: &str) -> String {
 
 /// Sends a request that asks a person, shows its card, approves it and returns the card with
 /// GitLab's answer. `seen` collects the approvals already decided.
-async fn approved(
+pub(crate) async fn approved(
     gw: &Arc<Gw>,
     method: &'static str,
     path: String,

@@ -604,15 +604,21 @@ fn gitlab_applying_suggestions_follows_the_ask_settings_and_sends_only_what_the_
         .filter(|i| i.approval == Some(Ask))
         .map(|i| i.id.as_str())
         .collect();
-    // (D-564) Releasing another person's lock by force is the one that does.
-    assert_eq!(asked, ["git_lfs_force_unlock"]);
+    // (2.0.0) Merging and deleting or overwriting are the tools that ask by default.
+    assert_eq!(asked, ["merge", "delete_or_overwrite"]);
+    // The two apply routes are routes of the tool that changes code, which follows the ask settings.
+    let change_code = all.iter().find(|i| i.id == "change_code").unwrap();
+    assert_ne!(
+        change_code.approval,
+        Some(Ask),
+        "applying suggestions follows the person's ask settings"
+    );
     for id in ["apply_suggestion", "apply_suggestions"] {
-        let t = all.iter().find(|i| i.id == id).unwrap();
-        assert_ne!(
-            t.approval,
-            Some(Ask),
-            "{id} follows the person's ask settings"
-        );
+        let t = change_code
+            .routes
+            .iter()
+            .find(|r| r.id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} is a route of change_code"));
         assert!(t.refuse_query, "{id}");
         // (P6-CARD-3) An apply that is asked about shows what it commits, or is refused.
         let card = &m.apps[0].approvals[id];

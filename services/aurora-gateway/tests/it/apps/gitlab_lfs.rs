@@ -1,5 +1,6 @@
 //! Git LFS on the shipped GitLab package: the batch, object and lock requests are the
-//! `git_lfs_fetch` and `git_lfs_push` tools, the batch body's `operation` picks the one, and
+//! routes of Read code (downloads) and Change code (uploads and locks; the force release is
+//! Delete or overwrite's), the batch body's `operation` picks the one, and
 //! the batch answer reaches the caller without the credential GitLab puts in it.
 
 use super::*;
@@ -344,8 +345,9 @@ async fn gitlab_with_a_secret() -> Env {
 
 #[tokio::test]
 async fn gitlab_lfs_a_grant_without_the_lfs_tools_sends_none_of_it() {
-    let env =
-        shipped_gitlab_with_tools(&["get_current_user", "git_fetch", "git_push"], false).await;
+    // (2.0.0) LFS is part of Read code (downloads) and Change code (uploads and locks): a grant
+    // of Look up only sends none of it, and one of Read code sends no upload and no lock.
+    let env = shipped_gitlab_with_tools(&["look_up"], false).await;
     let batches = [
         ("POST", BATCH.to_owned(), DOWNLOAD),
         ("POST", BATCH.to_owned(), UPLOAD),
@@ -356,6 +358,7 @@ async fn gitlab_lfs_a_grant_without_the_lfs_tools_sends_none_of_it() {
         assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
         assert_eq!(r.code(), "blocked_by_policy", "{method} {path}");
     }
+    let env = shipped_gitlab_with_tools(&["read_code"], false).await;
     let r = send_host(
         &env,
         "GET",
@@ -364,11 +367,16 @@ async fn gitlab_lfs_a_grant_without_the_lfs_tools_sends_none_of_it() {
     )
     .await;
     assert_eq!(r.status, 200, "{}", r.body);
+    let r = send_host_with(&env, "POST", "localhost", BATCH, LFS, DOWNLOAD).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = send_host_with(&env, "POST", "localhost", BATCH, LFS, UPLOAD).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(r.code(), "blocked_by_policy", "{}", r.body);
 }
 
 #[tokio::test]
 async fn gitlab_lfs_an_upload_follows_the_ask_setting_of_its_tool() {
-    let env = shipped_gitlab_with_tools(&["git_lfs_push"], true).await;
+    let env = shipped_gitlab_with_tools(&["change_code"], true).await;
     let r = send_host_with(&env, "POST", "localhost", BATCH, LFS, UPLOAD).await;
     // No approval store in this harness: a request that must be asked about is not sent.
     assert_eq!(r.code(), "approval_store_unavailable", "{}", r.body);
@@ -404,12 +412,13 @@ async fn gitlab_lfs_a_release_by_force_asks_even_under_a_full_grant() {
     let r = send_host_with(&env, "POST", "localhost", &query, LFS, "{}").await;
     assert_eq!(r.code(), "tool_query_refused", "{}", r.body);
 
-    for tools in [&["git_lfs_push"][..], &["git_lfs_fetch", "git_push"][..]] {
+    for tools in [&["change_code"][..], &["read_code", "run_pipelines"][..]] {
         let env = shipped_gitlab_with_tools(tools, false).await;
         let r = send_host_with(&env, "POST", "localhost", UNLOCK, LFS, FORCE).await;
         assert_eq!(r.code(), "blocked_by_policy", "{tools:?}: {}", r.body);
     }
-    let env = shipped_gitlab_with_tools(&["git_lfs_force_unlock"], false).await;
+    // A grant that names Delete or overwrite sends it unasked.
+    let env = shipped_gitlab_with_tools(&["delete_or_overwrite"], false).await;
     let r = send_host_with(&env, "POST", "localhost", UNLOCK, LFS, FORCE).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert!(r.body.contains(&basic()), "{}", r.body);
@@ -618,7 +627,7 @@ async fn gitlab_with_token(token: &str) -> Env {
     let (env, ..) = start(snap, &[("gl", creds.as_str())], move |w| {
         let mut c = conn(w, "gitlab", "gl", None);
         c.instance_id = Some(inst);
-        let named = allow_conn(&c, Some(vec!["git_lfs_force_unlock"]));
+        let named = allow_conn(&c, Some(vec!["delete_or_overwrite"]));
         // Before the grant of the whole connection: the first rule that matches decides.
         let mut r = granted(c)(w);
         r.ws.rules.insert(0, named);

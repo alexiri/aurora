@@ -8,7 +8,8 @@
   request: { method: GET, url: "https://gitlab.example.com/api/v4/user" }
   expect:
     app: gitlab
-    tool: get_current_user
+    tool: look_up
+    route: get_current_user
     upstream:
       url: "https://gitlab.example.com/api/v4/user"
       headers: { authorization: "Bearer tok-fixture-1" }
@@ -19,7 +20,8 @@
   request: { method: GET, url: "https://gitlab.example.com/group/demo.git/info/refs?service=git-upload-pack" }
   expect:
     app: gitlab
-    tool: git_fetch
+    tool: read_code
+    route: git_fetch
     upstream: { headers: { authorization: "Basic b2F1dGgyOnRvay1maXh0dXJlLTE=" } }
 - name: "instance: a write tool is classified and summarised on the registered host"
   connection:
@@ -31,14 +33,16 @@
     headers: { content-type: application/json }
     body: '{"title":"Broken build"}'
   expect:
-    tool: create_issue
+    tool: change_issues
+    route: create_issue
     summary: { title: "create an issue", fields: { Project: "42", Title: "Broken build" } }
 - name: "instance: the default host still works for a connection without an instance"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/user" }
   expect:
     app: gitlab
-    tool: get_current_user
+    tool: look_up
+    route: get_current_user
     upstream: { headers: { authorization: "Bearer tok-fixture-1" } }
 - name: "negative instance: a connection of the instance is refused on gitlab.com"
   connection:

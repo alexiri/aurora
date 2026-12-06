@@ -742,6 +742,8 @@ async fn choose_accounts(
                     continue;
                 }
                 PutConnectionGrant {
+                    role_id: None,
+                    ask_changes: None,
                     mode: GrantMode::Custom,
                     allow_tools: allow,
                     ask_tools: ask,
@@ -752,6 +754,24 @@ async fn choose_accounts(
                 let level = level_of(g.level.as_deref().unwrap_or(&choice.level), index)?;
                 if snap.is_none() {
                     snap = apps::snapshot(state).await?;
+                }
+                // (P6-GL2-4A, 25 §apps) The template's role, unless the person chose another
+                // level: a role grant, which the writer checks against the app and the limit.
+                if let Some(role_id) = &choice.role
+                    && g.level.as_deref().is_none_or(|l| l == choice.level)
+                {
+                    out.push(ChosenAccount {
+                        connection_id: g.connection_id,
+                        grant: PutConnectionGrant {
+                            mode: GrantMode::Role,
+                            allow_tools: Vec::new(),
+                            ask_tools: Vec::new(),
+                            ask_timeout_secs: None,
+                            role_id: Some(role_id.clone()),
+                            ask_changes: Some(level != levels::Level::Act),
+                        },
+                    });
+                    continue;
                 }
                 let tools = snap
                     .as_ref()
