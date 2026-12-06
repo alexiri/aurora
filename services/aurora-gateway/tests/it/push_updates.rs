@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! (P6-GL2-3, SEC-199) A push's update list picks the tool, with the real `git` client, through
 //! the real gateway, against `git http-backend`: the fixture package's two tools ("Change code"
 //! for a plain push, "Delete or overwrite" for a delete, a tag move or a list that cannot be
