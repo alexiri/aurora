@@ -985,15 +985,13 @@ match **if its hardening were ignored**, is refused as it is today and **never f
 tool. Hardening is what makes a route narrower than its pattern: a format suffix on the last segment (any
 `.…`, the dot also as `%2E`, for an app with `grants.refuse_format_suffix`), a `number_segments` segment that
 is not plain digits or has a leading zero, and (FIX-343, already so) a `when_body` that picks no route. Not a
-near miss: the host, the method or the path shape being different; a `graphql` or `params` classifier that
-does not hold (a GraphQL document that no `graphql_fields` list names, or that was not read for certain,
-goes on to the fallback by design: it is shown whole and always asked about);
+near miss: the host, the method or the path shape being different; a `params` classifier that does not hold;
 an `except_path` hit; and a `graphql_fields` list that does not name the document's one field (that is the
-intended way to "Other changes", below). A route that **matched** and then refused the query or the body
+intended way to a `graphql: mutation` route without `graphql_fields`, below). A route that **matched** and then refused the query or the body
 (`refuse_query`, `body_check`, `json_only`) is refused with its own code: first match decides, nothing
 falls through from it. The refusal is `403 blocked_by_policy`, `details.reason = "app_untooled_blocked"`
-(the existing code, FIX-341), naming the route that nearly matched in the refusal text and the simulator's
-trace; before any rule, under every grant and whatever credential wins. So a rule that blocks or asks
+(the existing code, FIX-341) with `details.near_route = <route id>` of the route that nearly matched, also in
+the refusal text and the simulator's trace; before any rule, under every grant and whatever credential wins. So a rule that blocks or asks
 Merge is not answered by `…/merge.json`, `…/merge_requests/007/merge` or `…/merge_requests/1%2E5/merge`.
 
 **What an app refuses by name (`refuse.paths`, SEC-198).** `apps[].refuse` (FIX-339, above) gains
@@ -1025,17 +1023,20 @@ Dropping an entry, shortening its `methods` or narrowing its `path` in an upgrad
 whole-connection allow**: not by a `full` grant, not by the levels "Ask before changes" and "Change without
 asking", not by a broad `network` allow or the Default Rule's allow, and not by a role that does not list it.
 Only a rule whose target's `tools` names it allows it (the access table, a custom grant, a role that lists
-it, a hand-written rule). It is the read-side mirror of `approval: ask`. A read-only connection may use an
+it, a hand-written rule). A request on an off tool that no rule names is **blocked** with reason
+`tool_default_off` (`07`). It is the read-side mirror of `approval: ask`. A read-only connection may use an
 off tool that is named. Proof: SEC-202.
 
 **`approval: always`** (the `write` group; on a `read` tool `tool_approval_read`, as for `ask`). Stronger than
 `ask`: every request of the tool is held for approval, **also under a rule that names the tool**, "Always
 allow" is not offered on its card, and the access table offers **Asks you** and **Blocked** only. A rule that
-blocks still blocks. It never widens: it is not a thing a person can switch off; `ask_default` reports
-`ask` dropped, and `approval_always_dropped` reports `always` dropped.
+blocks still blocks. A request held on a **raw card** is never parked (SEC-201). It is not a thing a person
+can switch off; `ask_default` reports `ask` dropped, and `DefaultWidened` (§10) reports `always` dropped or
+weakened.
 
 **`fallback: true`** (both groups): the tool takes what no named route could be, and nothing else
-(matching order above). **`replaces: [old tool ids]`** (at most 32): the tools of the previous version this
+(matching order above). An app with any fallback tool must set `grants.block_untooled: true`
+(`fallback_needs_block_untooled`). **`replaces: [old tool ids]`** (at most 32): the tools of the previous version this
 tool absorbs, for the conversion of grants (`§10 Activation of a version that changes tool ids`); an old id
 that is a route id of the tool needs no entry. Neither key is compared in an upgrade as a widening by itself.
 
@@ -1045,13 +1046,16 @@ document only when the document **was read for certain** and holds **exactly one
 selection is exactly one field**, and that field's name (not its alias) is in the list: the reader the
 `graphql` card decoder already has. Several fields in one selection (`__typename` is a field), several
 operations, a fragment spread or inline fragment at the top level, a document of the wrong `Content-Type`,
-longer than `CONDITION_BODY_BUFFER`, compressed, or not valid GraphQL, **matches no named route**: the request goes on to
-the fallback tools, and the fallback of a write is "Other changes", which always asks and shows the document and
-its variables whole (`raw: true`). A mutation field not in any list, or in a list of a tool a person has
-blocked, is therefore never reached by the named route, and a document that is read for certain as a
-mapped field and is also refused by the route's `body_check` is refused. The card of a route with
-`graphql_fields` reads the field's arguments through the `graphql` decoder. Without `graphql_fields` a
-`graphql` route behaves as today.
+longer than `CONDITION_BODY_BUFFER`, compressed, or not valid GraphQL, **matches no `graphql_fields`
+route**. **A route with `graphql: mutation` and no `graphql_fields` matches any mutation document**, one with
+several fields and one that cannot be read for certain included (the fail-closed classifier already counts
+those as mutations). `graphql_fields` routes are tried first, as named routes (declare them before it); the
+route without the list is the catch-all of the app's mutations, and GitHub's fallback tool "Other changes"
+has one. Its card is a raw card (`raw: true`): it always asks and shows the document and its variables
+whole. A mutation field not in any list is therefore never reached by a named route, and a document read
+for certain as a mapped field and also refused by that route's `body_check` is refused. The card of a route
+with `graphql_fields` reads the field's arguments through the `graphql` decoder. A `graphql` route with
+neither the list nor a fallback position behaves as today.
 
 **A push's update list (`push_updates`, SEC-199).** A route with `git: push` may declare
 `push_updates: no_delete | delete_or_unreadable`. Without it the push route behaves as today (every push
@@ -1092,9 +1096,11 @@ for push.
   `PUSH_UPDATES_PREFIX_MAX`, a pkt-line with a length under 4 or past 65520 or a `0001`/`0002` marker, a line
   that is not a command, a push certificate the reader cannot follow to its end, a name that cannot be shown
   whole. Doubt therefore is always the stricter tool, never the milder one.
-- **Too many refs.** A list read for certain of more than `CARD_PUSH_REFS_MAX` (50) commands is refused,
-  `403 push_too_many_refs`, with the limit in the message, before any rule; a card lists every ref or
-  none is cut. (A list that is not read for certain is not counted: it is the stricter route, whose card says it
+- **Too many refs.** Classification reads the whole list within `PUSH_UPDATES_PREFIX_MAX` (a longer one is
+  unreadable, so `delete_or_unreadable`). A push that is **held** (its card would have to list more than
+  `CARD_PUSH_REFS_MAX` (50) refs) is refused, `403 push_too_many_refs`, with the limit in the message; a card
+  lists every ref or none is cut, as `CARD_COMMIT_ACTIONS_MAX` works. An allowed push of many refs that is not
+  held goes through. (A list that is not read for certain is not counted: it is the stricter route, whose card says it
   could not be read.)
 - **The card source `push_updates`** (`approvals.<route id>.fields`, `{ label: Branches and tags, source:
   push_updates }`): one line per command in the list's order, "created `<name>`", "updated `<name>`" or
@@ -1129,12 +1135,14 @@ tools:
 ```
 
 `id` (`[a-z][a-z0-9_]*`, ≤ 32), `name` (≤ 40), `description` (one line, ≤ 200) and `tools` (1 to 64 tool ids
-of the app, each once). A role names **tools, never routes**. A role lists every tool it covers; there is no
-inheritance. A tool with `default: off` is in a role only if the role lists it. Linter: `role_duplicate_id`,
+of the app, each once). A role names **tools, never routes**. A role lists every tool it covers. Roles are
+**ordered from the narrowest to the widest**, and each role's `tools` include every tool of the role
+before it (`role_not_nested`); so "above the organization's limit" (`max_role_id`) means later in the list,
+and a `max_role_id` naming a role the active version does not have reads as the narrowest role. A tool with `default: off` is in a role only if the role lists it. Linter: `role_duplicate_id`,
 `role_unknown_tool` (a tool the app does not have, or a route id), `role_empty`, `role_text_invalid` (control
-characters, blank, over length), `roles_too_many`. What a person gets from a role (the grant mode `role`,
+characters, blank, over length), `roles_too_many`, `role_not_nested`. What a person gets from a role (the grant mode `role`,
 `ask_changes`, the organization's limit) is `07 §Grants`; the access table and the two controls are
-`14 §Access`. A version whose role gains a tool is a widening (`role_grows`, `§10`), held for a
+`14 §Access`. A version whose role gains a tool is a widening (`RoleGainsTool`, `§10`), held for a
 package that is not built-in; it is recompiled into the grants that name the role when the version
 activates. In the snapshot `apps[].roles`, in declaration order.
 
@@ -1142,7 +1150,7 @@ activates. In the snapshot `apps[].roles`, in declaration order.
 `route_id_clash` (a route id equal to the id of another tool), `route_path_or_tail` (a route with both or
 neither), `route_outside_tool`, `tool_description_required`, `fallback_not_last`, `fallback_path_not_family`,
 `fallback_number_segments`, `fallback_route_kind`, `fallback_write_not_always`, `fallback_write_needs_raw_card`,
-`fallback_read_not_off`, `fallback_shadows_route` (§6), `replaces_duplicate`, `replaces_route_clash`, `replaces_current_tool` (an id of
+`fallback_read_not_off`, `fallback_needs_block_untooled`, `role_not_nested`, `fallback_shadows_route` (§6), `replaces_duplicate`, `replaces_route_clash`, `replaces_current_tool` (an id of
 `replaces` that is also a tool id of this version), `graphql_fields_without_graphql`, `graphql_fields_invalid`,
 `push_updates_without_push`, `push_updates_gap`, `push_updates_overlap`, `push_updates_card_missing`,
 `card_source_route` (`source: push_updates` on a route that is not `git: push`),
@@ -1949,11 +1957,11 @@ if any of:
   capabilities`): `route_id_missing`, `route_id_duplicate`, `route_id_clash`, `route_path_or_tail`,
   `route_outside_tool`, `tool_description_required`; fallback tools `fallback_not_last`,
   `fallback_path_not_family`, `fallback_number_segments`, `fallback_route_kind`, `fallback_write_not_always`,
-  `fallback_write_needs_raw_card`, `fallback_read_not_off`; `replaces_duplicate`, `replaces_route_clash`,
+  `fallback_write_needs_raw_card`, `fallback_read_not_off`, `fallback_needs_block_untooled`; `replaces_duplicate`, `replaces_route_clash`,
   `replaces_current_tool`; `graphql_fields_without_graphql`, `graphql_fields_invalid`;
   `push_updates_without_push`, `push_updates_gap`, `push_updates_overlap`, `push_updates_card_missing`,
   `card_source_route`; `raw_card_with_fields`, `raw_card_on_read`; `refuse_path_invalid`; roles
-  `role_duplicate_id`, `role_unknown_tool`, `role_empty`, `role_text_invalid`, `roles_too_many`;
+  `role_duplicate_id`, `role_unknown_tool`, `role_empty`, `role_text_invalid`, `roles_too_many`, `role_not_nested`;
   `tool_approval_read` for `approval: always` on a `read` tool. The linter also proves what the order of
   tools promises: each fallback route is tested with its own first example against every non-fallback route
   of its group (the example must not match one, or the fallback would be a second spelling of it: reported as
@@ -2251,8 +2259,8 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
     takes the id of a tool of the old version (a tool that became a route, or a route of a tool listed in
     `replaces`) is compared with that old tool, and a route with a new id counts as added. Each is one line:
     - a route added to a tool both versions hold, or a route that moved into a named tool from a fallback
-      tool or another tool: the tool reaches further (`tool_reach`, the line names the route and where it
-      came from); a route's own `path`, `methods`, `except_path`, `number_segments`, `params`, `git`,
+      tool or another tool: the tool reaches further (`RouteAdded`, kind `route_added`; the line names the
+      route and where it came from); a route's own `path`, `methods`, `except_path`, `number_segments`, `params`, `git`,
       `graphql` and `when_body` compare as the same keys of a tool do, and a `graphql_fields` list that
       gains a field, or a `push_updates` that is dropped or goes from `delete_or_unreadable` to `no_delete`,
       is `tool_reach` too; a route's `refuse_query`, `body_check`, `json_only` and `answer_shape` compare
@@ -2263,14 +2271,14 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
       tool now takes it, since "no other tool can take it" no longer holds once a fallback exists;
     - a tool that stops being `fallback: true`, or is declared earlier among its group, is a place in the
       matching order ahead of tools it shares requests with (`tool_reach`);
-    - `default: off` dropped from a tool, which every whole-connection allow now covers
-      (`default_off_dropped`);
-    - `approval: always` dropped or turned into `ask` or nothing (`approval_always_dropped`; `ask`
-      dropped stays `ask_default`);
-    - a role that gains a tool (`role_grows`; a role removed, or a new role, is not one: nobody holds a
-      new role, and a grant of a removed role stops compiling and is listed by the review), a tool
-      added to a role is the way a grant of that role reaches further; the line names the role and the tool,
-      and the review counts the grants of that role;
+    - `default: off` dropped from a tool, which every whole-connection allow now covers, or
+      `approval: always` dropped or turned into `ask` or nothing: `DefaultWidened` (kind
+      `default_widened`; `ask` dropped stays `ask_default`);
+    - a role that gains a tool (`RoleGainsTool`, kind `role_gains_tool`): a tool added to a role is the way a
+      grant of that role reaches further; the line names the role and the tool, and the review counts the
+      grants of that role. A new role is `RoleAdded` (kind `role_added`: listed so the review shows what
+      people can now pick; nobody holds it yet). A role removed is not a widening: its grants convert to
+      `custom` (`§10 Activation of a version that changes tool ids`);
     - a new tool is `new_tool` as before and says whether it is a fallback tool, `default: off` or
       `approval: always`; a raw card that is dropped from a route of a write tool is `card_row`.
     Tightening reports nothing, as above. `roles`, a tool's `name` and `description`, and `replaces` are
@@ -2389,7 +2397,10 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
     that blocks and names an old id is rewritten to block every *T* with any tool of `old(T)` in the rule,
     which is the stricter reading, and the review counts these rules.
   - **`role` grants** (`07 §Grants`) name a role id, not tool ids: they are untouched and recompiled from
-    the new version's roles.
+    the new version's roles. **A role the new version drops:** its grants are converted to `custom`, with
+    the tools of the old role that still exist in the new version (each Allowed, or Asks you for a write
+    tool when the grant had `ask_changes`; a tool `default: off` or `approval: always` as above), and an
+    organization's `max_role_id` that names a dropped role reads as the narrowest role.
   - **One audit row per converted grant or rule**, `grant.converted_by_app` (security-critical set, atomic;
     metadata `{ app_id, from_version, to_version, target: "grant" | "rule", before: counts, after: counts }`:
     ids and counts, never a conversation or a name). The permissions review shows **"N agent grants and M
