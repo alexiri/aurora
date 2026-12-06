@@ -108,4 +108,98 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
+// The cards of a held request, as the person sees them. The journey script holds a request in the agent's sandbox
+// (it waits up to 90 s), then runs this with AURORA_GL27_CARD=<name> and AURORA_GL27_DECIDE=<button name or empty>.
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`P6-GL2-7 a held request, 390 px, ${scheme}`, () => {
+    test.skip(!state || !process.env.AURORA_GL27_CARD, "needs AURORA_GL27_CARD and a held request");
+
+    test("the card of the held request", async ({ browser }) => {
+      const card = process.env.AURORA_GL27_CARD!;
+      const decide = scheme === "light" ? (process.env.AURORA_GL27_DECIDE ?? "") : "";
+      const person = await signIn(browser, state!.owner);
+      const page = person.page;
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(`/o/${state!.orgSlug}/w/${state!.wsSlug}/approvals`);
+      await expect(page.getByRole("button", { name: /^(Allow|Approve|Block|Deny)/ }).first()).toBeVisible({ timeout: 60_000 });
+      const buttons = await page.getByRole("button").allInnerTexts();
+      console.log(`CARD-${card}-${scheme} BUTTONS: ${JSON.stringify(buttons.map((b) => b.replace(/\s+/g, " ").trim()).filter(Boolean))}`);
+      console.log(`CARD-${card}-${scheme} TEXT: ${(await page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 2500)}`);
+      await check(page, `card-${card}`, scheme);
+      if (decide) {
+        await page.getByRole("button", { name: decide, exact: true }).first().click();
+        await page.waitForTimeout(3_000);
+        console.log(`CARD-${card} DECIDED: ${decide}`);
+      }
+      await person.context.close();
+    });
+  });
+}
+
+// The role controls and an opened line of the access table, on the real stack.
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`P6-GL2-7 role controls, 390 px, ${scheme}`, () => {
+    test.skip(!state || process.env.AURORA_GL27_ROLES !== "1", "needs AURORA_GL27_ROLES=1");
+
+    test("role controls, then Custom with an opened line", async ({ browser }) => {
+      const person = await signIn(browser, state!.owner);
+      const page = person.page;
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ colorScheme: scheme });
+      const a = state!.agents.CustomAg!;
+      await page.goto(`/o/${state!.orgSlug}/w/${state!.wsSlug}/agents/${a.handle}?tab=access`);
+      const row = page.getByRole("listitem", { name: "aurbot" }).first();
+      const choice = row.getByRole("combobox", { name: /'s access to aurbot$/ });
+      await expect(choice).toHaveValue("role:reviewer", { timeout: 60_000 });
+      await expect(row.getByRole("combobox", { name: /when it changes something/ })).toHaveValue("ask");
+      console.log(`ROLE-ROW-${scheme}: ${(await row.innerText()).replace(/\s+/g, " ").slice(0, 900)}`);
+      await check(page, "role-controls-real", scheme);
+      await choice.selectOption("__exactly");
+      const table = row.getByRole("region", { name: /^What CustomAg can do in GitLab/ });
+      await expect(table.getByLabel(/: what happens$/).first()).toBeVisible({ timeout: 30_000 });
+      console.log(`TABLE-${scheme}: lines=${await table.getByLabel(/: what happens$/).count()} :: ${(await table.innerText()).replace(/\s+/g, " ").slice(0, 1400)}`);
+      const fold = table.getByText("What it covers").first();
+      await fold.click();
+      const details = fold.locator("xpath=ancestor::details[1]");
+      console.log(`OPENED-LINE-${scheme}: ${(await details.innerText()).replace(/\s+/g, " ").slice(0, 900)} | controls inside: ${await details.getByRole("combobox").count()}`);
+      await check(page, "opened-line-real", scheme);
+      await person.context.close();
+    });
+  });
+}
+
+// Journey 7: the organization's limit by role, set in the dialog; the agent's Access tab says who lowered it.
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`P6-GL2-7 limit by role, 390 px, ${scheme}`, () => {
+    test.skip(!state || process.env.AURORA_GL27_LIMIT !== "1", "needs AURORA_GL27_LIMIT=1");
+
+    test("the organization lowers the limit and the agent's Access tab says so", async ({ browser }) => {
+      const person = await signIn(browser, state!.owner);
+      const page = person.page;
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ colorScheme: scheme });
+      if (scheme === "light") {
+        await page.goto(`/o/${state!.orgSlug}/apps?tab=accounts`);
+        const row = page.getByRole("listitem", { name: "aurbot" }).first();
+        await row.getByRole("button", { name: /Change the limit of aurbot/ }).click();
+        const dlg = page.getByRole("dialog", { name: /Limit for aurbot/ });
+        await expect(dlg.getByRole("radio", { name: /^Contributor/ })).toBeVisible();
+        await dlg.getByText("Contributor", { exact: true }).click();
+        await expect(dlg).toContainText(/ParkAg/, { timeout: 30_000 });
+        console.log(`LIMIT-DIALOG: ${(await dlg.innerText()).replace(/\s+/g, " ")}`);
+        await check(page, "limit-dialog", scheme);
+        await dlg.getByRole("button", { name: /^(Save|Lower|Apply)/ }).click();
+        await expect(dlg).toBeHidden({ timeout: 30_000 });
+      }
+      const a = state!.agents.ParkAg!;
+      await page.goto(`/o/${state!.orgSlug}/w/${state!.wsSlug}/agents/${a.handle}?tab=access`);
+      await expect(page.getByText(/Lowered by .* limit/).first()).toBeVisible({ timeout: 60_000 });
+      console.log(`LIMIT-ACCESS-${scheme}: ${(await page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 1800)}`);
+      await check(page, "agent-access-lowered", scheme);
+      await person.context.close();
+    });
+  });
+}
+
 export { stack };

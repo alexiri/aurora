@@ -350,7 +350,21 @@ read through the gateway.
   built-in `github` 2.4.2 and `gitlab` 1.4.3 packages drop their `library` blocks (no re-approval: nothing widens).
 - **Audit**: the plugin supersede audit row no longer has a `skill_libraries` key (libraries no longer belong to an app).
 
-## Rollback
+## GitLab 2.0.0 and GitHub 3.0.0 (P6-GITLAB2)
+
+GitLab 2.0.0 and GitHub 3.0.0 replace 57 and 75 tools by 14 and 15; roles; raw card; Merge asks first even under Change without asking; the upgrade is held for approval and converts access. Hand-written rules that name old tools stop matching.
+
+The two packages ship with Aurora and arrive by themselves on upgrade, but a version that would convert someone's access is **held** (`pending_approval`, reason `converts_grants`) until an **instance administrator** approves it in Admin › Apps › the package ("Approve and convert"). Until then the old version stays active and nothing changes. A fresh install, or one with no GitLab or GitHub grants, is not held.
+
+- **What the review shows**, in words and counts: how many agents' access will be converted; how many of those will ask first where they did not (the tools are named); how many block rules are rewritten; how many rules you wrote stop matching; how many requests the tools now also cover (routes added); how many waiting approvals will expire. Read it before you approve: the counts are exact (the lane's check against a hand count of the seeded state matched on every number).
+- **What happens to access.** A **full** grant stays full. A **custom** grant is judged per new tool: a new tool is Allowed only if every old tool it replaces was Allowed, it Asks you if at least one was Allowed or asked and not all were Allowed, otherwise it is blocked. So **nothing becomes allowed that was not**, and a mixed line asks. **Merge** and **Delete or overwrite** now ask first, even for a full grant and even under "Change without asking" (they ask unless a person chose Always allow for them). An agent's Access tab says "Access for GitLab changed with an update" until someone changes it.
+- **Waiting approvals** of the app's accounts are expired in the same step; the agent is told the app was updated and asks again, and the new question is about the new tool. Old rows in the approvals history and the request log still read (the request's own title and the tool it belongs to now).
+- **Rules.** A block rule that names an old tool is rewritten to block every new tool that old tool maps to (at least what it blocked). A hand-written allow or ask rule that names an old tool matches nothing afterwards: write it again against the new tools. (The spec says the policy warnings panel lists such rules; the lane found that it does not yet, see the P6-GL2-7 report.)
+- **Templates** whose `apps` entry gives GitLab or GitHub a `tools` split with old ids are offered as **Read only** with a note ("detailed access no longer fits"); the person chooses the access, and the agent is still created.
+- **Roles.** Nobody is given a role by the upgrade. A person who wants one chooses it on the agent's Access tab; an organization can set "Agents may at most: <role>" on its account, which lowers agents above it (the dialog lists them first).
+- **Rolling back is one way.** Rolling the binaries back to the previous release does not undo the conversion: grants and rules stay in the new tool ids, and the old version has no tools of that name. To go back, restore the database from the pre-upgrade backup (see Rollback below), or re-grant access by hand on the old version. Take the backup before you approve the held version.
+- **Order.** Migration `20261201000314_role_grants.sql` (and `20261201000315` for "lowered by the limit") is additive and runs before the API serves roles; the conversion itself runs inside the activation of the version, in one transaction, and runs once (restarting the API afterwards changes nothing). The new snapshot declares keys an older gateway does not know, so an old gateway **refuses** it and keeps its previous snapshot: during a rolling upgrade it still judges requests with the old tool ids while the grants are already converted. Approve the held version only when the gateways are on the new release. The rolling case was not run (`scripts/e2e/upgrade.sh` not run by the lane).
+
 
 Rolling back the binaries is safe only inside the N and N−1 window above. Forward-only migrations
 do not roll back. If a release must be undone after its migration ran, restore the database from the
