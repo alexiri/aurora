@@ -173,9 +173,10 @@ impl From<ConnectionGrantRow> for ConnectionGrant {
             ask_changes: r.ask_changes,
             role: None,
             compiled: None,
-            lowered_by_limit: r.lowered_at.zip(r.lowered_by_org_name).map(|(at, org_name)| {
-                LoweredByLimit { org_name, at }
-            }),
+            lowered_by_limit: r
+                .lowered_at
+                .zip(r.lowered_by_org_name)
+                .map(|(at, org_name)| LoweredByLimit { org_name, at }),
             created_at: r.created_at,
         }
     }

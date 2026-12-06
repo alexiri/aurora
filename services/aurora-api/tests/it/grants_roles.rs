@@ -436,11 +436,7 @@ async fn the_limit_by_role_refuses_at_save_and_lowers_with_the_limit() {
     // The grant says who lowered it; a person's save clears it.
     let marker = |v: &Value| v["connections"].as_array().and_then(|a| a.first()).cloned();
     let (st, list) = w
-        .call(
-            Method::GET,
-            &format!("/v1/agents/{}/grants", w.agent),
-            None,
-        )
+        .call(Method::GET, &format!("/v1/agents/{}/grants", w.agent), None)
         .await;
     assert_eq!(st, 200, "{list}");
     let g = marker(&list).unwrap_or_else(|| panic!("no grant listed: {list}"));
@@ -454,11 +450,7 @@ async fn the_limit_by_role_refuses_at_save_and_lowers_with_the_limit() {
     let v = w.role(c, "reader", true, &[]).await;
     assert_eq!(v["lowered_by_limit"], Value::Null, "{v}");
     let (_, list) = w
-        .call(
-            Method::GET,
-            &format!("/v1/agents/{}/grants", w.agent),
-            None,
-        )
+        .call(Method::GET, &format!("/v1/agents/{}/grants", w.agent), None)
         .await;
     assert_eq!(
         marker(&list).unwrap()["lowered_by_limit"],

@@ -1094,7 +1094,11 @@ async fn a_raw_card_hold_shows_the_request_and_is_never_parked() {
             .await
             .unwrap();
     assert!(!parked, "a raw-card hold is never parked");
-    assert_eq!(summary["raw"], json!(true), "the stored card says it is raw");
+    assert_eq!(
+        summary["raw"],
+        json!(true),
+        "the stored card says it is raw"
+    );
     assert_eq!(title.as_deref(), Some("A request with no description"));
     let rows: Vec<(String, String)> = summary["fields"]
         .as_array()
