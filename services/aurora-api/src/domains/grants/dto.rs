@@ -382,13 +382,42 @@ pub struct EffectiveTool {
     pub approval_parks: bool,
     /// (P4-011B-2, C-829) Only for `needs_approval`: the wanted timeout was cut to the maximum.
     pub approval_timeout_clamped: bool,
+    /// (C-1263) `off` for a tool outside every whole-connection allow; absent = on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// (C-1263) The package's own default of asking: `ask` | `always`; absent = none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<String>,
+    /// (C-1263) Why the tool is Off, or always asks ("Off until someone turns it on.", "A person
+    /// always decides this."); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<ToolReason>,
+    /// (C-1263) The tool's routes, for people who want the detail. One decision belongs to the
+    /// tool; a route carries its own only when a technical check makes it differ.
+    pub routes: Vec<EffectiveRoute>,
+}
+
+/// (C-1263) One route of a tool in the effective view.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EffectiveRoute {
+    pub route_id: String,
+    /// The route's card title, else the tool's name.
+    pub summary: String,
+    pub methods: Vec<String>,
+    pub path: String,
+    /// Only when this route's result differs from its tool's (the token lacks a scope this route
+    /// needs, the connection is read-only): `allow` | `ask` | `block` as on the access table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<ToolReason>,
 }
 
 /// (P5-UX-10, C-934) Why a tool is not what the agent's access says: only when something else
 /// decided.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ToolReason {
-    /// `limit` | `workspace_rule` | `org_rule` | `organization` | `package`.
+    /// `limit` | `workspace_rule` | `org_rule` | `organization` | `package` | `role`.
     pub layer: String,
     /// A sentence: "Limited by <org>", a rule's name, ….
     pub label: String,
@@ -411,6 +440,13 @@ pub struct AppAccessTool {
     pub own: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<ToolReason>,
+    /// (C-1263) `off` for a tool outside every whole-connection allow; absent = on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// `ask` | `always`; absent = none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<String>,
+    pub routes: Vec<EffectiveRoute>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

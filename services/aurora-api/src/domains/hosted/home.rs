@@ -359,9 +359,20 @@ async fn folder_of(
                 access: if c.grant_mode == "full" {
                     GrantAccess::Full
                 } else {
+                    // (P6-GL2-4A) A role grant stores only its exceptions: the folder says what
+                    // the role compiles to.
+                    let (allow, ask) = crate::domains::grants::levels::grant_lists(
+                        crate::domains::grants::dto::GrantMode::parse(&c.grant_mode),
+                        c.role_id.as_deref(),
+                        c.ask_changes,
+                        &c.allow_tools,
+                        &c.ask_tools,
+                        &crate::domains::apps::service::tools(app),
+                        &app.roles,
+                    );
                     GrantAccess::Custom {
-                        allow: c.allow_tools.iter().cloned().collect(),
-                        ask: c.ask_tools.iter().cloned().collect(),
+                        allow: allow.into_iter().collect(),
+                        ask: ask.into_iter().collect(),
                     }
                 },
                 webhook: webhook_input(app, c),

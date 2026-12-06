@@ -1670,6 +1670,9 @@ pub struct HomeAppConn {
     pub grant_mode: String,
     pub allow_tools: Vec<String>,
     pub ask_tools: Vec<String>,
+    /// (P6-GL2-4A) A role grant's role and choice; its tool lists are compiled from them.
+    pub role_id: Option<String>,
+    pub ask_changes: Option<bool>,
     /// The tenant host a tenant-bound connection stores.
     pub tenant_host: Option<String>,
     /// (P5-CALDAV, D-275) The non-secret metadata `url` (an `own_server` connection's discovered
@@ -1689,7 +1692,8 @@ pub async fn home_app_connections(
     Ok(sqlx::query_as(
         "SELECT c.id AS connection_id, c.app_id, c.label, ai.host AS instance_host,
                 ai.base_path AS instance_base_path, g.mode AS grant_mode,
-                g.allow_tools, g.ask_tools, c.tenant_host, c.metadata->>'url' AS server_url,
+                g.allow_tools, g.ask_tools, g.role_id, g.ask_changes, c.tenant_host,
+                c.metadata->>'url' AS server_url,
                 c.config
          FROM grants g JOIN app_connections c ON c.id = g.connection_id
          LEFT JOIN app_instances ai ON ai.id = c.instance_id

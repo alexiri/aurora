@@ -135,6 +135,9 @@ async fn compute_inner(
         let grant_rows = grants::list_connection_grants(&state.pool, agent.id).await?;
         let counter = MemoryCounter::new();
         let empty = ScopePolicy::default();
+        let org_name = aurora_db::repo::orgs::name_of(&state.pool, agent.org_id)
+            .await?
+            .unwrap_or_default();
         for c in conns {
             let (cred, level) = connection_credential(&c, snap);
             let selected_by: Vec<_> = rules
@@ -172,7 +175,8 @@ async fn compute_inner(
             if selected && usable {
                 for t in &catalogue {
                     // (P5-UX-10, C-934) One function for this view and for "What exactly?".
-                    let e = tool_eval(&org, &ws, &identity, &counter, &cred, &c, t);
+                    let evals = tool_evals(&org, &ws, &identity, &counter, &cred, &c, t, app);
+                    let e = &evals.tool;
                     let d = e.verdict;
                     let org_only = e.decision.as_ref().and_then(|_| {
                         evaluate(&org, &empty, &e.facts, &counter)
@@ -206,6 +210,15 @@ async fn compute_inner(
                             d == Verdict::NeedsApproval,
                         )
                         .1,
+                        default: (t.default == "off").then(|| "off".to_owned()),
+                        approval: t.approval.clone(),
+                        reason: fixed_reason(t, e),
+                        routes: effective_routes(
+                            &evals,
+                            verdict_str,
+                            level == Level::Organization,
+                            &org_name,
+                        ),
                     });
                 }
             }
@@ -224,6 +237,10 @@ async fn compute_inner(
                             approval_timeout_secs: None,
                             approval_parks: false,
                             approval_timeout_clamped: false,
+                            default: None,
+                            approval: None,
+                            reason: None,
+                            routes: Vec::new(),
                         });
                     }
                 }
@@ -289,31 +306,184 @@ pub(crate) fn tool_eval(
     c: &gateway::AppConnectionRow,
     t: &crate::domains::apps::dto::Tool,
 ) -> ToolEval {
+    // (FIX-159, FIX-136, D-241) The gateway's tags: the group, the kind and
+    // whether the token cannot serve the tool (shown blocked).
+    let tags = aurora_registry::identify::tags(
+        t.group == "write",
+        t.graphql.is_some(),
+        t.git.is_some(),
+        aurora_registry::identify::scope_missing(&t.scopes, &c.scopes),
+        match t.approval.as_deref() {
+            Some("ask") => Some(aurora_registry::manifest::ToolDefaultApproval::Ask),
+            Some("always") => Some(aurora_registry::manifest::ToolDefaultApproval::Always),
+            _ => None,
+        },
+        t.default == "off",
+    );
+    eval_request(
+        org,
+        ws,
+        identity,
+        counter,
+        cred,
+        c,
+        t,
+        (&t.host, &t.path, t.methods.first().map(String::as_str)),
+        tags,
+        None,
+    )
+}
+
+/// One route of a tool and what the evaluator says of it.
+pub(crate) struct RouteEval {
+    pub route_id: String,
+    pub summary: String,
+    pub methods: Vec<String>,
+    pub path: String,
+    pub eval: ToolEval,
+}
+
+/// (C-1263) The evaluation of a tool: **one decision for the tool** (the first route that no
+/// pre-rule check blocks, else the first route), and what each route says. The routes are run
+/// through the registry's own identification data (`routes_effective`, `route_tags`), not a second
+/// reading of the manifest.
+pub(crate) struct ToolEvals {
+    pub tool: ToolEval,
+    pub routes: Vec<RouteEval>,
+}
+
+/// Whether a check that runs before any rule decided this (the read-only connection, an untooled
+/// request, a tool scope, a refused path): such a result is about the route or the connection,
+/// not about what a rule, grant or role says of the tool.
+fn pre_rule_blocked(e: &ToolEval) -> bool {
+    use aurora_policy::eval::{ScopeKind, Via};
+    let Some(d) = &e.decision else { return true };
+    let Some(scope) = d.trace.decided_by else {
+        return false;
+    };
+    let via = match scope {
+        ScopeKind::Organization => d.trace.organization.via,
+        ScopeKind::Workspace => d.trace.workspace.via,
+    };
+    matches!(
+        via,
+        Via::ReadOnlyBlocked
+            | Via::AppUntooledBlocked
+            | Via::AmbiguousToolBlocked
+            | Via::ToolScopeBlocked
+            | Via::AppPathRefused
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tool_evals(
+    org: &ScopePolicy,
+    ws: &ScopePolicy,
+    identity: &RequestIdentity,
+    counter: &MemoryCounter,
+    cred: &Credential,
+    c: &gateway::AppConnectionRow,
+    t: &crate::domains::apps::dto::Tool,
+    app: &aurora_registry::snapshot::AppEntry,
+) -> ToolEvals {
+    use aurora_registry::identify::{Identified, route_tags};
+    let item = aurora_registry::identify::tools(app).find(|i| i.id == t.id);
+    let Some(item) = item else {
+        // A group wildcard is no item of the catalogue: one request for its one route.
+        let e = tool_eval(org, ws, identity, counter, cred, c, t);
+        let verdict = e.verdict;
+        let routes = t
+            .routes
+            .iter()
+            .map(|r| RouteEval {
+                route_id: r.id.clone(),
+                summary: r.summary.clone(),
+                methods: r.methods.clone(),
+                path: r.path.clone(),
+                eval: ToolEval {
+                    verdict,
+                    decision: None,
+                    facts: e.facts.clone(),
+                },
+            })
+            .collect();
+        return ToolEvals { tool: e, routes };
+    };
+    let mut routes: Vec<RouteEval> = Vec::new();
+    for r in item.routes_effective() {
+        let ident = Identified {
+            tool: item,
+            route: r.route,
+            route_id: r.id(),
+        };
+        let tags = route_tags(app, &ident, Some(&c.scopes));
+        let path = r
+            .route
+            .and_then(|x| x.path.clone().or_else(|| x.tail.clone()))
+            .unwrap_or_else(|| t.path.clone());
+        let eval = eval_request(
+            org,
+            ws,
+            identity,
+            counter,
+            cred,
+            c,
+            t,
+            (r.host(), &path, r.methods().first().map(String::as_str)),
+            tags,
+            Some(r.id()),
+        );
+        routes.push(RouteEval {
+            route_id: r.id().to_owned(),
+            summary: app
+                .approvals
+                .get(r.id())
+                .map_or_else(|| item.name.clone(), |a| a.title.clone()),
+            methods: r.methods().to_vec(),
+            path,
+            eval,
+        });
+    }
+    let first = routes
+        .iter()
+        .position(|r| !pre_rule_blocked(&r.eval))
+        .unwrap_or(0);
+    let tool = routes.get(first).map_or_else(
+        || tool_eval(org, ws, identity, counter, cred, c, t),
+        |r| ToolEval {
+            verdict: r.eval.verdict,
+            decision: r.eval.decision.clone(),
+            facts: r.eval.facts.clone(),
+        },
+    );
+    ToolEvals { tool, routes }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_request(
+    org: &ScopePolicy,
+    ws: &ScopePolicy,
+    identity: &RequestIdentity,
+    counter: &MemoryCounter,
+    cred: &Credential,
+    c: &gateway::AppConnectionRow,
+    t: &crate::domains::apps::dto::Tool,
+    (host, path, method): (&str, &str, Option<&str>),
+    tool_tags: aurora_policy::facts::ToolTags,
+    route_id: Option<&str>,
+) -> ToolEval {
     let facts = RequestFacts {
-        host: example(&t.host),
+        host: example(host),
         port: 443,
-        path: example_path(&t.path),
+        path: example_path(path),
         query: None,
-        method: t.methods.first().map_or("GET", String::as_str).to_owned(),
+        method: method.unwrap_or("GET").to_owned(),
         body_prefix: Vec::new(),
         truncated: false,
         app_id: Some(c.app_id.clone()),
         tool_id: Some(t.id.clone()),
-        route_id: None,
-        // (FIX-159, FIX-136, D-241) The gateway's tags: the group, the kind and
-        // whether the token cannot serve the tool (shown blocked).
-        tool_tags: aurora_registry::identify::tags(
-            t.group == "write",
-            t.graphql.is_some(),
-            t.git.is_some(),
-            aurora_registry::identify::scope_missing(&t.scopes, &c.scopes),
-            match t.approval.as_deref() {
-                Some("ask") => Some(aurora_registry::manifest::ToolDefaultApproval::Ask),
-                Some("always") => Some(aurora_registry::manifest::ToolDefaultApproval::Always),
-                _ => None,
-            },
-            t.default == "off",
-        ),
+        route_id: route_id.map(str::to_owned),
+        tool_tags,
         winning_credential: Some(cred.clone()),
         is_llm_host: false,
         identity: identity.clone(),
@@ -342,15 +512,100 @@ pub(crate) fn tool_eval(
     }
 }
 
-/// What the agent's own saved access says of a tool: the thing that is not a "reason".
-fn own_choice(grant: &grants::ConnectionGrantRow, tool_id: &str) -> &'static str {
-    if grant.mode == "full" || grant.allow_tools.iter().any(|x| x == tool_id) {
+/// What the agent's own saved access says of a tool: the thing that is not a "reason". A role
+/// grant says what its role compiles to (`lists`).
+fn own_choice(
+    grant: &grants::ConnectionGrantRow,
+    lists: &(Vec<String>, Vec<String>),
+    tool_id: &str,
+) -> &'static str {
+    if grant.mode == "full" || lists.0.iter().any(|x| x == tool_id) {
         "allow"
-    } else if grant.ask_tools.iter().any(|x| x == tool_id) {
+    } else if lists.1.iter().any(|x| x == tool_id) {
         "ask"
     } else {
         "block"
     }
+}
+
+/// (C-1263) The tool-level facts a person is told: it is Off until named, or a person always
+/// decides it. Absent for every other tool.
+fn fixed_reason(t: &crate::domains::apps::dto::Tool, e: &ToolEval) -> Option<ToolReason> {
+    use aurora_policy::eval::{ScopeKind, Via};
+    let package = |label: &str| ToolReason {
+        layer: "package".into(),
+        label: label.into(),
+        link: None,
+    };
+    if t.approval.as_deref() == Some("always") && e.verdict == Verdict::NeedsApproval {
+        return Some(package("A person always decides this."));
+    }
+    let d = e.decision.as_ref()?;
+    let via = match d.trace.decided_by? {
+        ScopeKind::Organization => d.trace.organization.via,
+        ScopeKind::Workspace => d.trace.workspace.via,
+    };
+    (t.default == "off" && via == Via::DefaultOffBlocked)
+        .then(|| package("Off until someone turns it on."))
+}
+
+/// A route's own reason, only for a result that a pre-rule check made differ from its tool's.
+fn route_reason(e: &ToolEval, org_account: bool, org_name: &str) -> Option<ToolReason> {
+    use aurora_policy::eval::{ScopeKind, Via};
+    let package = |label: &str| ToolReason {
+        layer: "package".into(),
+        label: label.into(),
+        link: None,
+    };
+    let Some(d) = &e.decision else {
+        return Some(package("The app does not offer this for this account."));
+    };
+    let via = match d.trace.decided_by? {
+        ScopeKind::Organization => d.trace.organization.via,
+        ScopeKind::Workspace => d.trace.workspace.via,
+    };
+    match via {
+        Via::ReadOnlyBlocked if org_account => Some(ToolReason {
+            layer: "limit".into(),
+            label: format!("Limited by {org_name}"),
+            link: None,
+        }),
+        Via::ReadOnlyBlocked => Some(package("This account only reads.")),
+        Via::ToolScopeBlocked => Some(package("The account's sign-in does not allow this.")),
+        Via::AppUntooledBlocked | Via::AmbiguousToolBlocked | Via::AppPathRefused => {
+            Some(package("The app does not offer this for this account."))
+        }
+        _ => None,
+    }
+}
+
+/// (C-1263) The routes of a tool; a route carries its own `decision` and `reason` only when its
+/// result differs from the tool's.
+fn effective_routes(
+    evals: &ToolEvals,
+    fmt: fn(Verdict) -> &'static str,
+    org_account: bool,
+    org_name: &str,
+) -> Vec<super::dto::EffectiveRoute> {
+    evals
+        .routes
+        .iter()
+        .map(|r| {
+            let differs = r.eval.verdict != evals.tool.verdict;
+            super::dto::EffectiveRoute {
+                route_id: r.route_id.clone(),
+                summary: r.summary.clone(),
+                methods: r.methods.clone(),
+                path: r.path.clone(),
+                decision: differs.then(|| fmt(r.eval.verdict).to_owned()),
+                reason: if differs {
+                    route_reason(&r.eval, org_account, org_name)
+                } else {
+                    None
+                },
+            }
+        })
+        .collect()
 }
 
 fn decision_str(v: Verdict) -> &'static str {
@@ -506,11 +761,46 @@ pub async fn app_access(
         };
         let (cred, level) = connection_credential(&c, &snap);
         let org_account = level == Level::Organization;
+        // A role grant says what its role compiles to; the role names the reason it decides.
+        let lists = super::levels::grant_lists(
+            super::dto::GrantMode::parse(&grant.mode),
+            grant.role_id.as_deref(),
+            grant.ask_changes,
+            &grant.allow_tools,
+            &grant.ask_tools,
+            &catalogue,
+            &app.roles,
+        );
+        let role = grant
+            .role_id
+            .as_deref()
+            .and_then(|id| app.roles.iter().find(|r| r.id == id));
         let tools = catalogue
             .iter()
             .map(|t| {
-                let e = tool_eval(&org, &ws, &identity, &counter, &cred, &c, t);
-                let own = own_choice(grant, &t.id);
+                let evals = tool_evals(&org, &ws, &identity, &counter, &cred, &c, t, app);
+                let e = &evals.tool;
+                let own = own_choice(grant, &lists, &t.id);
+                let mut reason = fixed_reason(t, e)
+                    .or_else(|| reason_for(e, own, &derived, org_account, &org_name));
+                if reason.is_none()
+                    && let Some(r) = role
+                    && own != "block"
+                {
+                    reason = Some(ToolReason {
+                        layer: "role".into(),
+                        label: format!(
+                            "{}: {}",
+                            r.name,
+                            if grant.ask_changes == Some(false) {
+                                "changes without asking"
+                            } else {
+                                "asks before changes"
+                            }
+                        ),
+                        link: None,
+                    });
+                }
                 AppAccessTool {
                     tool_id: t.id.clone(),
                     name: t.name.clone(),
@@ -518,7 +808,10 @@ pub async fn app_access(
                     access: if t.group == "write" { "write" } else { "read" }.into(),
                     decision: decision_str(e.verdict).into(),
                     own: own.into(),
-                    reason: reason_for(&e, own, &derived, org_account, &org_name),
+                    reason,
+                    default: (t.default == "off").then(|| "off".to_owned()),
+                    approval: t.approval.clone(),
+                    routes: effective_routes(&evals, decision_str, org_account, &org_name),
                 }
             })
             .collect();
