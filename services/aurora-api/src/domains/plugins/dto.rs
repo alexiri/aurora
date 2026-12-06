@@ -102,9 +102,16 @@ pub struct PluginImpactApp {
     /// Waiting approvals of the app's accounts that the activation expires.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub approvals_expired: i64,
-    /// The tools (ids) that ask more than before, for the review's sentence.
+    /// The tools (id and name) that ask more than before, for the review's sentence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub asking_more_tools: Vec<String>,
+    pub asking_more_tools: Vec<ToolRef>,
+}
+
+/// (P6-GL2-4C, C-1266) A tool of the new version by id and name.
+#[derive(Serialize, ToSchema)]
+pub struct ToolRef {
+    pub id: String,
+    pub name: String,
 }
 
 fn is_zero(n: &i64) -> bool {

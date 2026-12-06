@@ -638,6 +638,8 @@ Shapes of `Identity`, `Target`, `Condition`: `07 §Rule anatomy`.
 | ask_tools | text[] not null default `{}` | custom mode |
 | role_id | text null | (phase 6, P6-GL2-4A, C-1260) the id of a role in the app's `roles` (`09 §3.4`); not a foreign key (roles live in the manifest). Not null if and only if `mode = 'role'` (CHECK `grants_role_ck`). The tools it names are read from the snapshot at compile time, so an activation that changes a role recompiles the grant (`07`) |
 | ask_changes | bool null | for `role`: `true` = **Ask before changes**, `false` = **Change without asking** (D-344); null for other modes (same CHECK). No effect for a role without write tools |
+| lowered_by_org_id | uuid null FK→organizations (set null) | (phase 6, P6-GL2-4C, C-1261; migration `20261201000315_grant_lowered_by_limit.sql`) the organization whose account limit lowered this grant (`via: "limit"`); cleared when a person saves the grant again. Shown as `lowered_by_limit: { org_name, at }` on `ConnectionGrant` |
+| lowered_at | timestamptz null | (same) when the limit lowered it; set and cleared with `lowered_by_org_id` |
 | ask_timeout_secs | int null | (phase 2, RFE-011a) custom connection grants with `ask_tools`; compiled into the derived ask rule as `approval_timeout_secs` (CHECK 60…604800 since P4-011B-2; the instance maximum in force is checked at authoring) |
 | created_by | uuid null FK→users (set null) | |
 | unique | (agent_id, connection_id), (agent_id, secret_id) | |

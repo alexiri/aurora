@@ -432,6 +432,31 @@ async fn the_limit_by_role_refuses_at_save_and_lowers_with_the_limit() {
     .unwrap();
     assert_eq!(via, 1);
     assert_eq!(w.sim_body("PUT", MERGE).await.0, "block");
+
+    // The grant says who lowered it; a person's save clears it.
+    let marker = |v: &Value| v["connections"].as_array().and_then(|a| a.first()).cloned();
+    let (st, list) = w
+        .call(Method::GET, &format!("/v1/agents/{}/grants", w.agent), None)
+        .await;
+    assert_eq!(st, 200, "{list}");
+    let g = marker(&list).unwrap_or_else(|| panic!("no grant listed: {list}"));
+    let (org_name,): (String,) = sqlx::query_as("SELECT name FROM organizations WHERE id = $1")
+        .bind(w.org)
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(g["lowered_by_limit"]["org_name"], json!(org_name), "{g}");
+    assert!(g["lowered_by_limit"]["at"].is_string(), "{g}");
+    let v = w.role(c, "reader", true, &[]).await;
+    assert_eq!(v["lowered_by_limit"], Value::Null, "{v}");
+    let (_, list) = w
+        .call(Method::GET, &format!("/v1/agents/{}/grants", w.agent), None)
+        .await;
+    assert_eq!(
+        marker(&list).unwrap()["lowered_by_limit"],
+        Value::Null,
+        "{list}"
+    );
 }
 
 #[tokio::test]
@@ -670,4 +695,29 @@ async fn no_level_switches_other_reads_on() {
             );
         }
     }
+}
+
+/// (P6-GL2-4C, C-1259) `GET /v1/apps/{app}` lists the roles the active version declares,
+/// narrowest first, and an app without roles lists none.
+#[tokio::test]
+async fn app_detail_lists_the_declared_roles_and_none_without() {
+    let w = world().await;
+    let (s, v) = w.call(Method::GET, "/v1/apps/store-demo", None).await;
+    assert_eq!(s, 200, "{v}");
+    let ids: Vec<&str> = v["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["reader", "changer"], "{v}");
+    let changer = &v["roles"][1];
+    assert!(changer["name"].is_string() && changer["description"].is_string());
+    assert!(!changer["tools"].as_array().unwrap().is_empty(), "{v}");
+    // Declared data only.
+    assert!(v["roles"][0].get("grants").is_none());
+
+    let (s, v) = w.call(Method::GET, "/v1/apps/plain_app", None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["roles"], json!([]), "{v}");
 }

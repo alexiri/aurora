@@ -336,7 +336,11 @@ async fn a_version_that_changes_tool_ids_converts_grants_rules_and_waiting_appro
     assert_eq!(app["grants_asking_more"], 1, "{app}");
     assert_eq!(app["tools_converted"], 8, "{app}");
     assert_eq!(app["routes_added"], 2, "{app}");
-    assert_eq!(app["asking_more_tools"], json!(["other_changes"]), "{app}");
+    assert_eq!(
+        app["asking_more_tools"],
+        json!([{ "id": "other_changes", "name": "Other changes" }]),
+        "{app}"
+    );
     assert_eq!(st["impact"]["approvals_expired"], 2, "{st}");
     for a in [&app["connections"], &app["needing_reauth"]] {
         assert!(a.is_number(), "{app}");
@@ -612,6 +616,19 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
         "{app}"
     );
     assert_eq!(st["impact"]["approvals_expired"], 1, "{st}");
+    // The review names the tools that ask first now (id and name, never agents or workspaces).
+    let asking: Vec<(&str, &str)> = app["asking_more_tools"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|t| (t["id"].as_str().unwrap(), t["name"].as_str().unwrap()))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        asking.contains(&("delete_or_overwrite", "Delete or overwrite")),
+        "{app}"
+    );
     let kinds: Vec<&str> = st["widenings"]
         .as_array()
         .unwrap()

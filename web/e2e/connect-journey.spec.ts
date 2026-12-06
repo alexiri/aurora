@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 
 import { openJourney } from "./support/journey";
+import { appRoles } from "./support/mock-api";
 import { overflow } from "./support/open";
 import { serious } from "./support/axe";
 
@@ -139,6 +140,30 @@ for (const scheme of ["light", "dark"] as const) {
         await dialog.getByRole("button", { name: "Connect", exact: true }).click();
         await expect(dialog.getByText("Daneel can now read acme, and asks you before each change.")).toBeVisible();
         expect(saved[0]!.body).toMatchObject({ scopes: ["repo", "read:org"], grant: { level: "ask" } });
+      });
+
+      test("(P6-GL2-4C) a new account's journey offers the app's roles, connects with no grant and gives the role after", async ({ page }) => {
+        appRoles.on = true;
+        try {
+          const saved = await openJourney(page, "/o/acme/w/main/apps?tab=apps&connect=github", scheme);
+          const dialog = page.getByRole("dialog", { name: "GitHub for Daneel" });
+          await dialog.getByRole("button", { name: "Give Daneel access" }).click();
+          for (const name of ["Reader", "Contributor", "Maintainer"]) await expect(dialog.getByText(name, { exact: true }).first()).toBeVisible();
+          await check(page, "roles-step", scheme, width);
+          await dialog.getByText("Contributor", { exact: true }).first().click();
+          await dialog.getByRole("button", { name: "Next" }).click();
+          await dialog.getByLabel("Personal access token", { exact: true }).fill("not-a-real-token");
+          await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+          await expect.poll(() => saved.some((s) => s.method === "PUT")).toBe(true);
+          const connect = saved.find((s) => s.path.endsWith("/connect"))!;
+          expect(connect.body).not.toHaveProperty("grant.role_id");
+          const put = saved.find((s) => s.method === "PUT")!;
+          expect(put.path).toMatch(/\/v1\/agents\/[^/]+\/grants\/connections\/[^/]+$/);
+          expect(put.body).toMatchObject({ mode: "role", role_id: "contributor" });
+          await check(page, "roles-done", scheme, width);
+        } finally {
+          appRoles.on = false;
+        }
       });
 
       test("the apps that wait for an admin are only under Needs an admin first, with Ask, the asked state and Undo", async ({ page }) => {

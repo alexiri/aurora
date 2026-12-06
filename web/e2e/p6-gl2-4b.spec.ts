@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 
 import { mockAccess } from "./support/access";
-import { agent, id, mockApi, ws } from "./support/mock-api";
+import { agent, id, mockApi, org, ws } from "./support/mock-api";
 import { serious } from "./support/axe";
 import { overflow } from "./support/open";
 
@@ -56,7 +56,7 @@ async function mockGitLab(page: Page) {
         accounts: [{ ref: { type: "connection", id: C_GL }, name: "gitlab-prod", tools: glTools.map((t) => ({ tool_id: t.id, name: t.name, description: t.description, access: t.group, decision: t.default === "off" ? "block" : t.approval ? "ask" : "allow", own: t.default === "off" ? "block" : t.approval ? "ask" : "allow", approval: t.approval, default: t.default, routes: t.routes.map((x) => ({ route_id: x.id, summary: x.summary, methods: x.methods, path: x.path })) })) }],
       });
     if (p === `/v1/agents/${agent.id}/grants`)
-      return json({ secrets: [], converted_by_app: [], connections: [{ id: id(990), agent_id: agent.id, connection_id: C_GL, created_at: "2026-01-01T00:00:00Z", mode: "role", role_id: "contributor", ask_changes: true, allow_tools: ["comment"], ask_tools: [], ask_timeout_secs: null, compiled: { allow_tools: ["get_mr"], ask_tools: ["comment", "merge"] } }] });
+      return json({ secrets: [], converted_by_app: [], connections: [{ id: id(990), agent_id: agent.id, connection_id: C_GL, created_at: "2026-01-01T00:00:00Z", mode: "role", role_id: "contributor", ask_changes: true, allow_tools: ["comment"], ask_tools: [], ask_timeout_secs: null, compiled: { allow_tools: ["get_mr"], ask_tools: ["comment", "merge"] }, lowered_by_limit: { org_name: "Acme", at: "2026-12-01T10:00:00Z" } }] });
     return r.fallback();
   });
 }
@@ -79,6 +79,8 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(row.getByRole("combobox", { name: /'s access to gitlab-prod$/ })).toHaveValue("role:contributor");
       await expect(row.getByRole("combobox", { name: /when it changes something/ })).toHaveValue("ask");
       await expect(row).toContainText("Always allowed: Comment");
+      // (P6-GL2-4C) A grant an organization's limit lowered says so.
+      await expect(row.getByTestId("lowered-by-limit")).toContainText("Lowered by Acme's limit.");
       await check(page, "role-controls", scheme);
       await row.getByRole("combobox", { name: /'s access to gitlab-prod$/ }).selectOption("__exactly");
       const table = row.getByRole("region", { name: /^What Daneel can do in GitLab/ });
@@ -94,12 +96,48 @@ for (const scheme of ["light", "dark"] as const) {
       await check(page, "opened-line", scheme);
     });
 
+    test("(P6-GL2-4C) the organization's limit dialog lists every role and can raise the limit", async ({ page }) => {
+      const C_ORG = id(71);
+      const patches: Record<string, unknown>[] = [];
+      await mockApi(page);
+      await page.route("**/v1/**", async (r) => {
+        const p = new URL(r.request().url()).pathname;
+        const m = r.request().method();
+        const json = (b: unknown) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+        // The account lists only the roles up to its limit (Contributor); the app lists all three.
+        if (p === `/v1/orgs/${org.id}/accounts`)
+          return json({
+            items: [{ ref: { type: "connection", id: C_ORG }, kind: "app", name: "gitlab-org", scope: "organization", levels: ["read", "ask"], roles: ROLES.slice(0, 2), max_role_id: "contributor", app: { app_id: "gitlab", name: "GitLab", custom_only: false }, health: { state: "working" }, agents: [], can: { give_access: true, change_access: true, manage: true }, given: true }],
+            next_cursor: null,
+          });
+        if (p === "/v1/apps/gitlab") return json({ app_id: "gitlab", name: "GitLab", roles: ROLES, tools: glTools, connect: [], credentials: [], hosts: [], metadata: [], oauth_clients: [] });
+        if (p === `/v1/connections/${C_ORG}/limit-preview`) return json({ lowered: [] });
+        if (p === `/v1/connections/${C_ORG}` && m === "PATCH") {
+          patches.push(r.request().postDataJSON() as Record<string, unknown>);
+          return json({ id: C_ORG });
+        }
+        return r.fallback();
+      });
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto("/o/acme/apps?tab=accounts");
+      const row = page.getByRole("listitem", { name: "gitlab-org" });
+      await row.getByRole("button", { name: "Change the limit of gitlab-org" }).click();
+      const dlg = page.getByRole("dialog", { name: "Limit for gitlab-org" });
+      await expect(dlg.getByRole("radio", { name: /Maintainer/ })).toBeVisible();
+      await dlg.getByText("Maintainer", { exact: true }).click();
+      await expect(dlg.getByRole("radio", { name: /Maintainer/ })).toBeChecked();
+      await check(page, "limit-dialog-roles", scheme);
+      await dlg.getByRole("button", { name: /^(Save|Raise)/ }).click();
+      await expect(dlg).toBeHidden();
+      expect(patches).toEqual([{ max_role_id: "maintainer" }]);
+    });
+
     test("the raw card and the push card", async ({ page }) => {
       const future = new Date(Date.now() + 14 * 60_000).toISOString();
       const base = { org_id: id(1), workspace_id: ws.id, status: "pending", created_at: new Date().toISOString(), deadline: future, host: "gitlab.example.org", method: "POST", app_id: "gitlab", agent: { id: agent.id, handle: agent.handle, name: agent.name }, parked: false, can_always_allow: false };
       const sentence = (action: string) => ({ agent: { id: agent.id, name: agent.name }, action, app: { app_id: "gitlab", name: "GitLab" } });
-      const raw = { ...base, id: id(801), path: "/api/v4/projects/1/some/odd/endpoint", sentence: sentence("a GitLab request Aurora has no description for"), tool: { id: "other_changes", name: "Other changes" }, asked_by: { kind: "package", app_id: "gitlab", tool_id: "other_changes", always: true },
-        summary: { source: "template", title: "a GitLab request Aurora has no description for", fields: [{ label: "Method", value: "POST" }, { label: "Path", value: "/api/v4/projects/1/some/odd/endpoint/with/a/very/long/name/that/must/wrap/inside/the/card" }, { label: "Query", value: "state=opened\nscope=all" }, { label: "Body", value: '{"title":"x","description":"a long text that stays whole and scrolls inside its own region, never cut"}' }] } };
+      const raw = { ...base, id: id(801), path: "/api/v4/projects/1/some/odd/endpoint", sentence: sentence("send a request Aurora has no description for"), tool: { id: "other_changes", name: "Other changes" }, asked_by: { kind: "package", app_id: "gitlab", tool_id: "other_changes", always: true },
+        summary: { source: "template", raw: true, title: "send a request Aurora has no description for", fields: [{ label: "Method", value: "POST" }, { label: "Path", value: "/api/v4/projects/1/some/odd/endpoint/with/a/very/long/name/that/must/wrap/inside/the/card" }, { label: "Query", value: "state=opened\nscope=all" }, { label: "Body", value: '{"title":"x","description":"a long text that stays whole and scrolls inside its own region, never cut"}' }] } };
       const push = { ...base, id: id(802), path: "/group/web.git/git-receive-pack", sentence: sentence("Delete or overwrite"),
         summary: { source: "template", title: "Delete or overwrite", fields: [{ label: "Repository", value: "group/web" }, { label: "Branches and tags", value: "created refs/heads/feature/a-long-branch-name-that-must-wrap-at-narrow-widths\ndeleted refs/heads/old\nmoved refs/tags/v1 to another commit\nA forced update looks like any update; no file is shown.", block: { lines: 4 } }] } };
       await mockApi(page);
@@ -112,6 +150,9 @@ for (const scheme of ["light", "dark"] as const) {
       await page.goto("/o/acme/w/main/approvals");
       await expect(page.getByTestId("push-rows")).toBeVisible();
       await expect(page.getByRole("button", { name: /Always allow|Answer later/ })).toHaveCount(0);
+      // (P6-GL2-4C) The raw card's sentence is English and the app's "asks" line is said once.
+      await expect(page.getByText(/Daneel wants to send a request Aurora has no description for in GitLab/).first()).toBeVisible();
+      await expect(page.getByText(/This app (always )?asks before this action/)).toHaveCount(1);
       await expect(page.getByTestId("push-rows").locator('[data-tone="danger"]')).toHaveCount(2);
       await expect(page.getByRole("group", { name: "Body" })).toContainText("never cut");
       await check(page, "raw-and-push-cards", scheme);
@@ -121,7 +162,7 @@ for (const scheme of ["light", "dark"] as const) {
       const pkgId = id(710);
       const pkg = { id: pkgId, package_id: "gitlab", version: "2.0.0", contract: 1, publisher: "aurora", digest: "d".repeat(64), signer: { kind: "unsigned" }, source: "builtin", origin: "aurora", summary: null, reaches: [], reaches_more: 0, apps: [{ app_id: "gitlab", name: "GitLab" }], status: "pending_approval", status_reason: "converts_grants", violations: [], host_claims: [], permissions: { hooks: [], egress: {}, context: [] },
         widenings: [{ kind: "route", detail: "GitLab: Comment now also reaches replies on commits" }], approved_by: null, approved_at: null, created_at: "2026-01-01T00:00:00Z",
-        impact: { major_upgrade: false, from_version: "1.20.0", connections_total: 2, connections_needing_reauth: 0, grants_to_convert: 12, grants_asking_more: 5, rules_block_rewritten: 2, rules_inert: 1, routes_added: 9, tools_converted: 57, approvals_expired: 3, by_app: [{ app_id: "gitlab", connections: 2, needing_reauth: 0, grants_to_convert: 12, grant_workspaces: 4, asking_more_tools: ["merge"] }] } };
+        impact: { major_upgrade: false, from_version: "1.20.0", connections_total: 2, connections_needing_reauth: 0, grants_to_convert: 12, grants_asking_more: 5, rules_block_rewritten: 2, rules_inert: 1, routes_added: 9, tools_converted: 57, approvals_expired: 3, by_app: [{ app_id: "gitlab", connections: 2, needing_reauth: 0, grants_to_convert: 12, grant_workspaces: 4, asking_more_tools: [{ id: "merge", name: "Merge" }, { id: "delete_or_overwrite", name: "Delete or overwrite" }] }] } };
       await mockApi(page);
       await page.route("**/v1/**", async (r) => {
         const p = new URL(r.request().url()).pathname;

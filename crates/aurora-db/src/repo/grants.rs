@@ -120,6 +120,9 @@ pub struct ConnectionGrantViewRow {
     pub role_id: Option<String>,
     pub ask_changes: Option<bool>,
     pub created_at: DateTime<Utc>,
+    /// (P6-GL2-4C) When and by which organization's limit the grant was lowered; null otherwise.
+    pub lowered_at: Option<DateTime<Utc>>,
+    pub lowered_by_org_name: Option<String>,
     pub agent_name: String,
     pub workspace_name: String,
 }
@@ -132,6 +135,7 @@ pub async fn list_views_for_connection<'e, E: PgExecutor<'e>>(
     Ok(sqlx::query_as(
         "SELECT g.id, g.workspace_id, g.agent_id, g.connection_id, g.mode, g.allow_tools, \
                 g.ask_tools, g.ask_timeout_secs, g.role_id, g.ask_changes, g.created_at, \
+                g.lowered_at, (SELECT o.name FROM organizations o WHERE o.id = g.lowered_by_org_id) AS lowered_by_org_name, \
                 a.name AS agent_name, w.name AS workspace_name \
          FROM grants g JOIN agents a ON a.id = g.agent_id JOIN workspaces w ON w.id = g.workspace_id \
          WHERE g.connection_id = $1 ORDER BY g.created_at, g.id",
@@ -238,10 +242,34 @@ pub struct ConnectionGrantRow {
     pub role_id: Option<String>,
     pub ask_changes: Option<bool>,
     pub created_at: DateTime<Utc>,
+    /// (P6-GL2-4C) When and by which organization's limit the grant was lowered; null otherwise.
+    pub lowered_at: Option<DateTime<Utc>>,
+    pub lowered_by_org_name: Option<String>,
 }
 
 const CONN_COLS: &str = "id, workspace_id, agent_id, connection_id, mode, allow_tools, ask_tools, \
-     ask_timeout_secs, role_id, ask_changes, created_at";
+     ask_timeout_secs, role_id, ask_changes, created_at, lowered_at, \
+     (SELECT o.name FROM organizations o WHERE o.id = grants.lowered_by_org_id) AS lowered_by_org_name";
+
+/// (P6-GL2-4C, C-1261) Mark the grant as lowered by the organization's limit, now. A person's
+/// save (`upsert_connection_grant`) clears the marker.
+pub async fn mark_lowered_by_limit<'e, E: PgExecutor<'e>>(
+    exec: E,
+    agent_id: Uuid,
+    connection_id: Uuid,
+    org_id: Uuid,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE grants SET lowered_by_org_id = $3, lowered_at = now() \
+         WHERE agent_id = $1 AND connection_id = $2",
+    )
+    .bind(agent_id)
+    .bind(connection_id)
+    .bind(org_id)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
 
 /// Create or replace the `(agent, connection)` grant (mode and tool lists are overwritten).
 #[allow(clippy::too_many_arguments)]
@@ -264,7 +292,8 @@ pub async fn upsert_connection_grant<'e, E: PgExecutor<'e>>(
          ON CONFLICT (agent_id, connection_id) DO UPDATE SET mode = EXCLUDED.mode, \
          allow_tools = EXCLUDED.allow_tools, ask_tools = EXCLUDED.ask_tools, \
          ask_timeout_secs = EXCLUDED.ask_timeout_secs, role_id = EXCLUDED.role_id, \
-         ask_changes = EXCLUDED.ask_changes, updated_at = now() \
+         ask_changes = EXCLUDED.ask_changes, lowered_by_org_id = NULL, lowered_at = NULL, \
+         updated_at = now() \
          RETURNING {CONN_COLS}"
     )))
     .bind(Uuid::now_v7())

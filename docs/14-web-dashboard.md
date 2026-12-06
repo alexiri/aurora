@@ -4495,8 +4495,10 @@ route id, a role id or a rule id outside **Technical details**.
   each with its route's title (FIX-331), before the person confirms. **Not offered on a hold of a tool that always
   asks** (`can_always_allow` false, `asked_by.always`): the card says "This app always asks before this action."
   where Always allow would be, and offers Allow once and Block only. The chat cards never offered it.
-- **The raw request** (a hold of "Other changes"): the card is titled **"a GitLab request Aurora has no
-  description for"** (the subtitle "Other changes · always asks"), and its rows are `Method`, `Path`, `Query` and
+- **The raw request** (a hold of "Other changes"): the card is titled **"send a request Aurora has no
+  description for"** (a verb phrase: the sentence reads "Daneel wants to send a request Aurora has no description for
+  in GitLab"; the subtitle "Other changes · always asks"), it is recognised by `summary.raw` (C-1264), never by its row
+  labels, the line "This app always asks before this action." is said once (under the buttons), and its rows are `Method`, `Path`, `Query` and
   `Body` (C-1264), **each whole**: Method and Path are untrusted plain text in a monospace value (the text style
   the card's `dl` already has with `font-mono`, `break-all`), and Query and Body are `QuotedBlock`s
   (`ui/quoted-block`: monospace, line breaks kept, labelled scrolling region, never markup, no tooltip, never

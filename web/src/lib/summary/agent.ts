@@ -22,6 +22,11 @@ import { askSentence, reachSentence, type InternetAccess } from "./internet";
  */
 
 export interface AgentSummaryInput {
+  /**
+   * (P6-GL2-4C) For a role that changes without asking: the names of the write tools of the role that still ask, by the
+   * account's `ref.id` ("except Merge"). Optional: an account with no entry says nothing of exceptions.
+   */
+  asking?: Map<string, string[]>;
   /** The agent's name. */
   agent: string;
   /** The agent's id: the entry of each account's `agents` that is this agent's. */
@@ -74,7 +79,7 @@ function exceptions(names: string[]): string {
   return `${names.length} kinds of change you always allow`;
 }
 
-export function agentSummary({ agent, agentId, accounts, internet, welcome }: AgentSummaryInput): string[] {
+export function agentSummary({ agent, agentId, accounts, internet, welcome, asking: askingTools }: AgentSummaryInput): string[] {
   const given = accounts.filter((a) => a.given !== false && a.kind !== "ai_key" && a.health.state !== "disabled");
   const name = labels(given);
   const entry = (a: Account) => a.agents.find((e) => e.agent.id === agentId);
@@ -135,7 +140,11 @@ export function agentSummary({ agent, agentId, accounts, internet, welcome }: Ag
     const always = unique((entry(a)?.always_allowed ?? []).map((x) => x.name));
     out.push(`${subject()} asks you before changing anything in ${name.get(a)!}${asRole(a)}${always.length > 0 ? `, except ${exceptions(always)}` : ""}.`);
   }
-  for (const a of roleActing) out.push(`${subject()} can change ${name.get(a)!} without asking${asRole(a)}.`);
+  for (const a of roleActing) {
+    // (P6-GL2-4C) "…without asking, as a Maintainer, except Merge." the role's write tools that still ask, by name (absent = not said).
+    const still = unique(askingTools?.get(a.ref.id) ?? []);
+    out.push(`${subject()} can change ${name.get(a)!} without asking${asRole(a)}${still.length > 0 ? `, except ${still.length <= 2 ? still.join(" and ") : `${still.length} kinds of change that still ask`}` : ""}.`);
+  }
 
   for (const a of custom) out.push(`In ${name.get(a)!} ${out.length === 0 ? agent : "it"} has custom access.`);
 

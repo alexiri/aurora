@@ -75,6 +75,8 @@ pub struct AppPlan {
     pub app_id: String,
     /// The version's tool ids differ from the active version's.
     pub ids_changed: bool,
+    /// The new version's tool ids and names, for the review's sentence.
+    pub tool_names: BTreeMap<String, String>,
     pub grants: Vec<GrantPlan>,
     pub rules: Vec<RulePlan>,
     pub routes_added: i64,
@@ -122,9 +124,14 @@ impl AppPlan {
             .sum()
     }
     #[must_use]
-    pub fn asking_more_tools(&self) -> Vec<String> {
+    pub fn asking_more_tools(&self) -> Vec<(String, String)> {
         let s: BTreeSet<&String> = self.grants.iter().flat_map(|g| &g.asking_more).collect();
-        s.into_iter().cloned().collect()
+        s.into_iter()
+            .map(|id| {
+                let name = self.tool_names.get(id).unwrap_or(id);
+                (id.clone(), name.clone())
+            })
+            .collect()
     }
     /// Whether activating this version has something to convert or expire that an admin must see.
     #[must_use]
@@ -209,6 +216,10 @@ pub async fn plan(
         let mut plan = AppPlan {
             app_id: a.about.id.clone(),
             ids_changed,
+            tool_names: items(a)
+                .into_iter()
+                .map(|(i, _)| (i.id.clone(), i.name.clone()))
+                .collect(),
             connection_ids: conns
                 .iter()
                 .filter(|(_, app)| app == &a.about.id)

@@ -44,6 +44,46 @@ pub async fn approval(h: &Harness, f: &Fx, ws: Uuid, agent: Uuid, batch: Option<
     id
 }
 
+/// (P6-GL2-4C, C-1264) `summary.raw` is true for a stored raw card (the gateway test
+/// `a_raw_card_hold_shows_the_request_and_is_never_parked` proves the gateway writes it) and
+/// reads false for an older card that has no such key.
+#[tokio::test]
+async fn the_card_says_whether_it_is_raw() {
+    let h = Harness::new().await;
+    let f = fixture(&h).await;
+    let o = h.user("o@x.io", false).await;
+    h.member(f.org, o, "owner", "active").await;
+    h.bind_ws(f.ws, o, "approver").await;
+    let (_, t) = h.good_session(o).await;
+    let older = approval(&h, &f, f.ws, f.agent, None).await;
+    let raw = approval(&h, &f, f.ws, f.agent, None).await;
+    sqlx::query("UPDATE approvals SET summary = jsonb_set(summary, '{raw}', 'true') WHERE id = $1")
+        .bind(raw)
+        .execute(h.pool())
+        .await
+        .unwrap();
+    let (s, v) = h
+        .call(
+            &cookie(&t),
+            Method::GET,
+            &format!("/v1/workspaces/{}/approvals?status=pending", f.ws),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let of = |id: Uuid| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id.to_string())
+            .unwrap_or_else(|| panic!("{id} not listed: {v}"))["summary"]["raw"]
+            .clone()
+    };
+    assert_eq!(of(raw), json!(true), "{v}");
+    assert_eq!(of(older), json!(false), "{v}");
+}
+
 async fn notify(h: &Harness, id: Uuid, ws: Uuid, ev: &str) {
     aurora_db::bus::notify(
         h.pool(),

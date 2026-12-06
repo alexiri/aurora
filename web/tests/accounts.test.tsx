@@ -439,6 +439,23 @@ describe("the actions table", () => {
     expect(startingDecisions(withDefault as never, { level: "custom" } as never, saved("custom", ["get", "push"], []), false).push).toBe("allow");
   });
 
+  it("(P6-GL2-4C) says who lowered the access by a limit, and says nothing when the field is null or absent", async () => {
+    routes["GET /v1/apps/aws"] = () => json(200, { app_id: "aws", name: "AWS", tools });
+    routes["GET /v1/workspaces/w1/accounts"] = () => json(200, { items: [], next_cursor: null });
+    const grant = (over: Record<string, unknown>) => ({ connection_id: "c1", mode: "custom", allow_tools: [], ask_tools: [], ask_timeout_secs: null, ...over });
+    routes["GET /v1/agents/a1/grants"] = () => json(200, { secrets: [], connections: [grant({ lowered_by_limit: { org_name: "Acme", at: "2026-12-01T10:00:00Z" } })], converted_by_app: [] });
+    wrap(<AccessControl account={app()} entry={entry({ level: "ask" })} workspaceId="w1" canChange />);
+    expect(await screen.findByTestId("lowered-by-limit")).toHaveTextContent("Lowered by Acme's limit.");
+    cleanup();
+    for (const over of [{ lowered_by_limit: null }, {}, "no connections"] as const) {
+      routes["GET /v1/agents/a1/grants"] = () => json(200, over === "no connections" ? {} : { secrets: [], connections: [grant(over)], converted_by_app: [] });
+      wrap(<AccessControl account={app()} entry={entry({ level: "ask" })} workspaceId="w1" canChange />);
+      await screen.findByRole("combobox", { name: "Daneel's access to AWS prod" });
+      expect(screen.queryByTestId("lowered-by-limit")).toBeNull();
+      cleanup();
+    }
+  });
+
   it("(P5-TOOLASK) the row says Asks first (app default) and offers Allowed as the override", async () => {
     const asked = tools.map((t) => (t.id === "push" ? { ...t, approval: "ask" } : t));
     routes["GET /v1/apps/aws"] = () => json(200, { app_id: "aws", name: "AWS", tools: asked });
@@ -450,6 +467,7 @@ describe("the actions table", () => {
     // (P5-POLISH-6) "What exactly?" is an option of the access select.
     fireEvent.change(await screen.findByRole("combobox", { name: "Daneel's access to AWS prod" }), { target: { value: "__exactly" } });
     const dlg = await screen.findByRole("region", { name: /What Daneel can do in AWS/ });
+    await within(dlg).findAllByLabelText(/: what happens$/);
     // Only the action with the app default says so.
     expect(within(dlg).getAllByText(/Asks first \(app default\)/)).toHaveLength(1);
     const select = within(dlg).getByLabelText("Push a commit: what happens") as HTMLSelectElement;

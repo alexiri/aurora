@@ -349,6 +349,7 @@ async fn a_summary_hook_is_not_asked_about_a_body_with_two_readings() {
                 link: None,
                 group: None,
                 source: SummarySource::Hook,
+                raw: false,
             })
         }
     }
@@ -409,6 +410,7 @@ async fn a_summary_hook_is_not_asked_about_a_body_the_core_cannot_read() {
                 link: None,
                 group: None,
                 source: SummarySource::Hook,
+                raw: false,
             })
         }
     }
@@ -539,6 +541,7 @@ async fn sent_with_headers(
                 link: None,
                 group: None,
                 source: SummarySource::Hook,
+                raw: false,
             })
         }
     }

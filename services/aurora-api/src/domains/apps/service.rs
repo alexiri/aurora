@@ -465,6 +465,16 @@ pub async fn detail(
         label_hint: a.about.label_hint.clone(),
         connect: a.connect.iter().map(method).collect(),
         tools: tools(a),
+        roles: a
+            .roles
+            .iter()
+            .map(|r| AppRole {
+                id: r.id.clone(),
+                name: r.name.clone(),
+                description: r.description.clone(),
+                tools: r.tools.clone(),
+            })
+            .collect(),
         hosts: snap
             .hosts
             .iter()

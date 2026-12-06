@@ -1227,7 +1227,7 @@ apps:
           - { label: Lock, source: tail_segment, tail: "*.git/info/lfs/locks/{}/unlock" }
           - { label: Breaks another person's lock, source: body, steps: [ { json: /force } ], whole: true }
           - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
-      other_changes: { title: "a GitLab request Aurora has no description for", raw: true }
+      other_changes: { title: "send a request Aurora has no description for", raw: true }
     agent:
       summary: "Projects, merge requests, issues, pipelines and files on GitLab: why a pipeline failed and retrying it, reviewing a merge request with line comments."
       instructions: |

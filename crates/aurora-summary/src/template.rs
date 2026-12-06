@@ -950,6 +950,7 @@ fn raw_card(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>)
         link: None,
         group: None,
         source: SummarySource::Template,
+        raw: true,
     }
     .clamp();
     (summary, unshown)
@@ -1246,6 +1247,7 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
         link,
         group: None,
         source: SummarySource::Template,
+        raw: false,
     }
     .clamp();
     (summary, unshown)
@@ -2917,6 +2919,7 @@ mod tests {
             link: None,
             group: None,
             source: SummarySource::Template,
+            raw: false,
         }
         .clamp();
         assert!(

@@ -8,9 +8,9 @@ import { ChoiceCards } from "@/components/ui/choice-cards";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
 import { ResponsiveTable } from "@/components/ui/responsive-table";
-import { hasRoles, LEVEL_LABEL, LEVEL_ORDER, loweredLabel, loweringSentences, roleName, rolesOf } from "@/lib/accounts";
+import { hasRoles, LEVEL_LABEL, LEVEL_ORDER, loweredLabel, loweringSentences, roleName, rolesOf, type RoleInfo } from "@/lib/accounts";
 import { accountKeys, type Account, type Level } from "@/lib/api/accounts";
-import { useLimitPreview, usePatchConnection } from "@/lib/api/apps";
+import { useApp, useLimitPreview, usePatchConnection } from "@/lib/api/apps";
 import { useQueryClient } from "@tanstack/react-query";
 
 /** What each limit means for the agents that can use the account (`14 §2`, the limit). */
@@ -30,7 +30,10 @@ const LIMIT_SENTENCE: Record<Level, string> = {
  * to) before **Lower the limit**.
  */
 export function LimitControl({ account, orgId }: { account: Account; orgId: string }) {
-  const roles = rolesOf(account);
+  // (P6-GL2-4C, C-1259) The limit offers every role of the app (raise and lower); `Account.roles` is cut to the current limit and is only the fallback.
+  const app = useApp(hasRoles(account) ? account.app?.app_id : undefined, undefined);
+  const all = (app.data?.roles ?? []) as RoleInfo[];
+  const roles = all.length > 0 ? all : rolesOf(account);
   const roleMode = hasRoles(account) && account.ref.type === "connection";
   const current: Level | null = account.limit ?? null;
   // No role limit set = the widest role the account offers.
@@ -50,7 +53,8 @@ export function LimitControl({ account, orgId }: { account: Account; orgId: stri
   const selected: Level | null = pick ?? current;
   const selectedRole = rolePick ?? currentRole;
   const lowered = preview.data?.lowered ?? [];
-  const sentences = loweringSentences(lowered, account);
+  const roleSet = { roles };
+  const sentences = loweringSentences(lowered, roleSet);
   const anyLowering = lowering || roleLowering;
 
   function close() {
@@ -65,7 +69,7 @@ export function LimitControl({ account, orgId }: { account: Account; orgId: stri
       <p className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
         <span>
           Agents may at most:{" "}
-          <span className="font-medium text-ink">{roleMode ? roleName(account, currentRole) : LEVEL_LABEL[current!]}</span>
+          <span className="font-medium text-ink">{roleMode ? roleName(roleSet, currentRole) : LEVEL_LABEL[current!]}</span>
         </span>
         <Button size="sm" variant="outline" aria-label={`Change the limit of ${account.name}`} onClick={() => setOpen(true)}>
           Change
@@ -112,8 +116,8 @@ export function LimitControl({ account, orgId }: { account: Account; orgId: stri
                       title={{ header: "Agent", cell: (l) => l.agent.name }}
                       columns={[
                         { key: "ws", header: "Workspace", cell: (l) => l.workspace.name },
-                        { key: "from", header: "From", cell: (l) => loweredLabel(l.from, account) },
-                        { key: "to", header: "To", cell: (l) => loweredLabel(l.to, account) },
+                        { key: "from", header: "From", cell: (l) => loweredLabel(l.from, roleSet) },
+                        { key: "to", header: "To", cell: (l) => loweredLabel(l.to, roleSet) },
                       ]}
                       rows={lowered}
                       rowKey={(l) => `${l.agent.id}-${l.workspace.id}`}

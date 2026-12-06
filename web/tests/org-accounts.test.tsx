@@ -150,6 +150,27 @@ describe("the limit by role (P6-GL2-4B, C-1261)", () => {
     await waitFor(() => expect(calls.find((c) => c.key === "PATCH /v1/connections/c1")?.body).toEqual({ max_role_id: "contributor" }));
   });
 
+  it("(P6-GL2-4C) lists every role of the app, so the limit can be raised above the roles the account still offers", async () => {
+    routes["GET /v1/apps/gitlab"] = () => json(200, { app_id: "gitlab", roles: ROLES, tools: [] });
+    routes["PATCH /v1/connections/c1"] = () => json(200, { id: "c1" });
+    const cut = roleAccount({ max_role_id: "contributor", roles: ROLES.slice(0, 2), app: { app_id: "gitlab", name: "GitLab", custom_only: false } });
+    wrap(<LimitControl account={cut} orgId="o1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Change the limit of AWS" }));
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.click(await within(dlg).findByRole("radio", { name: /Maintainer/ }));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls.find((c) => c.key === "PATCH /v1/connections/c1")?.body).toEqual({ max_role_id: "maintainer" }));
+    expect(calls.some((c) => c.key.includes("limit-preview"))).toBe(false);
+  });
+
+  it("(P6-GL2-4C) an app answer without roles leaves the roles the account lists", async () => {
+    routes["GET /v1/apps/gitlab"] = () => json(200, { app_id: "gitlab", tools: [] });
+    wrap(<LimitControl account={roleAccount({ app: { app_id: "gitlab", name: "GitLab", custom_only: false } })} orgId="o1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Change the limit of AWS" }));
+    const dlg = await screen.findByRole("dialog");
+    expect(within(dlg).getByRole("radio", { name: /Contributor/ })).toBeTruthy();
+  });
+
   it("an account with no roles, or none in the answer, keeps the level limit", () => {
     wrap(<LimitControl account={{ ...account("ask"), roles: undefined } as unknown as Account} orgId="o1" />);
     expect(screen.getByText("Ask before changes")).toBeTruthy();

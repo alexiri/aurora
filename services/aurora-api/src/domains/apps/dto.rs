@@ -221,6 +221,16 @@ pub struct Tool {
     pub routes: Vec<ToolRouteInfo>,
 }
 
+/// (P6-GL2-4C, C-1259) A role of an app (09 §3.4): a named set of tools, narrowest first.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AppRole {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// The tools the role lists (never routes).
+    pub tools: Vec<String>,
+}
+
 /// (P6-GL2-4A, C-1264) A stored `tool_id` read against the active version: the tool it names or,
 /// for an id that was a tool of an earlier version and is a route id now, that route and the tool
 /// it belongs to. A stored id that is neither resolves to nothing (and is shown as stored).
@@ -324,6 +334,9 @@ pub struct AppDetail {
     pub label_hint: Option<String>,
     pub connect: Vec<ConnectMethod>,
     pub tools: Vec<Tool>,
+    /// (P6-GL2-4C, C-1259) The roles the active version declares, narrowest first; empty for an
+    /// app without roles. Declared data only: no grant or account data.
+    pub roles: Vec<AppRole>,
     pub hosts: Vec<HostInfo>,
     pub agent_instructions: Option<String>,
     pub credentials: Vec<CredentialInfo>,

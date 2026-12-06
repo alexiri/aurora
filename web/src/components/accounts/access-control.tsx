@@ -173,8 +173,15 @@ export function AccessControl({
     ) : null;
 
   // One table, from **What exactly?** or **Custom…**, inside the row (C-934, C-938).
+  // (P6-GL2-4C, C-1261) An organization's limit lowered this grant; it reads until a person saves the access again.
+  const lowered = grants.data?.connections?.find((c) => c.connection_id === account.ref.id)?.lowered_by_limit;
   const details = (
     <>
+      {lowered?.org_name ? (
+        <p className="text-sm text-ink-2" data-testid="lowered-by-limit">
+          Lowered by {lowered.org_name}&apos;s limit.
+        </p>
+      ) : null}
       {table ? (
         <ActionsTable
           account={account}
