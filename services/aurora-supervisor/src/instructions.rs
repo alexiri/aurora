@@ -339,7 +339,7 @@ the conversation. Fetch pages in a loop inside one command instead of one reques
     );
     if agent_cli {
         o.push_str(
-            " `aurora-agent call` does both for you: it saves the response and prints a short preview.",
+            " `aurora-agent call` does both for you: it saves the response and prints a short preview. A preview shows only part of a list; the saved file holds all of it.",
         );
     }
     o.push_str("\n\n");

@@ -135,17 +135,30 @@ function MessageToolbar({
         role="toolbar"
         aria-label="Message actions"
         className={cn(
-          "absolute -top-4 z-10 flex rounded-control border border-line bg-surface text-ink shadow-card dark:bg-canvas",
-          side === "person" ? "right-2" : "left-2",
+          // From 768 px: at the bubble's top-right corner, its bottom edge 4 px into the bubble (the top padding, never
+          // the text); an agent's 8 px further out, the person's flush (the bubble ends at the column's edge).
+          // Below 768 px: under the bubble, in flow, while shown, hovered or focused; hidden it is out of flow (no gap
+          // under every bubble) but still in the tab order.
+          // (Hidden below 768 px it is out of flow at the bubble's bottom edge, so it adds no scroll height under the last message.)
+          "absolute bottom-0 right-0 z-10 flex rounded-control border border-line bg-surface text-ink shadow-card dark:bg-canvas md:bottom-full md:translate-y-1",
+          side === "agent" && "md:-right-2",
+          "max-md:mt-1 max-md:self-end max-md:group-focus-within/msg:static max-md:group-hover/msg:static",
           // No fade: a focused control must never be (even briefly) invisible. The menu keeps it shown while open,
           // because focus then sits in the portalled menu.
           shown || menuOpen
-            ? "opacity-100"
+            ? "opacity-100 max-md:static"
             : "pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100",
         )}>
         {actions.reply ? (
-          <button type="button" className={iconButton} aria-label="Reply" onClick={() => actions.reply?.({ seq, author, excerpt: excerptOf(text) })}>
+          <button
+            type="button"
+            className={cn(iconButton, "max-md:w-auto max-md:gap-1.5 max-md:px-3")}
+            aria-label="Reply"
+            onClick={() => actions.reply?.({ seq, author, excerpt: excerptOf(text) })}>
             <ReplyIcon aria-hidden="true" />
+            <span aria-hidden="true" className="text-sm md:hidden">
+              Reply
+            </span>
           </button>
         ) : null}
         {canCopy ? (
@@ -233,26 +246,29 @@ function Bubble({
           actions.reply({ seq: ev.seq, author, excerpt: excerptOf(text) });
         }
       }}
-      className={cn("group/msg relative flex w-full", side === "person" ? "justify-end" : "justify-start")}>
-      <div
-        onClick={() => setShown((v) => !v)}
-        className={cn(
-          "min-w-0 space-y-2 break-words px-3.5 py-2.5 text-sm",
-          side === "person"
-            ? "max-w-bubble rounded-card rounded-tr-tail bg-bubble text-bubble-ink"
-            : "max-w-bubble rounded-card rounded-tl-tail bg-subtle text-ink",
-        )}>
-        {quote ? <QuoteStrip quote={quote} onJump={actions.jump} side={side} /> : null}
-        {display && side === "person" ? (
-          <AutomationMessage display={display} ts={ev.ts} text={display.kind === "schedule" ? text : undefined} />
-        ) : text.trim() ? (
-          <Markdown source={text} breaks={side === "person"} />
-        ) : null}
-        {attachments.map((id) => (
-          <AttachmentCard key={id} id={id} purged={state.purged?.[id]} />
-        ))}
+      className={cn("group/msg flex w-full", side === "person" ? "justify-end" : "justify-start")}>
+      {/* The message's box: shrinks to the bubble, at most 80 % of the row; the toolbar is placed against it. */}
+      <div className="relative flex min-w-0 max-w-bubble flex-col">
+        <div
+          onClick={() => setShown((v) => !v)}
+          className={cn(
+            // Own width: the in-flow toolbar below 768 px must not stretch the bubble.
+            "min-w-0 space-y-2 break-words px-3.5 py-2.5 text-sm",
+            side === "person" ? "self-end" : "self-start",
+            side === "person" ? "rounded-card rounded-tr-tail bg-bubble text-bubble-ink" : "rounded-card rounded-tl-tail bg-subtle text-ink",
+          )}>
+          {quote ? <QuoteStrip quote={quote} onJump={actions.jump} side={side} /> : null}
+          {display && side === "person" ? (
+            <AutomationMessage display={display} ts={ev.ts} text={display.kind === "schedule" ? text : undefined} />
+          ) : text.trim() ? (
+            <Markdown source={text} breaks={side === "person"} />
+          ) : null}
+          {attachments.map((id) => (
+            <AttachmentCard key={id} id={id} purged={state.purged?.[id]} />
+          ))}
+        </div>
+        {ev.seq ? <MessageToolbar convId={convId} seq={ev.seq} text={text} shown={shown} side={side} author={author} /> : null}
       </div>
-      {ev.seq ? <MessageToolbar convId={convId} seq={ev.seq} text={text} shown={shown} side={side} author={author} /> : null}
     </div>
   );
 }
@@ -286,9 +302,11 @@ function FileMessage({
           actions.reply({ seq, author, excerpt: excerptOf(text) });
         }
       }}
-      className="group/msg relative flex w-full justify-start">
-      <div className="min-w-0 max-w-bubble">{children}</div>
-      <MessageToolbar convId={convId} seq={seq} text={text} shown={shown} side="agent" author={author} />
+      className="group/msg flex w-full justify-start">
+      <div className="relative flex min-w-0 max-w-bubble flex-col">
+        <div className="min-w-0 self-start">{children}</div>
+        <MessageToolbar convId={convId} seq={seq} text={text} shown={shown} side="agent" author={author} />
+      </div>
     </div>
   );
 }

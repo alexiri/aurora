@@ -839,6 +839,11 @@ async fn call_doc(
     } else {
         first.content_type.as_str()
     };
+    // A list that stopped short says so in the preview's count line.
+    let incomplete = notes
+        .iter()
+        .find(|n| n.starts_with("stopped at") || n.starts_with("the response was cut"))
+        .map(String::as_str);
     let summary = Summary {
         status: first.status,
         content_type: ct,
@@ -847,6 +852,7 @@ async fn call_doc(
         saved: Some(&saved_s),
         more,
         notes: &notes,
+        incomplete,
     };
     let mut done = Outcome::ok(preview::render(&summary, &bytes));
     done.err = hint;

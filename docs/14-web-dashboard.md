@@ -1016,8 +1016,8 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     existing redact dialog. On touch screens, tapping a message shows the
     toolbar.
     (Phase 5, P5-CHAT-2, D-228, C-725; board "P5-CHAT · Reply":) the toolbar is
-    a `Toolbar` (`shadow-pop`, 2 px padding) 22 px above the bubble's outer top
-    corner, holding **Reply** (`ReplyIcon`, tooltip "Reply" + `R`), **Copy
+    a `Toolbar` (`shadow-pop`, 2 px padding) at the bubble's outer top corner,
+    holding **Reply** (`ReplyIcon`, tooltip "Reply" + `R`), **Copy
     message** (`CopyIcon`) and **More message actions** (`MoreIcon`), whose `Menu`
     holds **Copy link** (`LinkIcon`), a separator, then **Redact…** in
     `danger-ink`.
@@ -1035,8 +1035,20 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       that message has focus, WCAG 2.1.4). Copy link writes
       `<origin>/o/<org>/w/<ws>/agents/<handle>?c=<conversation id>&m=<seq>` to the
       clipboard and confirms with "Link copied" in a polite live region.
+    - Where it sits (owner 2026-12-06, FIX-355, D-576): the toolbar never covers
+      the text of the message it belongs to. It is anchored to the bubble (or
+      the file card), not to the full-width row, and sits at the bubble's
+      **top-right** corner on both sides: an agent's message as well as the
+      person's. Its bottom edge is at most 4 px below the bubble's top edge, so
+      it overlaps only the bubble's top padding; it rises into the gap above
+      and may overlap the previous message while shown. On an agent's message
+      it also stands 8 px out past the bubble's right edge; on the person's
+      message its right edge is the bubble's (the column edge), never past it.
+      It never widens the page (no horizontal scroll at 390 px).
     - Below 768 px a tap shows the toolbar under the bubble with 44 px buttons,
-      Reply carrying its text label (board "P5-CHAT · Phone").
+      Reply carrying its text label (board "P5-CHAT · Phone"), right-aligned
+      with the bubble's right edge and pushing the next message down rather
+      than covering it.
   - **Tool calls.**
     - A turn's consecutive tool and gateway calls fold into one
       `ToolCallGroup`: a `<details>` row reading "Used N tools · total
@@ -2602,6 +2614,14 @@ INSTALLATION group, after Health & runners) and the organization's **Tool proble
 Manage's **Oversight** group, after Data; org owners and admins). Both follow §Visual design: tokens and the shared
 primitives only, both themes, no horizontal scroll at 390 px. Every piece of report text is rendered as plain text
 (never Markdown, never HTML, never a link), and nothing on these pages turns a report into something an agent reads.
+
+- **The badge** (owner 2026-12-06, FIX-357, D-578, C-1271). Unresolved tool problems need the level's attention like
+  app updates and requests do: each is an attention item of topic `tool-problems`, so the rail's **Tool problems**
+  entry carries the amber `CountBadge` with the number of the dashboard's **Unresolved** tab as it opens (quiet ones
+  left out; the two numbers are always equal), and the level's total (the **Administration** link, the account menu,
+  **Overview**, the org's **Manage** entry) includes them. The Overview's "Needs you" lists them under "Tool problems",
+  each with its title (plain text), "n agents · last seen …" and **Review** (the issue page). Resolving or ignoring an
+  issue drops the count without a reload. No e-mail and no push: the badge only.
 
 - **The list.** `PageHeader` "Tool problems" (Administration) or "Tool problems in <org>", lead "Problems agents
   reported with their tools, grouped and ranked by how many agents hit them." Then:

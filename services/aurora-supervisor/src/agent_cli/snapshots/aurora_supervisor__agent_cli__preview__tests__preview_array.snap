@@ -5,8 +5,10 @@ expression: "render(&sum(&[]), &body)"
 HTTP 200 · application/json · 1234 bytes · 2 pages
 saved: /tmp/aurora-agent/demo-list-20260101T000000Z.json
 more pages: no
-items: 4
+items: 4 (3 shown below; all 4 are in the saved file)
 keys of the first item: id, name
+names: a, b, c, d
 [1] {"id":1,"name":"a"}
 [2] {"id":2,"name":"b"}
 [3] {"id":3,"name":"c"}
+… 1 more not shown: read the saved file, or run again with --raw
