@@ -183,7 +183,19 @@ impl PathPattern {
 
     /// `path` is already normalized; a query suffix is ignored defensively.
     pub fn matches(&self, path: &str) -> bool {
+        self.matches_with(path, false)
+    }
+
+    /// [`PathPattern::matches`] with the literal text of the segments (and the prefix of a
+    /// trailing-`*` segment) compared without ASCII case: for a server that routes paths without
+    /// regard to case, where an upper-case spelling must not escape a pattern that refuses.
+    pub fn matches_ignore_case(&self, path: &str) -> bool {
+        self.matches_with(path, true)
+    }
+
+    fn matches_with(&self, path: &str, fold: bool) -> bool {
         let Some(segs) = &self.segs else { return false };
+        let same = |a: &str, b: &str| if fold { a.eq_ignore_ascii_case(b) } else { a == b };
         let parts = split(path);
         let mut i = 0;
         for (k, seg) in segs.iter().enumerate() {
@@ -200,12 +212,15 @@ impl PathPattern {
                     }
                 }
                 Seg::Lit(l) => {
-                    if parts.get(i) != Some(&l.as_str()) {
+                    if !parts.get(i).is_some_and(|s| same(s, l)) {
                         return false;
                     }
                 }
                 Seg::Prefix(pre) => {
-                    if !parts.get(i).is_some_and(|s| s.starts_with(pre.as_str())) {
+                    if !parts
+                        .get(i)
+                        .is_some_and(|s| s.get(..pre.len()).is_some_and(|h| same(h, pre)))
+                    {
                         return false;
                     }
                 }
@@ -270,6 +285,20 @@ mod tests {
         assert!(PathPattern::parse("/a/f*o").is_err());
         assert!(PathPattern::parse("a").is_err());
         assert!(!PathPattern::lenient("/a/**/b").matches("/a/x/b"));
+    }
+
+    #[test]
+    fn ignoring_case_folds_the_literal_text_only() {
+        let p = |s: &str| PathPattern::parse(s).unwrap();
+        let hooks = p("/repos/*/*/hooks/**");
+        assert!(hooks.matches_ignore_case("/repos/O/R/HOOKS/1"));
+        assert!(hooks.matches_ignore_case("/repos/o/r/hOoKs"));
+        assert!(!hooks.matches("/repos/o/r/HOOKS"));
+        assert!(!hooks.matches_ignore_case("/repos/o/r/hook"));
+        assert!(p("/a/b*").matches_ignore_case("/a/BCD"));
+        assert!(!p("/a/b*").matches_ignore_case("/a/cb"));
+        assert!(p("/a/*").matches_ignore_case("/a/X"));
+        assert!(!p("/a/*").matches_ignore_case("/A"));
     }
 
     #[test]

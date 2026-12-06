@@ -359,6 +359,29 @@ fn a_refused_path_takes_no_tool_whatever_the_fallbacks_say() {
 }
 
 #[test]
+fn a_refused_path_in_another_case_is_refused_too() {
+    // (SEC-198) GitHub routes paths without regard to case: the literal segments compare
+    // without it, a `*` segment takes any text as before, and a suffix counts with case too.
+    let snap = snapshot(&manifest(BASE));
+    for (path, method) in [
+        ("/api/v4/SETTINGS/x", "POST"),
+        ("/API/v4/Settings", "DELETE"),
+        ("/api/v4/KEYS/1", "GET"),
+        ("/api/v4/Keys/1.JSON", "GET"),
+        ("/api/v4/TOKENS/3/Revoke.json", "POST"),
+        ("/api/v4/tokens/3/REVOKE%2Ejson", "POST"),
+    ] {
+        let (tool, _, refused) = took(&snap, path, method);
+        assert_eq!(tool, None, "{method} {path}");
+        assert!(refused, "{method} {path}");
+    }
+    // `*` unchanged: any text, never an empty segment; the nearest requests are not taken.
+    assert!(took(&snap, "/api/v4/keys/ABC", "GET").2);
+    assert!(!took(&snap, "/api/v4/KEYS/1", "POST").2);
+    assert!(!took(&snap, "/api/v4/keysx/1", "GET").2);
+}
+
+#[test]
 fn refused_path_reports_the_entry_that_refuses() {
     let snap = snapshot(&manifest(BASE));
     let m = identify_app(&snap, "store.example.org", 443, "/api/v4/keys/1").unwrap();

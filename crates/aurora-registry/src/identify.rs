@@ -424,7 +424,8 @@ fn suffixed(
 /// its host (default: every host of the app), a method it lists, and its path pattern on the
 /// path as every tool sees it. With `grants.refuse_format_suffix` the address with a format
 /// suffix taken off also counts; `*` takes any segment, so a number with a leading zero does
-/// not escape a pattern that names one.
+/// not escape a pattern that names one. The literal segments compare without ASCII case, so an
+/// upper-case spelling does not escape on a server that routes without regard to case.
 #[must_use]
 pub fn refused_path<'a>(
     app: &'a AppEntry,
@@ -441,9 +442,11 @@ pub fn refused_path<'a>(
                 .is_none_or(|h| host_serves(app, h, host, port, instance))
             && {
                 let pat = aurora_policy::PathPattern::lenient(&e.path);
-                pat.matches(path)
+                // (SEC-198) The literal segments compare without case: GitHub routes
+                // `…/HOOKS` as it does `…/hooks`, so a spelling in capitals must not escape.
+                pat.matches_ignore_case(path)
                     || (app.grants.refuse_format_suffix
-                        && without_suffix(path).any(|bare| pat.matches(bare)))
+                        && without_suffix(path).any(|bare| pat.matches_ignore_case(bare)))
             }
     })
 }

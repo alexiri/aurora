@@ -1043,7 +1043,9 @@ rule would allow the request and whatever credential wins (the connection's, a g
 path as every tool sees it (the one normalisation of `06`), with the same hardening as the tools: with
 `grants.refuse_format_suffix` an entry also refuses the address with a format suffix taken off its last
 segment (`…/protected_branches.json`), and a `*` takes any segment, so a number with a leading zero or
-a suffix does not escape a pattern that names a number. Refusal: `403 blocked_by_policy`,
+a suffix does not escape a pattern that names a number. The literal segments of an entry compare without
+ASCII case (GitHub routes `…/HOOKS` as `…/hooks`; on a server that does not, the capital spelling is a 404 and
+nothing is lost), so an upper-case spelling does not escape either. Refusal: `403 blocked_by_policy`,
 `details.reason = "app_path_refused"`, the entry's `methods` and `path` and the app's `message` in the text
 (no secret in it), never stripped or forwarded. A refused path is not a near miss for another route: it ends
 there. Each entry has a fixture that sends a request for it and one that sends the nearest request it does
