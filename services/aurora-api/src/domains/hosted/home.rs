@@ -98,19 +98,12 @@ fn skill_file_entry(path: &str, content: Vec<u8>, executable: bool) -> Value {
     }
 }
 
-/// Greedy packing of entries into parts of one kind.
-fn pack(kind: HomeSyncKind, entries: Vec<Value>, out: &mut Vec<HomeSyncPart>) {
+/// Greedy packing of entries into parts of one kind, every entry fitting `PACK_MAX`.
+fn fill(kind: HomeSyncKind, entries: Vec<Value>, out: &mut Vec<HomeSyncPart>) {
     let mut cur: Vec<Value> = Vec::new();
     let mut size = 0usize;
     for e in entries {
         let n = e.to_string().len() + 1;
-        if n > PACK_MAX {
-            // Unreachable for validated content (S-13: memory writes are bounded by
-            // MEMORY_CONTENT_JSON_MAX, skill texts by SKILL_ENTRY_JSON_MAX); loud if it ever
-            // happens.
-            tracing::error!(kind = %kind.as_str(), "home sync entry exceeds the part size; skipped");
-            continue;
-        }
         if size + n > PACK_MAX && !cur.is_empty() {
             out.push(HomeSyncPart {
                 kind: kind.clone(),
@@ -124,6 +117,102 @@ fn pack(kind: HomeSyncKind, entries: Vec<Value>, out: &mut Vec<HomeSyncPart>) {
     if !cur.is_empty() {
         out.push(HomeSyncPart { kind, entries: cur });
     }
+}
+
+/// (FIX-360, D-582, C-1272) The pieces of a text file entry of the `apps` or `helpers` kind, in
+/// order: `{kind, path, index, count, content[, exec]}`, each piece's text at most
+/// `HOME_SYNC_PIECE_TEXT_MAX` bytes cut on a character boundary, so that its JSON fits a part
+/// whatever the text. `None` when the entry is not plain text, would need more than
+/// `HOME_SYNC_PIECES_MAX` pieces, or a piece would not fit (a path longer than the budget leaves).
+fn split_entry(kind: &HomeSyncKind, e: &Value) -> Option<Vec<Value>> {
+    let path = e.get("path")?.as_str()?;
+    if e.get("content_base64").is_some_and(|b| !b.is_null()) {
+        return None;
+    }
+    let text = e.get("content")?.as_str()?;
+    let mut texts: Vec<&str> = Vec::new();
+    let mut start = 0;
+    while start < text.len() {
+        let mut end = (start + limits::HOME_SYNC_PIECE_TEXT_MAX).min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        texts.push(&text[start..end]);
+        start = end;
+    }
+    if texts.len() < 2 || texts.len() > limits::HOME_SYNC_PIECES_MAX {
+        return None;
+    }
+    let count = texts.len();
+    let pieces: Vec<Value> = texts
+        .into_iter()
+        .enumerate()
+        .map(|(index, t)| {
+            let mut p =
+                json!({"kind": kind.as_str(), "path": path, "index": index, "count": count, "content": t});
+            if let Some(x) = e.get("exec") {
+                p["exec"] = x.clone();
+            }
+            p
+        })
+        .collect();
+    pieces
+        .iter()
+        .all(|p| p.to_string().len() < PACK_MAX)
+        .then_some(pieces)
+}
+
+/// Packs entries into parts of one kind. A text file entry of the `apps` or `helpers` kind that is
+/// bigger than one part goes as pieces (`file_pieces` parts after the kind's own, `split_entry`).
+/// Returns the paths of the entries that could not be carried at all (unreachable for validated
+/// content, and loud): the caller leaves them out of the manifest, so the home drops an old
+/// version instead of keeping it.
+fn pack(kind: HomeSyncKind, entries: Vec<Value>, out: &mut Vec<HomeSyncPart>) -> Vec<String> {
+    let splits = matches!(kind, HomeSyncKind::Apps | HomeSyncKind::Helpers);
+    let mut skipped = Vec::new();
+    let mut whole = Vec::new();
+    let mut pieces = Vec::new();
+    for e in entries {
+        if e.to_string().len() < PACK_MAX {
+            whole.push(e);
+            continue;
+        }
+        match splits.then(|| split_entry(&kind, &e)).flatten() {
+            Some(p) => pieces.extend(p),
+            None => {
+                // Unreachable for validated content (S-13: memory writes are bounded by
+                // MEMORY_CONTENT_JSON_MAX, skill texts by SKILL_ENTRY_JSON_MAX, generated files by
+                // AGENT_API_JSON_MAX and the pieces); loud if it ever happens.
+                tracing::error!(kind = %kind.as_str(), "home sync entry exceeds the part size; skipped");
+                if let Some(p) = e.get("path").and_then(Value::as_str) {
+                    skipped.push(p.to_owned());
+                }
+            }
+        }
+    }
+    fill(kind, whole, out);
+    fill(HomeSyncKind::FilePieces, pieces, out);
+    skipped
+}
+
+/// (FIX-360) The rule for which skipped paths leave the manifest: only those skipped from
+/// `skills`, `apps` and `helpers` (files the supervisor installs and prunes to the manifest). A
+/// skipped `memory` entry keeps its manifest path (the supervisor prunes and harvests memory by
+/// its own rules); other kinds have no paths.
+fn leaves_manifest(kind: &HomeSyncKind, skipped: Vec<String>) -> Vec<String> {
+    match kind {
+        HomeSyncKind::Skills | HomeSyncKind::Apps | HomeSyncKind::Helpers => skipped,
+        _ => Vec::new(),
+    }
+}
+
+/// (FIX-360) Takes the paths `pack` skipped out of the manifest (see [`leaves_manifest`]).
+fn leave_out(manifest: &mut Vec<Value>, skipped: &[String]) {
+    manifest.retain(|m| {
+        m.get("path")
+            .and_then(Value::as_str)
+            .is_none_or(|p| !skipped.iter().any(|s| s == p))
+    });
 }
 
 fn schedules_summary(rows: &[hosted::HomeSchedule]) -> Value {
@@ -1042,17 +1131,31 @@ pub async fn render(
     }
 
     let mut parts = Vec::new();
-    pack(HomeSyncKind::Skills, skill_entries, &mut parts);
-    pack(HomeSyncKind::Memory, memory_entries, &mut parts);
+    let mut skipped = leaves_manifest(
+        &HomeSyncKind::Skills,
+        pack(HomeSyncKind::Skills, skill_entries, &mut parts),
+    );
+    // A skipped memory entry (unreachable, S-13) is logged and stays listed in the manifest.
+    leaves_manifest(
+        &HomeSyncKind::Memory,
+        pack(HomeSyncKind::Memory, memory_entries, &mut parts),
+    );
     parts.push(HomeSyncPart {
         kind: HomeSyncKind::RenderInputs,
         entries: vec![render_inputs],
     });
     pack(HomeSyncKind::Tools, tools, &mut parts);
-    pack(HomeSyncKind::Apps, app_entries, &mut parts);
+    // (FIX-360, C-1272) A file bigger than a part (a big `api.json`) follows its kind as pieces.
+    skipped.extend(leaves_manifest(
+        &HomeSyncKind::Apps,
+        pack(HomeSyncKind::Apps, app_entries, &mut parts),
+    ));
     // (P6-TPL-6, C-1143) Between `apps` and `previews`, as the contract places the kind. Empty
     // when the agent has no helper files (no part at all, like the other file kinds).
-    pack(HomeSyncKind::Helpers, helper_entries, &mut parts);
+    skipped.extend(leaves_manifest(
+        &HomeSyncKind::Helpers,
+        pack(HomeSyncKind::Helpers, helper_entries, &mut parts),
+    ));
     // Always present when the instance runs previews (even with no shares, org-off, frozen or
     // not — FIX-042): the single entry replaces the supervisor's in-memory list as a whole, so a
     // pause/delete/off switch reaches it on the next sync. When the instance is off the part
@@ -1060,6 +1163,9 @@ pub async fn render(
     if state.config.previews.enabled {
         pack(HomeSyncKind::Previews, preview_entries, &mut parts);
     }
+    // (FIX-360) Never a stale file: a path that could not be carried is not in the manifest, so
+    // the home drops its old version.
+    leave_out(&mut manifest, &skipped);
     pack(HomeSyncKind::Manifest, manifest, &mut parts);
     parts.push(HomeSyncPart {
         kind: HomeSyncKind::Final,
@@ -1333,5 +1439,158 @@ mod name_tests {
             v.as_str().unwrap(),
             "1 schedule(s): remind: once at `2026-11-21 09:00` (Europe/Zurich);"
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod pieces_tests {
+    use super::*;
+
+    fn entry(kind: &str, path: &str, content: &str) -> Value {
+        match kind {
+            "helpers" => json!({"path": path, "content": content, "exec": true}),
+            _ => json!({"path": path, "content": content}),
+        }
+    }
+
+    /// (FIX-360, C-1272) A text file bigger than a part goes as pieces after its kind's own
+    /// parts: in order, one `count`, every piece's entry within the packing bound at worst-case
+    /// escaping, and the pieces joined are the file (multi-byte text and control characters too).
+    #[test]
+    fn a_file_bigger_than_a_part_is_split_into_pieces_that_join_to_it() {
+        for text in [
+            "x".repeat(340_000),
+            "é世🙂".repeat(40_000),
+            "\u{1}a".repeat(60_000),
+        ] {
+            let mut parts = Vec::new();
+            let e = entry("helpers", ".aurora/helpers/big.sh", &text);
+            let skipped = pack(HomeSyncKind::Helpers, vec![e], &mut parts);
+            assert!(skipped.is_empty());
+            assert!(parts.iter().all(|p| p.kind == HomeSyncKind::FilePieces));
+            let all: Vec<&Value> = parts.iter().flat_map(|p| p.entries.iter()).collect();
+            let count = all.len();
+            assert!((2..=limits::HOME_SYNC_PIECES_MAX).contains(&count));
+            let mut joined = String::new();
+            for (i, p) in all.iter().enumerate() {
+                assert_eq!(p["index"], i);
+                assert_eq!(p["count"], count);
+                assert_eq!(p["kind"], "helpers");
+                assert_eq!(p["path"], ".aurora/helpers/big.sh");
+                assert_eq!(p["exec"], true);
+                assert!(p.to_string().len() < PACK_MAX);
+                joined.push_str(p["content"].as_str().unwrap());
+            }
+            assert_eq!(joined, text);
+            for part in &parts {
+                let wire = serde_json::to_string(part).unwrap();
+                assert!(wire.len() < limits::HOME_SYNC_PART_MAX, "{}", wire.len());
+            }
+        }
+    }
+
+    /// A file that fits is one entry in its kind's part, no pieces.
+    #[test]
+    fn a_file_that_fits_is_not_split() {
+        let mut parts = Vec::new();
+        let skipped = pack(
+            HomeSyncKind::Apps,
+            vec![entry(
+                "apps",
+                ".aurora/apps/a/api.json",
+                &"x".repeat(150_000),
+            )],
+            &mut parts,
+        );
+        assert!(skipped.is_empty());
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].kind, HomeSyncKind::Apps);
+    }
+
+    /// An entry that cannot be carried (one over the part in a kind that has no pieces, a file
+    /// over the most pieces) is skipped loudly, and its path leaves the manifest, so that the
+    /// home drops the old file instead of keeping it.
+    #[test]
+    fn a_skipped_entry_leaves_the_manifest() {
+        let mut parts = Vec::new();
+        let big = "x".repeat(limits::HOME_SYNC_PART_MAX);
+        let ok = entry("skills", ".claude/skills/a/SKILL.md", "fine");
+        let skipped = pack(
+            HomeSyncKind::Skills,
+            vec![
+                entry("skills", ".claude/skills/big/SKILL.md", &big),
+                ok.clone(),
+            ],
+            &mut parts,
+        );
+        assert_eq!(skipped, [".claude/skills/big/SKILL.md"]);
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].entries, [ok]);
+        let too_many =
+            "x".repeat(limits::HOME_SYNC_PIECES_MAX * limits::HOME_SYNC_PIECE_TEXT_MAX + 1);
+        let mut parts = Vec::new();
+        let skipped = pack(
+            HomeSyncKind::Apps,
+            vec![entry("apps", ".aurora/apps/a/api.json", &too_many)],
+            &mut parts,
+        );
+        assert_eq!(skipped, [".aurora/apps/a/api.json"]);
+        assert!(parts.is_empty());
+
+        let mut manifest = vec![
+            json!({"path": ".claude/skills/big/SKILL.md"}),
+            json!({"path": ".claude/skills/a/SKILL.md"}),
+            json!({"path": ".aurora/apps/a/api.json"}),
+        ];
+        leave_out(&mut manifest, &[".claude/skills/big/SKILL.md".into()]);
+        assert_eq!(
+            manifest,
+            [
+                json!({"path": ".claude/skills/a/SKILL.md"}),
+                json!({"path": ".aurora/apps/a/api.json"})
+            ]
+        );
+    }
+
+    /// A skipped memory entry is logged and not carried, but its path stays in the manifest: only
+    /// the `skills`, `apps` and `helpers` skips leave it (`render` collects those alone).
+    #[test]
+    fn a_skipped_memory_entry_keeps_its_manifest_path() {
+        let mut parts = Vec::new();
+        let big = "x".repeat(limits::HOME_SYNC_PART_MAX);
+        let skipped_memory = pack(
+            HomeSyncKind::Memory,
+            vec![entry("memory", "memory/big.md", &big)],
+            &mut parts,
+        );
+        // `pack` reports it, as for any kind; the rule keeps it in the manifest.
+        assert_eq!(skipped_memory, ["memory/big.md"]);
+        assert!(parts.is_empty());
+        let mut manifest = vec![
+            json!({"path": "memory/big.md"}),
+            json!({"path": ".aurora/apps/a/api.json"}),
+        ];
+        let mut leaving = leaves_manifest(&HomeSyncKind::Memory, skipped_memory);
+        assert!(leaving.is_empty());
+        leaving.extend(leaves_manifest(
+            &HomeSyncKind::Apps,
+            vec![".aurora/apps/a/api.json".to_owned()],
+        ));
+        leave_out(&mut manifest, &leaving);
+        assert_eq!(manifest, [json!({"path": "memory/big.md"})]);
+    }
+
+    /// Only text goes as pieces: an entry that is not plain text is skipped like any other.
+    #[test]
+    fn a_non_text_entry_is_never_split() {
+        let mut parts = Vec::new();
+        let big = "x".repeat(limits::HOME_SYNC_PART_MAX);
+        let e = json!({"path": ".aurora/apps/a/api.json", "content": null, "content_base64": big});
+        assert_eq!(
+            pack(HomeSyncKind::Apps, vec![e], &mut parts),
+            [".aurora/apps/a/api.json"]
+        );
+        assert!(parts.is_empty());
     }
 }

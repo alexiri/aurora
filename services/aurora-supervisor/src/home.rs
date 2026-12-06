@@ -20,6 +20,10 @@
 //! - `helpers` (P6-TPL-6, C-1143): `{path, content, exec?}` at `.aurora/helpers/<path>`; the
 //!   managed root is accepted only below it with the C-1141 rules, files install 0555 (exec) /
 //!   0444 in 0555 directories and the root is pruned to the manifest.
+//! - `file_pieces` (FIX-360, D-582, C-1272): `{kind, path, index, count, content, exec?}`, one
+//!   piece of an `apps` or `helpers` text file bigger than a part. The pieces of one path within
+//!   a generation are joined when the generation's last part arrives, and only if complete and
+//!   consistent; the joined text then takes the target kind's rules. A piece is never a file.
 //! - `manifest`: `{path}`; every managed path that should exist.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -31,6 +35,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use aurora_core::limits;
 use aurora_protocol::runner::{HomeSync, HomeSyncKind};
 use base64::Engine as _;
 use rustix::fs::FileType;
@@ -116,6 +121,32 @@ fn text_entry(v: &Value) -> Option<FileEntry> {
         .filter(|e| e.content_base64.is_none())
 }
 
+/// (FIX-360, C-1272) One piece of a text file that is bigger than a part.
+#[derive(Deserialize)]
+struct PieceEntry {
+    /// The part kind the joined file belongs to: `apps` or `helpers`.
+    kind: String,
+    path: String,
+    index: usize,
+    count: usize,
+    /// Required text: a piece with no text is malformed, never an empty file.
+    content: String,
+    #[serde(default)]
+    exec: bool,
+}
+
+/// The pieces of one path collected in the current generation.
+#[derive(Debug)]
+struct Pieces {
+    helper: bool,
+    count: usize,
+    exec: bool,
+    texts: BTreeMap<usize, String>,
+    /// A repeated index, a changed `count`, `kind` or `exec`, or more bytes than the generation
+    /// may hold: the file is not written, whatever else arrives.
+    bad: bool,
+}
+
 #[derive(Deserialize)]
 struct ManifestEntry {
     path: String,
@@ -182,6 +213,12 @@ pub struct HomeProjector {
     /// (FIX-258) The skill and helper files of the current generation that could not be
     /// staged; reset with the staging area.
     skipped: BTreeSet<PathBuf>,
+    /// (FIX-360) The pieces of the current generation by destination, the indexes of the
+    /// `file_pieces` parts already taken (a replayed part adds nothing) and the bytes held.
+    /// Reset with the staging area; joined when the generation's last part arrives.
+    pieces: BTreeMap<PathBuf, Pieces>,
+    piece_parts: BTreeSet<u32>,
+    pieces_bytes: usize,
     /// (P6-MEMLOCK, C-1149) The sealed bytes of every installed locked memory, key → file bytes;
     /// held in memory only. The harvest restores them instead of uploading an agent's edit.
     locked_bytes: Arc<HashMap<String, Vec<u8>>>,
@@ -361,6 +398,9 @@ impl HomeProjector {
             staged_docs: BTreeMap::new(),
             locked_keys: BTreeSet::new(),
             skipped: BTreeSet::new(),
+            pieces: BTreeMap::new(),
+            piece_parts: BTreeSet::new(),
+            pieces_bytes: 0,
             locked_bytes: Arc::new(HashMap::new()),
             agent_uid: rustix::process::getuid().as_raw(),
             pixi: false,
@@ -510,6 +550,9 @@ impl HomeProjector {
             // (P6-MEMLOCK) The locked set belongs to the generation being staged.
             self.locked_keys.clear();
             self.skipped.clear();
+            self.pieces.clear();
+            self.piece_parts.clear();
+            self.pieces_bytes = 0;
             self.staging = Some((sync.generation, 0));
         }
         match self.staging {
@@ -529,6 +572,11 @@ impl HomeProjector {
             return Err(e);
         }
         if sync.part.kind == HomeSyncKind::Final || sync.part_index + 1 >= sync.part_count {
+            // (FIX-360) Every piece of the generation is here: join what is complete.
+            if let Err(e) = self.join_pieces() {
+                self.failed = Some("pieces could not be staged");
+                return Err(e);
+            }
             if let Some(why) = self.failed {
                 return Err(HomeError::Incomplete(sync.generation, why));
             }
@@ -704,8 +752,105 @@ impl HomeProjector {
                 }
                 self.write_doc(MANIFEST_DOC, &serde_json::to_vec(&all)?)?;
             }
+            // (FIX-360, C-1272) Collected only; the files are joined at the generation's end.
+            HomeSyncKind::FilePieces => self.collect_pieces(sync.part_index, entries),
             _ => {}
         }
+        Ok(())
+    }
+
+    /// Takes the pieces of one `file_pieces` part. A piece is held in memory (bounded) and never
+    /// written as a file. A refused piece (bad kind or path, index out of range, too much text)
+    /// is a warning: its file then lacks a piece and is not written. A part already taken adds
+    /// nothing (a replay).
+    fn collect_pieces(&mut self, part_index: u32, entries: &[Value]) {
+        if !self.piece_parts.insert(part_index) {
+            return;
+        }
+        for v in entries {
+            let Ok(e) = serde_json::from_value::<PieceEntry>(v.clone()) else {
+                tracing::warn!("malformed file piece refused");
+                continue;
+            };
+            let helper = match e.kind.as_str() {
+                "apps" => false,
+                "helpers" => true,
+                _ => {
+                    tracing::warn!(path = %e.path.escape_debug(), "file piece of an unknown kind refused");
+                    continue;
+                }
+            };
+            let Some(rel) = clean_rel(&e.path).filter(|r| {
+                if helper {
+                    is_helper_path(r)
+                } else {
+                    is_app_path(r)
+                }
+            }) else {
+                tracing::warn!(path = %e.path.escape_debug(), "file piece path refused");
+                continue;
+            };
+            let in_range = (1..=limits::HOME_SYNC_PIECES_MAX).contains(&e.count)
+                && e.index < e.count
+                && e.content.len() <= limits::HOME_SYNC_PIECE_TEXT_MAX;
+            let held = self.pieces_bytes;
+            let entry = self.pieces.entry(rel.clone()).or_insert_with(|| Pieces {
+                helper,
+                count: e.count,
+                exec: e.exec,
+                texts: BTreeMap::new(),
+                bad: false,
+            });
+            if !in_range
+                || entry.helper != helper
+                || entry.count != e.count
+                || entry.exec != e.exec
+                || entry.texts.contains_key(&e.index)
+                || held + e.content.len() > STAGED_READ_MAX as usize
+            {
+                tracing::warn!(path = %rel.display(), index = e.index, count = e.count,
+                    "file pieces inconsistent; the file will not be written");
+                entry.bad = true;
+                continue;
+            }
+            if !entry.bad {
+                self.pieces_bytes += e.content.len();
+                entry.texts.insert(e.index, e.content);
+            }
+        }
+    }
+
+    /// Joins the collected pieces once the generation is complete: a path with `count` pieces,
+    /// each index once, is staged as the one file the target kind's rules apply to (an `apps`
+    /// file 0444, a helper with its exec bit). Anything else is not written and its old version
+    /// goes at the commit (a skipped file): never a piece as the file, never a stale one.
+    fn join_pieces(&mut self) -> Result<(), HomeError> {
+        for (rel, p) in std::mem::take(&mut self.pieces) {
+            let complete = !p.bad
+                && p.texts.len() == p.count
+                && (0..p.count).all(|i| p.texts.contains_key(&i));
+            if !complete {
+                tracing::warn!(path = %rel.display(), have = p.texts.len(), count = p.count,
+                    "pieces of a file are incomplete or inconsistent; not written");
+                self.skip(rel);
+                continue;
+            }
+            let body: Vec<u8> = p.texts.into_values().flat_map(String::into_bytes).collect();
+            match self.write_staged(&rel, &body) {
+                Ok(()) => {
+                    self.skipped.remove(&rel);
+                    self.record(rel, &body, p.helper && p.exec);
+                }
+                // As the entries of the kind: a helper the home cannot hold is skipped, an app
+                // file fails the generation.
+                Err(error) if p.helper => {
+                    tracing::warn!(path = %rel.display(), %error, "helper file not written; skipped");
+                    self.skip(rel);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        self.pieces_bytes = 0;
         Ok(())
     }
 

@@ -601,6 +601,17 @@ pub const AGENT_OPERATIONS_MAX: usize = 2_000;
 pub const AGENT_OPERATIONS_FILE_MAX: usize = 512 * KIB;
 /// The rendered `api.json` of one app and agent.
 pub const AGENT_API_JSON_MAX: usize = 512 * KIB;
+/// (FIX-360, D-582, C-1272) A generated file bigger than one home-sync part travels in pieces.
+/// The JSON of one piece entry (text, path and keys) is held to this: the part bound less its
+/// 2 KiB envelope allowance (the packing bound) and 1 KiB for the entry's path and keys.
+const HOME_SYNC_PIECE_JSON_MAX: usize = HOME_SYNC_PART_MAX - 2048 - 1024;
+/// (FIX-360) UTF-8 bytes of text in one piece: its JSON form is at most six times that (a control
+/// character becomes `\u00XX`), so the entry fits `HOME_SYNC_PIECE_JSON_MAX` whatever the text.
+pub const HOME_SYNC_PIECE_TEXT_MAX: usize = HOME_SYNC_PIECE_JSON_MAX / 6;
+/// (FIX-360) The most pieces one file may have. A piece ends on a character boundary and so may
+/// be up to 3 bytes short of `HOME_SYNC_PIECE_TEXT_MAX`; this many hold `AGENT_API_JSON_MAX`
+/// even so (asserted in `tests`).
+pub const HOME_SYNC_PIECES_MAX: usize = 16;
 /// `aurora-agent` stdout preview, in bytes.
 pub const AGENT_CLI_PREVIEW_MAX: usize = 2_000;
 /// `aurora-agent list aurora` output, in characters: the index of the platform tools has its own,
@@ -1054,6 +1065,14 @@ mod tests {
         // One projected skill text, its path (200 characters) and the entry's keys fit what a
         // home-sync part holds after its envelope (2 KiB).
         const { assert!(SKILL_ENTRY_JSON_MAX + 1024 <= HOME_SYNC_PART_MAX - 2048) };
+        // (FIX-360, D-582) A rendered `api.json`, at worst-case escaping, fits the most pieces a
+        // file may have, each at least 3 bytes short of full.
+        const {
+            assert!(
+                AGENT_API_JSON_MAX <= HOME_SYNC_PIECES_MAX * (HOME_SYNC_PIECE_TEXT_MAX - 3)
+                    && 6 * HOME_SYNC_PIECE_TEXT_MAX <= HOME_SYNC_PIECE_JSON_MAX
+            )
+        };
         assert_eq!(WEBHOOK_PAYLOAD_MAX, 1_048_576);
         assert_eq!(SCIM_RATE, 600);
         assert_eq!(SCIM_BODY_MAX, 1_048_576);

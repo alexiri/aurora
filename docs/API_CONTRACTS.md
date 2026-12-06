@@ -4848,6 +4848,31 @@ not know a key refuses the package (`min_core`).
   full and now asks for a tool (`approval: ask` or `always`, not `default: off`) whose old tools did not ask. The
   transcript event `approval.expired` carries `reason: "app_updated"` for an approval a version's conversion expired.
 
+### FIX-360 (2026-12-06, D-582)
+
+- C-1272 **A generated file bigger than one home-sync part travels in pieces** (amends C-643 and C-652).
+  New `home.sync` part kind `file_pieces` (`HomeSyncKind::FilePieces`), placed right after the `apps` and
+  `helpers` parts it belongs to (before `previews`). An entry: `{ kind: "apps"|"helpers", path, index, count,
+  content, exec? }`: one piece of the text file `path`, `index` in `0..count`, `count` between 2 and
+  `HOME_SYNC_PIECES_MAX` (16), `content` at most `HOME_SYNC_PIECE_TEXT_MAX` UTF-8 bytes cut on a character
+  boundary (so the entry's JSON, at six times, fits a part), `exec` as the file's own entry carries it
+  (helpers). The API splits an `apps` or `helpers` entry only when its JSON would exceed the packing bound
+  (a part less 2 KiB), pieces in order, in consecutive parts of the same generation; other kinds keep one entry
+  per file. The supervisor collects the pieces of one path within the generation and, when its last part
+  arrives, joins them only if there are exactly `count` pieces with each index once and the same `count`, `kind`
+  and `exec` throughout (a repeated index, a missing piece, a changed value, an index out of range, a piece with
+  no text, a path outside `.aurora/apps/<id>/<name>` (`apps`) or the helpers root (`helpers`), or more than 8 MiB
+  of pieces in a generation: that file is not written, a warning is logged and the old version is removed at the
+  commit). A joined file takes the target kind's normal rules (path check, 0444 or the exec bit 0555, staging and
+  digest). A piece is never written as a file. **An older supervisor** does not know the kind and ignores the part
+  (the `_ => {}` arm), so it writes nothing from a piece, neither an empty file nor a partial one; the path is
+  in the manifest, so an old file it holds stays as it was until it is updated. An entry that can be carried
+  neither whole nor in pieces is logged (`tracing::error`) and skipped, and, for the `skills`, `apps` and
+  `helpers` kinds, **its path is left out of the manifest**, so the home drops the old file instead of
+  keeping a stale one. A skipped `memory` entry (unreachable, S-13) keeps its manifest path: the supervisor
+  prunes and harvests memory by its own rules. No wire type changes (the part kind
+  is an open string), so no schema changes.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

@@ -268,7 +268,7 @@ overridden by the named configuration key (`15`).
 | `TOOL_CALL_TIMEOUT` | 25 s | — | 12 |
 | `TOOL_CONSECUTIVE_FAILURES` | 2 | — | 12 |
 | `WS_FRAME_MAX` | 256 KiB | — | 16 |
-| `HOME_SYNC_PART_MAX` | 200 KiB (UTF-8 bytes) | — | 12 |
+| `HOME_SYNC_PART_MAX` | 200 KiB (UTF-8 bytes). One entry fits a part, except a generated text file of the `apps` or `helpers` kind (an app's `api.json`, up to `AGENT_API_JSON_MAX`), which travels in at most `HOME_SYNC_PIECES_MAX` (16) pieces of at most `HOME_SYNC_PIECE_TEXT_MAX` (33 621) bytes each, joined by the supervisor (FIX-360, D-582, C-1272) | — | 12 |
 | `CONTEXT_CREDENTIAL_GRACE` | 5 min | — | 08 |
 | `TURN_TEXT_MAX` | 100 000 chars | — | 10 |
 | `MEMORY_MAX_PER_AGENT` | 100 | — | 10 |

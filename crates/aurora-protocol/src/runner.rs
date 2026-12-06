@@ -98,6 +98,10 @@ open_vocab! {
         // (phase 6, P6-TPL-6, C-1143) The agent's template helper files, projected read-only at
         // `.aurora/helpers/<path>`; a managed root the supervisor prunes at commit.
         Helpers = "helpers",
+        // (phase 6, FIX-360, D-582, C-1272) Pieces of a text file of the `apps` or `helpers`
+        // kind that is larger than one part; the supervisor joins them. An older supervisor
+        // ignores the kind (an unknown one), so it never writes a piece as a file.
+        FilePieces = "file_pieces",
         // (phase 4, P4-PRV-1, D-144) The active preview shares; held in supervisor memory only.
         Previews = "previews",
         Manifest = "manifest", Final = "final",

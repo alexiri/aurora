@@ -1164,6 +1164,24 @@ The text is pinned by a golden test.
   supervisor that gets no `guide_path` (an older API) renders as before. A sync that changes
   only files under `.aurora/apps/` leaves the instruction files byte-identical and therefore
   releases no idle session.
+- (phase 6, FIX-360, D-582, C-1272) **`file_pieces` parts** carry a text file of the `apps` or
+  `helpers` kind that is larger than one part (an app's `api.json`, up to `AGENT_API_JSON_MAX`;
+  GitLab's is 337 KB as an entry). An entry is `{ kind, path, index, count, content, exec? }`: one
+  piece of `path` (`kind` names the part kind it belongs to), in order, at most
+  `HOME_SYNC_PIECE_TEXT_MAX` UTF-8 bytes of text cut on a character boundary (so the entry fits a
+  part at six times), at most `HOME_SYNC_PIECES_MAX` (16) pieces, in consecutive parts of the
+  generation after the kind's own parts. **Joining**: the supervisor collects the pieces of a path
+  and, when the generation's last part has arrived, writes the file only if exactly `count` pieces
+  came with each index `0..count` once and the same `count`, `kind` and `exec` throughout; the joined
+  text then takes the target kind's rules (`.aurora/apps/<id>/<name>` or the helpers root, 0444 or
+  the exec bit, staging and digest), so it passes the same checks as a whole entry. **Refusal**:
+  a missing or repeated piece, a changed `count`, an index out of range, a piece with no text, a path
+  outside the kind's root or more than 8 MiB of pieces in a generation: no file is written (a
+  warning), the generation still commits, and the old version is removed; a piece is never written
+  as the file. A replayed part adds nothing. **Older supervisor**: it does not know the kind and
+  ignores the part, so it writes nothing from a piece (a test shows it); the path stays in the
+  manifest and an old file stays as it was. When the API cannot carry an entry at all it logs an
+  error and leaves its path out of the manifest, so the home drops the old file.
 - (phase 6, P6-TPL-6, C-1143) **`helpers` parts** carry file entries in the shape of `skills`
   (`{ path, content, exec? }`) for `.aurora/helpers/<path>`: the template helper files stored
   with the agent (`agent_helper_files`, written only by the API's template create/update and
