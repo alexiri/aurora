@@ -103,14 +103,18 @@ pub(crate) fn served_alike(
 /// (P6-CARD-1 review) What the read tool would refuse from an agent before anything else is
 /// refused for the lookup too: a query string on a tool that sends none, a body its shape
 /// check does not accept (a lookup has none).
-pub(crate) fn read_tool_accepts(
-    t: &aurora_registry::manifest::ToolItem,
-    query: Option<&str>,
-) -> bool {
-    !(t.refuse_query && query.is_some_and(|q| !q.is_empty()))
-        && t.body_check
-            .as_ref()
-            .is_none_or(|bc| bc.violation(b"", false).is_none())
+pub(crate) fn read_tool_accepts(i: &apps::Identified<'_>, query: Option<&str>) -> bool {
+    let (t, r) = (i.tool, i.route);
+    // The route's checks hold beside the tool's, as on the request path.
+    !((t.refuse_query || r.is_some_and(|r| r.refuse_query))
+        && query.is_some_and(|q| !q.is_empty()))
+        && [
+            t.body_check.as_ref(),
+            r.and_then(|r| r.body_check.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|bc| bc.violation(b"", false).is_none())
 }
 
 fn slug(why: NotVerified) -> &'static str {
@@ -306,7 +310,7 @@ impl PolicyHandler {
         {
             return Err(fail(NotVerified::Unreadable));
         }
-        let allowed = apps::identify_tool(
+        let allowed = apps::identify_route(
             m,
             c.host,
             c.port,
@@ -318,10 +322,10 @@ impl PolicyHandler {
             &[],
             conn0.connect_method.as_deref(),
         )
-        .is_some_and(|t| {
-            !apps::tool_tags(m.app, t, Some(conn0)).write
-                && !conn0.lacks_scopes_for(t)
-                && read_tool_accepts(t, query)
+        .is_some_and(|i| {
+            !apps::route_tags(m.app, &i, Some(conn0)).write
+                && !aurora_registry::identify::scope_missing(i.scopes(), &conn0.scopes)
+                && read_tool_accepts(&i, query)
         });
         if !allowed || conn0.reauth_required {
             return Err(fail(NotVerified::Unreadable));

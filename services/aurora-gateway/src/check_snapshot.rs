@@ -892,7 +892,7 @@ fn fixture_lookups(
             None => (first.as_str(), None),
         };
         // It must be a read tool of the app that the connection's scopes cover.
-        let read_tool = crate::apps::identify_tool(
+        let read_tool = crate::apps::identify_route(
             m,
             s.host,
             s.port,
@@ -904,10 +904,10 @@ fn fixture_lookups(
             &[],
             c.connection.method.as_deref(),
         )
-        .is_some_and(|t| {
-            !aurora_registry::identify::tool_tags(m.app, t, None).write
-                && !aurora_registry::identify::scope_missing(&t.scopes, &c.connection.scopes)
-                && crate::decide::read_tool_accepts(t, query.as_deref())
+        .is_some_and(|i| {
+            !aurora_registry::identify::route_tags(m.app, &i, None).write
+                && !aurora_registry::identify::scope_missing(i.scopes(), &c.connection.scopes)
+                && crate::decide::read_tool_accepts(&i, query.as_deref())
         });
         if !read_tool {
             let r = LookupResult::NotVerified(NotVerified::Unreadable);
