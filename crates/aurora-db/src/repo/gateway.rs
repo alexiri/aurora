@@ -705,6 +705,20 @@ pub async fn expire_approval<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result
         == 1)
 }
 
+/// (P6-GL2-4A, C-1266) Why an approval expired when the deadline did not (`app_updated`), if it says.
+pub async fn approval_expired_reason<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+) -> Result<Option<String>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT expired_reason FROM approvals WHERE id = $1")
+            .bind(id)
+            .fetch_optional(exec)
+            .await?
+            .flatten(),
+    )
+}
+
 /// `pending` -> `abandoned` (client gone / gateway stopping); true on transition.
 pub async fn abandon_approval<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool, DbError> {
     Ok(sqlx::query(

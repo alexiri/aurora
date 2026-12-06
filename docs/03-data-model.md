@@ -670,6 +670,7 @@ Rules compiled from grants and app blocklists; always live (not drafted).
 | app_id | text null | |
 | tool_id | text null | |
 | route_id | text null | (P6-GL2-1) the route of the tool the request took; the tool's id for a tool without routes; audit and display only |
+| expired_reason | text null CHECK in (`app_updated`) | (P6-GL2-4A, C-1266; migration `20261201000314_role_grants.sql`) why an approval expired when the deadline did not: `app_updated` = an activation that changed the app's tool ids expired it (`07 §Conversion`); the gateway words its answer from it. Null otherwise |
 | connection_id | uuid null | the app connection whose credential the held request would use (set by the gateway; null for a generic secret); no FK, history survives. Revoking the grant or disabling/deleting the connection abandons the pending row (`07 §Lifecycle`) |
 | rule_logical_id | uuid null | |
 | rule_name | text null | |

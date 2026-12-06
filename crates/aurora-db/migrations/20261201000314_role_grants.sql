@@ -14,6 +14,11 @@ ALTER TABLE grants
         OR ((mode IS DISTINCT FROM 'role') AND role_id IS NULL AND ask_changes IS NULL)
     );
 
+-- Why an approval expired when it was not the deadline: an activation that changed the app's tool ids
+-- expires every waiting approval of the app's connections (07 §Conversion), and the answer says so.
+ALTER TABLE approvals
+    ADD COLUMN expired_reason text NULL CHECK (expired_reason IN ('app_updated'));
+
 ALTER TABLE app_connections
     ADD COLUMN max_role_id text NULL,
     ADD CONSTRAINT app_connections_max_role_scope_check

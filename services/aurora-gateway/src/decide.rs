@@ -2290,11 +2290,23 @@ impl PolicyHandler {
                     ));
                 }
                 HoldOutcome::Expired(id) => {
+                    // (C-1266) An activation that changed the app's tools expired it.
+                    let updated = repo::approval_expired_reason(&holds.pool, id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .as_deref()
+                        == Some("app_updated");
                     let err = ApiError::new(
                         StatusCode::FORBIDDEN,
                         "manual_approval_expired",
                         format!(
-                            "No reviewer decided in time, so this request was not sent.{}",
+                            "{}{}",
+                            if updated {
+                                "The app was updated while this waited; send the request again."
+                            } else {
+                                "No reviewer decided in time, so this request was not sent."
+                            },
                             if raw_card { RAW_CARD_SENTENCE } else { "" }
                         ),
                     )
