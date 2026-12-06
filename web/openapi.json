@@ -53616,6 +53616,7 @@
           "send_only",
           "connect",
           "tools",
+          "roles",
           "hosts",
           "credentials",
           "metadata",
@@ -53747,6 +53748,13 @@
           },
           "package_version": {
             "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppRole"
+            },
+            "description": "(P6-GL2-4C, C-1259) The roles the active version declares, narrowest first; empty for an\napp without roles. Declared data only: no grant or account data."
           },
           "send_only": {
             "type": "boolean",
@@ -54041,6 +54049,34 @@
           },
           "custom_only": {
             "type": "boolean"
+          }
+        }
+      },
+      "AppRole": {
+        "type": "object",
+        "description": "(P6-GL2-4C, C-1259) A role of an app (09 §3.4): a named set of tools, narrowest first.",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "tools"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools the role lists (never routes)."
           }
         }
       },
@@ -55062,6 +55098,10 @@
               "string",
               "null"
             ]
+          },
+          "raw": {
+            "type": "boolean",
+            "description": "(P6-GL2-4C, C-1264) The card is a raw card (a request no route describes). Display only;\nan older approval has none and reads `false`."
           },
           "source": {
             "type": "string",
@@ -57825,6 +57865,17 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "lowered_by_limit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LoweredByLimit",
+                "description": "(P6-GL2-4C, C-1261) Set when an organization's account limit lowered this grant, until a\nperson saves it again; null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "mode": {
             "$ref": "#/components/schemas/GrantMode"
@@ -66673,6 +66724,23 @@
           },
           "workspace": {
             "$ref": "#/components/schemas/LoweredWorkspaceRef"
+          }
+        }
+      },
+      "LoweredByLimit": {
+        "type": "object",
+        "description": "Who lowered a grant by a limit, and when.",
+        "required": [
+          "org_name",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "org_name": {
+            "type": "string"
           }
         }
       },
@@ -76657,9 +76725,9 @@
           "asking_more_tools": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ToolRef"
             },
-            "description": "The tools (ids) that ask more than before, for the review's sentence."
+            "description": "The tools (id and name) that ask more than before, for the review's sentence."
           },
           "connections": {
             "type": "integer",
@@ -87659,6 +87727,22 @@
               "null"
             ],
             "description": "`internet_access` for a rule people wrote (the dashboard builds the address)."
+          }
+        }
+      },
+      "ToolRef": {
+        "type": "object",
+        "description": "(P6-GL2-4C, C-1266) A tool of the new version by id and name.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
