@@ -37,13 +37,13 @@ export function useWorkspaceInternet(wsId: string, orgId: string): { access: Int
  */
 /**
  * (P6-GL2-4C, C-1260) For each account whose role changes without asking: the names of the role's tools that still ask
- * (`compiled.asks` of the grant, named from the app's tools). Read only when the agent's grants and the apps can be read;
+ * (`compiled.ask_tools` of the grant, named from the app's tools). Read only when the agent's grants and the apps can be read;
  * absent data says nothing.
  */
 function useStillAsking(agentId: string, accounts: Account[] | undefined): Map<string, string[]> {
   const grants = useGrants(agentId);
   const acting = useMemo(
-    () => (grants.data?.connections ?? []).filter((g) => g.mode === "role" && g.ask_changes === false && (g.compiled?.asks ?? []).length > 0),
+    () => (grants.data?.connections ?? []).filter((g) => g.mode === "role" && g.ask_changes === false && (g.compiled?.ask_tools ?? []).length > 0),
     [grants.data],
   );
   const appOf = (connId: string) => accounts?.find((a) => a.ref.id === connId)?.app?.app_id;
@@ -55,17 +55,15 @@ function useStillAsking(agentId: string, accounts: Account[] | undefined): Map<s
       retry: false,
     })),
   });
-  return useMemo(() => {
-    const out = new Map<string, string[]>();
-    for (const g of acting) {
-      const idx = appIds.indexOf(appOf(g.connection_id) ?? "");
-      const tools = apps[idx]?.data?.tools ?? [];
-      const names = (g.compiled?.asks ?? []).map((id) => tools.find((t) => t.id === id)).filter((t) => t?.group === "write").map((t) => t!.name);
-      if (names.length > 0) out.set(g.connection_id, names);
-    }
-    return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [acting, accounts, ...apps.map((a) => a.data)]);
+  // Cheap to compute; the summary's own memo recomputes when the data it reads changes.
+  const out = new Map<string, string[]>();
+  for (const g of acting) {
+    const idx = appIds.indexOf(appOf(g.connection_id) ?? "");
+    const tools = apps[idx]?.data?.tools ?? [];
+    const names = (g.compiled?.ask_tools ?? []).map((id) => tools.find((t) => t.id === id)).filter((t) => t?.group === "write").map((t) => t!.name);
+    if (names.length > 0) out.set(g.connection_id, names);
+  }
+  return out;
 }
 
 export function AgentSummary({
