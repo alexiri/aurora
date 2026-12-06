@@ -4821,6 +4821,22 @@ not know a key refuses the package (`min_core`).
   bytes fails with the counts, nothing is cut. A reader that does not know `route` or `fallbacks` ignores them.
   `24 §3.5`, `§3.6`, `§5.2`, `§5.4`, `§10`.
 
+### FIX-357 (2026-12-06, D-578)
+
+- C-1271 **Unresolved tool problems are attention items** (amends C-1022, C-1080, C-1082). A new `AttentionItem`
+  kind `tool_problem`, topic `tool-problems`, open only (never in `?state=done`), counted, `level` `administration`
+  or `organization`, one item per issue in the **Unresolved** tab of that level's tool-problems dashboard as it opens
+  by default (no search, no filter, problems with no report in `FRICTION_QUIET_DAYS` days left out): at
+  Administration `GET /v1/admin/tool-problems` (instance status), at an organization `GET /v1/orgs/{org}/tool-problems`
+  (the organization's own status, only the issues its agents reported, for its owners and admins). So a level's
+  `topics["tool-problems"]` in `GET /v1/attention/counts` equals that list's `counts.unresolved`. Fields: `subject_id`
+  the issue id, `title` the issue's title as the list shows it (plain text, never rendered as Markdown or a link
+  label), `detail` "n agents · last seen <date>" from that level's own figures, `since` the issue's first report at
+  that level, `href` the issue page of that level, `action` "Review", no `decision`, no `actors`. Ordered after every
+  other kind, by agents (desc) then last seen. None while `tool_problems.enabled` is off. Not an admin notice: no
+  `admin_attention_notices` row, no e-mail, no push. `05` `GET /v1/admin/attention`, `GET /v1/orgs/{org}/attention`,
+  `GET /v1/attention/counts`; `14` §Tool problems.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

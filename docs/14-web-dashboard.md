@@ -2615,6 +2615,14 @@ Manage's **Oversight** group, after Data; org owners and admins). Both follow §
 primitives only, both themes, no horizontal scroll at 390 px. Every piece of report text is rendered as plain text
 (never Markdown, never HTML, never a link), and nothing on these pages turns a report into something an agent reads.
 
+- **The badge** (owner 2026-12-06, FIX-357, D-578, C-1271). Unresolved tool problems need the level's attention like
+  app updates and requests do: each is an attention item of topic `tool-problems`, so the rail's **Tool problems**
+  entry carries the amber `CountBadge` with the number of the dashboard's **Unresolved** tab as it opens (quiet ones
+  left out; the two numbers are always equal), and the level's total (the **Administration** link, the account menu,
+  **Overview**, the org's **Manage** entry) includes them. The Overview's "Needs you" lists them under "Tool problems",
+  each with its title (plain text), "n agents · last seen …" and **Review** (the issue page). Resolving or ignoring an
+  issue drops the count without a reload. No e-mail and no push: the badge only.
+
 - **The list.** `PageHeader` "Tool problems" (Administration) or "Tool problems in <org>", lead "Problems agents
   reported with their tools, grouped and ranked by how many agents hit them." Then:
   - `Tabs` (`segmented`) **Unresolved** (default), **Resolved**, **Ignored**, **All**, each with its count (`counts`,
