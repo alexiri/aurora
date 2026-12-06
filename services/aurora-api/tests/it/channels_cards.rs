@@ -441,6 +441,47 @@ async fn direct_conversation_approval_card_keeps_the_request_fields() {
     assert!(text.contains("a@b.c"), "{text}");
 }
 
+/// (FIX-361) A tool without a card is titled in the tool's words, and its chat card still says
+/// which path the request touches (a chat card has no request line).
+#[tokio::test]
+async fn a_chat_card_of_a_tool_without_a_card_still_shows_the_path() {
+    let w = W::new(&FULL).await;
+    sqlx::query("UPDATE conversations SET kind='direct', direct_user_id=$1")
+        .bind(w.member)
+        .execute(w.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE thread_links SET kind='direct'")
+        .execute(w.pool())
+        .await
+        .unwrap();
+    let id = w.approval(None).await;
+    // The summary the gateway stores for such a tool (`aurora_summary::tool_only`, which its own
+    // unit test pins): the tool's words as the title, the generic Method, Host and Path rows.
+    let summary = json!({
+        "title": "look up people, groups and projects",
+        "fields": [
+            {"label": "Method", "value": "GET"},
+            {"label": "Host", "value": "gitlab.example.org"},
+            {"label": "Path", "value": "/api/v4/projects/1234"}
+        ],
+        "text": null, "link": null, "group": null, "source": "generic"
+    });
+    sqlx::query("UPDATE approvals SET summary = $2 WHERE id = $1")
+        .bind(id)
+        .bind(summary)
+        .execute(w.pool())
+        .await
+        .unwrap();
+    w.fanout().await;
+    let op = w.ops("message.post").await.pop().unwrap().1;
+    let text = card_text(&op);
+    // (A generic summary keeps the chat headline "wants to send a GET request to <host>"; the
+    // rows below it are what name the object.)
+    assert!(text.contains("/api/v4/projects/1234"), "{text}");
+    assert!(text.contains("gitlab.example.org"), "{text}");
+}
+
 /// (P6-CARD-3) A chat card holds twelve rows: when the approval has more, the card says how
 /// many are missing, and one with twelve or fewer says nothing.
 #[tokio::test]

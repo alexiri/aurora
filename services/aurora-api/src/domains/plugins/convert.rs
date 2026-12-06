@@ -82,6 +82,10 @@ pub struct AppPlan {
     pub routes_added: i64,
     pub connection_ids: Vec<Uuid>,
     pub approvals_waiting: i64,
+    /// Full grants that stay full but ask first under the new version: `(grant id, the new tools
+    /// that ask where an old tool of theirs did not)`. Nothing is written for them; the review
+    /// counts them with `grants_asking_more`.
+    pub full_asking_more: Vec<(Uuid, Vec<String>)>,
 }
 
 impl AppPlan {
@@ -114,6 +118,7 @@ impl AppPlan {
     #[must_use]
     pub fn grants_asking_more(&self) -> i64 {
         count(self.grants.iter().filter(|g| !g.asking_more.is_empty()))
+            + count(self.full_asking_more.iter().filter(|(_, t)| !t.is_empty()))
     }
     #[must_use]
     pub fn tools_converted(&self) -> i64 {
@@ -125,7 +130,12 @@ impl AppPlan {
     }
     #[must_use]
     pub fn asking_more_tools(&self) -> Vec<(String, String)> {
-        let s: BTreeSet<&String> = self.grants.iter().flat_map(|g| &g.asking_more).collect();
+        let s: BTreeSet<&String> = self
+            .grants
+            .iter()
+            .flat_map(|g| &g.asking_more)
+            .chain(self.full_asking_more.iter().flat_map(|(_, t)| t))
+            .collect();
         s.into_iter()
             .map(|id| {
                 let name = self.tool_names.get(id).unwrap_or(id);
@@ -170,6 +180,30 @@ fn infos(app: &App) -> Vec<ToolInfo> {
             },
         })
         .collect()
+}
+
+/// The tools a full grant of the new version asks about where an old tool that maps to them did
+/// not ask: the full grant covers every tool but those `default: off`, and a tool with
+/// `approval: ask` or `always` asks (09 §3.4). A tool no old tool maps to is new, not asking
+/// more.
+fn full_asking_more(new: &App, old: &App, mapping: &Mapping) -> Vec<String> {
+    let old_asks: BTreeMap<&str, bool> = items(old)
+        .into_iter()
+        .map(|(i, _)| (i.id.as_str(), i.approval.is_some()))
+        .collect();
+    let mut out: Vec<String> = items(new)
+        .into_iter()
+        .filter(|(t, _)| t.default.is_none() && t.approval.is_some())
+        .filter(|(t, _)| {
+            mapping.get(&t.id).is_some_and(|olds| {
+                olds.iter()
+                    .any(|o| old_asks.get(o.as_str()).is_some_and(|asks| !asks))
+            })
+        })
+        .map(|(t, _)| t.id.clone())
+        .collect();
+    out.sort_unstable();
+    out
 }
 
 fn one_app(m: &Manifest, id: &str) -> Manifest {
@@ -263,6 +297,12 @@ pub async fn plan(
                         ask,
                         asking_more,
                     });
+                }
+                "full" if ids_changed => {
+                    let more = full_asking_more(a, oa, &mapping);
+                    if !more.is_empty() {
+                        plan.full_asking_more.push((g.id, more));
+                    }
                 }
                 "role" => {
                     let ask_changes = g.ask_changes.unwrap_or(true);

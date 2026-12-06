@@ -265,6 +265,106 @@ async fn inert(
     Ok(out)
 }
 
+/// (P6-GL2-4A, 07 §Conversion) `app_tool_inert`: an enabled hand-written allow or ask rule whose
+/// `tools` name ids the app's active version does not have (the conversion leaves such a rule
+/// inert; a rule written against a removed tool afterwards is the same). One warning per rule and
+/// app target, with the app and the unknown ids in `details`. An app the active snapshot does not
+/// hold is skipped: there is no catalogue to compare with.
+async fn app_tool_inert(
+    state: &AppState,
+    s: Scope,
+    rules: &[PolicyRule],
+) -> Result<Vec<PolicyWarning>, ApiError> {
+    let conn_ids: Vec<Uuid> = rules
+        .iter()
+        .filter(|r| r.enabled && r.action == Action::Allow)
+        .flat_map(|r| &r.targets)
+        .filter_map(|t| match t {
+            Target::Connection {
+                id,
+                tools: Some(tools),
+            } if !tools.is_empty() => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let in_org: Vec<Uuid> = repo::connection_scopes(&state.pool, s.org, &conn_ids)
+        .await?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let conn_app: HashMap<Uuid, String> =
+        aurora_db::repo::grants::connection_apps(&state.pool, &in_org)
+            .await?
+            .into_iter()
+            .collect();
+    let Some(snap) = crate::domains::apps::service::snapshot(state).await? else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for r in rules
+        .iter()
+        .filter(|r| r.enabled && r.action == Action::Allow)
+    {
+        for t in &r.targets {
+            let (app_id, tools) = match t {
+                Target::App { app_id, tools } | Target::AppConnections { app_id, tools, .. } => {
+                    (app_id.as_str(), tools)
+                }
+                Target::Connection { id, tools } => match conn_app.get(id) {
+                    Some(a) => (a.as_str(), tools),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let Some(tools) = tools.as_ref().filter(|t| !t.is_empty()) else {
+                continue;
+            };
+            let Some(entry) = snap.app(app_id) else {
+                continue;
+            };
+            let known: std::collections::HashSet<String> =
+                crate::domains::apps::service::tools(entry)
+                    .into_iter()
+                    .map(|t| t.id)
+                    .collect();
+            let mut unknown: Vec<&String> = Vec::new();
+            for id in tools {
+                if !known.contains(id) && !unknown.contains(&id) {
+                    unknown.push(id);
+                }
+            }
+            if unknown.is_empty() {
+                continue;
+            }
+            let ids = unknown
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let effect = if unknown.len() == tools.len() {
+                "it does nothing"
+            } else {
+                "those ids match nothing"
+            };
+            out.push(PolicyWarning {
+                code: WarningCode::AppToolInert,
+                rule_logical_id: r.logical_id,
+                message: format!(
+                    "The rule \"{}\" names {} tools that no longer exist ({ids}); {effect}. Write it again with the current tools.",
+                    r.name, entry.about.name
+                ),
+                severity: Some("warning".into()),
+                details: Some(serde_json::json!({
+                    "rule_id": r.logical_id,
+                    "app_id": app_id,
+                    "tool_ids": unknown,
+                })),
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// (phase 2, RFE-025) `rule_applies_to_all_agents` (07 §Injection selection): every enabled
 /// hand-written allow rule with empty identities that names credentials arms every agent of its
 /// scope, including agents created later. `byo_enabled` adds "and by members creating BYO
@@ -488,6 +588,7 @@ pub async fn compute(state: &AppState, s: Scope) -> Result<PolicyWarnings, ApiEr
     let mut items = shadowed(&rules);
     items.extend(condition_field_warnings(&rules));
     items.extend(inert(state, s, &rules).await?);
+    items.extend(app_tool_inert(state, s, &rules).await?);
     items.extend(applies_to_all_agents(&rules, byo_enabled(state, s).await?));
     let user_ids: Vec<Uuid> = rules
         .iter()

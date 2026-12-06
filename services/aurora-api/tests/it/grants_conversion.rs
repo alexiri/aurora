@@ -333,7 +333,9 @@ async fn a_version_that_changes_tool_ids_converts_grants_rules_and_waiting_appro
     assert_eq!(app["rules_block_rewritten"], 1, "{app}");
     assert_eq!(app["rules_inert"], 1, "{app}");
     assert_eq!(app["approvals_expired"], 2, "{app}");
-    assert_eq!(app["grants_asking_more"], 1, "{app}");
+    // (FIX-361) Two grants ask more: the one custom grant that did, and the full grant `a5`, which
+    // stays full and now asks for `other_changes` (this fixture pinned 1: only the custom one).
+    assert_eq!(app["grants_asking_more"], 2, "{app}");
     assert_eq!(app["tools_converted"], 8, "{app}");
     assert_eq!(app["routes_added"], 2, "{app}");
     assert_eq!(
@@ -574,7 +576,9 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
             &format!("{u}/draft"),
             Some(json!({"revision": 0, "default_action": "none", "rules": [
                 {"name": "no branch deletes", "action": "block",
-                 "targets": [{"type": "app", "app_id": "gitlab", "tools": ["delete_branch"]}]}]})),
+                 "targets": [{"type": "app", "app_id": "gitlab", "tools": ["delete_branch"]}]},
+                {"name": "project reads", "action": "allow",
+                 "targets": [{"type": "app", "app_id": "gitlab", "tools": ["get_project"]}]}]})),
         )
         .await;
     assert_eq!(s, 200, "{r}");
@@ -586,6 +590,17 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
         )
         .await;
     assert_eq!(s, 200, "{r}");
+    // Before the upgrade `get_project` is a tool of the app: no warning.
+    let (s, before) = w.call(Method::GET, &format!("{u}/warnings"), None).await;
+    assert_eq!(s, 200, "{before}");
+    assert!(
+        before["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["code"] != "app_tool_inert"),
+        "{before}"
+    );
     let waiting = waiting_row(&w, "gitlab", custom, conn, "create_issue", false).await;
 
     // The shipped package, with every file of its folder.
@@ -601,7 +616,7 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
         .collect();
     let exec: Vec<&str> = files.iter().filter(|f| f.2).map(|f| f.0.as_str()).collect();
     let v = a.upload_with_exec(&new_yaml, &refs, &exec).await;
-    assert_eq!(v["version"], "2.0.0", "{v}");
+    assert_eq!(v["version"], "2.0.1", "{v}");
     assert_eq!(v["status"], "pending_approval", "{v}");
     assert_eq!(v["status_reason"], "converts_grants", "{v}");
     let st = a.status(&v["id"]).await;
@@ -629,6 +644,16 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
         asking.contains(&("delete_or_overwrite", "Delete or overwrite")),
         "{app}"
     );
+    // The full grant counts too: under it Merge and Delete or overwrite ask first now, so two
+    // grants ask more (the custom one and the full one), and Merge is named although the custom
+    // grant (which allowed `merge_merge_request`) keeps Merge Allowed. "Other changes" has no old
+    // tool: it is new, and a full grant does not ask more for it.
+    assert!(asking.contains(&("merge", "Merge")), "{app}");
+    assert!(
+        !asking.iter().any(|(id, _)| *id == "other_changes"),
+        "{app}"
+    );
+    assert_eq!(app["grants_asking_more"], 2, "{app}");
     let kinds: Vec<&str> = st["widenings"]
         .as_array()
         .unwrap()
@@ -638,6 +663,8 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
     assert!(kinds.contains(&"role_added"), "{kinds:?}");
     assert!(kinds.contains(&"route_added"), "{kinds:?}");
 
+    // The transcript listener runs, as in the service: it writes the card's closing event.
+    aurora_api::domains::approvals::transcript::spawn(w.h.state.clone());
     let (s, b) = a.act(&v["id"], "approve").await;
     assert_eq!(s, 200, "{b}");
 
@@ -719,6 +746,51 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
     assert_eq!(
         (status.as_str(), reason.as_deref()),
         ("expired", Some("app_updated"))
+    );
+
+    // (FIX-361) The transcript says why it ended: the app was updated, not the deadline.
+    let mut reasons: Vec<String> = Vec::new();
+    for _ in 0..200 {
+        reasons = sqlx::query_scalar(
+            "SELECT payload->>'reason' FROM transcript_events \
+             WHERE type = 'approval.expired' AND payload->>'approval_id' = $1",
+        )
+        .bind(waiting.to_string())
+        .fetch_all(w.h.pool())
+        .await
+        .unwrap();
+        if !reasons.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        reasons,
+        ["app_updated"],
+        "the transcript's approval.expired"
+    );
+
+    // The hand-written allow rule naming `get_project` was left inert by the conversion (a real
+    // one, made through the API before the upgrade): the warnings panel lists it.
+    let (s, after) = w.call(Method::GET, &format!("{u}/warnings"), None).await;
+    assert_eq!(s, 200, "{after}");
+    let inert: Vec<&Value> = after["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["code"] == "app_tool_inert")
+        .collect();
+    assert_eq!(inert.len(), 1, "{after}");
+    assert_eq!(inert[0]["details"]["app_id"], "gitlab", "{after}");
+    assert_eq!(
+        inert[0]["details"]["tool_ids"],
+        json!(["get_project"]),
+        "{after}"
+    );
+    assert_eq!(
+        inert[0]["message"],
+        "The rule \"project reads\" names GitLab tools that no longer exist (get_project); it does nothing. Write it again with the current tools.",
+        "{after}"
     );
 }
 

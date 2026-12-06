@@ -20666,7 +20666,7 @@ export interface components {
             repo: string;
         };
         /** @enum {string} */
-        WarningCode: "shadowed" | "inert" | "overridden_by_org" | "condition_fields_unreadable" | "condition_raw_fields" | "rule_applies_to_all_agents" | "user_rule_needs_speaker" | "user_rule_no_agent_fallback" | "group_rule_needs_speaker" | "group_rule_no_agent_fallback" | "group_rule_empty" | "rule_names_removed_group";
+        WarningCode: "shadowed" | "inert" | "overridden_by_org" | "condition_fields_unreadable" | "condition_raw_fields" | "rule_applies_to_all_agents" | "user_rule_needs_speaker" | "user_rule_no_agent_fallback" | "group_rule_needs_speaker" | "group_rule_no_agent_fallback" | "group_rule_empty" | "rule_names_removed_group" | "app_tool_inert";
         Webhook: {
             /** Format: uuid */
             agent_id: string;

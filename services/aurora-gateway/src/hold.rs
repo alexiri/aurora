@@ -369,6 +369,15 @@ pub fn card_unshown(
     with_input(l, m, r, |inp| template::unshown(a, inp))
 }
 
+/// A tool's name as a card's title reads: "Look up people" is "look up people".
+fn lowercase_first(name: &str) -> String {
+    let mut c = name.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
 /// The one approval-summary entry point (live holds and `check-snapshot`): the tool's
 /// template when the app declares one, else the generic redacting summary.
 /// Hook seam (HOOK-004): when `template::wants_hook(approval)`, call the hook first and
@@ -383,6 +392,33 @@ pub fn build_summary(
         && let Some(a) = tool_id.and_then(|t| m.app.approvals.get(t))
     {
         return with_input(l, m, r, |inp| template::summarize(a, inp));
+    }
+    // (FIX-361) A tool of the app that has no card (a read): the card is titled in the tool's
+    // words; its Method, Host and Path rows stay (a chat card has no request line).
+    if let (Some(m), Some(tool)) = (app, tool_id)
+        && let Some(name) = m.app.tools.as_ref().and_then(|t| {
+            [&t.read, &t.write]
+                .into_iter()
+                .flatten()
+                .flat_map(|g| g.items.iter())
+                .find(|i| i.id == tool)
+                .map(|i| i.name.as_str())
+        })
+    {
+        let generic = aurora_summary::generic(
+            r.method,
+            r.host,
+            r.path,
+            r.query,
+            r.content_type,
+            r.body_prefix,
+            r.truncated,
+        );
+        return aurora_summary::tool_only(
+            &lowercase_first(name),
+            generic,
+            r.body_prefix.is_empty() && !r.truncated,
+        );
     }
     aurora_summary::generic(
         r.method,

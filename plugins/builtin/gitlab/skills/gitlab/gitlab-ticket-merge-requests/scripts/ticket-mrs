@@ -19,9 +19,11 @@ found=$(aurora-agent call gitlab search_group group="$g" scope=merge_requests se
 
 # Same fields from both answers; whole-key match only (the key not followed by another digit, and
 # not preceded by a letter or digit).
-jq -rs --arg key "$key" '
+# The state applies to both answers: the group search takes no state, so it is filtered here.
+jq -rs --arg key "$key" --arg state "$state" '
   def mentions: test("(^|[^A-Za-z0-9])" + ($key | gsub("-"; "\\-")) + "($|[^0-9])"; "i");
   (.[0] + .[1])
+  | map(select(($state == "all") or (.state == $state)))
   | map(select(((.title // "") + " " + (.description // "") + " " + (.source_branch // "")) | mentions))
   | unique_by([.project_id, .iid])
   | sort_by(.project_id, .iid)
