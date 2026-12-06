@@ -938,6 +938,7 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
             match member_shown(&f.source, inp) {
                 Member::AsRead => {}
                 Member::Empty(say) => value = Some(say.to_owned()),
+                Member::Compact(text) => value = Some(text),
                 Member::Unread => {
                     unshown.get_or_insert_with(|| Unshown::Unread(f.label.clone()));
                     continue;
@@ -1156,6 +1157,8 @@ enum Member {
     Unread,
     /// It is a list with more entries than a card lists.
     TooLong,
+    /// (P6-GL2-2) An object or list: shown as compact JSON.
+    Compact(String),
 }
 
 /// For a field that reads one JSON pointer (a final `*` lists an array), a variable list, a
@@ -1246,7 +1249,52 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
             Member::Empty("\"\" (empty)")
         }
         Node::Scalar(_) if !list => Member::AsRead,
+        // (P6-GL2-2) A `whole` member that is an object or a list is shown as compact JSON,
+        // members in the order received; a name repeated at any depth has two readings.
+        Node::Object(_) | Node::Array(_) if !list && !decoded => {
+            if repeats_a_name(&node) {
+                Member::Unread
+            } else {
+                Member::Compact(compact(&node))
+            }
+        }
         _ => Member::Unread,
+    }
+}
+
+/// Whether an object anywhere in `node` names a member twice.
+fn repeats_a_name(node: &Node) -> bool {
+    match node {
+        Node::Scalar(_) => false,
+        Node::Array(items) => items.iter().any(repeats_a_name),
+        Node::Object(members) => members
+            .iter()
+            .enumerate()
+            .any(|(i, (n, v))| members[..i].iter().any(|(o, _)| o == n) || repeats_a_name(v)),
+    }
+}
+
+/// (P6-GL2-2) `node` as compact JSON: members in the order received, strings escaped, no space
+/// added.
+fn compact(node: &Node) -> String {
+    match node {
+        Node::Scalar(v) => v.to_string(),
+        Node::Array(items) => format!(
+            "[{}]",
+            items.iter().map(compact).collect::<Vec<_>>().join(",")
+        ),
+        Node::Object(members) => format!(
+            "{{{}}}",
+            members
+                .iter()
+                .map(|(k, v)| format!(
+                    "{}:{}",
+                    serde_json::Value::String(k.clone()),
+                    compact(v)
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
     }
 }
 
@@ -3109,6 +3157,36 @@ mod tests {
         // Without a content type a form is read (Rack does).
         let s = run_typed(&a, None, None, b"body=Bare");
         assert_eq!(val(&s, "Comment (form)").as_deref(), Some("Bare"));
+    }
+
+    /// (P6-GL2-2) A `whole` member that is an object or a list is shown as compact JSON in the
+    /// order received; a repeated name at any depth, or one too long for the card, is not shown.
+    #[test]
+    fn a_whole_object_is_shown_as_compact_json() {
+        let card = json!({"title":"T","fields":[
+            {"label":"Options","source":"body","steps":[{"json":"/o"}],"whole":true}]});
+        let s = run(
+            card.clone(),
+            "/",
+            None,
+            br#"{"o": { "b" : 1, "a": ["x" , "q\"r"], "c": {"d": null} }}"#,
+            false,
+        );
+        assert_eq!(
+            s.fields.iter().find(|f| f.label == "Options").map(|f| f.value.as_str()),
+            Some(r#"{"b":1,"a":["x","q\"r"],"c":{"d":null}}"#),
+            "{s:?}"
+        );
+        let s = run(card.clone(), "/", None, br#"{"o": [1, {"k":1,"k":2}]}"#, false);
+        assert!(s.fields.iter().all(|f| f.label != "Options"), "{s:?}");
+        let big = format!(r#"{{"o": {{"k": "{}"}}}}"#, "z".repeat(40_000));
+        let s = run(card, "/", None, big.as_bytes(), false);
+        assert!(
+            s.fields
+                .iter()
+                .all(|f| f.label != "Options" || f.value == crate::TOO_LONG),
+            "{s:?}"
+        );
     }
 
     #[test]
