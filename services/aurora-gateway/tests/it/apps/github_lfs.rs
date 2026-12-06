@@ -98,7 +98,9 @@ enum Grant {
 /// The shipped GitHub package, a connection of the Enterprise app on the instance `localhost`.
 async fn shipped_github(grant: Grant) -> Env {
     let path = format!(
-        "{}/../../plugins/builtin/github/plugin.yaml",
+        // (P6-GL2-6) The 2.x per-endpoint tools these tests grant are proved on the kept 2.9.0
+        // manifest; the 3.0.0 package has its own tests in `github_capabilities.rs`.
+        "{}/../../crates/aurora-registry/tests/fixtures/previous/github-2.9.0.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
@@ -352,7 +354,9 @@ async fn github_com_lfs_uploads_to_another_host_are_errors_and_downloads_keep_th
 /// The shipped GitHub package, compiled.
 fn shipped_github_snapshot() -> Value {
     let path = format!(
-        "{}/../../plugins/builtin/github/plugin.yaml",
+        // (P6-GL2-6) The 2.x per-endpoint tools these tests grant are proved on the kept 2.9.0
+        // manifest; the 3.0.0 package has its own tests in `github_capabilities.rs`.
+        "{}/../../crates/aurora-registry/tests/fixtures/previous/github-2.9.0.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")

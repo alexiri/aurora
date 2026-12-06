@@ -114,7 +114,9 @@ const BROWSER: &str = "aub_browser";
 
 /// (P6-GL2-2) Refused paths, the near-miss rule, fallbacks, default off, always, answer_drop.
 mod fallbacks;
-/// Git LFS and untooled requests on the shipped GitHub package.
+/// (P6-GL2-6) The shipped GitHub package 3.0.0: mutations by field, fallbacks, case.
+mod github_capabilities;
+/// Git LFS and untooled requests on the 2.9.0 GitHub package.
 mod github_lfs;
 /// Git LFS on the shipped GitLab package.
 mod gitlab_lfs;
@@ -2606,8 +2608,9 @@ async fn gitlab_no_rest_path_passes_for_git() {
 /// tool's asking, is never stepped around by a name that ends like git. Shipped GitHub Enterprise.
 #[tokio::test]
 async fn github_enterprise_a_rest_path_that_ends_like_git_is_refused_under_a_full_grant() {
+    // (P6-GL2-6) On the kept 2.9.0 manifest, which carried the git escape under test.
     let path = format!(
-        "{}/../../plugins/builtin/github/plugin.yaml",
+        "{}/../../crates/aurora-registry/tests/fixtures/previous/github-2.9.0.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
