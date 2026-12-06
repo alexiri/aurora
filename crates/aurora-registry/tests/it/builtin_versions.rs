@@ -16,17 +16,22 @@ fn read(path: &str) -> Manifest {
     Manifest::parse(&y, "9.9.9").unwrap_or_else(|e| panic!("{path}: {e:?}"))
 }
 
-/// (D-565) What a GitHub step to the shipped version reports: the new tools of both apps
+/// (P6-GL2-6) GitHub 3.0.0 replaced the tools with fifteen capability tools; the steps up to 2.9.0
+/// keep being compared with the kept 2.9.0 manifest, which is the last of the per-endpoint tools.
+const GITHUB_2_9_0: &str = "tests/fixtures/previous/github-2.9.0.yaml";
+
+/// (D-565) What a GitHub step to 2.9.0 reports: the new tools of both apps
 /// (FIX-344), and nothing else. The apps block untooled requests from 2.9.0 on, so what an
 /// earlier step let go of is refused rather than sent without its tool.
 fn check_github(previous: &str) {
-    let mut added: Vec<(String, String, bool)> = check_upgrade("github", previous, "2.9.0")
-        .into_iter()
-        .map(|w| match w {
-            aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
-            other => panic!("github {previous} widens more than new tools: {other:?}"),
-        })
-        .collect();
+    let mut added: Vec<(String, String, bool)> =
+        check_upgrade_to("github", previous, "2.9.0", GITHUB_2_9_0)
+            .into_iter()
+            .map(|w| match w {
+                aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
+                other => panic!("github {previous} widens more than new tools: {other:?}"),
+            })
+            .collect();
     added.sort();
     let mut want: Vec<(String, String, bool)> = ["github", "github-ghes"]
         .iter()
@@ -104,7 +109,7 @@ const GITHUB_NEW_WRITES: &[&str] = &[
 #[test]
 fn github_2_9_0_blocks_untooled_requests_and_reports_only_new_tools_over_2_8_0() {
     check_github("2.8.0");
-    let new = read("../../plugins/builtin/github/plugin.yaml");
+    let new = read(GITHUB_2_9_0);
     assert!(new.apps.iter().all(|a| a.grants.block_untooled));
     // `full` stays a grant: it means every tool.
     assert!(new.apps.iter().all(|a| !a.grants.custom_only));
@@ -125,7 +130,7 @@ fn github_2_9_0_blocks_untooled_requests_and_reports_only_new_tools_over_2_8_0()
 fn dropping_refuse_body_or_name_or_number_from_github_is_reported() {
     use aurora_registry::diff::Widening;
     use aurora_registry::manifest::Source;
-    let shipped = read("../../plugins/builtin/github/plugin.yaml");
+    let shipped = read(GITHUB_2_9_0);
     let mut takes_a_body = shipped.clone();
     let mut no_check = shipped.clone();
     let mut any_name = shipped.clone();
@@ -194,7 +199,7 @@ fn dropping_refuse_body_or_name_or_number_from_github_is_reported() {
 /// would pass them on: reported, as a filter that keeps more.
 #[test]
 fn dropping_own_server_actions_from_github_lfs_uploads_is_reported() {
-    let shipped = read("../../plugins/builtin/github/plugin.yaml");
+    let shipped = read(GITHUB_2_9_0);
     let mut passes_on = shipped.clone();
     let mut dropped = 0;
     for a in &mut passes_on.apps {
@@ -220,7 +225,7 @@ fn dropping_own_server_actions_from_github_lfs_uploads_is_reported() {
 #[test]
 fn github_2_8_0_file_warnings_stay_and_going_back_to_2_7_0_reports_them_lost() {
     check_github("2.7.0");
-    let new = read("../../plugins/builtin/github/plugin.yaml");
+    let new = read(GITHUB_2_9_0);
     let old = read("tests/fixtures/previous/github-2.7.0.yaml");
     assert_eq!(lost_warnings(&widens(&new, &old)), 2 * 5);
 }
@@ -553,7 +558,7 @@ fn github_2_0_0_upgrades_to_the_shipped_version_widening_only_the_enterprise_git
 #[test]
 fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_reports_only_that_over_2_6_0() {
     check_github("2.6.0");
-    let new = read("../../plugins/builtin/github/plugin.yaml");
+    let new = read(GITHUB_2_9_0);
     let app = new
         .apps
         .iter()

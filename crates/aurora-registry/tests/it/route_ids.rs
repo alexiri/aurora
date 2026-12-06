@@ -161,9 +161,9 @@ fn the_shipped_packages_serialize_routes_as_before() {
             ),
         ),
         (
-            "github",
+            "github-2.9.0",
             format!(
-                "{}/../../plugins/builtin/github/plugin.yaml",
+                "{}/tests/fixtures/previous/github-2.9.0.yaml",
                 env!("CARGO_MANIFEST_DIR")
             ),
         ),
