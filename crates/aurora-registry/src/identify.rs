@@ -745,8 +745,32 @@ fn route_conditions_hold_but_body(r: &RouteRef<'_>, q: &RequestInput<'_>) -> boo
         body: q.body_prefix,
         truncated: q.truncated,
     };
-    r.params()
-        .is_none_or(|p| aurora_policy::params::matches(p, &params))
+    let header = |name: &str| {
+        q.headers
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| *v)
+            .collect::<Vec<_>>()
+    };
+    // (P6-GL2-2, SEC-200) A route with `graphql_fields` takes only a document read for
+    // certain, sent as JSON and not compressed, whose one field it names.
+    let fields_ok = r
+        .route
+        .and_then(|x| x.graphql_fields.as_ref())
+        .is_none_or(|names| {
+            let json_type = matches!(header("content-type").as_slice(), [ct]
+                if ct.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json")));
+            let plain = header("content-encoding")
+                .iter()
+                .all(|e| e.trim().is_empty() || e.trim().eq_ignore_ascii_case("identity"));
+            json_type
+                && plain
+                && aurora_policy::graphql::top_level_field(q.body_prefix, q.truncated, q.query)
+                    .is_some_and(|f| names.contains(&f))
+        });
+    fields_ok
+        && r.params()
+            .is_none_or(|p| aurora_policy::params::matches(p, &params))
         && r.graphql().is_none_or(|k| {
             matches!(
                 (k, gql),

@@ -116,6 +116,65 @@ fn tool_of(snap: &Snapshot, path: &str, method: &str) -> Option<String> {
     took(snap, path, method).0
 }
 
+fn with_graphql() -> Snapshot {
+    let y = BASE
+        .replacen(
+            "          - id: other_changes",
+            "          - id: notes\n            name: Notes\n            description: Notes\n            host: store.example.org\n            path: \"/graphql\"\n            methods: [POST]\n            routes:\n              - { id: add_note, path: \"/graphql\", methods: [POST], graphql: mutation, graphql_fields: [addNote] }\n          - id: other_changes",
+            1,
+        )
+        .replacen(
+            "            host: store.example.org\n            path: \"/api/v4/**\"\n            methods: [POST, PUT, PATCH, DELETE]",
+            "            host: store.example.org\n            path: \"/**\"\n            methods: [POST, PUT, PATCH, DELETE]\n            routes:\n              - { id: api_write, path: \"/api/v4/**\" }\n              - { id: graphql_any, path: \"/graphql\", methods: [POST], graphql: mutation }",
+            1,
+        )
+        .replacen("other_changes: { title: A request with no description, raw: true }", "other_changes: { title: A request with no description, raw: true }\n      graphql_any: { title: A GraphQL request, raw: true }", 1);
+    snapshot(&manifest(&y))
+}
+
+fn gql(snap: &Snapshot, body: &str, headers: &[(&str, &str)]) -> Option<(String, String)> {
+    let m = identify_app(snap, "store.example.org", 443, "/graphql").unwrap();
+    identify_route(
+        &m,
+        "store.example.org",
+        443,
+        "/graphql",
+        None,
+        "POST",
+        body.as_bytes(),
+        false,
+        headers,
+        None,
+    )
+    .map(|i| (i.tool.id.clone(), i.route_id.to_owned()))
+}
+
+#[test]
+fn a_graphql_field_route_takes_only_a_document_read_for_certain_and_the_catch_all_the_rest() {
+    let snap = with_graphql();
+    let json = [("content-type", "application/json")];
+    let pair = |t: &str, r: &str| Some((t.to_owned(), r.to_owned()));
+    assert_eq!(
+        gql(&snap, r#"{"query":"mutation { n: addNote(id: 1) { id } }"}"#, &json),
+        pair("notes", "add_note")
+    );
+    // Everything else that is a mutation goes to the fallback's catch-all.
+    for (body, headers) in [
+        (r#"{"query":"mutation { addNote { id } __typename }"}"#, &json[..]),
+        (r#"{"query":"mutation { deleteAll { id } }"}"#, &json[..]),
+        (r#"{"query":"mutation { ... on M { addNote { id } } }"}"#, &json[..]),
+        (r#"[{"query":"mutation { addNote { id } }"}]"#, &json[..]),
+        (r#"{"query":"mutation { addNote { id } }"}"#, &[("content-type", "text/plain")][..]),
+        (r#"{"query":"mutation { addNote { id } }"}"#, &[][..]),
+        (
+            r#"{"query":"mutation { addNote { id } }"}"#,
+            &[("content-type", "application/json"), ("content-encoding", "gzip")][..],
+        ),
+    ] {
+        assert_eq!(gql(&snap, body, headers), pair("other_changes", "graphql_any"), "{body} {headers:?}");
+    }
+}
+
 #[test]
 fn a_named_route_beats_the_fallback_that_is_declared_after_it() {
     let snap = snapshot(&manifest(BASE));
