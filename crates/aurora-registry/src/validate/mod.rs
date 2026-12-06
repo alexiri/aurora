@@ -2,6 +2,7 @@
 //! rules ([`package`]). `hooks.wasm` world-shape checks: [`hooks_component`].
 pub mod agent_operations_rules;
 pub mod agent_rules;
+mod fallback_rules;
 mod hooks_component;
 mod library_rules;
 mod package_rules;
@@ -468,6 +469,7 @@ pub fn manifest(m: &Manifest) -> Vec<Violation> {
         app_rules(&mut cx, &clients, &mut used_hooks);
         params_rules::app_rules(app, &format!("/apps/{i}"), &mut cx.out);
         route_rules::app_rules(app, &format!("/apps/{i}"), &mut cx.out);
+        fallback_rules::app_rules(app, &format!("/apps/{i}"), &mut cx.out);
         library_rules::app_rules(app, &format!("/apps/{i}"), &mut cx.out);
         cx.out.extend(
             crate::manifest::refuse::problems(app)

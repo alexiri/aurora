@@ -327,6 +327,7 @@ pub fn old_tools_of(new: &Manifest, old: &Manifest) -> BTreeMap<String, BTreeSet
             let from = t
                 .routes_effective()
                 .map(|r| r.id().to_owned())
+                .chain(t.replaces.iter().cloned())
                 .filter(|id| before.contains(id))
                 .collect();
             (t.id.clone(), from)
