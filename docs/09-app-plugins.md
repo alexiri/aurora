@@ -1016,7 +1016,8 @@ the fallback is the escape hatch, so it is opted into (read) or always held (wri
 match **if its hardening were ignored**, is refused as it is today and **never falls through** to a fallback
 tool. Hardening is what makes a route narrower than its pattern: a format suffix on the last segment (any
 `.…`, the dot also as `%2E`, for an app with `grants.refuse_format_suffix`), a `number_segments` segment that
-is not plain digits or has a leading zero, and (FIX-343, already so) a `when_body` that picks no route. Not a
+is not plain digits or has a leading zero, the **case** of a literal segment of the path (`…/PULLS/1/MERGE`: GitHub
+routes it as Merge, and where a server answers 404 for it nothing is lost), and (FIX-343, already so) a `when_body` that picks no route. Not a
 near miss: the host, the method or the path shape being different; a `params` classifier that does not hold;
 an `except_path` hit; and a `graphql_fields` list that does not name the document's one field (that is the
 intended way to a `graphql: mutation` route without `graphql_fields`, below). A route that **matched** and then refused the query or the body

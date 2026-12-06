@@ -382,6 +382,32 @@ fn number_with_more(
         && reaches_apart_from_path(app, instance, r, host, port, path, method)
 }
 
+/// (SEC-198) The route would take the request but for the case of its literal segments
+/// (`…/PULLS/1/MERGE`), alone or with a format suffix taken off: a server that routes without
+/// regard to case serves it as the named route, so it is refused rather than left to a fallback.
+#[allow(clippy::too_many_arguments)]
+fn another_case(
+    app: &AppEntry,
+    instance: bool,
+    r: &RouteRef<'_>,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+) -> bool {
+    let bare = app
+        .grants
+        .refuse_format_suffix
+        .then(|| without_suffix(path))
+        .into_iter()
+        .flatten();
+    std::iter::once(path).chain(bare).any(|p| {
+        r.path_holds_ignore_case(p)
+            && !r.path_holds(p, false)
+            && reaches_apart_from_path(app, instance, r, host, port, p, method)
+    })
+}
+
 /// `path` without a format suffix of its last segment: every shorter reading of it, one per
 /// dot (also written `%2E`).
 fn without_suffix(path: &str) -> impl Iterator<Item = &str> {
@@ -797,7 +823,8 @@ fn route_conditions_hold(r: &RouteRef<'_>, q: &RequestInput<'_>) -> bool {
 /// (P6-GL2-2, SEC-198) The near-miss rule: the first route of a non-fallback tool that the
 /// request would take if its hardening were ignored, and that did not take it. Hardening is a
 /// format suffix on the last segment (for an app that drops one), a `number_segments` segment
-/// that is not plain digits, and a `when_body` that picks no route. Not a near miss: another
+/// that is not plain digits, a `when_body` that picks no route, and the case of the literal
+/// segments of the path (a server that routes without it serves the named route). Not a near miss: another
 /// host, method or path shape, a `params` condition or kind that does not hold, an
 /// `except_path` hit.
 fn near_miss<'a>(app: &'a AppEntry, instance: bool, q: &RequestInput<'_>) -> Option<RouteRef<'a>> {
@@ -805,7 +832,8 @@ fn near_miss<'a>(app: &'a AppEntry, instance: bool, q: &RequestInput<'_>) -> Opt
         r.applies_to(q.connect_method)
             && !r.excepted(q.path)
             && route_conditions_hold_but_body(r, q)
-            && (number_with_more(app, instance, r, q.host, q.port, q.path, q.method)
+            && (another_case(app, instance, r, q.host, q.port, q.path, q.method)
+                || number_with_more(app, instance, r, q.host, q.port, q.path, q.method)
                 || suffixed(app, instance, r, q.host, q.port, q.path, q.query, q.method)
                 || (r.when_body().is_some()
                     && serves_route(app, instance, r, q.host, q.port, q.path, q.method)))

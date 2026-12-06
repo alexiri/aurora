@@ -391,6 +391,19 @@ impl<'a> RouteRef<'a> {
                 .unwrap_or(true)
     }
 
+    /// [`Self::path_holds`] without `number_segments`, with the literal segments compared without
+    /// ASCII case: the path is the route's but for how it is spelled (SEC-198, the near-miss
+    /// rule).
+    #[must_use]
+    pub fn path_holds_ignore_case(&self, path: &str) -> bool {
+        let pat = |p: &str| aurora_policy::PathPattern::lenient(p).matches_ignore_case(path);
+        pat(&self.tool.path)
+            && self
+                .route
+                .and_then(|r| r.path.as_deref().map(pat))
+                .unwrap_or(true)
+    }
+
     /// An `except_path` of the tool (the outer bound) or of the route covers the path.
     #[must_use]
     pub fn excepted(&self, path: &str) -> bool {

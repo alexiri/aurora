@@ -324,6 +324,37 @@ fn a_near_miss_is_refused_and_never_falls_through_to_a_fallback() {
     }
 }
 
+/// (SEC-198) A server that routes without regard to case serves `…/THINGS/1/MERGE` as Merge, so a
+/// rule that blocks or asks Merge must not be answered by the fallback: another case of a named
+/// route, a write or a read, is a near miss. A path only a fallback names stays the fallback's.
+#[test]
+fn another_case_of_a_named_route_is_a_near_miss() {
+    let snap = snapshot(&manifest(BASE));
+    for (path, method) in [
+        ("/api/v4/THINGS/1/MERGE", "PUT"),
+        ("/api/v4/Things/1/Merge", "PUT"),
+        ("/API/v4/things/1/merge", "PUT"),
+        ("/api/v4/things/1/MERGE.json", "PUT"),
+        ("/api/v4/THINGS/1", "GET"),
+        ("/api/v4/Things/x/y", "GET"),
+    ] {
+        let (tool, near, refused) = took(&snap, path, method);
+        assert_eq!(tool, None, "{method} {path}");
+        assert!(near, "{method} {path} is a near miss");
+        assert!(!refused, "{method} {path} is no refused path");
+    }
+    // Not near misses: another method, a path no named route names, the exact spelling.
+    for (path, method, fallback) in [
+        ("/api/v4/THINGS/1/MERGE", "POST", "other_changes"),
+        ("/api/v4/OTHER/1", "GET", "other_reads"),
+        ("/api/v4/other/1", "PUT", "other_changes"),
+    ] {
+        let (tool, near, _) = took(&snap, path, method);
+        assert!(!near, "{method} {path}");
+        assert_eq!(tool.as_deref(), Some(fallback), "{method} {path}");
+    }
+}
+
 #[test]
 fn a_request_that_is_no_near_miss_is_not_refused_as_one() {
     let snap = snapshot(&manifest(BASE));
