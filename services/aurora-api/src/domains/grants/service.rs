@@ -413,6 +413,8 @@ pub async fn list_connection_grants(
                     role_id: r.role_id.clone(),
                     ask_changes: r.ask_changes,
                     created_at: r.created_at,
+                    lowered_at: r.lowered_at,
+                    lowered_by_org_name: r.lowered_by_org_name.clone(),
                 })
                 .restricted(restr)
             })
@@ -924,8 +926,9 @@ pub async fn always_allow_tool_in_tx(
     // Lock the grant: two answers to different approvals must not overwrite each other.
     let Some(old) = sqlx::query_as::<_, grants::ConnectionGrantRow>(
         "SELECT id, workspace_id, agent_id, connection_id, mode, allow_tools, ask_tools, \
-         ask_timeout_secs, role_id, ask_changes, created_at FROM grants \
-         WHERE agent_id = $1 AND connection_id = $2 FOR UPDATE",
+         ask_timeout_secs, role_id, ask_changes, created_at, lowered_at, \
+         (SELECT o.name FROM organizations o WHERE o.id = grants.lowered_by_org_id) AS lowered_by_org_name \
+         FROM grants WHERE agent_id = $1 AND connection_id = $2 FOR UPDATE",
     )
     .bind(agent_id)
     .bind(connection_id)
@@ -1798,6 +1801,7 @@ pub async fn set_limit_in_tx(
                 )
                 .await?;
                 events.extend(w.event);
+                grants::mark_lowered_by_limit(&mut **tx, agent.id, conn.id, conn.org_id).await?;
             }
             None => {
                 let id = grants::delete_connection_grant(&mut **tx, agent.id, conn.id)

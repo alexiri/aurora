@@ -104,7 +104,17 @@ pub struct ConnectionGrant {
     pub role: Option<GrantRole>,
     /// For `mode = role`: what the role compiles to now; null otherwise.
     pub compiled: Option<CompiledAccess>,
+    /// (P6-GL2-4C, C-1261) Set when an organization's account limit lowered this grant, until a
+    /// person saves it again; null otherwise.
+    pub lowered_by_limit: Option<LoweredByLimit>,
     pub created_at: DateTime<Utc>,
+}
+
+/// Who lowered a grant by a limit, and when.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LoweredByLimit {
+    pub org_name: String,
+    pub at: DateTime<Utc>,
 }
 
 impl ConnectionGrant {
@@ -163,6 +173,9 @@ impl From<ConnectionGrantRow> for ConnectionGrant {
             ask_changes: r.ask_changes,
             role: None,
             compiled: None,
+            lowered_by_limit: r.lowered_at.zip(r.lowered_by_org_name).map(|(at, org_name)| {
+                LoweredByLimit { org_name, at }
+            }),
             created_at: r.created_at,
         }
     }

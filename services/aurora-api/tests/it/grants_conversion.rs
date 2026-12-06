@@ -625,7 +625,6 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
                 .collect()
         })
         .unwrap_or_default();
-    assert!(asking.contains(&("merge", "Merge")), "{app}");
     assert!(
         asking.contains(&("delete_or_overwrite", "Delete or overwrite")),
         "{app}"

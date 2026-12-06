@@ -432,6 +432,39 @@ async fn the_limit_by_role_refuses_at_save_and_lowers_with_the_limit() {
     .unwrap();
     assert_eq!(via, 1);
     assert_eq!(w.sim_body("PUT", MERGE).await.0, "block");
+
+    // The grant says who lowered it; a person's save clears it.
+    let marker = |v: &Value| v["connections"].as_array().and_then(|a| a.first()).cloned();
+    let (st, list) = w
+        .call(
+            Method::GET,
+            &format!("/v1/agents/{}/grants", w.agent),
+            None,
+        )
+        .await;
+    assert_eq!(st, 200, "{list}");
+    let g = marker(&list).unwrap_or_else(|| panic!("no grant listed: {list}"));
+    let (org_name,): (String,) = sqlx::query_as("SELECT name FROM organizations WHERE id = $1")
+        .bind(w.org)
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(g["lowered_by_limit"]["org_name"], json!(org_name), "{g}");
+    assert!(g["lowered_by_limit"]["at"].is_string(), "{g}");
+    let v = w.role(c, "reader", true, &[]).await;
+    assert_eq!(v["lowered_by_limit"], Value::Null, "{v}");
+    let (_, list) = w
+        .call(
+            Method::GET,
+            &format!("/v1/agents/{}/grants", w.agent),
+            None,
+        )
+        .await;
+    assert_eq!(
+        marker(&list).unwrap()["lowered_by_limit"],
+        Value::Null,
+        "{list}"
+    );
 }
 
 #[tokio::test]
