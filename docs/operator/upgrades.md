@@ -9,7 +9,7 @@ notes where the shipped artifacts do not follow them yet.
 1. Read the release notes for schema and contract changes.
 2. Back up Postgres, the keyring, the signing key and the gateway CA ([backups.md](backups.md)).
 3. Check the current state: `curl -i https://<external-url>/v1/instance`, and the pods are healthy.
-4. Choose the new version. Set `image.tag` (default: the chart appVersion, `0.1.0`).
+4. Choose the new version. Set `image.tag` (default: the chart appVersion, `0.2.0`).
 5. **External database: give the gateway its own login first** (FIX-106, D-178 Q-R5-11, D-182). From
    this release the chart refuses to render with an external database (`postgres.enabled: false`, the
    default) unless the gateway has its own least-privilege role: create the role and a Secret with key

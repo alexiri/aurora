@@ -140,7 +140,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo install --locked aurora-cli     # or download the release binary of the Aurora you target
+      - name: install the aurora CLI and aurora-gateway (release binaries, each checked against its .sha256)
+        env:
+          AURORA_TAG: cli-v0.2.0                   # pin the release of the Aurora you target
+        run: |
+          set -eu
+          base="https://github.com/alexiri/aurora/releases/download/$AURORA_TAG"
+          mkdir -p "$HOME/aurora-bin" && cd "$HOME/aurora-bin"
+          for b in aurora aurora-gateway; do
+            curl -fsSLO "$base/$b-linux-x86_64"
+            curl -fsSLO "$base/$b-linux-x86_64.sha256"
+            sha256sum -c "$b-linux-x86_64.sha256"
+            install -m 0755 "$b-linux-x86_64" "$b"
+          done
+          echo "$HOME/aurora-bin" >> "$GITHUB_PATH"   # `aurora plugin test` finds aurora-gateway on PATH
       - run: |
           mkdir dist
           for d in */plugin.yaml; do
@@ -180,6 +193,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - run: sha256sum dist/*.aurora-plugin        # the values for aurora-addons.yaml
 ```
+
+**The tools.** Aurora's CI publishes the CLI as a release `cli-v<version>` of the Aurora
+repository with two binaries, each with its `.sha256`: `aurora-linux-x86_64` (the `aurora`
+command) and `aurora-gateway-linux-x86_64`. `aurora plugin build`, `validate` and `sign` need
+only the first. `aurora plugin test` also runs `aurora-gateway check-snapshot`, so it needs
+the second: put it on `PATH` as `aurora-gateway`, next to `aurora`, or point
+`AURORA_GATEWAY_BIN` at it. Both binaries of one release have the same version, and a
+manifest's `min_core` is checked against it. Pin the tag, and check each download
+against its `.sha256` as the sketch does.
 
 Then add the version to `aurora-addons.yaml` on your default branch (the `package` URL points
 at the release asset, `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`; GitHub

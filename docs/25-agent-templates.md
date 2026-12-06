@@ -499,11 +499,19 @@ CI's `check` then tells you what is missing.
 
 ## The CLI
 
-Get the binary from the Aurora repository's releases: the tag `cli-v<version>`
-carries `aurora-linux-x86_64` (built on Ubuntu 24.04, x86-64) and its
-`.sha256`. The release is created by Aurora's CI when a `cli-v<version>` tag
-is pushed, after every check has passed; the tag must equal the workspace
-version. Pin the version in your CI (the reference workflow does).
+Get the binaries from the Aurora repository's releases: the tag `cli-v<version>`
+carries `aurora-linux-x86_64` and `aurora-gateway-linux-x86_64` (both built on
+Ubuntu 24.04, x86-64), each with its `.sha256`. The release is created by
+Aurora's CI when a `cli-v<version>` tag is pushed, after every check has
+passed; the tag must equal the workspace version, which both binaries report
+with `--version`. CI also runs `aurora plugin test`, `build` and `validate`
+with that pair before it publishes. Pin the version in your CI (the reference
+workflow does).
+
+A template repository needs only `aurora`. `aurora-gateway` is for **addon**
+repositories: `aurora plugin test` runs `aurora-gateway check-snapshot` (found
+on `PATH`, or through `AURORA_GATEWAY_BIN`), and the other `aurora plugin`
+commands do not need it (`docs/22-addon-repos.md`).
 
 `aurora template` needs no server and no login:
 

@@ -85,6 +85,8 @@ connection on a governed LLM host.
 ### Plugin development (`aurora plugin`)
 
 These commands are in `services/aurora-cli/src/plugin/mod.rs`. They do not approve anything.
+Both binaries (`aurora`, `aurora-gateway`) are downloadable from the Aurora repository's
+`cli-v<version>` release, each with a `.sha256` (`docs/22-addon-repos.md` §Publishing a release).
 
 | Command | Purpose |
 |---------|---------|
