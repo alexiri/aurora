@@ -136,6 +136,12 @@ async function mock(page: Page, calls: { method: string; path: string; search: s
     }
     return route.fulfill({ json: { ...issue(org), ...(org ? {} : { failed_calls: { days: 7, failed: 40, recovered: 31, unrecovered: 9 } }) } });
   };
+  // (FIX-357, C-1271) The rails' badge is the Unresolved tab's number, so it follows the same state.
+  await page.route("**/v1/attention/counts**", (r) => {
+    const n = resolved ? 1 : 3;
+    const level = { count: n, topics: { "tool-problems": n } };
+    return r.fulfill({ json: { administration: level, organization: { org_id: id(1), ...level }, workspace: null } });
+  });
   // Registered after the shared mock, so these answer first.
   await page.route(/\/v1\/(admin|orgs\/[^/]+)\/tool-problems(\/.*)?(\?.*)?$/, answer);
   await page.route("**/v1/admin/settings/tool_problems", (r) => r.fulfill({ json: SETTINGS }));
@@ -300,3 +306,24 @@ for (const scheme of ["light", "dark"] as const) {
     });
   }
 }
+
+test.describe("the rail badge on Tool problems (FIX-357)", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+  for (const [name, base, badge] of [
+    ["administration", "/admin/tool-problems", "admin-attention-badge-tool-problems"],
+    ["organization", "/o/acme/tool-problems", "manage-attention-badge-tool-problems"],
+  ] as const) {
+    test(`${name}: shows the Unresolved number and drops after Resolve`, async ({ page }) => {
+      const { errors } = await open(page, base, "light");
+      await expect(page.getByTestId(badge)).toContainText("3");
+      await page.getByRole("checkbox", { name: "Select TP-1" }).check();
+      await page.getByRole("checkbox", { name: "Select TP-2" }).check();
+      const bar = page.getByRole("region", { name: "Bulk actions" });
+      await bar.getByRole("button", { name: "Resolve", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Now" }).click();
+      await expect(page.getByRole("checkbox", { name: "Select TP-1" })).toHaveCount(0);
+      await expect(page.getByTestId(badge)).toContainText("1");
+      expect(errors).toEqual([]);
+    });
+  }
+});

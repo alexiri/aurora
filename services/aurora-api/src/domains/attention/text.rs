@@ -13,6 +13,11 @@ pub fn name(s: &str) -> String {
     sanitize::one_line(s, NAME_MAX)
 }
 
+/// (FIX-357) A tool problem's title as an item shows it: one line, bounded, still plain text.
+pub fn title(s: &str) -> String {
+    sanitize::one_line(s, 200)
+}
+
 /// The role that resolves a request of `level`, as words.
 pub fn role_words(level: RequestLevel) -> &'static str {
     match level {

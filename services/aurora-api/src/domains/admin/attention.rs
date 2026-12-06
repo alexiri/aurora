@@ -333,6 +333,17 @@ pub async fn list(s: &AppState, done: bool) -> Result<AttentionList, ApiError> {
         open_items(s).await?
     };
     items.extend(crate::domains::attention::service::admin_request_items(s, done).await?);
+    if !done {
+        // (FIX-357, C-1271) The instance's unresolved tool problems; a badge, never a notice.
+        items.extend(
+            crate::domains::attention::service::tool_problem_items(
+                s,
+                crate::domains::friction::visibility::Viewer::Instance,
+                None,
+            )
+            .await?,
+        );
+    }
     Ok(crate::domains::attention::service::list_of(items, done))
 }
 
