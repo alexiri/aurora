@@ -89,7 +89,9 @@ pub struct PolicyHandler {
 mod card_lookups;
 mod link;
 pub(crate) mod refuse;
-pub(crate) use card_lookups::{read_tool_accepts, refusal as card_refusal, unshown_refusal};
+pub(crate) use card_lookups::{
+    read_tool_accepts, refusal as card_refusal, unshown_code, unshown_refusal,
+};
 
 pub struct PolicyHandlerParts {
     pub resolver: Arc<Resolver>,
@@ -2094,7 +2096,7 @@ impl PolicyHandler {
             ) {
                 let err = ApiError::new(
                     StatusCode::FORBIDDEN,
-                    "card_text_not_whole",
+                    card_lookups::unshown_code(&why),
                     card_lookups::unshown_refusal(&why),
                 )
                 .with_details(json!({

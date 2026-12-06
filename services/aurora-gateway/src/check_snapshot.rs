@@ -795,7 +795,7 @@ fn execute(
         o.insert("lookups".into(), Value::Object(lookup_obs));
         o.insert(
             "refused".into(),
-            json!({ "code": "card_text_not_whole",
+            json!({ "code": crate::decide::unshown_code(&why),
                     "message": crate::decide::unshown_refusal(&why) }),
         );
         return Ok(obs);
