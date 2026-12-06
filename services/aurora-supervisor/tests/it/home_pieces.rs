@@ -59,7 +59,12 @@ fn generation(g: u64, parts: Vec<(&str, Value)>, manifest: &[&str]) -> Vec<HomeS
         i,
         n,
         "manifest",
-        json!(manifest.iter().map(|p| json!({"path": p})).collect::<Vec<_>>()),
+        json!(
+            manifest
+                .iter()
+                .map(|p| json!({"path": p}))
+                .collect::<Vec<_>>()
+        ),
     ));
     out.push(part(g, i + 1, n, "final", json!([])));
     out
@@ -102,12 +107,22 @@ fn home_an_older_supervisor_writes_nothing_from_pieces() {
         PartOutcome::ReadyToCommit(2)
     ));
     p.commit(2).unwrap();
-    assert_eq!(fs::read_to_string(root.join(API)).unwrap(), "{\"old\":true}");
+    assert_eq!(
+        fs::read_to_string(root.join(API)).unwrap(),
+        "{\"old\":true}"
+    );
     assert_eq!(mode(&root.join(API)), 0o444);
     // And with no old file there is none: not an empty one.
     let d = TempDir::new();
     let mut p = projector(d.path());
-    let g = generation(1, vec![(UNKNOWN_KIND, json!([{"kind": "apps", "path": API, "index": 0, "count": 1, "content": "x"}]))], &[API]);
+    let g = generation(
+        1,
+        vec![(
+            UNKNOWN_KIND,
+            json!([{"kind": "apps", "path": API, "index": 0, "count": 1, "content": "x"}]),
+        )],
+        &[API],
+    );
     apply_all(&mut p, &g);
     p.commit(1).unwrap();
     assert!(!d.path().join(API).exists());
@@ -161,7 +176,10 @@ fn home_pieces_out_of_order_are_joined_into_the_file() {
 /// Multi-byte text, escaped controls and quotes survive the pieces and the join byte for byte.
 #[test]
 fn home_multibyte_text_split_across_pieces_joins_byte_equal() {
-    let text = format!("{{\"d\":\"{}\\n\u{1}\u{7f}\u{85}\"}}", "世界é🙂".repeat(9_000));
+    let text = format!(
+        "{{\"d\":\"{}\\n\u{1}\u{7f}\u{85}\"}}",
+        "世界é🙂".repeat(9_000)
+    );
     // Cut at character boundaries, as the API does, into pieces of 10 000 bytes at most.
     let mut chunks: Vec<String> = Vec::new();
     let mut cur = String::new();
@@ -210,7 +228,10 @@ fn home_helper_pieces_join_with_their_exec_bit() {
 #[test]
 fn home_incomplete_or_inconsistent_pieces_write_no_file_and_prune_the_old_one() {
     let cases: Vec<(&str, Vec<Value>)> = vec![
-        ("missing", vec![piece("apps", API, 0, 3, "A"), piece("apps", API, 2, 3, "C")]),
+        (
+            "missing",
+            vec![piece("apps", API, 0, 3, "A"), piece("apps", API, 2, 3, "C")],
+        ),
         (
             "repeated",
             vec![
@@ -240,7 +261,10 @@ fn home_incomplete_or_inconsistent_pieces_write_no_file_and_prune_the_old_one() 
         ),
         (
             "a piece of another kind",
-            vec![piece("apps", API, 0, 2, "A"), piece("helpers", API, 1, 2, "B")],
+            vec![
+                piece("apps", API, 0, 2, "A"),
+                piece("helpers", API, 1, 2, "B"),
+            ],
         ),
     ];
     for (why, entries) in cases {
@@ -290,7 +314,10 @@ fn home_a_piece_path_outside_the_managed_roots_is_refused() {
         ("helpers", ".aurora/helpers/.hidden"),
         ("memory", "memory/x.md"),
     ];
-    let entries: Vec<Value> = bad.iter().map(|(k, path)| piece(k, path, 0, 1, "x")).collect();
+    let entries: Vec<Value> = bad
+        .iter()
+        .map(|(k, path)| piece(k, path, 0, 1, "x"))
+        .collect();
     let all: Vec<&str> = bad.iter().map(|(_, p)| *p).collect();
     let g = generation(1, vec![("file_pieces", json!(entries))], &all);
     apply_all(&mut p, &g);
@@ -334,10 +361,18 @@ fn home_pieces_of_an_earlier_generation_are_not_joined_into_the_next() {
     let d = TempDir::new();
     let mut p = projector(d.path());
     // Generation 1 is staged but its last piece never arrives; generation 2 sends the other one.
-    let g1 = generation(1, vec![("file_pieces", json!([piece("apps", API, 0, 2, "A")]))], &[API]);
+    let g1 = generation(
+        1,
+        vec![("file_pieces", json!([piece("apps", API, 0, 2, "A")]))],
+        &[API],
+    );
     p.apply_part(&g1[0]).unwrap();
     p.apply_part(&g1[1]).unwrap();
-    let g2 = generation(2, vec![("file_pieces", json!([piece("apps", API, 1, 2, "B")]))], &[API]);
+    let g2 = generation(
+        2,
+        vec![("file_pieces", json!([piece("apps", API, 1, 2, "B")]))],
+        &[API],
+    );
     apply_all(&mut p, &g2);
     p.commit(2).unwrap();
     assert!(!d.path().join(API).exists());

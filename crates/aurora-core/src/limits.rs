@@ -604,7 +604,7 @@ pub const AGENT_API_JSON_MAX: usize = 512 * KIB;
 /// (FIX-360, D-582, C-1272) A generated file bigger than one home-sync part travels in pieces.
 /// The JSON of one piece entry (text, path and keys) is held to this: the part bound less its
 /// 2 KiB envelope allowance (the packing bound) and 1 KiB for the entry's path and keys.
-pub const HOME_SYNC_PIECE_JSON_MAX: usize = HOME_SYNC_PART_MAX - 2048 - 1024;
+const HOME_SYNC_PIECE_JSON_MAX: usize = HOME_SYNC_PART_MAX - 2048 - 1024;
 /// (FIX-360) UTF-8 bytes of text in one piece: its JSON form is at most six times that (a control
 /// character becomes `\u00XX`), so the entry fits `HOME_SYNC_PIECE_JSON_MAX` whatever the text.
 pub const HOME_SYNC_PIECE_TEXT_MAX: usize = HOME_SYNC_PIECE_JSON_MAX / 6;

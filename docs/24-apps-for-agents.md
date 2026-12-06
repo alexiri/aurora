@@ -693,7 +693,10 @@ files) does not change the instruction file, so idle sessions are **not** releas
   files, as shipped). Apps are taken in `app_id` order; once the next app's skills would pass the
   budget, that app and every later one project **no skills**, their `app.md` says so, a warning is
   logged and `aurora_home_app_skills_budget_exceeded_total` is incremented. Generated files are
-  never dropped (`api.json` is bounded by `AGENT_API_JSON_MAX` on its own).
+  never dropped (`api.json` is bounded by `AGENT_API_JSON_MAX` on its own). (FIX-360, D-582,
+  C-1272) A generated file larger than one home-sync part (GitLab's and GitHub's `api.json` are)
+  travels in pieces that the supervisor joins; the `§5.4` drop order applies to the file before
+  it is sent, not to its transport.
 - **Cost**: a home sync resends every managed file of the generation (existing behaviour for
   skills and memory). App skills add at most `APP_SKILLS_SYNC_MAX` plus the generated files per
   sync. Skipping unchanged files by digest is not in this phase (§12).

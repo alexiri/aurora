@@ -158,7 +158,7 @@ fn split_entry(kind: &HomeSyncKind, e: &Value) -> Option<Vec<Value>> {
         .collect();
     pieces
         .iter()
-        .all(|p| p.to_string().len() + 1 <= PACK_MAX)
+        .all(|p| p.to_string().len() < PACK_MAX)
         .then_some(pieces)
 }
 
@@ -173,7 +173,7 @@ fn pack(kind: HomeSyncKind, entries: Vec<Value>, out: &mut Vec<HomeSyncPart>) ->
     let mut whole = Vec::new();
     let mut pieces = Vec::new();
     for e in entries {
-        if e.to_string().len() + 1 <= PACK_MAX {
+        if e.to_string().len() < PACK_MAX {
             whole.push(e);
             continue;
         }
@@ -1472,7 +1472,11 @@ mod pieces_tests {
         let mut parts = Vec::new();
         let skipped = pack(
             HomeSyncKind::Apps,
-            vec![entry("apps", ".aurora/apps/a/api.json", &"x".repeat(150_000))],
+            vec![entry(
+                "apps",
+                ".aurora/apps/a/api.json",
+                &"x".repeat(150_000),
+            )],
             &mut parts,
         );
         assert!(skipped.is_empty());
@@ -1499,7 +1503,8 @@ mod pieces_tests {
         assert_eq!(skipped, [".claude/skills/big/SKILL.md"]);
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].entries, [ok]);
-        let too_many = "x".repeat(limits::HOME_SYNC_PIECES_MAX * limits::HOME_SYNC_PIECE_TEXT_MAX + 1);
+        let too_many =
+            "x".repeat(limits::HOME_SYNC_PIECES_MAX * limits::HOME_SYNC_PIECE_TEXT_MAX + 1);
         let mut parts = Vec::new();
         let skipped = pack(
             HomeSyncKind::Apps,

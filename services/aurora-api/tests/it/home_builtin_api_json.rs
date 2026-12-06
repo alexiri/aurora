@@ -115,7 +115,10 @@ async fn upload(
     for (p, d) in files {
         b.set_file_exec(p, d, exec.contains(p));
     }
-    b.sign(&admin.key, &aurora_registry::builder::PackageBuilder::key_id(&admin.key));
+    b.sign(
+        &admin.key,
+        &aurora_registry::builder::PackageBuilder::key_id(&admin.key),
+    );
     body.extend_from_slice(&b.build().unwrap());
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let req = http::Request::builder()
@@ -123,18 +126,16 @@ async fn upload(
         .uri("/v1/admin/plugins")
         .header("cookie", &admin.cookie)
         .header("origin", ORIGIN)
-        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
         .body(axum::body::Body::from(body))
         .unwrap();
     let res = h.app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(
-        status,
-        201,
-        "{name}: {}",
-        String::from_utf8_lossy(&bytes)
-    );
+    assert_eq!(status, 201, "{name}: {}", String::from_utf8_lossy(&bytes));
     serde_json::from_slice(&bytes).unwrap()
 }
 
@@ -253,7 +254,10 @@ async fn every_builtin_apps_api_json_reaches_the_home_byte_for_byte() {
                 .unwrap();
             for part in &parts {
                 let wire = serde_json::to_string(part).unwrap();
-                assert!(wire.len() <= aurora_protocol::runner::MAX_HOME_SYNC_PART, "{id}");
+                assert!(
+                    wire.len() <= aurora_protocol::runner::MAX_HOME_SYNC_PART,
+                    "{id}"
+                );
             }
             let path = format!(".aurora/apps/{id}/api.json");
             let pieces: usize = parts
@@ -263,7 +267,8 @@ async fn every_builtin_apps_api_json_reaches_the_home_byte_for_byte() {
                 .filter(|e| e["path"] == path)
                 .count();
 
-            let home = Home(std::env::temp_dir().join(format!("aurora-api-json-{}", Uuid::now_v7())));
+            let home =
+                Home(std::env::temp_dir().join(format!("aurora-api-json-{}", Uuid::now_v7())));
             std::fs::create_dir_all(&home.0).unwrap();
             let mut projector = HomeProjector::new(HomeConfig {
                 root: home.0.clone(),
@@ -304,7 +309,9 @@ async fn every_builtin_apps_api_json_reaches_the_home_byte_for_byte() {
                 None => assert!(installed.is_none(), "{id}: an api.json nobody renders"),
             }
             if id == "gitlab" && pieces < 2 {
-                failures.push(format!("gitlab: its api.json must travel in pieces, got {pieces}"));
+                failures.push(format!(
+                    "gitlab: its api.json must travel in pieces, got {pieces}"
+                ));
             }
         }
     }

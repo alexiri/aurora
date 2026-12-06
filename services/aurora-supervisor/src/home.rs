@@ -780,9 +780,13 @@ impl HomeProjector {
                     continue;
                 }
             };
-            let Some(rel) = clean_rel(&e.path)
-                .filter(|r| if helper { is_helper_path(r) } else { is_app_path(r) })
-            else {
+            let Some(rel) = clean_rel(&e.path).filter(|r| {
+                if helper {
+                    is_helper_path(r)
+                } else {
+                    is_app_path(r)
+                }
+            }) else {
                 tracing::warn!(path = %e.path.escape_debug(), "file piece path refused");
                 continue;
             };
@@ -822,7 +826,9 @@ impl HomeProjector {
     /// goes at the commit (a skipped file): never a piece as the file, never a stale one.
     fn join_pieces(&mut self) -> Result<(), HomeError> {
         for (rel, p) in std::mem::take(&mut self.pieces) {
-            let complete = !p.bad && p.texts.len() == p.count && (0..p.count).all(|i| p.texts.contains_key(&i));
+            let complete = !p.bad
+                && p.texts.len() == p.count
+                && (0..p.count).all(|i| p.texts.contains_key(&i));
             if !complete {
                 tracing::warn!(path = %rel.display(), have = p.texts.len(), count = p.count,
                     "pieces of a file are incomplete or inconsistent; not written");
