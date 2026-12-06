@@ -49,6 +49,9 @@ pub struct Recorded {
     pub target: String,
     pub authorization: Option<String>,
     pub git_protocol: Option<String>,
+    /// `Content-Type` and `Content-Encoding` as received (a push's body is gzip when large).
+    pub content_type: Option<String>,
+    pub content_encoding: Option<String>,
     /// The request body (upload-pack requests are short pkt-line texts).
     pub body: Vec<u8>,
 }
@@ -610,6 +613,7 @@ async fn handle(inner: Arc<Mutex<Inner>>, root: PathBuf, req: Request<Body>) -> 
     let authorization = get("authorization");
     let git_protocol = get("git-protocol");
     let content_type = get("content-type");
+    let content_encoding = get("content-encoding");
     let path = parts.uri.path().to_owned();
     let query = parts.uri.query().unwrap_or("").to_owned();
     drop(parts);
@@ -624,6 +628,8 @@ async fn handle(inner: Arc<Mutex<Inner>>, root: PathBuf, req: Request<Body>) -> 
             target: target.clone(),
             authorization: authorization.clone(),
             git_protocol: git_protocol.clone(),
+            content_type: content_type.clone(),
+            content_encoding: content_encoding.clone(),
             body: body.clone(),
         });
         (
@@ -736,6 +742,7 @@ async fn handle(inner: Arc<Mutex<Inner>>, root: PathBuf, req: Request<Body>) -> 
         &path,
         &query,
         content_type,
+        content_encoding,
         git_protocol.filter(|_| v2),
         filter,
         any,
@@ -991,6 +998,7 @@ async fn cgi(
     path: &str,
     query: &str,
     content_type: Option<String>,
+    content_encoding: Option<String>,
     git_protocol: Option<String>,
     filter: bool,
     any: bool,
@@ -1011,7 +1019,10 @@ async fn cgi(
         .env("QUERY_STRING", query)
         .env("REMOTE_ADDR", "127.0.0.1")
         .env("CONTENT_LENGTH", body.len().to_string())
-        .env("GIT_CONFIG_COUNT", "2")
+        // The server advertises `push-cert` (a signed push), and reads a gzip request body.
+        .env("GIT_CONFIG_COUNT", "3")
+        .env("GIT_CONFIG_KEY_2", "receive.certNonceSeed")
+        .env("GIT_CONFIG_VALUE_2", "aurora-test-nonce-seed")
         .env("GIT_CONFIG_KEY_0", "uploadpack.allowFilter")
         .env("GIT_CONFIG_VALUE_0", if filter { "true" } else { "false" })
         .env("GIT_CONFIG_KEY_1", "uploadpack.allowAnySHA1InWant")
@@ -1021,6 +1032,9 @@ async fn cgi(
         .stderr(Stdio::null());
     if let Some(ct) = content_type {
         c.env("CONTENT_TYPE", ct);
+    }
+    if let Some(ce) = content_encoding {
+        c.env("HTTP_CONTENT_ENCODING", ce);
     }
     // `git http-backend` serves a push only to a named user.
     if receive {
