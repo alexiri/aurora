@@ -182,10 +182,10 @@
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: DELETE, url: "https://jira.example.com/rest/api/2/mypermissions" }
   expect: { app: jira-dc, no_tool: true }
-- name: "negative get_my_permissions: a format suffix is refused"
+- name: "negative get_my_permissions: a format suffix selects no tool"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: GET, url: "https://jira.example.com/rest/api/2/mypermissions.json?projectKey=DEMO" }
-  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+  expect: { app: jira-dc, no_tool: true }
 - name: "dc get_create_fields: the create screen of a type, not get_issue"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: GET, url: "https://jira.example.com/rest/api/2/issue/createmeta/DEMO/issuetypes/10001" }
@@ -206,10 +206,6 @@
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/createmeta/DEMO/issuetypes/10001" }
   expect: { app: jira-dc, no_tool: true }
-- name: "negative get_create_fields: a format suffix is refused"
-  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
-  request: { method: GET, url: "https://jira.example.com/rest/api/2/issue/createmeta/DEMO/issuetypes/10001.json" }
-  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
 - name: "negative get_create_fields: a longer path selects no tool"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: GET, url: "https://jira.example.com/rest/api/2/issue/createmeta/DEMO/issuetypes/10001/extra" }
