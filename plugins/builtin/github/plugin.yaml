@@ -460,6 +460,7 @@ apps:
           # Every named write sends one JSON body and no query string, holding only the members
           # its card shows, so a card never shows less than is sent.
           - id: comment
+            replaces: [graphql_mutation]
             name: Comment
             description: "Comments on issues and pull requests, on lines of a pull request, and replies."
             host: api.github.com
@@ -474,6 +475,7 @@ apps:
               - { id: gql_add_discussion_comment, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [addDiscussionComment], refuse_query: true, body_check: *gql_body }
               - { id: gql_update_discussion_comment, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [updateDiscussionComment], refuse_query: true, body_check: *gql_body }
           - id: change_issues
+            replaces: [graphql_mutation]
             name: Change issues
             description: "Opens, edits and closes issues; adds and removes labels."
             host: api.github.com
@@ -503,6 +505,7 @@ apps:
               - { id: gql_create_discussion, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [createDiscussion], refuse_query: true, body_check: *gql_body }
               - { id: gql_update_discussion, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [updateDiscussion], refuse_query: true, body_check: *gql_body }
           - id: change_pull_requests
+            replaces: [graphql_mutation]
             name: Change pull requests
             description: "Opens, edits and closes pull requests; asks people to review."
             host: api.github.com
@@ -523,6 +526,7 @@ apps:
               - { id: gql_revert_pull_request, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [revertPullRequest], refuse_query: true, body_check: *gql_body }
               - { id: gql_disable_pull_request_auto_merge, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [disablePullRequestAutoMerge], refuse_query: true, body_check: *gql_body }
           - id: review
+            replaces: [graphql_mutation]
             name: Review
             description: "Reviews a pull request: approves, asks for changes or comments; submits a pending review."
             host: api.github.com
@@ -634,6 +638,7 @@ apps:
               - { id: cancel_workflow_run, path: "/repos/*/*/actions/runs/*/cancel", number_segments: [6], methods: [POST], refuse_query: true, body_check: *no_body }
               - { id: dispatch_workflow, path: "/repos/*/*/actions/workflows/*/dispatches", methods: [POST], refuse_query: true, body_check: &dispatch_body { json_only: true, allow_keys: [ref, inputs], kinds: { ref: [string] } } }
           - id: merge
+            replaces: [graphql_mutation]
             name: Merge
             description: "Merges a pull request or sets it to merge when its checks pass."
             host: api.github.com
@@ -1441,6 +1446,7 @@ apps:
       write:
         items:
           - id: comment
+            replaces: [graphql_mutation]
             name: Comment
             description: "Comments on issues and pull requests, on lines of a pull request, and replies."
             host: "{instance}"
@@ -1455,6 +1461,7 @@ apps:
               - { id: gql_add_discussion_comment, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [addDiscussionComment], refuse_query: true, body_check: *gql_body }
               - { id: gql_update_discussion_comment, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [updateDiscussionComment], refuse_query: true, body_check: *gql_body }
           - id: change_issues
+            replaces: [graphql_mutation]
             name: Change issues
             description: "Opens, edits and closes issues; adds and removes labels."
             host: "{instance}"
@@ -1484,6 +1491,7 @@ apps:
               - { id: gql_create_discussion, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [createDiscussion], refuse_query: true, body_check: *gql_body }
               - { id: gql_update_discussion, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [updateDiscussion], refuse_query: true, body_check: *gql_body }
           - id: change_pull_requests
+            replaces: [graphql_mutation]
             name: Change pull requests
             description: "Opens, edits and closes pull requests; asks people to review."
             host: "{instance}"
@@ -1504,6 +1512,7 @@ apps:
               - { id: gql_revert_pull_request, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [revertPullRequest], refuse_query: true, body_check: *gql_body }
               - { id: gql_disable_pull_request_auto_merge, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [disablePullRequestAutoMerge], refuse_query: true, body_check: *gql_body }
           - id: review
+            replaces: [graphql_mutation]
             name: Review
             description: "Reviews a pull request: approves, asks for changes or comments; submits a pending review."
             host: "{instance}"
@@ -1559,6 +1568,7 @@ apps:
               - { id: cancel_workflow_run, path: "/api/v3/repos/*/*/actions/runs/*/cancel", number_segments: [8], methods: [POST], refuse_query: true, body_check: *no_body }
               - { id: dispatch_workflow, path: "/api/v3/repos/*/*/actions/workflows/*/dispatches", methods: [POST], refuse_query: true, body_check: *dispatch_body }
           - id: merge
+            replaces: [graphql_mutation]
             name: Merge
             description: "Merges a pull request or sets it to merge when its checks pass."
             host: "{instance}"
