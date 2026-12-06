@@ -399,7 +399,7 @@ pub(crate) fn parse(doc: &str, host_override: Option<&str>) -> Result<Model> {
     for (path, item) in paths {
         let item = resolve(&root, item)?;
         let shared = param_fields(&root, item.get("parameters"))?;
-        // (P6-GL2-5) A description path written with an optional segment (GitLab's `(-/)`) is
+        // (P6-GL2-5) A description path written with an optional segment (`(-/)`) is
         // the two real paths: one operation each.
         for path in expand_optional(path) {
             for m in METHODS {
