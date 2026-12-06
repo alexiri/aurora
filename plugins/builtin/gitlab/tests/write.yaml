@@ -499,6 +499,54 @@
     headers: { content-type: application/x-www-form-urlencoded }
     body: "sha=abc123"
   expect: { tool: review, route: unapprove_merge_request, refused: tool_body_refused }
+- name: "retry_pipeline: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/pipelines/9/retry?x=1" }
+  expect: { tool: run_pipelines, route: retry_pipeline, refused: tool_query_refused }
+- name: "retry_pipeline: a body is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/pipelines/9/retry"
+    headers: { content-type: application/json }
+    body: '{"x":1}'
+  expect: { tool: run_pipelines, route: retry_pipeline, refused: tool_body_refused }
+- name: "cancel_pipeline: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/pipelines/9/cancel?x=1" }
+  expect: { tool: run_pipelines, route: cancel_pipeline, refused: tool_query_refused }
+- name: "cancel_pipeline: a body is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/pipelines/9/cancel"
+    headers: { content-type: application/json }
+    body: '{"x":1}'
+  expect: { tool: run_pipelines, route: cancel_pipeline, refused: tool_body_refused }
+- name: "delete_branch: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/42/repository/branches/feature?x=1" }
+  expect: { tool: delete_or_overwrite, route: delete_branch, refused: tool_query_refused }
+- name: "delete_branch: a body is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: DELETE
+    url: "https://gitlab.com/api/v4/projects/42/repository/branches/feature"
+    headers: { content-type: application/json }
+    body: '{"x":1}'
+  expect: { tool: delete_or_overwrite, route: delete_branch, refused: tool_body_refused }
+- name: "delete_tag: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/42/repository/tags/v1?x=1" }
+  expect: { tool: delete_or_overwrite, route: delete_tag, refused: tool_query_refused }
+- name: "delete_tag: a body is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: DELETE
+    url: "https://gitlab.com/api/v4/projects/42/repository/tags/v1"
+    headers: { content-type: application/json }
+    body: '{"x":1}'
+  expect: { tool: delete_or_overwrite, route: delete_tag, refused: tool_body_refused }
 - name: "unapprove_merge_request: a query string is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/unapprove?sha=abc123" }

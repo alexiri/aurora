@@ -711,8 +711,8 @@ apps:
                   allow_keys: [ref, variables]
                   kinds: { ref: [string] }
                   entry_keys: { variables: [key, value, variable_type] }
-              - { id: retry_pipeline, path: "/api/v4/projects/*/pipelines/*/retry", methods: [POST] }
-              - { id: cancel_pipeline, path: "/api/v4/projects/*/pipelines/*/cancel", methods: [POST] }
+              - { id: retry_pipeline, path: "/api/v4/projects/*/pipelines/*/retry", methods: [POST], refuse_query: true, body_check: { refuse_body: true } }
+              - { id: cancel_pipeline, path: "/api/v4/projects/*/pipelines/*/cancel", methods: [POST], refuse_query: true, body_check: { refuse_body: true } }
               - id: play_job
                 path: "/api/v4/projects/*/jobs/*/play"
                 number_segments: [6]
@@ -765,8 +765,8 @@ apps:
             approval: ask
             replaces: [git_push, create_commit]
             routes:
-              - { id: delete_branch, path: "/api/v4/projects/*/repository/branches/*", methods: [DELETE] }
-              - { id: delete_tag, path: "/api/v4/projects/*/repository/tags/*", methods: [DELETE] }
+              - { id: delete_branch, path: "/api/v4/projects/*/repository/branches/*", methods: [DELETE], refuse_query: true, body_check: { refuse_body: true } }
+              - { id: delete_tag, path: "/api/v4/projects/*/repository/tags/*", methods: [DELETE], refuse_query: true, body_check: { refuse_body: true } }
               - id: create_commit_force
                 path: "/api/v4/projects/*/repository/commits"
                 methods: [POST]
