@@ -105,6 +105,16 @@ describe("Internet access page (InternetLevel)", () => {
     expect(screen.getByText("Your rules")).toBeInTheDocument();
   });
 
+  it("(FIX-361) an inert rule is listed in words: the tools it names no longer exist and it does nothing", async () => {
+    const message = 'The rule "project reads" names GitLab tools that no longer exist (get_project); it does nothing. Write it again with the current tools.';
+    base({
+      "GET /v1/workspaces/w1/policy/warnings": () =>
+        json(200, { items: [{ code: "app_tool_inert", rule_logical_id: "r1", message, severity: "warning", details: { rule_id: "r1", app_id: "gitlab", tool_ids: ["get_project"] } }] }),
+    });
+    wrap(<PolicyView title="Policy" scope={scope} orgId="o1" canEdit />);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
   it("a member sees what is in force and who to ask, and no limits from above (D-444): no rules, no Common changes, no Restrict further…, no policy reads", async () => {
     const fn = base();
     wrap(<PolicyView title="Policy" scope={scope} orgId="o1" canEdit={false} />);

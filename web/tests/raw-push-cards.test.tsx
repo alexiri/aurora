@@ -26,6 +26,18 @@ const base = (title: string, fields: Approval["summary"]["fields"], over: Record
 const show = (a: Approval) =>
   render(<ApprovalQuestion approval={a} now={0} pending={false} canApprove onDecide={() => undefined} org="acme" ws="ops" />);
 
+describe("(FIX-361) a read whose route has no card", () => {
+  it("reads like a named route's card: the tool's sentence, no Method, Host, Path or empty body rows, and the request line stays", () => {
+    const read = base("look up people, groups and projects", [], { method: "GET", host: "gitlab.example.org", path: "/api/v4/projects/1", summary: { title: "look up people, groups and projects", fields: [], source: "generic" } });
+    show(read);
+    expect(screen.getByText(/look up people, groups and projects/)).toBeInTheDocument();
+    for (const label of ["Method", "Host", "Path", "Body"]) expect(screen.queryByText(label)).toBeNull();
+    // The request line is the spec's: the method chip and the host and path.
+    expect(screen.getByText("GET")).toBeInTheDocument();
+    expect(screen.getByText(/gitlab\.example\.org\/api\/v4\/projects\/1/)).toBeInTheDocument();
+  });
+});
+
 describe("the raw request card", () => {
   const raw = base(
     "send a request Aurora has no description for",

@@ -299,7 +299,6 @@ mod tests {
         assert_eq!(b.fields[0].label, "Body");
     }
 
-
     #[test]
     fn json_values_are_redacted() {
         let body = br#"{"to":"alice@example.com","amount":42,"nested":{"a":1,"b":2},"tags":[1,2]}"#;

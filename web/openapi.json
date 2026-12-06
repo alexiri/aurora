@@ -88975,7 +88975,8 @@
           "group_rule_needs_speaker",
           "group_rule_no_agent_fallback",
           "group_rule_empty",
-          "rule_names_removed_group"
+          "rule_names_removed_group",
+          "app_tool_inert"
         ]
       },
       "Webhook": {

@@ -913,12 +913,7 @@ impl PolicyHandler {
         ctx.decision = decision;
         self.log
             .record(ctx.row(err.status().as_u16(), None, Some(err.code())));
-        // (FIX-361) `git` prints a refusal's text, not a JSON body: the same sentence as text.
-        if guidance::is_git_smart_path(&ctx.path) {
-            guidance::git_response(err)
-        } else {
-            guidance::response(err)
-        }
+        guidance::response(err)
     }
 
     /// (P4-011B-1, C-820, C-827) The answer to a park attempt: 403 `approval_parked` (a new

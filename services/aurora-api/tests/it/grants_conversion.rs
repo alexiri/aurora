@@ -591,9 +591,7 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
         .await;
     assert_eq!(s, 200, "{r}");
     // Before the upgrade `get_project` is a tool of the app: no warning.
-    let (s, before) = w
-        .call(Method::GET, &format!("{u}/warnings"), None)
-        .await;
+    let (s, before) = w.call(Method::GET, &format!("{u}/warnings"), None).await;
     assert_eq!(s, 200, "{before}");
     assert!(
         before["items"]
@@ -665,6 +663,8 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
     assert!(kinds.contains(&"role_added"), "{kinds:?}");
     assert!(kinds.contains(&"route_added"), "{kinds:?}");
 
+    // The transcript listener runs, as in the service: it writes the card's closing event.
+    aurora_api::domains::approvals::transcript::spawn(w.h.state.clone());
     let (s, b) = a.act(&v["id"], "approve").await;
     assert_eq!(s, 200, "{b}");
 
@@ -764,13 +764,15 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    assert_eq!(reasons, ["app_updated"], "the transcript's approval.expired");
+    assert_eq!(
+        reasons,
+        ["app_updated"],
+        "the transcript's approval.expired"
+    );
 
     // The hand-written allow rule naming `get_project` was left inert by the conversion (a real
     // one, made through the API before the upgrade): the warnings panel lists it.
-    let (s, after) = w
-        .call(Method::GET, &format!("{u}/warnings"), None)
-        .await;
+    let (s, after) = w.call(Method::GET, &format!("{u}/warnings"), None).await;
     assert_eq!(s, 200, "{after}");
     let inert: Vec<&Value> = after["items"]
         .as_array()
@@ -780,7 +782,11 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
         .collect();
     assert_eq!(inert.len(), 1, "{after}");
     assert_eq!(inert[0]["details"]["app_id"], "gitlab", "{after}");
-    assert_eq!(inert[0]["details"]["tool_ids"], json!(["get_project"]), "{after}");
+    assert_eq!(
+        inert[0]["details"]["tool_ids"],
+        json!(["get_project"]),
+        "{after}"
+    );
     assert_eq!(
         inert[0]["message"],
         "The rule \"project reads\" names GitLab tools that no longer exist (get_project); it does nothing. Write it again with the current tools.",

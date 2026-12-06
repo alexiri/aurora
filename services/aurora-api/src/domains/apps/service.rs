@@ -434,7 +434,10 @@ pub fn describe_routes(app_name: &str, tools: &mut [Tool], operations: &HashMap<
             if let Some(s) = operations.get(&r.id) {
                 r.summary.clone_from(s);
             } else if r.path.ends_with("/**") || r.path == "/**" {
-                r.summary = format!("Anything else {app_name} adds under {}", family_words(&r.path));
+                r.summary = format!(
+                    "Anything else {app_name} adds under {}",
+                    family_words(&r.path)
+                );
             }
         }
     }
@@ -644,18 +647,22 @@ mod route_words_tests {
             "Look up people",
             &[
                 ("get_project", "Look up people", "/api/v4/projects/*"),
-                ("issues_project", "Look up people", "/api/v4/projects/*/issues/**"),
+                (
+                    "issues_project",
+                    "Look up people",
+                    "/api/v4/projects/*/issues/**",
+                ),
                 ("carded", "look up a user", "/api/v4/users/*"),
                 ("plain", "Look up people", "/api/v4/users"),
             ],
         )];
-        describe_routes("GitLab", &mut t, &ops);
+        describe_routes("Acme", &mut t, &ops);
         let s: Vec<&str> = t[0].routes.iter().map(|r| r.summary.as_str()).collect();
         assert_eq!(
             s,
             [
                 "One project",
-                "Anything else GitLab adds under issues of a project",
+                "Anything else Acme adds under issues of a project",
                 "look up a user",
                 "Look up people"
             ]

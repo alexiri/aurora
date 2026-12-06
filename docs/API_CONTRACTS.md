@@ -4839,6 +4839,14 @@ not know a key refuses the package (`min_core`).
   is still the whole number, the same value as `topics["tool-problems"]` in the counts (C-1082): the badge is never cut. None while `tool_problems.enabled` is off. Not an admin notice: no
   `admin_attention_notices` row, no e-mail, no push. `05` `GET /v1/admin/attention`, `GET /v1/orgs/{org}/attention`,
   `GET /v1/attention/counts`; `14` §Tool problems.
+- C-1273 **Inert tool rules are listed as warnings** (FIX-361; extends C-1266). `GET /v1/orgs/{org}/policy/warnings` and
+  `GET /v1/workspaces/{ws}/policy/warnings` gain the code `app_tool_inert` (severity `warning`): an enabled allow or ask
+  rule whose `tools` name ids the app's active version does not have. One item per rule and app target;
+  `details: { rule_id, app_id, tool_ids }` holds the unknown ids; `message` is "The rule "<name>" names <App> tools that no
+  longer exist (<ids>); it does nothing. Write it again with the current tools." (when some ids still exist: "those ids
+  match nothing"). The plugin impact's `grants_asking_more` and `asking_more_tools` also count a `full` grant that stays
+  full and now asks for a tool (`approval: ask` or `always`, not `default: off`) whose old tools did not ask. The
+  transcript event `approval.expired` carries `reason: "app_updated"` for an approval a version's conversion expired.
 
 ## Shared schemas
 
