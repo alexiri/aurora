@@ -151,6 +151,37 @@ pub(crate) fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| (*x).to_owned()).collect()
 }
 
+/// A waiting approval of the account for the stored tool id (held, or parked).
+async fn waiting_row(
+    w: &crate::grants_roles::W,
+    app: &str,
+    agent: Uuid,
+    conn: Uuid,
+    tool: &str,
+    parked: bool,
+) -> Uuid {
+    let conv = Uuid::now_v7();
+    sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,'api',$1::text, now())")
+        .bind(conv).bind(agent).bind(w.ws).execute(w.h.pool()).await.unwrap();
+    let gw = Uuid::now_v7();
+    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
+        .bind(gw).execute(w.h.pool()).await.unwrap();
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, gateway_instance_id, \
+            method, host, path, app_id, tool_id, connection_id, rule_name, summary, status, deadline, \
+            parked, fp_salt, fingerprint) \
+         VALUES ($1,$2,$3,$4,$5,$6,'POST','api.store.example.test','/api/v4/projects',$10,$7,$8,'Grant: x', \
+            '{\"title\":\"change a project\",\"fields\":[],\"text\":null,\"link\":null,\"group\":null,\"source\":\"template\"}', \
+            'pending', now() + interval '5 minutes', $9, \
+            CASE WHEN $9 THEN '\\x0102'::bytea END, CASE WHEN $9 THEN '\\x0304'::bytea END)",
+    )
+    .bind(id).bind(w.org).bind(w.ws).bind(agent).bind(conv).bind(gw)
+    .bind(tool).bind(conn).bind(parked).bind(app)
+    .execute(w.h.pool()).await.unwrap();
+    id
+}
+
 impl Cv {
     async fn agent(&self, handle: &str) -> Uuid {
         self.w
@@ -225,26 +256,7 @@ impl Cv {
 
     /// A waiting approval of the account for the stored tool id (held, or parked).
     async fn waiting(&self, agent: Uuid, conn: Uuid, tool: &str, parked: bool) -> Uuid {
-        let conv = Uuid::now_v7();
-        sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,'api',$1::text, now())")
-            .bind(conv).bind(agent).bind(self.w.ws).execute(self.w.h.pool()).await.unwrap();
-        let gw = Uuid::now_v7();
-        sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-            .bind(gw).execute(self.w.h.pool()).await.unwrap();
-        let id = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, gateway_instance_id, \
-                method, host, path, app_id, tool_id, connection_id, rule_name, summary, status, deadline, \
-                parked, fp_salt, fingerprint) \
-             VALUES ($1,$2,$3,$4,$5,$6,'POST','api.store.example.test','/api/v4/projects','store-demo',$7,$8,'Grant: x', \
-                '{\"title\":\"change a project\",\"fields\":[],\"text\":null,\"link\":null,\"group\":null,\"source\":\"template\"}', \
-                'pending', now() + interval '5 minutes', $9, \
-                CASE WHEN $9 THEN '\\x0102'::bytea END, CASE WHEN $9 THEN '\\x0304'::bytea END)",
-        )
-        .bind(id).bind(self.w.org).bind(self.w.ws).bind(agent).bind(conv).bind(gw)
-        .bind(tool).bind(conn).bind(parked)
-        .execute(self.w.h.pool()).await.unwrap();
-        id
+        waiting_row(&self.w, "store-demo", agent, conn, tool, parked).await
     }
 
     async fn approval_state(&self, id: Uuid) -> (String, Option<String>) {
@@ -465,6 +477,232 @@ async fn a_full_grant_stays_full_and_what_always_asks_asks_first() {
     let off = cv.sim(a, "GET", "/api/v4/users", None).await;
     assert_eq!(off["verdict"], "block", "{off}");
     assert_eq!(off["app"]["tool_id"], "other_reads", "{off}");
+}
+
+/// Every file of a shipped package folder except its manifest: `(path, bytes, executable)`.
+fn ship_files(dir: &std::path::Path) -> Vec<(String, Vec<u8>, bool)> {
+    use std::os::unix::fs::PermissionsExt;
+    fn walk(root: &std::path::Path, at: &std::path::Path, out: &mut Vec<(String, Vec<u8>, bool)>) {
+        for e in std::fs::read_dir(at).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                let exec = std::fs::metadata(&p).unwrap().permissions().mode() & 0o111 != 0;
+                if rel != "plugin.yaml" {
+                    out.push((rel, std::fs::read(&p).unwrap(), exec));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+/// GitLab 2.0.0 (the shipped package) over 1.20.0 (the fixture of the previous version), with a
+/// custom grant, a full grant, a block rule naming `delete_branch` and a waiting approval: the
+/// version is held for an administrator, the review counts are right, and after the approval the
+/// grants are what the law says (P6-GL2-4A, C-1266, SEC-202).
+#[tokio::test]
+async fn gitlab_2_0_0_converts_from_1_20_0() {
+    use aurora_registry::Manifest;
+    let root = env!("CARGO_MANIFEST_DIR");
+    let load = |p: &str| {
+        std::fs::read_to_string(format!("{root}/{p}"))
+            .unwrap()
+            .replace("publisher: aurora", "publisher: acme")
+    };
+    // The fixture names an operations file of its own release; only its tools matter here.
+    let old_yaml = load("../../crates/aurora-registry/tests/fixtures/previous/gitlab-1.20.0.yaml")
+        .replace("      operations: operations.json\n", "");
+    let new_yaml = load("../../plugins/builtin/gitlab/plugin.yaml");
+    let old_m = Manifest::parse(&old_yaml, "9.9.9").unwrap();
+    let new_m = Manifest::parse(&new_yaml, "9.9.9").unwrap();
+
+    let w = crate::grants_roles::world_without_package().await;
+    let u = w.h.user("root3@x.io", true).await;
+    let (_, tok) = w.h.good_session(u).await;
+    let a = Admin::trust(&w.h, cookie(&tok)).await;
+    let v = a.upload(&old_yaml).await;
+    assert_eq!(v["status"], "pending_approval", "{}", v["violations"]);
+    assert_eq!(a.act(&v["id"], "approve").await.0, 200);
+
+    let conn = Uuid::now_v7();
+    sqlx::query("INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref, access) VALUES ($1,$2,NULL,'gitlab','gitlab',$3,'GitLab','active','x','write')")
+        .bind(conn).bind(w.org).bind(&old_m.package.version).execute(w.h.pool()).await.unwrap();
+    let custom = w.agent;
+    let full = w.h.byo_agent(w.org, w.ws, "full", "full").await;
+    let put = |agent: Uuid, body: Value| {
+        let w = &w;
+        async move {
+            let (s, v) = w
+                .call(
+                    Method::PUT,
+                    &format!("/v1/agents/{agent}/grants/connections/{conn}"),
+                    Some(body),
+                )
+                .await;
+            assert_eq!(s, 200, "{v}");
+        }
+    };
+    let allow_old = [
+        "list_issues",
+        "get_issue",
+        "list_merge_requests",
+        "create_issue",
+        "merge_merge_request",
+        "git_push",
+        "git_fetch",
+    ];
+    let ask_old = ["delete_branch", "create_branch"];
+    put(
+        custom,
+        json!({"mode":"custom","allow_tools":allow_old,"ask_tools":ask_old}),
+    )
+    .await;
+    put(full, json!({"mode":"full"})).await;
+    let u = format!("/v1/orgs/{}/policy", w.org);
+    let (s, r) = w
+        .call(
+            Method::PUT,
+            &format!("{u}/draft"),
+            Some(json!({"revision": 0, "default_action": "none", "rules": [
+                {"name": "no branch deletes", "action": "block",
+                 "targets": [{"type": "app", "app_id": "gitlab", "tools": ["delete_branch"]}]}]})),
+        )
+        .await;
+    assert_eq!(s, 200, "{r}");
+    let (s, r) = w
+        .call(
+            Method::POST,
+            &format!("{u}/publish"),
+            Some(json!({"revision": 1})),
+        )
+        .await;
+    assert_eq!(s, 200, "{r}");
+    let waiting = waiting_row(&w, "gitlab", custom, conn, "create_issue", false).await;
+
+    // The shipped package, with every file of its folder.
+    let base = std::path::Path::new(root).join("../../plugins/builtin/gitlab");
+    // What a release archive holds: the overlay that generates the operations file is not shipped.
+    let files: Vec<_> = ship_files(&base)
+        .into_iter()
+        .filter(|f| !f.0.starts_with("overlay/"))
+        .collect();
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(p, b, _)| (p.as_str(), b.as_slice()))
+        .collect();
+    let exec: Vec<&str> = files.iter().filter(|f| f.2).map(|f| f.0.as_str()).collect();
+    let v = a.upload_with_exec(&new_yaml, &refs, &exec).await;
+    assert_eq!(v["version"], "2.0.0", "{v}");
+    assert_eq!(v["status"], "pending_approval", "{v}");
+    assert_eq!(v["status_reason"], "converts_grants", "{v}");
+    let st = a.status(&v["id"]).await;
+    let app = &st["impact"]["by_app"][0];
+    assert_eq!(app["app_id"], "gitlab", "{st}");
+    assert_eq!(app["rules_block_rewritten"], 1, "{app}");
+    assert_eq!(app["approvals_expired"], 1, "{app}");
+    assert!(
+        app["grants_to_convert"].as_i64().unwrap_or(0)
+            + app["tools_converted"].as_i64().unwrap_or(0)
+            > 0,
+        "{app}"
+    );
+    assert_eq!(st["impact"]["approvals_expired"], 1, "{st}");
+    let kinds: Vec<&str> = st["widenings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"role_added"), "{kinds:?}");
+    assert!(kinds.contains(&"route_added"), "{kinds:?}");
+
+    let (s, b) = a.act(&v["id"], "approve").await;
+    assert_eq!(s, 200, "{b}");
+
+    // The law, checked against the two manifests themselves: a new tool is Allowed only when
+    // every old tool that maps to it was Allowed; an `always` tool is never Allowed.
+    let mapping = aurora_registry::diff::old_tools_of(&new_m, &old_m);
+    let (mode, allow, ask): (String, Vec<String>, Vec<String>) = sqlx::query_as(
+        "SELECT mode, allow_tools, ask_tools FROM grants WHERE agent_id = $1 AND connection_id = $2",
+    )
+    .bind(custom)
+    .bind(conn)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(mode, "custom");
+    for t in &allow {
+        let olds = &mapping[t];
+        assert!(
+            !olds.is_empty() && olds.iter().all(|o| allow_old.contains(&o.as_str())),
+            "{t} is Allowed but its old tools {olds:?} were not all Allowed"
+        );
+    }
+    for t in &ask {
+        let olds = &mapping[t];
+        assert!(
+            olds.iter()
+                .any(|o| allow_old.contains(&o.as_str()) || ask_old.contains(&o.as_str())),
+            "{t} asks with no old tool Allowed or asking: {olds:?}"
+        );
+    }
+    assert!(allow.contains(&"merge".to_owned()), "{allow:?}");
+    assert!(
+        !allow.contains(&"other_changes".to_owned()),
+        "an always tool is never Allowed"
+    );
+    assert!(!allow.contains(&"other_reads".to_owned()) && !ask.contains(&"other_reads".to_owned()));
+    // A mixed tool asks: "Delete or overwrite" had `delete_branch` asking.
+    assert!(
+        ask.contains(&"delete_or_overwrite".to_owned())
+            && !allow.contains(&"delete_or_overwrite".to_owned()),
+        "{allow:?} {ask:?}"
+    );
+
+    // The full grant stays full; Merge and the delete tool ask first under it now.
+    let fm: String =
+        sqlx::query_scalar("SELECT mode FROM grants WHERE agent_id = $1 AND connection_id = $2")
+            .bind(full)
+            .bind(conn)
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap();
+    assert_eq!(fm, "full");
+
+    // The block rule blocks every tool `delete_branch` maps to.
+    let tools: Vec<Value> = sqlx::query_scalar(
+        "SELECT targets->0->'tools' FROM policy_rules WHERE name = 'no branch deletes'",
+    )
+    .fetch_all(w.h.pool())
+    .await
+    .unwrap();
+    let want: Vec<&String> = mapping
+        .iter()
+        .filter(|(_, o)| o.contains("delete_branch"))
+        .map(|(t, _)| t)
+        .collect();
+    assert!(!want.is_empty());
+    for t in tools {
+        let got: Vec<String> = serde_json::from_value(t).unwrap();
+        for x in &want {
+            assert!(got.contains(x), "{x} missing from {got:?}");
+        }
+    }
+    let (status, reason): (String, Option<String>) =
+        sqlx::query_as("SELECT status, expired_reason FROM approvals WHERE id = $1")
+            .bind(waiting)
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        (status.as_str(), reason.as_deref()),
+        ("expired", Some("app_updated"))
+    );
 }
 
 #[tokio::test]
