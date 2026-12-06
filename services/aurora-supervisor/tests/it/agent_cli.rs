@@ -1080,6 +1080,28 @@ async fn the_gitlab_workflow_operations_are_called_by_name() {
         ),
         (
             vec![
+                "list_group_merge_requests",
+                "group=7",
+                "search=ABC-123",
+                "state=all",
+            ],
+            "GET",
+            "/api/v4/groups/7/merge_requests?state=all&search=ABC-123".to_owned(),
+            Value::Null,
+        ),
+        (
+            vec![
+                "search_group",
+                "group=7",
+                "scope=merge_requests",
+                "search=ABC-123",
+            ],
+            "GET",
+            "/api/v4/groups/7/search?scope=merge_requests&search=ABC-123".to_owned(),
+            Value::Null,
+        ),
+        (
+            vec![
                 "search_projects",
                 "project=42",
                 "scope=blobs",

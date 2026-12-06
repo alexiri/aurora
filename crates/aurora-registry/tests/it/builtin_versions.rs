@@ -301,7 +301,12 @@ fn gitlab_1_18_0_adds_approve_and_widens_nothing_else_of_1_17_0() {
 /// upgrade reports.
 #[test]
 fn gitlab_1_19_0_adds_unapprove_and_widens_nothing_else_of_1_18_0() {
-    let w = check_upgrade("gitlab", "1.18.0", "1.19.0");
+    let w = check_upgrade_to(
+        "gitlab",
+        "1.18.0",
+        "1.19.0",
+        "tests/fixtures/previous/gitlab-1.19.0.yaml",
+    );
     assert_eq!(
         w,
         [aurora_registry::diff::Widening::NewTool {
@@ -309,6 +314,29 @@ fn gitlab_1_19_0_adds_unapprove_and_widens_nothing_else_of_1_18_0() {
             tool: "unapprove_merge_request".to_owned(),
             write: true,
         }]
+    );
+}
+
+/// (FIX-354, D-571) 1.20.0 adds the read tools `list_group_merge_requests` and `search_group`
+/// and nothing else an upgrade reports.
+#[test]
+fn gitlab_1_20_0_adds_group_merge_requests_and_search_and_widens_nothing_else_of_1_19_0() {
+    let mut w = check_upgrade("gitlab", "1.19.0", "1.20.0");
+    w.sort();
+    assert_eq!(
+        w,
+        [
+            aurora_registry::diff::Widening::NewTool {
+                app: "gitlab".to_owned(),
+                tool: "list_group_merge_requests".to_owned(),
+                write: false,
+            },
+            aurora_registry::diff::Widening::NewTool {
+                app: "gitlab".to_owned(),
+                tool: "search_group".to_owned(),
+                write: false,
+            },
+        ]
     );
 }
 
@@ -534,9 +562,10 @@ fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening()
 
 /// What the shipped GitLab version widens of `previous`: the three Git LFS tools (new tools,
 /// FIX-344), from 1.18.0 `approve_merge_request` (FIX-352) and from 1.19.0
-/// `unapprove_merge_request` (FIX-353), and nothing else.
+/// `unapprove_merge_request` (FIX-353), from 1.20.0 `list_group_merge_requests` and
+/// `search_group` (FIX-354), and nothing else.
 fn adds_only_git_lfs(previous: &str) {
-    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.19.0")
+    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.20.0")
         .into_iter()
         .map(|w| match w {
             aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
@@ -551,6 +580,8 @@ fn adds_only_git_lfs(previous: &str) {
             ("gitlab", "git_lfs_fetch", false),
             ("gitlab", "git_lfs_force_unlock", true),
             ("gitlab", "git_lfs_push", true),
+            ("gitlab", "list_group_merge_requests", false),
+            ("gitlab", "search_group", false),
             ("gitlab", "unapprove_merge_request", true),
         ]
         .map(|(a, t, w)| (a.to_owned(), t.to_owned(), w))

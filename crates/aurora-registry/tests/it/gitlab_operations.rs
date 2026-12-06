@@ -257,6 +257,43 @@ fn every_body_key_a_write_card_reads_is_a_field_of_its_operation() {
     );
 }
 
+/// (FIX-354) The two group-wide reads are typed reads with their own tool, allowed with the
+/// other reads, declare a path `group` and no body, and the search needs a scope and a term.
+#[test]
+fn the_group_wide_reads_are_typed_reads_with_their_own_tool() {
+    let (m, snap) = snapshot();
+    let shipped = shipped_ops();
+    let mut unstated = shipped.clone();
+    for o in &mut unstated.operations {
+        o.tool = None;
+    }
+    let now = rendered(&m, &snap, &shipped);
+    let matched = rendered(&m, &snap, &unstated);
+    for id in ["list_group_merge_requests", "search_group"] {
+        let op = find(&now, id);
+        assert_eq!(op["source"], "package", "{id}");
+        assert_eq!(op["tool"], id, "{id}");
+        assert_eq!(op["method"], "GET", "{id}");
+        assert_eq!(op["access"], json!({"A": "allowed"}), "{id}");
+        assert_eq!(find(&matched, id)["tool"], id, "{id}");
+        assert!(tool_ids(&m, false).contains(id) && !tool_ids(&m, true).contains(id));
+        let o = shipped.operations.iter().find(|o| o.id == id).unwrap();
+        assert!(o.body.is_none(), "{id} declares a body");
+    }
+    let o = shipped
+        .operations
+        .iter()
+        .find(|o| o.id == "search_group")
+        .unwrap();
+    let required: BTreeSet<&str> = o
+        .params
+        .iter()
+        .filter(|p| p.required == Some(true))
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(required, BTreeSet::from(["group", "scope", "search"]));
+}
+
 /// (FIX-353) Withdrawing an approval is a typed write that sends nothing: no body fields, and a
 /// card that reads no body.
 #[test]

@@ -364,6 +364,50 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/search?scope=blobs&search=timeout&ref=main" }
   expect: { tool: search_projects }
+- name: "list_group_merge_requests: numeric group with the ticket search"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/merge_requests?search=ABC-123&state=all" }
+  expect: { tool: list_group_merge_requests }
+- name: "list_group_merge_requests: a top-level group by name"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/infra/merge_requests?search=ABC-123&in=title&per_page=100" }
+  expect: { tool: list_group_merge_requests }
+- name: "negative list_group_merge_requests: POST selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/7/merge_requests" }
+  expect: { app: gitlab, no_tool: true }
+- name: "negative list_group_merge_requests: PUT selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/groups/7/merge_requests" }
+  expect: { app: gitlab, no_tool: true }
+- name: "negative list_group_merge_requests: a path with an extra segment selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/1/subgroups/merge_requests" }
+  expect: { app: gitlab, no_tool: true }
+- name: "negative list_group_merge_requests: a format suffix is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/merge_requests.json" }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
+- name: "search_group: numeric group, merge request scope"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/search?scope=merge_requests&search=ABC-123" }
+  expect: { tool: search_group }
+- name: "search_group: a top-level group by name"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/infra/search?scope=projects&search=demo&per_page=100" }
+  expect: { tool: search_group }
+- name: "negative search_group: POST selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/groups/7/search" }
+  expect: { app: gitlab, no_tool: true }
+- name: "negative search_group: PUT selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/groups/7/search" }
+  expect: { app: gitlab, no_tool: true }
+- name: "negative search_group: a format suffix is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/search.json?scope=merge_requests&search=x" }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
 - name: "negative get_project: the old API version is not the API host"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v3/projects/42" }

@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.19.0
+  version: 1.20.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -137,6 +137,8 @@ apps:
           - { id: list_projects, description: "Lists the projects you can see.", name: List projects, host: "{instance}", path: /api/v4/projects, methods: [GET] }
           - { id: get_project, description: "Reads one project.", name: Get a project, host: "{instance}", path: "/api/v4/projects/*", methods: [GET] }
           - { id: list_groups, description: "Lists the groups you can see.", name: List groups, host: "{instance}", path: /api/v4/groups, methods: [GET] }
+          - { id: list_group_merge_requests, description: "Lists the merge requests of every project in a group and its subgroups; filter by text, branch, state, labels or author.", name: List a group's merge requests, host: "{instance}", path: "/api/v4/groups/*/merge_requests", methods: [GET] }
+          - { id: search_group, description: "Searches across a group and its subgroups (merge requests, issues, projects, milestones, users).", name: Search a group, host: "{instance}", path: "/api/v4/groups/*/search", methods: [GET] }
           - { id: list_issues, description: "Lists the issues of a project.", name: List issues, host: "{instance}", path: "/api/v4/projects/*/issues", methods: [GET] }
           - { id: get_issue, description: "Reads one issue.", name: Get an issue, host: "{instance}", path: "/api/v4/projects/*/issues/*", number_segments: [6], methods: [GET] }
           - { id: list_issue_notes, description: "Lists the comments on an issue.", name: List issue comments, host: "{instance}", path: "/api/v4/projects/*/issues/*/notes", number_segments: [6], methods: [GET] }
