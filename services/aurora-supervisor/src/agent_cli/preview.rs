@@ -1,5 +1,6 @@
 //! (P5-GUIDE-6, `docs/24 §10a`) The bounded stdout summary of a response: the result discipline of
 //! `24 §6` enforced by the tool. Never prints a request or response header (SEC-120).
+use aurora_core::limits::AGENT_CLI_PREVIEW_MAX;
 use serde_json::Value;
 
 use super::text::{bound, oneline};
@@ -18,6 +19,8 @@ pub struct Summary<'a> {
     /// `Some(true)` more pages exist, `Some(false)` none, `None` unknown / not applicable.
     pub more: Option<bool>,
     pub notes: &'a [String],
+    /// Why the list is known not to be complete (cut response, `--max-pages` stop), if it is.
+    pub incomplete: Option<&'a str>,
 }
 
 fn kind(v: &Value) -> &'static str {
@@ -60,11 +63,11 @@ fn keys_of(v: &Value) -> String {
 }
 
 /// The body part of the preview: items of an array, keys of an object, first lines of text.
-fn body_part(body: &[u8], content_type: &str) -> String {
+fn body_part(body: &[u8], content_type: &str, incomplete: Option<&str>, budget: usize) -> String {
     let is_json =
         content_type.contains("json") || body.first().is_some_and(|b| matches!(b, b'{' | b'['));
     if is_json && let Ok(v) = serde_json::from_slice::<Value>(body) {
-        return json_part(&v);
+        return json_part_with(&v, incomplete, budget);
     }
     match std::str::from_utf8(body) {
         Ok(t) => {
@@ -84,21 +87,111 @@ fn body_part(body: &[u8], content_type: &str) -> String {
     }
 }
 
+/// Room left for the body part when a caller prints its own few header lines first.
+const DEFAULT_BODY_BUDGET: usize = AGENT_CLI_PREVIEW_MAX - 400;
+/// Items shown in full.
+const ITEMS_SHOWN: usize = 3;
+/// The members that name an item, in the order they are tried.
+const NAME_MEMBERS: [&str; 5] = ["name", "path", "title", "iid", "id"];
+
+/// The value of `member` as a short printable name, when it is a string or a number.
+fn name_of(item: &Value, member: &str) -> Option<String> {
+    match item.get(member)? {
+        Value::String(s) => Some(oneline(s, 40)),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// `names: a, b, c, …` for every item, as many as fit in `room` characters.
+fn names_line(a: &[Value], room: usize) -> Option<String> {
+    let member = NAME_MEMBERS
+        .into_iter()
+        .find(|m| !a.is_empty() && a.iter().all(|i| name_of(i, m).is_some()))?;
+    let prefix = "names: ";
+    // The line ends with a newline and, when cut, with ", … (+N)".
+    let reserve = 1 + ", … (+".len() + a.len().to_string().len() + 1;
+    let mut line = String::from(prefix);
+    let mut used = prefix.chars().count() + reserve;
+    let mut shown = 0;
+    for item in a {
+        let n = name_of(item, member)?;
+        let add = n.chars().count() + if shown == 0 { 0 } else { 2 };
+        if used + add > room {
+            break;
+        }
+        if shown > 0 {
+            line.push_str(", ");
+        }
+        line.push_str(&n);
+        used += add;
+        shown += 1;
+    }
+    if shown == 0 {
+        return None;
+    }
+    if shown < a.len() {
+        line.push_str(&format!(", … (+{})", a.len() - shown));
+    }
+    line.push('\n');
+    Some(line)
+}
+
+/// The JSON part of a preview, for a caller that prints its own header lines first.
 #[must_use]
 pub fn json_part(v: &Value) -> String {
+    json_part_with(v, None, DEFAULT_BODY_BUDGET)
+}
+
+/// `incomplete` is why the list is known not to be complete; `budget` is the characters this part
+/// may take.
+#[must_use]
+pub fn json_part_with(v: &Value, incomplete: Option<&str>, budget: usize) -> String {
     match v {
         Value::Array(a) => {
-            let mut o = format!("items: {}\n", a.len());
+            let total = a.len();
+            let hidden = total.saturating_sub(ITEMS_SHOWN);
+            let mut notes = Vec::new();
+            if hidden > 0 {
+                notes.push(format!(
+                    "{ITEMS_SHOWN} shown below; all {total} are in the saved file"
+                ));
+            }
+            if let Some(why) = incomplete {
+                notes.push(format!(
+                    "the list is not complete: {}",
+                    oneline(why, LINE_MAX)
+                ));
+            }
+            let mut o = if notes.is_empty() {
+                format!("items: {total}\n")
+            } else {
+                format!("items: {total} ({})\n", notes.join("; "))
+            };
             if let Some(first) = a.first() {
                 o.push_str(&format!("keys of the first item: {}\n", keys_of(first)));
             }
-            for (i, item) in a.iter().take(3).enumerate() {
-                o.push_str(&format!(
+            let mut tail = String::new();
+            for (i, item) in a.iter().take(ITEMS_SHOWN).enumerate() {
+                tail.push_str(&format!(
                     "[{}] {}\n",
                     i + 1,
                     oneline(&item.to_string(), LINE_MAX)
                 ));
             }
+            if hidden > 0 {
+                tail.push_str(&format!(
+                    "… {hidden} more not shown: read the saved file, or run again with --raw\n"
+                ));
+            }
+            let room = budget.saturating_sub(o.chars().count() + tail.chars().count());
+            // With every item shown there is nothing more to name.
+            if hidden > 0
+                && let Some(names) = names_line(a, room)
+            {
+                o.push_str(&names);
+            }
+            o.push_str(&tail);
             o
         }
         Value::Object(m) => {
@@ -141,6 +234,9 @@ pub fn render(s: &Summary<'_>, body: &[u8]) -> String {
         o.push_str(&format!("saved: {}\n", oneline(path, 200)));
     }
     match s.more {
+        Some(true) if s.incomplete.is_some() => {
+            o.push_str("more pages: yes (not fetched: the list is not complete)\n");
+        }
         Some(true) => o.push_str("more pages: yes (add --all to fetch them)\n"),
         Some(false) => o.push_str("more pages: no\n"),
         None => {}
@@ -148,14 +244,14 @@ pub fn render(s: &Summary<'_>, body: &[u8]) -> String {
     for n in s.notes {
         o.push_str(&format!("note: {}\n", oneline(n, LINE_MAX)));
     }
-    o.push_str(&body_part(body, s.content_type));
+    let budget = AGENT_CLI_PREVIEW_MAX.saturating_sub(o.chars().count());
+    o.push_str(&body_part(body, s.content_type, s.incomplete, budget));
     bound(&o)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aurora_core::limits::AGENT_CLI_PREVIEW_MAX;
 
     fn sum<'a>(notes: &'a [String]) -> Summary<'a> {
         Summary {
@@ -166,7 +262,102 @@ mod tests {
             saved: Some("/tmp/aurora-agent/demo-list-20260101T000000Z.json"),
             more: Some(false),
             notes,
+            incomplete: None,
         }
+    }
+
+    fn named(n: usize) -> Vec<u8> {
+        let v: Vec<_> = (1..=n)
+            .map(|i| serde_json::json!({"id": i, "name": format!("file{i}.rs")}))
+            .collect();
+        serde_json::to_vec(&v).unwrap()
+    }
+
+    #[test]
+    fn eleven_items_say_three_shown_eight_more_and_name_all_eleven() {
+        let out = render(&sum(&[]), &named(11));
+        assert!(
+            out.contains("items: 11 (3 shown below; all 11 are in the saved file)"),
+            "{out}"
+        );
+        assert!(
+            out.contains("… 8 more not shown: read the saved file, or run again with --raw"),
+            "{out}"
+        );
+        let names = out.lines().find(|l| l.starts_with("names: ")).expect(&out);
+        for i in 1..=11 {
+            assert!(names.contains(&format!("file{i}.rs")), "{names}");
+        }
+        assert!(!names.contains("(+"), "{names}");
+        insta::assert_snapshot!("preview_array_eleven", out);
+    }
+
+    #[test]
+    fn three_items_are_unchanged_and_carry_no_extra_lines() {
+        let out = render(&sum(&[]), &named(3));
+        assert!(out.contains("items: 3\n"), "{out}");
+        assert!(!out.contains("more not shown") && !out.contains("shown below"));
+        insta::assert_snapshot!("preview_array_three", out);
+    }
+
+    #[test]
+    fn names_that_do_not_fit_end_with_a_count_and_the_preview_stays_bounded() {
+        let v: Vec<_> = (0..400)
+            .map(|i| serde_json::json!({"name": format!("a-rather-long-file-name-{i:04}.txt")}))
+            .collect();
+        let out = render(&sum(&[]), &serde_json::to_vec(&v).unwrap());
+        let names = out.lines().find(|l| l.starts_with("names: ")).expect(&out);
+        assert!(
+            names.contains("a-rather-long-file-name-0000.txt"),
+            "{names}"
+        );
+        assert!(names.contains("… (+"), "{names}");
+        assert!(
+            out.chars().count() <= AGENT_CLI_PREVIEW_MAX,
+            "{}",
+            out.len()
+        );
+        assert!(!out.contains("(output cut)"), "{out}");
+    }
+
+    #[test]
+    fn objects_without_a_common_naming_member_get_no_names_line() {
+        let body = serde_json::to_vec(&serde_json::json!([
+            {"id": 1, "x": 1}, {"x": 2}, {"name": "c"}, {"id": 4}
+        ]))
+        .unwrap();
+        let out = render(&sum(&[]), &body);
+        assert!(!out.contains("names:"), "{out}");
+    }
+
+    #[test]
+    fn the_first_member_every_item_has_names_the_items() {
+        let body = serde_json::to_vec(&serde_json::json!([
+            {"title": "T1", "id": 1}, {"title": "T2", "id": 2}, {"id": 3, "title": "T3"}, {"id": 4, "title": "T4"}
+        ]))
+        .unwrap();
+        let out = render(&sum(&[]), &body);
+        assert!(out.contains("names: T1, T2, T3, T4\n"), "{out}");
+    }
+
+    #[test]
+    fn a_list_that_was_cut_says_it_is_not_complete() {
+        let mut s = sum(&[]);
+        s.incomplete = Some("stopped at --max-pages 3; more pages exist");
+        s.more = Some(true);
+        let out = render(&s, &named(11));
+        assert!(
+            out.contains("items: 11 (3 shown below; all 11 are in the saved file; the list is not complete: stopped at --max-pages 3; more pages exist)"),
+            "{out}"
+        );
+        assert!(!out.contains("more pages: no"), "{out}");
+        assert!(!out.contains("add --all"), "{out}");
+        s.incomplete = Some("the response was cut at 100 bytes");
+        let out = render(&s, &named(2));
+        assert!(
+            out.contains("items: 2 (the list is not complete: the response was cut at 100 bytes)"),
+            "{out}"
+        );
     }
 
     #[test]

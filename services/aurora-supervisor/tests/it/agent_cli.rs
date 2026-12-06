@@ -311,6 +311,39 @@ async fn all_joins_pages_sends_only_the_connection_header_and_saves_the_file() {
 }
 
 #[tokio::test]
+async fn a_list_of_eleven_names_all_eleven_and_says_where_the_rest_is() {
+    let m = mock(|_, _| {
+        let items: Vec<Value> = (1..=11)
+            .map(|i| json!({"id": format!("blob{i}"), "name": format!("file{i}.rs"), "type": "blob"}))
+            .collect();
+        Resp::json(200, &Value::Array(items))
+    })
+    .await;
+    let s = sandbox("eleven");
+    let list = op(
+        "list_tree",
+        "GET",
+        "/tree",
+        json!({"pagination": {"style": "page_param", "param": "page"}, "items": "$"}),
+    );
+    write_api(&s.apps, "demo", &api_doc(m.port, 1, json!([list])));
+    let o = agent_cli::execute(&s.env, &s.apps, call("demo", &["list_tree"])).await;
+    assert_eq!(o.code, 0, "{}", o.err);
+    let t = text(&o);
+    assert!(
+        t.contains("items: 11 (3 shown below; all 11 are in the saved file)"),
+        "{t}"
+    );
+    assert!(t.contains("… 8 more not shown: read the saved file"), "{t}");
+    for i in 1..=11 {
+        assert!(t.contains(&format!("file{i}.rs")), "{t}");
+    }
+    assert!(t.chars().count() <= aurora_core::limits::AGENT_CLI_PREVIEW_MAX);
+    let saved: Value = serde_json::from_slice(&std::fs::read(saved_path(&o)).unwrap()).unwrap();
+    assert_eq!(saved.as_array().unwrap().len(), 11);
+}
+
+#[tokio::test]
 async fn max_pages_stops_and_says_so() {
     let m = mock(|_, _| Resp::json(200, &json!({"data": [{"id": 1}]}))).await;
     let s = sandbox("maxpages");
@@ -333,6 +366,12 @@ async fn max_pages_stops_and_says_so() {
         "{}",
         text(&o)
     );
+    assert!(
+        text(&o).contains("items: 3 (the list is not complete: stopped at --max-pages 3"),
+        "{}",
+        text(&o)
+    );
+    assert!(!text(&o).contains("more pages: no"), "{}", text(&o));
     assert_eq!(m.seen().len(), 3);
 }
 
