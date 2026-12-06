@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The merge requests of a ticket across a whole group (every project in it and its subgroups).
+# Usage: ticket-mrs GROUP_ID TICKET_KEY [STATE]      STATE: all (default), opened, merged, closed
+# Looks the key up in titles and descriptions, then searches the group for it, and prints one
+# line per merge request found (once, whichever search found it): state, project id, iid, title,
+# link. A key that only appears inside a longer one (ABC-12 inside ABC-123) is left out.
+# Requests go through aurora-agent only. Needs jq.
+set -euo pipefail
+
+usage() { sed -n '2,6s/^# //p' "$0" >&2; exit 2; }
+[ $# -ge 2 ] && [ $# -le 3 ] || usage
+g=$1; key=$2; state=${3:-all}
+[[ $g =~ ^[0-9]+$ ]] || { echo "ticket-mrs: GROUP_ID is the group's number" >&2; exit 2; }
+[[ $key =~ ^[A-Za-z][A-Za-z0-9_]*-[0-9]+$ ]] || { echo "ticket-mrs: TICKET_KEY looks like ABC-123" >&2; exit 2; }
+case $state in all | opened | merged | closed) ;; *) echo "ticket-mrs: STATE is all, opened, merged or closed" >&2; exit 2 ;; esac
+
+listed=$(aurora-agent call gitlab list_group_merge_requests group="$g" search="$key" state="$state" per_page=100 --all --raw)
+found=$(aurora-agent call gitlab search_group group="$g" scope=merge_requests search="$key" per_page=100 --all --raw)
+
+# Same fields from both answers; whole-key match only (the key not followed by another digit, and
+# not preceded by a letter or digit).
+jq -rs --arg key "$key" '
+  def mentions: test("(^|[^A-Za-z0-9])" + ($key | gsub("-"; "\\-")) + "($|[^0-9])"; "i");
+  (.[0] + .[1])
+  | map(select(((.title // "") + " " + (.description // "") + " " + (.source_branch // "")) | mentions))
+  | unique_by([.project_id, .iid])
+  | sort_by(.project_id, .iid)
+  | if length == 0 then "no merge request mentions \($key) in this group" else
+      .[] | "\(.state)\t\(.project_id)\t!\(.iid)\t\(.title | gsub("\\s+"; " "))\t\(.web_url)" end
+' <(printf '%s\n' "$listed") <(printf '%s\n' "$found")
