@@ -396,6 +396,14 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/merge_requests.json" }
   expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
+- name: "a read with a suffixed number reads the same thing under the same tool (a read family has no number check)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/issues/1.json" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: issues_project }
+- name: "a read of a merge request's diffs with a suffixed number is the same read family"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/merge_requests/1.json/diffs" }
+  expect: { app: gitlab, tool: read_issues_mrs, route: merge_requests_project }
 - name: "search_group: numeric group, merge request scope"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/groups/7/search?scope=merge_requests&search=ABC-123" }

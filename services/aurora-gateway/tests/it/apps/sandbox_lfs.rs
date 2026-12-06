@@ -615,7 +615,7 @@ async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval
             let asked = rule(
                 "uploads",
                 "allow",
-                json!([{"type": "connection", "id": c.id, "tools": ["git_lfs_push"]}]),
+                json!([{"type": "connection", "id": c.id, "tools": ["change_code"]}]),
                 true,
             );
             let mut r = granted(c)(w);
@@ -686,7 +686,7 @@ async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval
     let asked = approvals(db.pool()).await;
     println!("approvals: {asked:?}");
     assert!(
-        asked.iter().all(|a| a.2.as_deref() == Some("git_lfs_push")),
+        asked.iter().all(|a| a.2.as_deref() == Some("change_code")),
         "{asked:?}"
     );
     // The object itself was asked about before it was sent.
@@ -714,7 +714,7 @@ async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval
     assert!(
         asked
             .iter()
-            .any(|a| a.2.as_deref() == Some("git_lfs_force_unlock")),
+            .any(|a| a.2.as_deref() == Some("delete_or_overwrite")),
         "{asked:?}"
     );
 
