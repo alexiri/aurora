@@ -253,7 +253,8 @@ function Bubble({
           onClick={() => setShown((v) => !v)}
           className={cn(
             // Own width: the in-flow toolbar below 768 px must not stretch the bubble.
-            "min-w-0 space-y-2 break-words px-3.5 py-2.5 text-sm",
+            // `max-w-full`: a self-aligned item is content-sized, so a wide table would widen it past the box.
+            "min-w-0 max-w-full space-y-2 break-words px-3.5 py-2.5 text-sm",
             side === "person" ? "self-end" : "self-start",
             side === "person" ? "rounded-card rounded-tr-tail bg-bubble text-bubble-ink" : "rounded-card rounded-tl-tail bg-subtle text-ink",
           )}>
@@ -304,7 +305,7 @@ function FileMessage({
       }}
       className="group/msg flex w-full justify-start">
       <div className="relative flex min-w-0 max-w-bubble flex-col">
-        <div className="min-w-0 self-start">{children}</div>
+        <div className="min-w-0 max-w-full self-start">{children}</div>
         <MessageToolbar convId={convId} seq={seq} text={text} shown={shown} side="agent" author={author} />
       </div>
     </div>
