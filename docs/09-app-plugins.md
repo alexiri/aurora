@@ -1642,11 +1642,29 @@ address (`…/merge.json` merges as `…/merge` does). A request that selects no
 its last segment taken off (any `.…`, the dot also as `%2E`), is refused the same way, whatever credential wins.
 An address a tool takes as it is (a branch or file name with a dot) is that tool's. GitLab (1.17.0) sets it:
 its API takes `.json` after a route (some routes, the repository's among them, any extension), and its Rails
-routes (Git LFS) any extension. Absent = no change to the package's snapshot hash; an older gateway refuses a
-snapshot with the key; an upgrade that drops it is reported (`refusal`). The linter (`tool_path_invalid`) refuses a position that
-is no `*` segment. Absent = no change to the package's snapshot hash; a gateway that does not know the key
-refuses the snapshot. It is a field of a tool, not path syntax: the patterns people write in rules are as
-before.
+routes (Git LFS) any extension. Absent = no change to the package's snapshot hash; a gateway that does not know
+the key refuses the snapshot; an upgrade that drops it is reported (`refusal`). The linter
+(`tool_path_invalid`) refuses a position that is no `*` segment. It is a field of an app, not path syntax: the
+patterns people write in rules are as before.
+
+(FIX-359, D-581) The four Atlassian apps set it from 1.9.0 (not `block_untooled`). Jira Data Center 10.3.28 drops
+`.json` from the end of an address: `POST …/issue.json` creates an issue, `…/comment.json` comments, `PUT
+…/issue/KEY.json` edits and `GET …/myself.json` reads; `.xml` answers 406, `%2Ejson` is a 404, and a suffix on a
+segment that is not the last is a 404. Confluence and both Cloud apps run on the same REST framework, so they could
+not be tested here and set it on that ground; on a server that keeps the suffix a suffixed address is a 404, so
+refusing it loses nothing. Three limits: (1) a Jira issue key cannot hold a dot, so `…/issue/KEY.json` is taken by
+the issue tool as it is: Jira acts on KEY while the card shows `KEY.json`; rules name tools, so block and ask rules
+still apply to it. (2) The Confluence writes whose segment is a page or content id (`update_content`, `update_page`)
+take `number_segments`, so `…/content/123.json` is refused instead of showing Page "123.json" with no current title.
+The upgrade check reports these two narrowed writes as `tool_escape` (Confluence `update_page`, Confluence Data
+Center `update_content`), because it counts a tool that stops matching a request on an app without `block_untooled`
+as one that lets it go; here the gateway refuses every id that is not plain digits whoever wins (tests: `abc`,
+`123x`, `0123`, `123.json` under a whole connection grant, a generic secret and no credential), so nothing is let
+through and the two lines are expected on the upgrade review.
+(3) A suffixed address that one tool takes as it is while another would take it without the suffix (Confluence
+`content/search.json` selecting `get_content`, Jira Cloud `project/search.json` selecting `get_project`) is not
+checked; both are reads. A key or a name with a dot that a tool takes as it is (a project or space key) stays that
+tool's.
 
 #### `library` (phase 4, P4-GSL, D-148, D-149, SEC-84; **ignored since P5-SKLIB-1, D-448**)
 

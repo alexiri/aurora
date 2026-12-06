@@ -182,12 +182,52 @@
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: DELETE, url: "https://jira.example.com/rest/api/2/mypermissions" }
   expect: { app: jira-dc, no_tool: true }
-# Atlassian does not refuse format suffixes today (no grants.refuse_format_suffix): this is today's
-# setting, not a guarantee.
-- name: "negative get_my_permissions: a format suffix selects no tool"
+# Jira drops a format suffix from the end of an address (`/issue.json` creates, `/comment.json`
+# comments), so an address a tool would take without it is refused (`refuse_format_suffix`).
+- name: "negative get_my_permissions: a format suffix is refused"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: GET, url: "https://jira.example.com/rest/api/2/mypermissions.json?projectKey=DEMO" }
-  expect: { app: jira-dc, no_tool: true }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "refused format suffix: an issue created at issue.json selects no tool"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue.json"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"Fix the login page"}}'
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "refused format suffix: a comment sent to comment.json selects no tool"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment.json"
+    headers: { content-type: application/json }
+    body: '{"body":"hello"}'
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "refused format suffix: a transition sent to transitions%2Ejson selects no tool"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions%2Ejson"
+    headers: { content-type: application/json }
+    body: '{"transition":{"id":"31"}}'
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "dc get_issue: a key with a dot suffix is still the issue read (the key segment takes any text)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: GET, url: "https://jira.example.com/rest/api/2/issue/DEMO-1.json" }
+  expect: { app: jira-dc, tool: get_issue }
+- name: "dc get_project: a project key with a dot is the project read"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: GET, url: "https://jira.example.com/rest/api/2/project/AB.CD" }
+  expect: { app: jira-dc, tool: get_project }
+- name: "dc create_issue and get_issue: the plain addresses still select their tools"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"Fix"}}'
+  expect: { app: jira-dc, tool: create_issue }
 - name: "dc get_create_fields: the create screen of a type, not get_issue"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: GET, url: "https://jira.example.com/rest/api/2/issue/createmeta/DEMO/issuetypes/10001" }

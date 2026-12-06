@@ -46,3 +46,21 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.atlassian.com/ex/confluence/site-fixture-1/wiki/api/v2/footer-comments" }
   expect: { app: confluence }
+# Confluence drops a format suffix from the end of an address as Jira does: one a tool would take
+# without it is refused (`refuse_format_suffix`).
+- name: "refused format suffix: a page created at pages.json selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/confluence/site-fixture-1/wiki/api/v2/pages.json"
+    headers: { content-type: application/json }
+    body: '{"spaceId":"1","title":"T","body":{"representation":"storage","value":"<p>x</p>"}}'
+  expect: { app: confluence, no_tool: true, refused: app_untooled_blocked }
+- name: "refused format suffix: an update sent to pages/98765.json selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/confluence/site-fixture-1/wiki/api/v2/pages/98765.json"
+    headers: { content-type: application/json }
+    body: '{"id":"98765","status":"current","title":"T","body":{"representation":"storage","value":"<p>x</p>"},"version":{"number":3}}'
+  expect: { app: confluence, no_tool: true, refused: app_untooled_blocked }
