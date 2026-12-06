@@ -13,7 +13,10 @@ GitHub 3.0.0 replaces the 75 per-endpoint tools of 2.9.0 (50 read, 25 write; the
 **15 tools** and **138 routes** in each app. `grants.block_untooled: true` stays (it is required of an app with a
 fallback tool): a request outside the REST and GraphQL paths of the API host, GitHub's web pages and dumb-HTTP git
 included, is still no route and is refused. GitHub does not drop format suffixes, so `refuse_format_suffix` stays
-unset (`09`).
+unset (`09`). The package uses keys that need a `min_core` of the release that brings them: `answer_drop`,
+`refuse.paths` with `host` and a limit above 64 entries, `connect_methods` on routes, `whole: true` on a JSON
+object, and `replaces` that maps one old id to several tools. The most routes a tool has is 24
+(`read_issues_pulls`; `change_issues` has 22), under the limit of 64.
 
 ## Where the lists come from
 
@@ -56,7 +59,18 @@ unset (`09`).
 | `other_changes` | Other changes | write | `approval: always`, `fallback: true` | Any other change, by REST or by a GraphQL mutation the package does not map. Always asks, with the raw request. |
 
 The old tool `graphql_query` is the route of that name in `graphql_queries`, so it needs no `replaces`. Declaration
-order is the table's order within each group; the fallbacks are last.
+order is the table's order within each group; the fallbacks are last. `git_push` and `graphql_mutation` are also
+route ids (of `change_code`, and of none: the 41 mutation routes are `gql_…`), so `replaces` on `delete_or_overwrite`
+and on the seven tools that take the mutations maps one old id to several tools, as `26` does.
+
+**Git and LFS routes and the outer bound.** `read_code`, `change_code` and `delete_or_overwrite` hold `tail` routes
+(LFS) and `git` routes beside REST routes. On Enterprise Server all of them are on `{instance}`, and the tool has the
+outer bound of `26 §The tools` (`host: "{instance}"`, `path: "/**"`, the union of the routes' `methods`), with
+`except_path: "/api/**"` on each `tail` and `git` route. On github.com the git and LFS routes are on `github.com`
+and the REST routes on `api.github.com`, so there is no single host for a bound: each `tail` and `git` route names
+`host: github.com` itself and its `methods`, and the tool has no outer bound. A `tail` route of a tool without a
+bound is taken as `path: "/**"` on its own `host`; `09 §3.4` has to say so (a `tail` route with no tool bound), or the
+LFS routes of github.com cannot be written.
 
 ### Roles
 
@@ -116,21 +130,41 @@ the body check the older seven writes did not have (FIX-348's follow-up, absorbe
 | `create_release` | same | `change_code` | POST `…/releases` | as 2.9.0 |
 | `create_commit_status` | same | `change_code` | POST `…/statuses/*` | as 2.9.0 |
 | `git_push` | same | `change_code` | `git: push`, GET and POST, `push_updates: no_delete` | §Pushes |
-| `git_lfs_push_batch`, `git_lfs_push_verify`, `git_lfs_push_lock`, `git_lfs_push_unlock` | `git_lfs_push` (four tails) | `change_code` | as 2.9.0 (upload batch with `when_body operation = upload`, verify, lock, unlock without force) | as 2.9.0, the card split per route |
+| `git_lfs_push_batch`, `git_lfs_push_verify`, `git_lfs_push_lock`, `git_lfs_push_unlock` | `git_lfs_push` (four tails) | `change_code` | four `tail` routes as 2.9.0 (upload batch with `when_body operation = upload`, verify, lock, unlock without force) | as 2.9.0, the card split per route |
 | `rerun_workflow_run`, `rerun_failed_jobs`, `cancel_workflow_run`, `dispatch_workflow` | same | `run_workflows` | as 2.9.0 | as 2.9.0; the card of the re-runs, the cancel and the dispatch gains the CI warning (§What stays) |
 | `merge_pull` | same | `merge` | PUT `…/pulls/*/merge` `[5]` | `commit_title`, `commit_message`, `sha`, `merge_method` strings; empty ok |
 | `delete_ref` | new | `delete_or_overwrite` | DELETE `…/git/refs/**` | no body; card: owner, repository, ref |
 | `update_ref_force` | new | `delete_or_overwrite` | PATCH `…/git/refs/**`, `when_body: {member: force, value: true}` | as `update_ref` |
 | `git_push_delete` | new | `delete_or_overwrite` | `git: push`, POST, `push_updates: delete_or_unreadable` | §Pushes |
-| `git_lfs_force_unlock` | same | `delete_or_overwrite` | the force-unlock tail | as 2.9.0 |
-| `other_changes` | new | `other_changes` | POST, PUT, PATCH, DELETE `/**` on the API host | raw card |
+| `git_lfs_force_unlock` | same | `delete_or_overwrite` | the force-unlock `tail` route | as 2.9.0 |
 | `other_changes_graphql` | new | `other_changes` | POST `/graphql`, `graphql: mutation`, no `graphql_fields` | raw card; §The GraphQL mutations |
-| 41 routes `gql_<field>` | `graphql_mutation` | the tools of the map below | POST `/graphql`, `graphql: mutation`, `graphql_fields: [field]` | §The GraphQL mutations |
+| `other_changes` | new | `other_changes` | POST, PUT, PATCH, DELETE `/**` on the API host | raw card; `json_only`, `empty_ok`, no `refuse_query`; `answer_drop` |
+| 41 routes `gql_<snake_case_field>` | `graphql_mutation` | the tools of the map below | POST `/graphql`, `graphql: mutation`, `graphql_fields: [field]` | §The GraphQL mutations |
+
+`other_changes_graphql` is declared **before** `other_changes` inside the tool: a first match inside a tool decides,
+and `/**` also covers `/graphql`, so a mutation document that no named route took must meet the GraphQL route
+first. (Every `POST /graphql` is a query or, on any doubt, a mutation, so none reaches the REST route.)
 
 `update_ref` and `update_ref_force`, and `delete_ref`, are new so that the REST ref routes have the same split as a
 push; `update_ref`'s `force` that is neither `true` nor `false` picks neither route and is refused. Each commit and
 ref write that was not tooled in 2.9.0 (a ref update, merging branches `POST /repos/*/*/merges`, update-branch,
 re-running one job, labels and milestones edits, reactions) falls to "Other changes", which always asks.
+
+### The linter's rules, checked (`09 §6`)
+
+`fallback_not_last`: `other_reads` and `other_changes` are the last tool of their group, and inside
+`other_changes` the GraphQL route is first. `fallback_path_not_family`: `/**` on the API host for the REST routes;
+the GraphQL fallback's `/graphql` is the exception named below. `fallback_number_segments` and
+`fallback_route_kind`: no `number_segments`, `git` or `tail` on a fallback route (a `graphql` one is allowed).
+`fallback_write_not_always` and `fallback_write_needs_raw_card`: `other_changes` is `approval: always` and both its
+routes have a raw card. `fallback_read_not_off`: `other_reads` is `default: off`. `fallback_needs_block_untooled`:
+`grants.block_untooled: true`. `fallback_shadows_route`: the first example of `other_reads` is a GET of
+`/repos/o/r/pages`, of `other_changes` a POST of `/repos/o/r/topics`, of `other_changes_graphql` a mutation of
+`transferIssue`; none is taken by a named route. `graphql_fields` only on routes with `graphql: mutation`, 1 field
+each. `tool_description_required`: every tool has its line. `role_not_nested`: the four roles, narrowest first.
+`route_id_*`: unique, snake_case, at most 64 characters, none equal to another tool's id. `push_updates_gap` and
+`push_updates_overlap`: one `no_delete` and one `delete_or_unreadable` push route per app and host.
+`replaces_duplicate` and `replaces_route_clash` are the relaxed rules above.
 
 ## Read families
 
@@ -145,12 +179,17 @@ selects the same read tool (`09`), so nothing is stepped around. What matters is
 | `read_workflows` | `/repos/*/*/actions/workflows/**`, `…/actions/runs/**`, `…/actions/jobs/**`, `…/actions/artifacts/**`, `…/check-runs/**`, `…/check-suites/**` | 26 operations: workflows, runs, attempts, jobs, logs (`…/logs`, which redirect to a signed address), artifacts and their download, check runs with annotations, check suites |
 | `look_up` | `/user`, `/user/repos`, `/installation/repositories`, `/repos/*/*` (exactly), `/users/*`, `/users/*/repos`, `/orgs/*`, `/orgs/*/repos`, `/search/repositories`, `/search/users`, `/rate_limit`, `/repositories`, `/user/orgs`, `/users/*/orgs` | 14 operations |
 
-**Answer reduction (to check).** The description's `repository` entity has a member `temp_clone_token`, in the
-repository answers (`/repos/*/*`, every repository list, search results) and in the repositories embedded in
-pulls, events and issues. Whether github.com or a given Enterprise Server fills it is to be checked (§To check);
-if it ever holds a value, the routes that return a repository drop the member at every depth, and so does
-`other_reads` (a gateway-wide drop on the whole app, since embedded repositories are everywhere). Until then it is
-a recorded risk, not a design.
+**Answer reduction.** The description's `repository` entity has a member `temp_clone_token`, in the repository
+answers (`/repos/*/*`, every repository list, search results) and in the repositories embedded in pulls, issues and
+events. Whether github.com or a given Enterprise Server ever fills it is to be checked (§To check), but the drop
+costs nothing where it is empty, so the routes that can return a repository carry **`answer_drop:
+[temp_clone_token]`** (`09`: removes the member at every depth of a JSON answer, a top-level array included):
+every route of `read_issues_pulls`, `search_code`, every route of `look_up`, `other_reads`, and the writes whose
+answer is an issue or a pull request (`create_issue`, `update_issue`, `create_pull`, `update_pull`,
+`request_reviewers`) and `other_changes` (creating or forking a repository answers with the entity). This is the
+only credential member found in an answer that a route of this app can return; every other one found
+(`secret`, the variables' `value`, `temp_download_token`, the registration tokens) is on a refused path. The
+`gql_…` routes answer GraphQL data, which has no such member.
 
 ### Reads that return secrets
 
@@ -172,11 +211,14 @@ Artifacts, workflow logs and release assets are allowed (as 2.9.0): their conten
 
 Checked first, under every grant and whatever credential wins, with the hardening of the tools (case, `%`-encoding,
 a double or trailing slash, and a `.json` or other suffix do not escape; GitHub reads a number by its leading
-digits, so numbers need no extra rule here). Reason `app_path_refused`. Each entry carries the **host** it applies
-to, `api.github.com` for `github` and `{instance}` for `github-ghes` with `/api/v3` before each pattern below;
-without it `/repos/foo/hooks/x` of the git host would be refused as a repository named `foo` of an account named
-`repos`. All = any method; writes = `[POST, PUT, PATCH, DELETE]`. **69 entries** per app (47 for all methods, 22
-for writes).
+digits, so numbers need no extra rule here). Reason `app_path_refused`. Each entry carries the optional `host` key
+(`09`), set to `api.github.com` for `github` and to `{instance}` for `github-ghes`, with `/api/v3` before each
+pattern below; without it `/repos/foo/hooks/x` of the git host would be refused as a repository named `foo` of an
+account named `repos`. All = any method; writes = `[POST, PUT, PATCH, DELETE]`. **69 entries** per app (47 for all
+methods, 22 for writes; above the 64 `09` allows today, so that limit is raised with this package). **Aurora's own
+reads are not agent requests** and `refuse.paths` does not apply to them: the connect probe, the lookups of a card
+and any check of a token's rights go out from the core with the person's credential, not through the gateway's
+matching.
 
 1. **Tokens and identities** (all): `/app/**`, `/app-manifests/**`, `/installation/token`, `/applications/**`,
    `/authorizations/**`, `/user/gpg_keys/**`, `/user/keys/**`, `/user/ssh_signing_keys/**`, `/users/*/keys`,
@@ -218,12 +260,16 @@ than the REST families; a person who wants less turns the tool off, and `gh` sto
 
 ## The GraphQL mutations
 
-A mutation document is matched by its **top-level field**. A named route has `graphql: mutation` and
+A route id is `[a-z][a-z0-9_]*`, so the id of a field's route is `gql_` and the field in snake_case (`addComment`:
+`gql_add_comment`; `enablePullRequestAutoMerge`: `gql_enable_pull_request_auto_merge`, the longest, 36
+characters). A mutation document is matched by its **top-level field**. A named route has `graphql: mutation` and
 `graphql_fields: [one field]`, and matches a document read for certain with exactly one operation whose selection
 is exactly that field (an alias does not rename it; several fields, several operations, a fragment at the top, or a
 document that cannot be read for certain match no named route). Every other mutation, and all of those doubts, are
-`other_changes_graphql`: always asks, document and variables shown whole. The fallback is declared after every named
-mutation route (the linter proves it).
+`other_changes_graphql`: always asks, document and variables shown whole (`whole: true` on the `variables` object
+renders it as compact JSON). The fallback is declared after every named mutation route (the linter proves it, and
+`fallback_not_last` holds because it is in the group's last tool). Its path `/graphql` is not a `**` family: that is
+`fallback_path_not_family`'s one exception, for a `graphql` route, which `09` has to state.
 
 Each named route sends `{query, operationName, variables}` only (`json_only`, `refuse_query`, `allow_keys: [query,
 operationName, variables]`; a batch array is refused) and has a card: title "make a GraphQL change: <words>",
@@ -233,7 +279,7 @@ fields **Change** (`source: words`), **Document** (`/query`, `whole: true`) and 
 The 41 fields, from the mutations the `gh` command sends (read from `api/*.go` and `pkg/cmd/**` of `cli/cli`,
 trunk, 2026-12-06: 66 distinct mutation fields: 40 mapped here, 26 not), plus `submitPullRequestReview` of the proposal:
 
-| Tool | Mutation fields (route `gql_<field>`) | `gh` commands |
+| Tool | Mutation fields (route `gql_<field in snake_case>`) | `gh` commands |
 |---|---|---|
 | `comment` (4) | `addComment`, `updateIssueComment`, `addDiscussionComment`, `updateDiscussionComment` | `issue comment`, `pr comment` (also `--edit-last`), discussions |
 | `change_issues` (18) | `createIssue`, `updateIssue`, `closeIssue`, `reopenIssue`, `addLabelsToLabelable`, `removeLabelsFromLabelable`, `replaceActorsForAssignable`, `updateIssueIssueType`, `pinIssue`, `unpinIssue`, `lockLockable`, `unlockLockable`, `addSubIssue`, `removeSubIssue`, `addBlockedBy`, `removeBlockedBy`, `createDiscussion`, `updateDiscussion` | `issue create`, `edit`, `close`, `reopen`, `pin`, `lock`; labels and assignees of `issue`/`pr edit` |
@@ -272,7 +318,8 @@ fallback.
 
 ## Pushes
 
-As in `26 §Pushes`, for `github.com` and Enterprise Server alike: `change_code` holds `git_push` (`git: push`,
+As in `26 §Pushes`, for `github.com` (host `github.com`) and Enterprise Server (`{instance}`, `except_path:
+"/api/**"`) alike: `change_code` holds `git_push` (`git: push`,
 GET and POST, `push_updates: no_delete`); `delete_or_overwrite` holds `git_push_delete` (POST, `push_updates:
 delete_or_unreadable`). The card of each is the owner and repository fields of 2.9.0 plus `{ label: Branches and
 tags, source: push_updates }`, and the fixed line "A forced update looks like any update; no file is shown."
@@ -281,8 +328,8 @@ tags, source: push_updates }`, and the fixed line "A forced update looks like an
 
 - Generated from the description (OpenAPI 3; no conversion) limited to the named routes and read families (about 131
   reads on github.com) and the named writes, never "Other" and never a refused path; the overlay of today's
-  `agent/github/operations.json` keeps its entries, naming the **route id** where it names a tool id (`24` fixes the
-  field). New entries: `delete_ref`, `update_ref`.
+  `agent/github/operations.json` keeps its entries, naming the **route id** in the field `route` where it names a tool id
+  (its `tool` follows from the route, `24 §3.5`). New entries: `delete_ref`, `update_ref`.
 - GraphQL: no operations file entry for a mutation (GraphQL is not listed in an operation index); the agent
   instructions say that `gh` works and which commands ask.
 - The agent instructions drop "any other path or method is refused" for the API host (it now reaches the fallbacks)
@@ -317,7 +364,8 @@ mutations) are reported in the upgrade comparison.
 Not verifiable from the description:
 
 1. Whether `temp_clone_token` is ever filled (github.com, and the supported Enterprise Server versions), as which
-   user, and so whether the answer reduction is needed.
+   user, and whether any other route returns a repository entity without `answer_drop` (the routes that carry it are
+   listed under Answer reduction).
 2. Every refused path with a different case, `%`-encoded letters, a double or trailing slash, and on Enterprise Server
    with `/api/v3` missing or doubled; that GitHub does not route `/repos/o/r/hooks` through another spelling.
 3. Each family: one GET per listed operation; no credential-bearing member in any answer of a named family (walk
@@ -330,7 +378,7 @@ Not verifiable from the description:
    `milestone` of issues, `committer` and `author` of a file write.
 6. Pushes: create, update and delete of a branch and a tag, several refs, push options, a signed push, an LFS push
    beside it, on github.com and on Enterprise Server.
-7. `connect_methods` on routes (`get_authenticated_user`, `list_installation_repos`): an installation token has no
-   user.
+7. `connect_methods` on routes (`get_authenticated_user`, `list_user_repos`, `list_installation_repos`): an
+   installation token has no user.
 8. That the GitHub App's installation token can use the families it is allowed (permissions differ per route).
 9. The description for the oldest supported Enterprise Server version imports within the operations limit.
