@@ -345,6 +345,109 @@ fn gitlab_1_20_0_adds_group_merge_requests_and_search_and_widens_nothing_else_of
     );
 }
 
+#[test]
+fn gitlab_2_0_0_converts_from_1_20_0() {
+    let old = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
+    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    assert_eq!(new.package.version, "2.0.0");
+    use aurora_registry::diff::Widening as W;
+    let w = widens(&old, &new);
+    // Every tool of 2.0.0 is new to a 1.20.0 install (the grants are converted by the upgrade,
+    // not diffed): the 14 tools, the 4 roles, and the old tool ids that are now routes.
+    let new_tools: Vec<&str> = w
+        .iter()
+        .filter_map(|x| match x {
+            W::NewTool { tool, .. } => Some(tool.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(new_tools.len(), 14, "{new_tools:?}");
+    for t in [
+        "merge",
+        "delete_or_overwrite",
+        "other_changes",
+        "other_reads",
+    ] {
+        assert!(new_tools.contains(&t), "{t}");
+    }
+    let mut roles: Vec<&str> = w
+        .iter()
+        .filter_map(|x| match x {
+            W::RoleAdded { role, .. } => Some(role.as_str()),
+            _ => None,
+        })
+        .collect();
+    roles.sort_unstable();
+    assert_eq!(roles, ["contributor", "maintainer", "reader", "reviewer"]);
+    // The four 1.x tools whose requests are spread over routes of several tools, or are
+    // `replaces`, are reported as gone.
+    let mut gone: Vec<&str> = w
+        .iter()
+        .filter_map(|x| match x {
+            W::ToolEscape {
+                tool,
+                removed: true,
+                ..
+            } => Some(tool.as_str()),
+            _ => None,
+        })
+        .collect();
+    gone.sort_unstable();
+    assert_eq!(
+        gone,
+        ["create_commit", "git_lfs_fetch", "git_lfs_push", "git_push"]
+    );
+    // A route that took an old tool's id is reported with it; one that is new in 2.0.0 sits in
+    // a tool that is new, which is what `NewTool` says.
+    let routes: Vec<&str> = w
+        .iter()
+        .filter_map(|x| match x {
+            W::RouteAdded { route, from, .. } => {
+                assert_eq!(from.as_deref(), Some(route.as_str()));
+                Some(route.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    for taken in [
+        "merge_merge_request",
+        "delete_branch",
+        "git_lfs_force_unlock",
+    ] {
+        assert!(routes.contains(&taken), "{taken}");
+    }
+    let shipped: Vec<&str> = new.apps[0]
+        .tools
+        .iter()
+        .flat_map(|t| [&t.read, &t.write])
+        .flatten()
+        .flat_map(|g| &g.items)
+        .flat_map(|t| &t.routes)
+        .filter_map(|r| r.id.as_deref())
+        .collect();
+    assert_eq!(shipped.len(), 106);
+    for added in [
+        "create_issue_discussion",
+        "play_job",
+        "retry_job",
+        "cancel_job",
+        "delete_tag",
+        "create_tag",
+        "create_release",
+        "git_push_delete",
+        "create_commit_force",
+    ] {
+        assert!(shipped.contains(&added), "{added} is a route of 2.0.0");
+        assert!(!routes.contains(&added), "{added} is new, not a renamed id");
+    }
+    // Nothing else is reported: no hook, egress or reach widening.
+    assert_eq!(
+        w.len(),
+        14 + 4 + routes.len() + 4,
+        "unexpected widenings: {w:?}"
+    );
+}
+
 /// (FIX-342) So does 1.16.0 on the four GitLab writes of files.
 #[test]
 fn gitlab_1_16_0_adds_file_warnings_and_replaces_1_15_0_without_widening() {
