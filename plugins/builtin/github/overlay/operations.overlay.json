@@ -1,0 +1,41 @@
+{
+  "format": "aurora.operations/1",
+  "operations": [
+    {
+      "id": "delete_ref",
+      "method": "DELETE",
+      "path": "/repos/{owner}/{repo}/git/refs/{ref}",
+      "summary": "Delete a branch or tag (a person approves it first, under Delete or overwrite)",
+      "tags": ["git"],
+      "params": [
+        { "name": "owner", "in": "path", "required": true, "type": "string", "description": "The account owner of the repository." },
+        { "name": "repo", "in": "path", "required": true, "type": "string", "description": "The name of the repository without the '.git' extension." },
+        { "name": "ref", "in": "path", "required": true, "type": "string", "description": "The reference without 'refs/': heads/<branch> or tags/<tag>." }
+      ],
+      "body": null,
+      "pagination": null,
+      "route": "delete_ref"
+    },
+    {
+      "id": "update_ref",
+      "method": "PATCH",
+      "path": "/repos/{owner}/{repo}/git/refs/{ref}",
+      "summary": "Move a branch to another commit (a tag is moved with a person's approval, under Delete or overwrite, and so is a move with force)",
+      "tags": ["git"],
+      "params": [
+        { "name": "owner", "in": "path", "required": true, "type": "string", "description": "The account owner of the repository." },
+        { "name": "repo", "in": "path", "required": true, "type": "string", "description": "The name of the repository without the '.git' extension." },
+        { "name": "ref", "in": "path", "required": true, "type": "string", "description": "The reference without 'refs/': heads/<branch> or tags/<tag>." }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "sha", "required": true, "type": "string", "description": "The commit the ref points to afterwards." },
+          { "name": "force", "required": false, "type": "boolean", "description": "Move to a commit that is not a descendant of the current one. Needs a person's approval." }
+        ]
+      },
+      "pagination": null,
+      "route": "update_ref"
+    }
+  ]
+}

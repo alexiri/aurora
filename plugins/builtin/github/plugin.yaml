@@ -1,6 +1,6 @@
 package:
   id: github
-  version: 2.9.0
+  version: 3.0.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -200,81 +200,174 @@ apps:
       stale_codes:
         - { status: 401, body_contains: Bad credentials }
       reauth_codes: [bad_refresh_token]
-    # A request that matches no tool here is refused under every grant, full ones too: it has no
-    # card that says what it does and no rule can name it.
+    # Every request must match a route of a tool below, under a `full` grant too: what is no
+    # route (GitHub's web pages, dumb-HTTP git, a path no tool names) is refused. What is a path
+    # of the API and no named route goes to the two fallback tools: "Other reads" (off until a
+    # person turns it on) and "Other changes" (asks every time, with the raw request).
     grants:
       block_untooled: true
-    # GitHub reads a number by its leading digits (`…/pulls/1abc` is pull request 1), so where
-    # the path of a write holds one (`number_segments`) only plain digits select it.
+    # `paths` are what no tool of this app is ever sent, whatever the grant: tokens and
+    # identities, the instance's administration, the secrets kept in settings, and who may do
+    # what. A person does these in GitHub. `host` keeps them to the API host: the git host has
+    # repositories named like these folders. All = every method; writes leave the read to
+    # "Look up" or "Other reads".
+    refuse:
+      message: "Access, tokens, secrets, hooks, settings and administration are for a person in GitHub."
+      paths:
+        # 1. Tokens and identities
+        - { host: api.github.com, methods: &all [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS], path: "/app/**" }
+        - { host: api.github.com, methods: *all, path: "/app-manifests/**" }
+        - { host: api.github.com, methods: *all, path: /installation/token }
+        - { host: api.github.com, methods: *all, path: "/applications/**" }
+        - { host: api.github.com, methods: *all, path: "/authorizations/**" }
+        - { host: api.github.com, methods: *all, path: "/user/gpg_keys/**" }
+        - { host: api.github.com, methods: *all, path: "/user/keys/**" }
+        - { host: api.github.com, methods: *all, path: "/user/ssh_signing_keys/**" }
+        - { host: api.github.com, methods: *all, path: "/users/*/keys" }
+        - { host: api.github.com, methods: *all, path: "/users/*/gpg_keys" }
+        - { host: api.github.com, methods: *all, path: "/users/*/ssh_signing_keys" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/personal-access-tokens/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/personal-access-token-requests/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/credential-authorizations/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/keys/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/actions/runners/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/actions/runners/**" }
+        - { host: api.github.com, methods: *all, path: "/enterprises/**" }
+        # 2. Instance administration
+        - { host: api.github.com, methods: *all, path: "/admin/**" }
+        - { host: api.github.com, methods: *all, path: "/enterprise/**" }
+        - { host: api.github.com, methods: *all, path: "/setup/**" }
+        - { host: api.github.com, methods: *all, path: "/manage/**" }
+        - { host: api.github.com, methods: *all, path: "/scim/**" }
+        - { host: api.github.com, methods: *all, path: "/users/*/site_admin" }
+        - { host: api.github.com, methods: *all, path: "/users/*/suspended" }
+        # 3. Secrets in settings
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/actions/secrets/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/actions/variables/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/actions/organization-secrets" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/actions/organization-variables" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/dependabot/secrets/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/codespaces/secrets/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/environments/*/secrets/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/environments/*/variables/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/agents/secrets/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/agents/variables/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/actions/secrets/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/actions/variables/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/dependabot/secrets/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/codespaces/secrets/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/private-registries/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/agents/secrets/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/agents/variables/**" }
+        - { host: api.github.com, methods: *all, path: "/user/codespaces/secrets/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/hooks/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/hooks/**" }
+        - { host: api.github.com, methods: *all, path: "/repos/*/*/secret-scanning/**" }
+        - { host: api.github.com, methods: *all, path: "/orgs/*/secret-scanning/**" }
+        # 4. Who may do what (writes)
+        - { host: api.github.com, methods: &writes [POST, PUT, PATCH, DELETE], path: "/repos/*/*/collaborators/**" }
+        - { host: api.github.com, methods: *writes, path: "/repos/*/*/invitations/**" }
+        - { host: api.github.com, methods: *writes, path: "/repos/*/*/branches/*/protection/**" }
+        - { host: api.github.com, methods: *writes, path: "/repos/*/*/rulesets/**" }
+        - { host: api.github.com, methods: *writes, path: "/repos/*/*/transfer" }
+        - { host: api.github.com, methods: *writes, path: "/repos/*/*/actions/permissions/**" }
+        - { host: api.github.com, methods: *writes, path: "/repos/*/*/environments/**" }
+        - { host: api.github.com, methods: *writes, path: "/repos/*/*/import/**" }
+        - { host: api.github.com, methods: *writes, path: "/repos/*/*" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/rulesets/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/members/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/memberships/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/teams/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/invitations/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/outside_collaborators/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/organization-roles/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/custom-repository-roles/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/security-managers/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/actions/permissions/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*/actions/runner-groups/**" }
+        - { host: api.github.com, methods: *writes, path: "/orgs/*" }
+        - { host: api.github.com, methods: *writes, path: "/teams/**" }
+    # A tool is what a person decides about; its routes are the request shapes. The REST and
+    # GraphQL routes are on api.github.com; git and Git LFS are on github.com, so each of those
+    # routes names its host and no tool has an outer bound on the host.
+    #
+    # GitHub reads a number by its leading digits (`…/pulls/1abc` is pull request 1), so where a
+    # write's path holds one (`number_segments`) only plain digits match. A read family has no
+    # such check: a suffixed number reads the same thing.
+    #
+    # A GraphQL change is one route per field (`gql_<field>`): it matches only a document read
+    # for certain as one operation of exactly that one field. Any other mutation document
+    # (several fields, an alias beside, a fragment, a document that cannot be read) is "Other
+    # changes". `mergePullRequest` is Merge, never Comment.
     tools:
       read:
         items:
-          # Acting as a user: an installation token has no user, so these two exist only for the
-          # OAuth and personal-token methods; `list_installation_repos` only for the GitHub App.
-          - { id: get_authenticated_user, description: "Shows the GitHub account Aurora is connected as.", name: Get the connected user, host: api.github.com, path: /user, methods: [GET], connect_methods: [token, oauth, oauth_app] }
-          - { id: list_user_repos, description: "Lists your repositories.", name: List your repositories, host: api.github.com, path: /user/repos, methods: [GET], connect_methods: [token, oauth, oauth_app] }
-          - { id: list_installation_repos, description: "Lists the repositories the GitHub App is installed on.", name: List repositories of the installation, host: api.github.com, path: /installation/repositories, methods: [GET], connect_methods: [github_app] }
-          - { id: get_repo, description: "Reads one repository's details.", name: Get a repository, host: api.github.com, path: "/repos/*/*", methods: [GET] }
-          - { id: list_issues, description: "Lists the issues of a repository.", name: List issues, host: api.github.com, path: "/repos/*/*/issues", methods: [GET] }
-          - { id: get_issue, description: "Reads one issue.", name: Get an issue, host: api.github.com, path: "/repos/*/*/issues/*", methods: [GET] }
-          - { id: list_issue_comments, description: "Lists the comments on an issue or pull request.", name: List issue and pull request comments, host: api.github.com, path: "/repos/*/*/issues/*/comments", methods: [GET] }
-          - { id: list_pulls, description: "Lists the pull requests of a repository.", name: List pull requests, host: api.github.com, path: "/repos/*/*/pulls", methods: [GET] }
-          - { id: get_pull, description: "Reads one pull request.", name: Get a pull request, host: api.github.com, path: "/repos/*/*/pulls/*", methods: [GET] }
-          - { id: list_pull_files, description: "Lists the files a pull request changes.", name: List pull request files, host: api.github.com, path: "/repos/*/*/pulls/*/files", methods: [GET] }
-          - { id: get_contents, description: "Reads a file or folder of a repository.", name: Get repository contents, host: api.github.com, path: "/repos/*/*/contents/**", methods: [GET] }
-          - { id: list_commits, description: "Lists the commits of a repository.", name: List commits, host: api.github.com, path: "/repos/*/*/commits", methods: [GET] }
-          - { id: search_issues, description: "Searches issues and pull requests.", name: Search issues and pull requests, host: api.github.com, path: /search/issues, methods: [GET] }
-          - { id: search_code, description: "Searches the code of repositories.", name: Search code, host: api.github.com, path: /search/code, methods: [GET] }
-          - { id: graphql_query, description: "Runs a read-only GraphQL query against GitHub.", name: GraphQL query, host: api.github.com, path: /graphql, methods: [POST], graphql: query }
-          - { id: git_fetch, description: "Clones or fetches a repository over HTTPS.", name: Clone and fetch over HTTPS, host: github.com, path: "/*/*/**", methods: [GET, POST], git: fetch }
-          - { id: search_repositories, description: "Searches repositories.", name: Search repositories, host: api.github.com, path: /search/repositories, methods: [GET] }
-          - { id: search_commits, description: "Searches commits.", name: Search commits, host: api.github.com, path: /search/commits, methods: [GET] }
-          - { id: search_users, description: "Searches users and organizations.", name: Search users, host: api.github.com, path: /search/users, methods: [GET] }
-          - { id: get_user, description: "Reads a user's public profile.", name: Get a user, host: api.github.com, path: "/users/*", methods: [GET] }
-          - { id: list_user_public_repos, description: "Lists a user's repositories.", name: List a user's repositories, host: api.github.com, path: "/users/*/repos", methods: [GET] }
-          - { id: get_org, description: "Reads an organization's profile.", name: Get an organization, host: api.github.com, path: "/orgs/*", methods: [GET] }
-          - { id: list_org_repos, description: "Lists an organization's repositories.", name: List an organization's repositories, host: api.github.com, path: "/orgs/*/repos", methods: [GET] }
-          - { id: get_rate_limit, description: "Shows how many requests are left before GitHub limits them.", name: Check the rate limit, host: api.github.com, path: /rate_limit, methods: [GET] }
-          - { id: list_branches, description: "Lists the branches of a repository and reads one of them.", name: Read branches, host: api.github.com, path: "/repos/*/*/branches/**", methods: [GET] }
-          - { id: list_tags, description: "Lists the tags of a repository.", name: List tags, host: api.github.com, path: "/repos/*/*/tags", methods: [GET] }
-          - { id: get_commit, description: "Reads one commit, with its checks, statuses, comments and pull requests.", name: Get a commit and its checks, host: api.github.com, path: "/repos/*/*/commits/*/**", methods: [GET] }
-          - { id: compare_commits, description: "Compares two branches, tags or commits.", name: Compare commits, host: api.github.com, path: "/repos/*/*/compare/**", methods: [GET] }
-          - { id: get_git_objects, description: "Reads references, commits, trees, blobs and tags of a repository's Git data.", name: Read Git references and objects, host: api.github.com, path: "/repos/*/*/git/**", methods: [GET] }
-          - { id: get_check_runs, description: "Reads a check run and its annotations.", name: Get a check run, host: api.github.com, path: "/repos/*/*/check-runs/**", methods: [GET] }
-          - { id: get_check_suites, description: "Reads a check suite and its check runs.", name: Get a check suite, host: api.github.com, path: "/repos/*/*/check-suites/**", methods: [GET] }
-          - { id: get_readme, description: "Reads a repository's README.", name: Get the README, host: api.github.com, path: "/repos/*/*/readme/**", methods: [GET] }
-          - { id: list_labels, description: "Lists the labels of a repository and reads one of them.", name: Read labels, host: api.github.com, path: "/repos/*/*/labels/**", methods: [GET] }
-          - { id: list_milestones, description: "Lists the milestones of a repository and reads one of them.", name: Read milestones, host: api.github.com, path: "/repos/*/*/milestones/**", methods: [GET] }
-          - { id: list_releases, description: "Reads releases and downloads their files.", name: Read releases, host: api.github.com, path: "/repos/*/*/releases/**", methods: [GET] }
-          - { id: list_issue_events, description: "Lists what happened to an issue or pull request.", name: List issue events, host: api.github.com, path: "/repos/*/*/issues/*/events", methods: [GET] }
-          - { id: get_issue_timeline, description: "Reads the timeline of an issue or pull request.", name: Get an issue timeline, host: api.github.com, path: "/repos/*/*/issues/*/timeline", methods: [GET] }
-          - { id: list_issue_labels, description: "Lists the labels on an issue or pull request.", name: List the labels on an issue, host: api.github.com, path: "/repos/*/*/issues/*/labels", methods: [GET] }
-          - { id: list_repo_issue_comments, description: "Reads one issue or pull request comment by its number.", name: Get an issue comment, host: api.github.com, path: "/repos/*/*/issues/comments/*", methods: [GET] }
-          - { id: list_pull_reviews, description: "Lists the reviews of a pull request, with their comments.", name: Read pull request reviews, host: api.github.com, path: "/repos/*/*/pulls/*/reviews/**", methods: [GET] }
-          - { id: list_pull_review_comments, description: "Lists the comments on the lines of a pull request.", name: List pull request line comments, host: api.github.com, path: "/repos/*/*/pulls/*/comments", methods: [GET] }
-          - { id: list_repo_review_comments, description: "Reads one comment on a line of a pull request by its number.", name: Get a pull request line comment, host: api.github.com, path: "/repos/*/*/pulls/comments/*", methods: [GET] }
-          - { id: list_pull_commits, description: "Lists the commits of a pull request.", name: List pull request commits, host: api.github.com, path: "/repos/*/*/pulls/*/commits", methods: [GET] }
-          - { id: list_requested_reviewers, description: "Lists who was asked to review a pull request.", name: List requested reviewers, host: api.github.com, path: "/repos/*/*/pulls/*/requested_reviewers", methods: [GET] }
-          - { id: get_pull_merge_status, description: "Says whether a pull request was merged.", name: Check whether a pull request was merged, host: api.github.com, path: "/repos/*/*/pulls/*/merge", methods: [GET] }
-          - { id: list_workflows, description: "Lists Actions workflows and the runs of one of them.", name: Read Actions workflows, host: api.github.com, path: "/repos/*/*/actions/workflows/**", methods: [GET] }
-          - { id: list_workflow_runs, description: "Reads Actions runs, their jobs, artifacts and logs.", name: Read Actions runs, host: api.github.com, path: "/repos/*/*/actions/runs/**", methods: [GET] }
-          - { id: get_workflow_job, description: "Reads an Actions job and its log.", name: Read Actions jobs and logs, host: api.github.com, path: "/repos/*/*/actions/jobs/**", methods: [GET] }
-          - { id: list_artifacts, description: "Lists Actions artifacts and downloads them.", name: Read Actions artifacts, host: api.github.com, path: "/repos/*/*/actions/artifacts/**", methods: [GET] }
-          # Git LFS (https://github.com/git-lfs/git-lfs/tree/main/docs/api): the batch request
-          # on one address says in its body whether it downloads or uploads, and only that
-          # member picks the tool (`when_body`). The batch answer is passed on without any
-          # header that holds a credential: the gateway adds the connection's own where an
-          # object is on this host. GitHub keeps objects on other hosts, which no tool of this
-          # app covers: their signed download addresses are reached without a credential, as
-          # the workspace's rules for those hosts allow.
-          - id: git_lfs_fetch
-            description: "Downloads Git LFS files over HTTPS and lists file locks."
-            name: Download Git LFS files
-            host: github.com
+          - id: read_issues_pulls
+            name: Read issues and pull requests
+            description: "Reads issues, pull requests, their comments, reviews, files, labels, milestones and issue searches, and your own lists."
+            host: api.github.com
+            path: "/**"
+            methods: [GET]
+            routes:
+              - { id: list_issues, path: "/repos/*/*/issues", methods: [GET], answer_drop: &drop_clone_token [temp_clone_token] }
+              - { id: get_issue, path: "/repos/*/*/issues/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_issue_comments, path: "/repos/*/*/issues/*/comments", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_pulls, path: "/repos/*/*/pulls", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_pull, path: "/repos/*/*/pulls/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_pull_files, path: "/repos/*/*/pulls/*/files", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: search_issues, path: /search/issues, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_labels, path: "/repos/*/*/labels/**", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_milestones, path: "/repos/*/*/milestones/**", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_issue_events, path: "/repos/*/*/issues/*/events", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_issue_timeline, path: "/repos/*/*/issues/*/timeline", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_issue_labels, path: "/repos/*/*/issues/*/labels", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_repo_issue_comments, path: "/repos/*/*/issues/comments/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_pull_reviews, path: "/repos/*/*/pulls/*/reviews/**", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_pull_review_comments, path: "/repos/*/*/pulls/*/comments", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_repo_review_comments, path: "/repos/*/*/pulls/comments/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_pull_commits, path: "/repos/*/*/pulls/*/commits", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_requested_reviewers, path: "/repos/*/*/pulls/*/requested_reviewers", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_pull_merge_status, path: "/repos/*/*/pulls/*/merge", methods: [GET], answer_drop: *drop_clone_token }
+              # The families take what the named routes above do not: anything GitHub adds under
+              # them works the day it is added.
+              - { id: issues_family, path: "/repos/*/*/issues/**", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: pulls_family, path: "/repos/*/*/pulls/**", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: issues_account, path: /issues, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: issues_user, path: /user/issues, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: issues_org, path: "/orgs/*/issues", methods: [GET], answer_drop: *drop_clone_token }
+          # The whole repository is read by families; the named routes only give the operations
+          # index and the log their names. Git LFS is one address for downloads and uploads: the
+          # body's `operation` says which, sent as Git LFS's own JSON type and with no query string.
+          # The batch answer is passed on without any header that holds a credential: the gateway
+          # adds the connection's own where an object is on this host. GitHub keeps objects on
+          # other hosts, which no tool of this app covers: their signed download addresses are
+          # reached without a credential, as the workspace's rules for those hosts allow.
+          - id: read_code
+            name: Read code
+            description: "Reads a repository's files, README, commits, Git data, branches, tags, releases and comparisons; searches code and commits; clones and fetches over HTTPS; downloads Git LFS files."
+            host: api.github.com
             path: "/**"
             methods: [GET, POST]
+            replaces: [git_lfs_fetch]
             routes:
-              - tail: "*.git/info/lfs/objects/batch"
+              - { id: get_contents, path: "/repos/*/*/contents/**", methods: [GET] }
+              - { id: list_commits, path: "/repos/*/*/commits", methods: [GET] }
+              - { id: search_code, path: /search/code, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: git_fetch, host: github.com, path: "/*/*/**", methods: [GET, POST], git: fetch }
+              - { id: list_branches, path: "/repos/*/*/branches/**", methods: [GET] }
+              - { id: list_tags, path: "/repos/*/*/tags", methods: [GET] }
+              - { id: get_commit, path: "/repos/*/*/commits/*/**", methods: [GET] }
+              - { id: compare_commits, path: "/repos/*/*/compare/**", methods: [GET] }
+              - { id: get_git_objects, path: "/repos/*/*/git/**", methods: [GET] }
+              - { id: get_readme, path: "/repos/*/*/readme/**", methods: [GET] }
+              - { id: list_releases, path: "/repos/*/*/releases/**", methods: [GET] }
+              - { id: search_commits, path: /search/commits, methods: [GET] }
+              - { id: comments_family, path: "/repos/*/*/comments/**", methods: [GET] }
+              - { id: tarball_family, path: "/repos/*/*/tarball/**", methods: [GET] }
+              - { id: zipball_family, path: "/repos/*/*/zipball/**", methods: [GET] }
+              - id: git_lfs_fetch_batch
+                host: github.com
+                tail: "*.git/info/lfs/objects/batch"
                 methods: [POST]
                 when_body: { member: operation, value: download }
                 refuse_query: true
@@ -289,10 +382,12 @@ apps:
                       error: { code: number, message: string }
                       actions:
                         download: { href: url, expires_at: string, expires_in: number }
-              - { tail: "*.git/info/lfs/locks", methods: [GET] }
+              - { id: git_lfs_fetch_locks, host: github.com, tail: "*.git/info/lfs/locks", methods: [GET] }
               # Which locks are this account's and which are others': a question, sent by
               # `POST`, that changes nothing.
-              - tail: "*.git/info/lfs/locks/verify"
+              - id: git_lfs_fetch_locks_verify
+                host: github.com
+                tail: "*.git/info/lfs/locks/verify"
                 methods: [POST]
                 refuse_query: true
                 body_check: &lfs_verify_locks
@@ -301,174 +396,181 @@ apps:
                   allow_keys: [cursor, limit, ref]
                   kinds: { cursor: [string], limit: [integer] }
                   only_keys: { ref: [name] }
+          - id: read_workflows
+            name: Read workflows and checks
+            description: "Reads Actions workflows, runs, jobs, logs and artifacts, and check runs and suites."
+            host: api.github.com
+            path: "/**"
+            methods: [GET]
+            routes:
+              - { id: get_check_runs, path: "/repos/*/*/check-runs/**", methods: [GET] }
+              - { id: get_check_suites, path: "/repos/*/*/check-suites/**", methods: [GET] }
+              - { id: list_workflows, path: "/repos/*/*/actions/workflows/**", methods: [GET] }
+              - { id: list_workflow_runs, path: "/repos/*/*/actions/runs/**", methods: [GET] }
+              - { id: get_workflow_job, path: "/repos/*/*/actions/jobs/**", methods: [GET] }
+              - { id: list_artifacts, path: "/repos/*/*/actions/artifacts/**", methods: [GET] }
+          # Acting as a user: an installation token has no user, so `/user` and `/user/repos`
+          # exist only for the OAuth and personal-token methods, `list_installation_repos` only
+          # for the GitHub App. A repository answer can carry `temp_clone_token`: dropped.
+          - id: look_up
+            name: Look up people, organizations and repositories
+            description: "Shows the connected account, users, organizations, repositories and their lists, repository and user searches, and the rate limit."
+            host: api.github.com
+            path: "/**"
+            methods: [GET]
+            routes:
+              - { id: get_authenticated_user, path: /user, methods: [GET], connect_methods: [token, oauth, oauth_app], answer_drop: *drop_clone_token }
+              - { id: list_user_repos, path: /user/repos, methods: [GET], connect_methods: [token, oauth, oauth_app], answer_drop: *drop_clone_token }
+              - { id: list_installation_repos, path: /installation/repositories, methods: [GET], connect_methods: [github_app], answer_drop: *drop_clone_token }
+              - { id: get_repo, path: "/repos/*/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: search_repositories, path: /search/repositories, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: search_users, path: /search/users, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_user, path: "/users/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_user_public_repos, path: "/users/*/repos", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_org, path: "/orgs/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_org_repos, path: "/orgs/*/repos", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_rate_limit, path: /rate_limit, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_public_repos, path: /repositories, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: user_orgs, path: /user/orgs, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: users_orgs, path: "/users/*/orgs", methods: [GET], answer_drop: *drop_clone_token }
+          # One query reads issues, code and checks at once, so queries cannot be split by what
+          # they read: this one line lifts the limit of the read lines above. It takes only a
+          # document read for certain as queries.
+          - id: graphql_queries
+            name: Read anything the account can read
+            description: "Lets the agent ask GitHub's query API (GraphQL) for anything the connected account can read, in one request. The gh command needs it. While this is allowed, the read lines above do not limit what the agent reads."
+            host: api.github.com
+            path: /graphql
+            methods: [POST]
+            routes:
+              - { id: graphql_query, path: /graphql, methods: [POST], graphql: query }
+          # Off unless a person names it: no whole-connection allow covers it.
+          - id: other_reads
+            name: Other reads
+            description: "Any other read under the GitHub API that is not refused. Off unless a rule names it."
+            host: api.github.com
+            path: "/**"
+            methods: [GET]
+            default: off
+            fallback: true
+            routes:
+              - { id: other_reads, path: "/**", methods: [GET], answer_drop: *drop_clone_token }
       write:
         items:
-          - { id: create_issue, description: "Opens a new issue.", name: Create an issue, host: api.github.com, path: "/repos/*/*/issues", methods: [POST] }
-          - { id: update_issue, description: "Edits or closes an issue.", name: Update or close an issue, host: api.github.com, path: "/repos/*/*/issues/*", number_segments: [5], methods: [PATCH] }
-          - { id: create_issue_comment, description: "Adds a comment to an issue or pull request.", name: Comment on an issue or pull request, host: api.github.com, path: "/repos/*/*/issues/*/comments", number_segments: [5], methods: [POST] }
-          - { id: create_pull, description: "Opens a pull request.", name: Create a pull request, host: api.github.com, path: "/repos/*/*/pulls", methods: [POST] }
-          - { id: merge_pull, description: "Merges a pull request.", name: Merge a pull request, host: api.github.com, path: "/repos/*/*/pulls/*/merge", number_segments: [5], methods: [PUT] }
-          - { id: write_contents, description: "Creates, changes or deletes a file in a repository.", name: "Create, change or delete a repository file", host: api.github.com, path: "/repos/*/*/contents/**", methods: [PUT, DELETE] }
-          - { id: create_ref, description: "Creates a branch or tag.", name: Create a branch or tag, host: api.github.com, path: "/repos/*/*/git/refs", methods: [POST] }
-          - { id: graphql_mutation, description: "Runs a GraphQL mutation, a change made through GitHub's GraphQL API.", name: GraphQL mutation, host: api.github.com, path: /graphql, methods: [POST], graphql: mutation }
-          - { id: git_push, description: "Pushes commits to a repository over HTTPS.", name: Push code over HTTPS, host: github.com, path: "/*/*/**", methods: [GET, POST], git: push }
-          # These writes send one JSON body and no query string, holding only the members
-          # their card shows, so a card never shows less than is sent.
-          - id: update_pull
-            description: "Changes a pull request: its title, description, state or the branch it merges into."
-            name: Update a pull request
+          # Every named write sends one JSON body and no query string, holding only the members
+          # its card shows, so a card never shows less than is sent.
+          - id: comment
+            name: Comment
+            description: "Comments on issues and pull requests, on lines of a pull request, and replies."
             host: api.github.com
-            path: "/repos/*/*/pulls/*"
-            number_segments: [5]
-            methods: [PATCH]
-            refuse_query: true
-            body_check: &update_pull_body
-              json_only: true
-              allow_keys: [title, body, state, base, maintainer_can_modify]
-              kinds: { title: [string], body: [string], state: [string], base: [string], maintainer_can_modify: [boolean] }
-          - id: create_pull_review
-            description: "Reviews a pull request: approves it, asks for changes or comments."
-            name: Review a pull request
-            host: api.github.com
-            path: "/repos/*/*/pulls/*/reviews"
-            number_segments: [5]
-            methods: [POST]
-            refuse_query: true
-            body_check: &review_body
-              json_only: true
-              allow_keys: [event, body, commit_id]
-              kinds: { event: [string], body: [string], commit_id: [string] }
-          - id: submit_pull_review
-            description: "Submits a review that was started and not yet sent."
-            name: Submit a pending review
-            host: api.github.com
-            path: "/repos/*/*/pulls/*/reviews/*/events"
-            number_segments: [5, 7]
-            methods: [POST]
-            refuse_query: true
-            body_check: &submit_review_body
-              json_only: true
-              allow_keys: [event, body]
-              kinds: { event: [string], body: [string] }
-          - id: create_pull_review_comment
-            description: "Comments on a line or a file of a pull request."
-            name: Comment on a line of a pull request
-            host: api.github.com
-            path: "/repos/*/*/pulls/*/comments"
-            number_segments: [5]
-            methods: [POST]
-            refuse_query: true
-            body_check: &line_comment_body
-              json_only: true
-              allow_keys: [body, commit_id, path, line, side, start_line, start_side, position, subject_type, in_reply_to]
-              kinds: { body: [string], commit_id: [string], path: [string], line: [integer], side: [string], start_line: [integer], start_side: [string], position: [integer], subject_type: [string], in_reply_to: [integer] }
-          - id: reply_pull_review_comment
-            description: "Replies to a comment on a line of a pull request."
-            name: Reply to a pull request line comment
-            host: api.github.com
-            path: "/repos/*/*/pulls/*/comments/*/replies"
-            number_segments: [5, 7]
-            methods: [POST]
-            refuse_query: true
-            body_check: &reply_body
-              json_only: true
-              allow_keys: [body]
-              kinds: { body: [string] }
-          - id: add_issue_labels
-            description: "Adds labels to an issue or pull request."
-            name: Add labels
-            host: api.github.com
-            path: "/repos/*/*/issues/*/labels"
-            number_segments: [5]
-            methods: [POST]
-            refuse_query: true
-            body_check: &labels_body
-              json_only: true
-              allow_keys: [labels]
-              kinds: { labels: [strings] }
-          - { id: remove_issue_label, description: "Removes one label from an issue or pull request.", name: Remove a label, host: api.github.com, path: "/repos/*/*/issues/*/labels/*", number_segments: [5], methods: [DELETE], refuse_query: true, body_check: &no_body { refuse_body: true } }
-          - id: request_reviewers
-            description: "Asks people or teams to review a pull request."
-            name: Request reviewers
-            host: api.github.com
-            path: "/repos/*/*/pulls/*/requested_reviewers"
-            number_segments: [5]
-            methods: [POST]
-            refuse_query: true
-            body_check: &reviewers_body
-              json_only: true
-              allow_keys: [reviewers, team_reviewers]
-              kinds: { reviewers: [strings], team_reviewers: [strings] }
-          - id: rerun_workflow_run
-            description: "Runs all jobs of an Actions run again."
-            name: Re-run an Actions run
-            host: api.github.com
-            path: "/repos/*/*/actions/runs/*/rerun"
-            number_segments: [6]
-            methods: [POST]
-            refuse_query: true
-            body_check: &rerun_body
-              json_only: true
-              empty_ok: true
-              allow_keys: [enable_debug_logging]
-              kinds: { enable_debug_logging: [boolean] }
-          - id: rerun_failed_jobs
-            description: "Runs the failed jobs of an Actions run again."
-            name: Re-run the failed jobs
-            host: api.github.com
-            path: "/repos/*/*/actions/runs/*/rerun-failed-jobs"
-            number_segments: [6]
-            methods: [POST]
-            refuse_query: true
-            body_check: *rerun_body
-          - { id: cancel_workflow_run, description: "Cancels an Actions run that is in progress.", name: Cancel an Actions run, host: api.github.com, path: "/repos/*/*/actions/runs/*/cancel", number_segments: [6], methods: [POST], refuse_query: true, body_check: *no_body }
-          - id: dispatch_workflow
-            description: "Starts an Actions workflow on a branch or tag, with its inputs."
-            name: Start an Actions workflow
-            host: api.github.com
-            path: "/repos/*/*/actions/workflows/*/dispatches"
-            methods: [POST]
-            refuse_query: true
-            body_check: &dispatch_body
-              json_only: true
-              allow_keys: [ref, inputs]
-              kinds: { ref: [string] }
-          - id: create_release
-            description: "Creates a release, and the tag for it where there is none."
-            name: Create a release
-            host: api.github.com
-            path: "/repos/*/*/releases"
-            methods: [POST]
-            refuse_query: true
-            body_check: &release_body
-              json_only: true
-              allow_keys: [tag_name, target_commitish, name, body, draft, prerelease, make_latest, generate_release_notes, discussion_category_name]
-              kinds: { tag_name: [string], target_commitish: [string], name: [string], body: [string], draft: [boolean], prerelease: [boolean], make_latest: [string], generate_release_notes: [boolean], discussion_category_name: [string] }
-          - id: create_commit_status
-            description: "Reports a check's result on a commit."
-            name: Set a commit status
-            host: api.github.com
-            path: "/repos/*/*/statuses/*"
-            methods: [POST]
-            refuse_query: true
-            body_check: &status_body
-              json_only: true
-              allow_keys: [state, context, description, target_url]
-              kinds: { state: [string], context: [string], description: [string], target_url: [string] }
-          # Beside `git_push`: what `git lfs` writes. Only the members it sends, so that the
-          # card shows what the request does.
-          - id: git_lfs_push
-            description: "Uploads Git LFS files over HTTPS, locks files and releases this account's own locks."
-            name: Upload Git LFS files and lock files
-            host: github.com
             path: "/**"
             methods: [POST]
             routes:
-              - tail: "*.git/info/lfs/objects/batch"
+              - { id: create_issue_comment, path: "/repos/*/*/issues/*/comments", number_segments: [5], methods: [POST], refuse_query: true, body_check: &comment_body { json_only: true, allow_keys: [body], kinds: { body: [string] } } }
+              - { id: create_pull_review_comment, path: "/repos/*/*/pulls/*/comments", number_segments: [5], methods: [POST], refuse_query: true, body_check: &line_comment_body { json_only: true, allow_keys: [body, commit_id, path, line, side, start_line, start_side, position, subject_type, in_reply_to], kinds: { body: [string], commit_id: [string], path: [string], line: [integer], side: [string], start_line: [integer], start_side: [string], position: [integer], subject_type: [string], in_reply_to: [integer] } } }
+              - { id: reply_pull_review_comment, path: "/repos/*/*/pulls/*/comments/*/replies", number_segments: [5, 7], methods: [POST], refuse_query: true, body_check: &reply_body { json_only: true, allow_keys: [body], kinds: { body: [string] } } }
+              - { id: gql_add_comment, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [addComment], refuse_query: true, body_check: &gql_body { json_only: true, allow_keys: [query, operationName, variables], kinds: { query: [string], operationName: [string] } } }
+              - { id: gql_update_issue_comment, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [updateIssueComment], refuse_query: true, body_check: *gql_body }
+              - { id: gql_add_discussion_comment, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [addDiscussionComment], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_discussion_comment, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [updateDiscussionComment], refuse_query: true, body_check: *gql_body }
+          - id: change_issues
+            name: Change issues
+            description: "Opens, edits and closes issues; adds and removes labels."
+            host: api.github.com
+            path: "/**"
+            methods: [POST, PATCH, DELETE]
+            routes:
+              - { id: create_issue, path: "/repos/*/*/issues", methods: [POST], refuse_query: true, answer_drop: *drop_clone_token, body_check: &create_issue_body { json_only: true, allow_keys: [title, body, labels, assignees, milestone, type], kinds: { title: [string], body: [string], labels: [strings], assignees: [strings], milestone: [integer], type: [string] } } }
+              - { id: update_issue, path: "/repos/*/*/issues/*", number_segments: [5], methods: [PATCH], refuse_query: true, answer_drop: *drop_clone_token, body_check: &update_issue_body { json_only: true, allow_keys: [title, body, labels, assignees, milestone, type, state, state_reason], kinds: { title: [string], body: [string], labels: [strings], assignees: [strings], milestone: [integer], type: [string], state: [string], state_reason: [string] } } }
+              - { id: add_issue_labels, path: "/repos/*/*/issues/*/labels", number_segments: [5], methods: [POST], refuse_query: true, body_check: &labels_body { json_only: true, allow_keys: [labels], kinds: { labels: [strings] } } }
+              - { id: remove_issue_label, path: "/repos/*/*/issues/*/labels/*", number_segments: [5], methods: [DELETE], refuse_query: true, body_check: &no_body { refuse_body: true } }
+              - { id: gql_create_issue, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [createIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_issue, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [updateIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_close_issue, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [closeIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_reopen_issue, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [reopenIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_add_labels_to_labelable, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [addLabelsToLabelable], refuse_query: true, body_check: *gql_body }
+              - { id: gql_remove_labels_from_labelable, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [removeLabelsFromLabelable], refuse_query: true, body_check: *gql_body }
+              - { id: gql_replace_actors_for_assignable, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [replaceActorsForAssignable], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_issue_issue_type, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [updateIssueIssueType], refuse_query: true, body_check: *gql_body }
+              - { id: gql_pin_issue, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [pinIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_unpin_issue, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [unpinIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_lock_lockable, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [lockLockable], refuse_query: true, body_check: *gql_body }
+              - { id: gql_unlock_lockable, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [unlockLockable], refuse_query: true, body_check: *gql_body }
+              - { id: gql_add_sub_issue, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [addSubIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_remove_sub_issue, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [removeSubIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_add_blocked_by, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [addBlockedBy], refuse_query: true, body_check: *gql_body }
+              - { id: gql_remove_blocked_by, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [removeBlockedBy], refuse_query: true, body_check: *gql_body }
+              - { id: gql_create_discussion, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [createDiscussion], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_discussion, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [updateDiscussion], refuse_query: true, body_check: *gql_body }
+          - id: change_pull_requests
+            name: Change pull requests
+            description: "Opens, edits and closes pull requests; asks people to review."
+            host: api.github.com
+            path: "/**"
+            methods: [POST, PATCH]
+            routes:
+              - { id: create_pull, path: "/repos/*/*/pulls", methods: [POST], refuse_query: true, answer_drop: *drop_clone_token, body_check: &create_pull_body { json_only: true, allow_keys: [title, body, head, base, draft, maintainer_can_modify], kinds: { title: [string], body: [string], head: [string], base: [string], draft: [boolean], maintainer_can_modify: [boolean] } } }
+              - { id: update_pull, path: "/repos/*/*/pulls/*", number_segments: [5], methods: [PATCH], refuse_query: true, answer_drop: *drop_clone_token, body_check: &update_pull_body { json_only: true, allow_keys: [title, body, state, base, maintainer_can_modify], kinds: { title: [string], body: [string], state: [string], base: [string], maintainer_can_modify: [boolean] } } }
+              - { id: request_reviewers, path: "/repos/*/*/pulls/*/requested_reviewers", number_segments: [5], methods: [POST], refuse_query: true, answer_drop: *drop_clone_token, body_check: &reviewers_body { json_only: true, allow_keys: [reviewers, team_reviewers], kinds: { reviewers: [strings], team_reviewers: [strings] } } }
+              - { id: gql_create_pull_request, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [createPullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_pull_request, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [updatePullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_close_pull_request, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [closePullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_reopen_pull_request, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [reopenPullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_mark_pull_request_ready_for_review, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [markPullRequestReadyForReview], refuse_query: true, body_check: *gql_body }
+              - { id: gql_convert_pull_request_to_draft, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [convertPullRequestToDraft], refuse_query: true, body_check: *gql_body }
+              - { id: gql_request_reviews, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [requestReviews], refuse_query: true, body_check: *gql_body }
+              - { id: gql_request_reviews_by_login, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [requestReviewsByLogin], refuse_query: true, body_check: *gql_body }
+              - { id: gql_revert_pull_request, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [revertPullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_disable_pull_request_auto_merge, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [disablePullRequestAutoMerge], refuse_query: true, body_check: *gql_body }
+          - id: review
+            name: Review
+            description: "Reviews a pull request: approves, asks for changes or comments; submits a pending review."
+            host: api.github.com
+            path: "/**"
+            methods: [POST]
+            routes:
+              - { id: create_pull_review, path: "/repos/*/*/pulls/*/reviews", number_segments: [5], methods: [POST], refuse_query: true, body_check: &review_body { json_only: true, allow_keys: [event, body, commit_id], kinds: { event: [string], body: [string], commit_id: [string] } } }
+              - { id: submit_pull_review, path: "/repos/*/*/pulls/*/reviews/*/events", number_segments: [5, 7], methods: [POST], refuse_query: true, body_check: &submit_review_body { json_only: true, allow_keys: [event, body], kinds: { event: [string], body: [string] } } }
+              - { id: gql_add_pull_request_review, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [addPullRequestReview], refuse_query: true, body_check: *gql_body }
+              - { id: gql_submit_pull_request_review, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [submitPullRequestReview], refuse_query: true, body_check: *gql_body }
+          # What writes code: files and refs over the API, releases, statuses and pushes. A ref
+          # moved without force and not a tag is here; a tag, a forced move and a delete are
+          # "Delete or overwrite". `update_ref` takes branches only: any other ref form is no
+          # route of this tool and reaches "Other changes".
+          - id: change_code
+            name: Change code
+            description: "Pushes branches and tags over HTTPS, uploads Git LFS files, writes files over the API, creates and moves refs, creates releases, sets commit statuses."
+            host: api.github.com
+            path: "/**"
+            methods: [GET, POST, PUT, PATCH, DELETE]
+            replaces: [git_lfs_push, graphql_mutation]
+            routes:
+              - id: write_contents
+                path: "/repos/*/*/contents/**"
+                methods: [PUT, DELETE]
+                refuse_query: true
+                body_check: { json_only: true, allow_keys: [message, content, sha, branch, committer, author], kinds: { message: [string], content: [string], sha: [string], branch: [string] }, only_keys: { committer: [name, email], author: [name, email] } }
+              - { id: create_ref, path: "/repos/*/*/git/refs", methods: [POST], refuse_query: true, body_check: { json_only: true, allow_keys: [ref, sha], kinds: { ref: [string], sha: [string] } } }
+              - { id: update_ref, path: "/repos/*/*/git/refs/heads/**", methods: [PATCH], when_body: { member: force, value: false, or_absent: true }, refuse_query: true, body_check: &update_ref_body { json_only: true, allow_keys: [sha, force], kinds: { sha: [string], force: [boolean] } } }
+              - id: create_release
+                path: "/repos/*/*/releases"
+                methods: [POST]
+                refuse_query: true
+                body_check: &release_body
+                  json_only: true
+                  allow_keys: [tag_name, target_commitish, name, body, draft, prerelease, make_latest, generate_release_notes, discussion_category_name]
+                  kinds: { tag_name: [string], target_commitish: [string], name: [string], body: [string], draft: [boolean], prerelease: [boolean], make_latest: [string], generate_release_notes: [boolean], discussion_category_name: [string] }
+              - { id: create_commit_status, path: "/repos/*/*/statuses/*", methods: [POST], refuse_query: true, body_check: &status_body { json_only: true, allow_keys: [state, context, description, target_url], kinds: { state: [string], context: [string], description: [string], target_url: [string] } } }
+              - { id: git_push, host: github.com, path: "/*/*/**", methods: [GET, POST], git: push, push_updates: plain }
+              # What `git lfs` writes. Only the members it sends, so that the card shows what the
+              # request does.
+              - id: git_lfs_push_batch
+                host: github.com
+                tail: "*.git/info/lfs/objects/batch"
                 methods: [POST]
                 when_body: { member: operation, value: upload }
                 refuse_query: true
-                body_check: &lfs_upload_batch
+                body_check:
                   json_only: true
                   media_type: application/vnd.git-lfs+json
                   allow_keys: [operation, transfers, objects, ref, hash_algo]
@@ -498,57 +600,112 @@ apps:
                   list: objects
                   actions: actions
                   message: "This new object cannot be uploaded through this connection: its upload needs a credential from this answer, which is not passed on. Do not retry; tell the person."
-              - tail: "*.git/info/lfs/objects/verify"
+              - id: git_lfs_push_verify
+                host: github.com
+                tail: "*.git/info/lfs/objects/verify"
                 methods: [POST]
                 refuse_query: true
-                body_check: &lfs_verify_object
-                  json_only: true
-                  media_type: application/vnd.git-lfs+json
-                  allow_keys: [oid, size]
-                  kinds: { oid: [string], size: [integer] }
-              - tail: "*.git/info/lfs/locks"
+                body_check: &lfs_verify_object { json_only: true, media_type: application/vnd.git-lfs+json, allow_keys: [oid, size], kinds: { oid: [string], size: [integer] } }
+              - id: git_lfs_push_lock
+                host: github.com
+                tail: "*.git/info/lfs/locks"
                 methods: [POST]
                 refuse_query: true
-                body_check: &lfs_lock
-                  json_only: true
-                  media_type: application/vnd.git-lfs+json
-                  allow_keys: [path, ref]
-                  kinds: { path: [string] }
-                  only_keys: { ref: [name] }
+                body_check: &lfs_lock { json_only: true, media_type: application/vnd.git-lfs+json, allow_keys: [path, ref], kinds: { path: [string] }, only_keys: { ref: [name] } }
               # A release without force: GitHub releases only this account's own lock then.
-              - tail: "*.git/info/lfs/locks/*/unlock"
+              - id: git_lfs_push_unlock
+                host: github.com
+                tail: "*.git/info/lfs/locks/*/unlock"
                 methods: [POST]
                 when_body: { member: force, value: false, or_absent: true }
                 refuse_query: true
-                body_check: &lfs_unlock
-                  json_only: true
-                  media_type: application/vnd.git-lfs+json
-                  allow_keys: [force, ref]
-                  kinds: { force: [boolean] }
-                  only_keys: { ref: [name] }
-          # A release by force breaks a lock another person holds: its own tool, asked about
-          # unless a rule names it. The `force` member picks it, and only as `true`.
-          - id: git_lfs_force_unlock
-            description: "Releases a Git LFS file lock by force, also one another person holds."
-            name: Release a file lock by force
-            host: github.com
+                body_check: &lfs_unlock { json_only: true, media_type: application/vnd.git-lfs+json, allow_keys: [force, ref], kinds: { force: [boolean] }, only_keys: { ref: [name] } }
+              - { id: gql_create_linked_branch, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [createLinkedBranch], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_pull_request_branch, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [updatePullRequestBranch], refuse_query: true, body_check: *gql_body }
+          - id: run_workflows
+            name: Run workflows
+            description: "Starts an Actions workflow; re-runs and cancels runs."
+            host: api.github.com
             path: "/**"
             methods: [POST]
+            routes:
+              - { id: rerun_workflow_run, path: "/repos/*/*/actions/runs/*/rerun", number_segments: [6], methods: [POST], refuse_query: true, body_check: &rerun_body { json_only: true, empty_ok: true, allow_keys: [enable_debug_logging], kinds: { enable_debug_logging: [boolean] } } }
+              - { id: rerun_failed_jobs, path: "/repos/*/*/actions/runs/*/rerun-failed-jobs", number_segments: [6], methods: [POST], refuse_query: true, body_check: *rerun_body }
+              - { id: cancel_workflow_run, path: "/repos/*/*/actions/runs/*/cancel", number_segments: [6], methods: [POST], refuse_query: true, body_check: *no_body }
+              - { id: dispatch_workflow, path: "/repos/*/*/actions/workflows/*/dispatches", methods: [POST], refuse_query: true, body_check: &dispatch_body { json_only: true, allow_keys: [ref, inputs], kinds: { ref: [string] } } }
+          - id: merge
+            name: Merge
+            description: "Merges a pull request or sets it to merge when its checks pass."
+            host: api.github.com
+            path: "/**"
+            methods: [PUT, POST]
             approval: ask
             routes:
-              - tail: "*.git/info/lfs/locks/*/unlock"
+              - { id: merge_pull, path: "/repos/*/*/pulls/*/merge", number_segments: [5], methods: [PUT], refuse_query: true, body_check: { json_only: true, empty_ok: true, allow_keys: [commit_title, commit_message, sha, merge_method], kinds: { commit_title: [string], commit_message: [string], sha: [string], merge_method: [string] } } }
+              - { id: gql_merge_pull_request, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [mergePullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_enable_pull_request_auto_merge, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [enablePullRequestAutoMerge], refuse_query: true, body_check: *gql_body }
+          # What deletes or overwrites: a branch or tag, a push that deletes a ref, moves a tag
+          # or could not be read, a tag moved over the API (whatever `force` says), a ref moved
+          # by force, an issue or a comment, another person's file lock. Asked about unless a
+          # rule names it.
+          - id: delete_or_overwrite
+            name: Delete or overwrite
+            description: "Deletes a branch or tag (over the API or by a push), moves a tag, moves a ref by force, deletes an issue or a comment, releases another person's file lock."
+            host: api.github.com
+            path: "/**"
+            methods: [POST, PATCH, DELETE]
+            approval: ask
+            replaces: [git_push, graphql_mutation]
+            routes:
+              - { id: delete_ref, path: "/repos/*/*/git/refs/**", methods: [DELETE], refuse_query: true, body_check: *no_body }
+              - { id: update_tag_ref, path: "/repos/*/*/git/refs/tags/**", methods: [PATCH], refuse_query: true, body_check: *update_ref_body }
+              - { id: update_ref_force, path: "/repos/*/*/git/refs/**", methods: [PATCH], when_body: { member: force, value: true }, refuse_query: true, body_check: *update_ref_body }
+              - { id: git_push_delete, host: github.com, path: "/*/*/**", methods: [POST], git: push, push_updates: destructive_or_unreadable }
+              # A release by force breaks a lock another person holds. The `force` member picks
+              # it, and only as `true`.
+              - id: git_lfs_force_unlock
+                host: github.com
+                tail: "*.git/info/lfs/locks/*/unlock"
                 methods: [POST]
                 when_body: { member: force, value: true }
                 refuse_query: true
                 body_check: *lfs_unlock
+              - { id: gql_delete_issue, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [deleteIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_delete_issue_comment, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [deleteIssueComment], refuse_query: true, body_check: *gql_body }
+              - { id: gql_delete_discussion_comment, path: /graphql, methods: [POST], graphql: mutation, graphql_fields: [deleteDiscussionComment], refuse_query: true, body_check: *gql_body }
+          # What no named route is. It always asks, and a person sees the raw request. The
+          # GraphQL route is first: `/**` also covers `/graphql`, and a mutation no named route
+          # took must meet it before the REST route.
+          - id: other_changes
+            name: Other changes
+            description: "Any other change, by the API or by a GraphQL change the package does not name. Always asks, with the raw request."
+            host: api.github.com
+            path: "/**"
+            methods: [POST, PUT, PATCH, DELETE]
+            approval: always
+            fallback: true
+            routes:
+              - { id: other_changes_graphql, path: /graphql, methods: [POST], graphql: mutation }
+              - { id: other_changes, path: "/**", methods: [POST, PUT, PATCH, DELETE], body_check: { json_only: true, empty_ok: true }, answer_drop: *drop_clone_token }
+    roles:
+      - { id: reader, name: Reader, description: "Reads everything the connected account can read; changes nothing.", tools: [read_issues_pulls, read_code, read_workflows, look_up, graphql_queries] }
+      - { id: reviewer, name: Reviewer, description: "Everything a Reader can, and comments and reviews pull requests.", tools: [read_issues_pulls, read_code, read_workflows, look_up, graphql_queries, comment, review] }
+      - { id: contributor, name: Contributor, description: "Everything a Reviewer can, and opens and edits issues and pull requests, pushes code and runs workflows.", tools: [read_issues_pulls, read_code, read_workflows, look_up, graphql_queries, comment, review, change_issues, change_pull_requests, change_code, run_workflows] }
+      - { id: maintainer, name: Maintainer, description: "Everything a Contributor can, and merges, deletes or overwrites, and makes any other change; those are asked about.", tools: [read_issues_pulls, read_code, read_workflows, look_up, graphql_queries, comment, review, change_issues, change_pull_requests, change_code, run_workflows, merge, delete_or_overwrite, other_changes] }
     approvals:
+      # Every value is shown `whole` (a text that does not fit a card refuses the request), so
+      # that a card never shows less than the request.
       create_issue:
         title: create an issue
         fields:
           - { label: Owner, source: path, segment: 2 }
           - { label: Repository, source: path, segment: 3 }
-          - { label: Title, source: body, steps: [ { json: /title } ] }
-          - { label: Body, source: body, steps: [ { json: /body } ] }
+          - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
+          - { label: Body, source: body, steps: [ { json: /body } ], whole: true }
+          - { label: Labels, source: body, steps: [ { names: /labels } ], whole: true }
+          - { label: Assigned to, source: body, steps: [ { names: /assignees } ], whole: true }
+          - { label: Milestone, source: body, steps: [ { json: /milestone } ], whole: true }
+          - { label: Type, source: body, steps: [ { json: /type } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/issues"
       update_issue:
         title: update an issue
@@ -556,8 +713,14 @@ apps:
           - { label: Owner, source: path, segment: 2 }
           - { label: Repository, source: path, segment: 3 }
           - { label: Issue, source: path, segment: 5 }
-          - { label: State, source: body, steps: [ { json: /state } ] }
-          - { label: Body, source: body, steps: [ { json: /body } ] }
+          - { label: State, source: body, steps: [ { json: /state } ], whole: true }
+          - { label: Reason, source: body, steps: [ { json: /state_reason } ], whole: true }
+          - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
+          - { label: Body, source: body, steps: [ { json: /body } ], whole: true }
+          - { label: Labels, source: body, steps: [ { names: /labels } ], whole: true }
+          - { label: Assigned to, source: body, steps: [ { names: /assignees } ], whole: true }
+          - { label: Milestone, source: body, steps: [ { json: /milestone } ], whole: true }
+          - { label: Type, source: body, steps: [ { json: /type } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/issues/{path.5}"
       create_issue_comment:
         title: comment on an issue or pull request
@@ -565,17 +728,19 @@ apps:
           - { label: Owner, source: path, segment: 2 }
           - { label: Repository, source: path, segment: 3 }
           - { label: Issue, source: path, segment: 5 }
-          - { label: Comment, source: body, steps: [ { json: /body } ] }
+          - { label: Comment, source: body, steps: [ { json: /body } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/issues/{path.5}"
       create_pull:
         title: create a pull request
         fields:
           - { label: Owner, source: path, segment: 2 }
           - { label: Repository, source: path, segment: 3 }
-          - { label: Title, source: body, steps: [ { json: /title } ] }
-          - { label: Body, source: body, steps: [ { json: /body } ] }
-          - { label: From, source: body, steps: [ { json: /head } ] }
-          - { label: Into, source: body, steps: [ { json: /base } ] }
+          - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
+          - { label: Body, source: body, steps: [ { json: /body } ], whole: true }
+          - { label: From, source: body, steps: [ { json: /head } ], whole: true }
+          - { label: Into, source: body, steps: [ { json: /base } ], whole: true }
+          - { label: Draft, source: body, steps: [ { json: /draft } ], whole: true }
+          - { label: Maintainers can push to it, source: body, steps: [ { json: /maintainer_can_modify } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/pulls"
       merge_pull:
         title: merge a pull request
@@ -583,7 +748,8 @@ apps:
           - { label: Owner, source: path, segment: 2 }
           - { label: Repository, source: path, segment: 3 }
           - { label: Pull request, source: path, segment: 5 }
-          - { label: Method, source: body, steps: [ { json: /merge_method } ] }
+          - { label: Method, source: body, steps: [ { json: /merge_method } ], whole: true }
+          - { label: Only if the head is, source: body, steps: [ { json: /sha } ], whole: true }
           - { label: Commit title, source: body, steps: [ { json: /commit_title } ], whole: true }
           - { label: Commit message, source: body, steps: [ { json: /commit_message } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/pull/{path.5}"
@@ -592,7 +758,7 @@ apps:
         # Files whose change the card points out first.
         file_warnings:
           files: [ { segments_from: 5 } ]
-          marked:
+          marked: &github_marked_files
             - kind: ci
               say: "Changes CI configuration: this can run code with the project's CI secrets."
               paths: [".github/workflows/**", ".github/actions/**"]
@@ -603,7 +769,12 @@ apps:
           - { label: Owner, source: path, segment: 2 }
           - { label: Repository, source: path, segment: 3 }
           - { label: File, source: path_from, segment: 5, whole: true }
-          - { label: Branch, source: body, steps: [ { json: /branch } ] }
+          - { label: Branch, source: body, steps: [ { json: /branch } ], whole: true }
+          - { label: Replaces version, source: body, steps: [ { json: /sha } ], whole: true }
+          - { label: Author name, source: body, steps: [ { json: /author/name } ], whole: true }
+          - { label: Author e-mail, source: body, steps: [ { json: /author/email } ], whole: true }
+          - { label: Committer name, source: body, steps: [ { json: /committer/name } ], whole: true }
+          - { label: Committer e-mail, source: body, steps: [ { json: /committer/email } ], whole: true }
           - { label: Message, source: body, steps: [ { json: /message } ], whole: true }
           - { label: Content, source: body, steps: [ { json: /content }, { base64: {} } ] }
       create_ref:
@@ -611,20 +782,56 @@ apps:
         fields:
           - { label: Owner, source: path, segment: 2 }
           - { label: Repository, source: path, segment: 3 }
-          - { label: Ref, source: body, steps: [ { json: /ref } ] }
-          - { label: From, source: body, steps: [ { json: /sha } ] }
-      graphql_mutation:
-        title: make a change through GraphQL
+          - { label: Ref, source: body, steps: [ { json: /ref } ], whole: true }
+          - { label: From, source: body, steps: [ { json: /sha } ], whole: true }
+          - &ci_note { label: Note, source: words, text: "A change to a branch or tag can run the repository's workflows." }
+      update_ref:
+        title: move a branch to another commit
         fields:
-          - { label: Operation, source: body, steps: [ { graphql: operation_name } ] }
-          - { label: Fields, source: body, steps: [ { graphql: field_names } ] }
+          - { label: Owner, source: path, segment: 2 }
+          - { label: Repository, source: path, segment: 3 }
+          - { label: Ref, source: path_from, segment: 6, whole: true }
+          - { label: To commit, source: body, steps: [ { json: /sha } ], whole: true }
+          - { label: Forced, source: body, steps: [ { json: /force } ], whole: true }
+          - *ci_note
+      update_tag_ref:
+        title: move a tag or another ref to another commit
+        fields:
+          - { label: Owner, source: path, segment: 2 }
+          - { label: Repository, source: path, segment: 3 }
+          - { label: Ref, source: path_from, segment: 6, whole: true }
+          - { label: To commit, source: body, steps: [ { json: /sha } ], whole: true }
+          - { label: Forced, source: body, steps: [ { json: /force } ], whole: true }
+          - { label: Note, source: words, text: "Moving a tag overwrites it, whatever else the request says." }
+      update_ref_force:
+        title: move a ref to another commit by force
+        fields:
+          - { label: Owner, source: path, segment: 2 }
+          - { label: Repository, source: path, segment: 3 }
+          - { label: Ref, source: path_from, segment: 6, whole: true }
+          - { label: To commit, source: body, steps: [ { json: /sha } ], whole: true }
+          - { label: Forced, source: body, steps: [ { json: /force } ], whole: true }
+          - { label: Note, source: words, text: "A forced move overwrites the ref's history." }
+      delete_ref:
+        title: delete a branch or tag
+        fields:
+          - { label: Owner, source: path, segment: 2 }
+          - { label: Repository, source: path, segment: 3 }
+          - { label: Ref, source: path_from, segment: 6, whole: true }
       git_push:
         title: push code
         fields:
           - { label: Owner, source: path, segment: 1 }
           - { label: Repository, source: path, segment: 2 }
-      # The added writes. Every value is shown `whole` (a number in the address is digits), the
-      # repository as it is sent, so that a card never shows less than the request.
+          - { label: Branches and tags, source: push_updates }
+          - { label: Note, source: words, text: "A forced update looks like any update; no file is shown." }
+      git_push_delete:
+        title: push code that deletes a branch or tag, moves a tag, or whose list could not be read
+        fields:
+          - { label: Owner, source: path, segment: 1 }
+          - { label: Repository, source: path, segment: 2 }
+          - { label: Branches and tags, source: push_updates }
+          - { label: Note, source: words, text: "A forced update looks like any update; no file is shown." }
       update_pull:
         title: update a pull request
         fields:
@@ -715,6 +922,7 @@ apps:
           - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/rerun", whole: true }
           - { label: Run, source: path, segment: 6 }
           - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ], whole: true }
+          - &ci_run_note { label: Note, source: words, text: "This runs the repository's workflows, with their secrets." }
         link: "https://github.com/{path.2}/{path.3}/actions/runs/{path.6}"
       rerun_failed_jobs:
         title: run the failed jobs of an Actions run again
@@ -723,6 +931,7 @@ apps:
           - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/rerun-failed-jobs", whole: true }
           - { label: Run, source: path, segment: 6 }
           - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ], whole: true }
+          - *ci_run_note
         link: "https://github.com/{path.2}/{path.3}/actions/runs/{path.6}"
       cancel_workflow_run:
         title: cancel an Actions run
@@ -730,6 +939,7 @@ apps:
           - { label: Owner, source: tail_segment, tail: "repos/{}/*/actions/runs/*/cancel", whole: true }
           - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/cancel", whole: true }
           - { label: Run, source: path, segment: 6 }
+          - { label: Note, source: words, text: "This stops the run of the repository's workflow." }
         link: "https://github.com/{path.2}/{path.3}/actions/runs/{path.6}"
       dispatch_workflow:
         title: start an Actions workflow
@@ -740,6 +950,7 @@ apps:
           - { label: Workflow, source: tail_segment, tail: "repos/*/*/actions/workflows/{}/dispatches", name_or_number: true, whole: true }
           - { label: Ref, source: body, steps: [ { json: /ref } ], whole: true }
           - { label: Inputs, source: body, steps: [ { inputs: /inputs } ], whole: true }
+          - *ci_run_note
         link: "https://github.com/{path.2}/{path.3}/actions"
       create_release:
         title: create a release
@@ -755,6 +966,7 @@ apps:
           - { label: Mark as latest, source: body, steps: [ { json: /make_latest } ], whole: true }
           - { label: Add generated notes, source: body, steps: [ { json: /generate_release_notes } ], whole: true }
           - { label: Discussion in, source: body, steps: [ { json: /discussion_category_name } ], whole: true }
+          - *ci_note
         link: "https://github.com/{path.2}/{path.3}/releases"
       create_commit_status:
         title: set a commit status
@@ -766,28 +978,40 @@ apps:
           - { label: Check, source: body, steps: [ { json: /context } ], whole: true }
           - { label: Description, source: body, steps: [ { json: /description } ], whole: true }
           - { label: Links to, source: body, steps: [ { json: /target_url } ], whole: true }
+          - { label: Note, source: words, text: "A status can let a branch be merged or keep it from being merged." }
         link: "https://github.com/{path.2}/{path.3}"
-      # Each Git LFS request says what it does (`at` its path). Like a push, none shows a
-      # file's content.
-      git_lfs_push:
-        title: upload Git LFS files or change file locks
+      # Each Git LFS write says what it does. Like a push, none shows a file's content.
+      git_lfs_push_batch:
+        title: upload Git LFS files
         fields:
           - { label: Repository, source: repository, whole: true }
-          - { label: Request, at: "*.git/info/lfs/objects/batch", source: words, text: uploads Git LFS objects }
+          - { label: Request, source: words, text: uploads Git LFS objects }
           # GitHub's address for a new object works only with a header from this answer that
           # holds a credential, and the answer is passed on without it.
-          - { label: Note, at: "*.git/info/lfs/objects/batch", source: words, text: "A new object will not upload: GitHub needs a credential the agent never gets." }
-          - { label: Request, at: "*.git/info/lfs/objects/verify", source: words, text: confirms an uploaded Git LFS object }
-          - { label: Request, at: "*.git/info/lfs/locks", source: words, text: locks a file }
-          - { label: Request, at: "*.git/info/lfs/locks/*/unlock", source: words, text: releases a file lock of this account }
-          - { label: Objects, at: "*.git/info/lfs/objects/batch", source: body, steps: [ { lfs_objects: /objects } ], whole: true }
-          - { label: Object, at: "*.git/info/lfs/objects/verify", source: body, steps: [ { json: /oid } ], whole: true }
-          - { label: Size in bytes, at: "*.git/info/lfs/objects/verify", source: body, steps: [ { json: /size } ], whole: true }
-          - { label: File to lock, at: "*.git/info/lfs/locks", source: body, steps: [ { json: /path } ], whole: true }
+          - { label: Note, source: words, text: "A new object will not upload: GitHub needs a credential the agent never gets." }
+          - { label: Objects, source: body, steps: [ { lfs_objects: /objects } ], whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
+      git_lfs_push_verify:
+        title: confirm an uploaded Git LFS file
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, source: words, text: confirms an uploaded Git LFS object }
+          - { label: Object, source: body, steps: [ { json: /oid } ], whole: true }
+          - { label: Size in bytes, source: body, steps: [ { json: /size } ], whole: true }
+      git_lfs_push_lock:
+        title: lock a file
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, source: words, text: locks a file }
+          - { label: File to lock, source: body, steps: [ { json: /path } ], whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
+      git_lfs_push_unlock:
+        title: release a file lock of this account
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, source: words, text: releases a file lock of this account }
           - { label: Lock, source: tail_segment, tail: "*.git/info/lfs/locks/{}/unlock" }
-          - { label: Ref, at: "*.git/info/lfs/objects/batch", source: body, steps: [ { json: /ref/name } ], whole: true }
-          - { label: Ref, at: "*.git/info/lfs/locks", source: body, steps: [ { json: /ref/name } ], whole: true }
-          - { label: Ref, at: "*.git/info/lfs/locks/*/unlock", source: body, steps: [ { json: /ref/name } ], whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
       # The request names the lock by its number only, and a card lookup cannot read its file:
       # the locks are listed below the repository's path, which no lookup variable can hold.
       git_lfs_force_unlock:
@@ -797,29 +1021,76 @@ apps:
           - { label: Lock, source: tail_segment, tail: "*.git/info/lfs/locks/{}/unlock" }
           - { label: Breaks another person's lock, source: body, steps: [ { json: /force } ], whole: true }
           - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
+      # A GraphQL change: the document and its variables whole, and what the one field does.
+      gql_add_comment: { title: "make a GraphQL change: add a comment", fields: [ { label: Change, source: words, text: "adds a comment to an issue, pull request or discussion" }, &gql_document { label: Document, source: body, steps: [ { json: /query } ], whole: true }, &gql_variables { label: Variables, source: body, steps: [ { json: /variables } ], whole: true } ] }
+      gql_update_issue_comment: { title: "make a GraphQL change: edit a comment", fields: [ { label: Change, source: words, text: "edits a comment on an issue or pull request" }, *gql_document, *gql_variables ] }
+      gql_add_discussion_comment: { title: "make a GraphQL change: comment on a discussion", fields: [ { label: Change, source: words, text: "adds a comment to a discussion" }, *gql_document, *gql_variables ] }
+      gql_update_discussion_comment: { title: "make a GraphQL change: edit a discussion comment", fields: [ { label: Change, source: words, text: "edits a comment on a discussion" }, *gql_document, *gql_variables ] }
+      gql_create_issue: { title: "make a GraphQL change: open an issue", fields: [ { label: Change, source: words, text: "opens an issue" }, *gql_document, *gql_variables ] }
+      gql_update_issue: { title: "make a GraphQL change: edit an issue", fields: [ { label: Change, source: words, text: "edits an issue" }, *gql_document, *gql_variables ] }
+      gql_close_issue: { title: "make a GraphQL change: close an issue", fields: [ { label: Change, source: words, text: "closes an issue" }, *gql_document, *gql_variables ] }
+      gql_reopen_issue: { title: "make a GraphQL change: reopen an issue", fields: [ { label: Change, source: words, text: "reopens an issue" }, *gql_document, *gql_variables ] }
+      gql_add_labels_to_labelable: { title: "make a GraphQL change: add labels", fields: [ { label: Change, source: words, text: "adds labels to an issue, pull request or discussion" }, *gql_document, *gql_variables ] }
+      gql_remove_labels_from_labelable: { title: "make a GraphQL change: remove labels", fields: [ { label: Change, source: words, text: "removes labels from an issue, pull request or discussion" }, *gql_document, *gql_variables ] }
+      gql_replace_actors_for_assignable: { title: "make a GraphQL change: assign people", fields: [ { label: Change, source: words, text: "sets who an issue or pull request is assigned to" }, *gql_document, *gql_variables ] }
+      gql_update_issue_issue_type: { title: "make a GraphQL change: set the type of an issue", fields: [ { label: Change, source: words, text: "sets the type of an issue" }, *gql_document, *gql_variables ] }
+      gql_pin_issue: { title: "make a GraphQL change: pin an issue", fields: [ { label: Change, source: words, text: "pins an issue to the top of its repository" }, *gql_document, *gql_variables ] }
+      gql_unpin_issue: { title: "make a GraphQL change: unpin an issue", fields: [ { label: Change, source: words, text: "unpins an issue" }, *gql_document, *gql_variables ] }
+      gql_lock_lockable: { title: "make a GraphQL change: lock a conversation", fields: [ { label: Change, source: words, text: "locks the conversation of an issue, pull request or discussion" }, *gql_document, *gql_variables ] }
+      gql_unlock_lockable: { title: "make a GraphQL change: unlock a conversation", fields: [ { label: Change, source: words, text: "unlocks the conversation of an issue, pull request or discussion" }, *gql_document, *gql_variables ] }
+      gql_add_sub_issue: { title: "make a GraphQL change: add a sub-issue", fields: [ { label: Change, source: words, text: "makes an issue a sub-issue of another" }, *gql_document, *gql_variables ] }
+      gql_remove_sub_issue: { title: "make a GraphQL change: remove a sub-issue", fields: [ { label: Change, source: words, text: "takes a sub-issue out of its parent issue" }, *gql_document, *gql_variables ] }
+      gql_add_blocked_by: { title: "make a GraphQL change: mark an issue as blocked", fields: [ { label: Change, source: words, text: "marks an issue as blocked by another" }, *gql_document, *gql_variables ] }
+      gql_remove_blocked_by: { title: "make a GraphQL change: remove a blocking issue", fields: [ { label: Change, source: words, text: "removes an issue that blocks another" }, *gql_document, *gql_variables ] }
+      gql_create_discussion: { title: "make a GraphQL change: start a discussion", fields: [ { label: Change, source: words, text: "starts a discussion" }, *gql_document, *gql_variables ] }
+      gql_update_discussion: { title: "make a GraphQL change: edit a discussion", fields: [ { label: Change, source: words, text: "edits a discussion" }, *gql_document, *gql_variables ] }
+      gql_create_pull_request: { title: "make a GraphQL change: open a pull request", fields: [ { label: Change, source: words, text: "opens a pull request" }, *gql_document, *gql_variables ] }
+      gql_update_pull_request: { title: "make a GraphQL change: edit a pull request", fields: [ { label: Change, source: words, text: "edits a pull request" }, *gql_document, *gql_variables ] }
+      gql_close_pull_request: { title: "make a GraphQL change: close a pull request", fields: [ { label: Change, source: words, text: "closes a pull request" }, *gql_document, *gql_variables ] }
+      gql_reopen_pull_request: { title: "make a GraphQL change: reopen a pull request", fields: [ { label: Change, source: words, text: "reopens a pull request" }, *gql_document, *gql_variables ] }
+      gql_mark_pull_request_ready_for_review: { title: "make a GraphQL change: mark a pull request ready", fields: [ { label: Change, source: words, text: "marks a draft pull request ready for review" }, *gql_document, *gql_variables ] }
+      gql_convert_pull_request_to_draft: { title: "make a GraphQL change: turn a pull request into a draft", fields: [ { label: Change, source: words, text: "turns a pull request into a draft" }, *gql_document, *gql_variables ] }
+      gql_request_reviews: { title: "make a GraphQL change: ask for reviews", fields: [ { label: Change, source: words, text: "asks people or teams to review a pull request" }, *gql_document, *gql_variables ] }
+      gql_request_reviews_by_login: { title: "make a GraphQL change: ask for reviews by name", fields: [ { label: Change, source: words, text: "asks people, teams or bots, by name, to review a pull request" }, *gql_document, *gql_variables ] }
+      gql_revert_pull_request: { title: "make a GraphQL change: revert a pull request", fields: [ { label: Change, source: words, text: "opens a pull request that reverts another" }, *gql_document, *gql_variables ] }
+      gql_disable_pull_request_auto_merge: { title: "make a GraphQL change: turn off automatic merge", fields: [ { label: Change, source: words, text: "turns off merging a pull request when its checks pass" }, *gql_document, *gql_variables ] }
+      gql_add_pull_request_review: { title: "make a GraphQL change: review a pull request", fields: [ { label: Change, source: words, text: "adds a review to a pull request: approves, asks for changes or comments" }, *gql_document, *gql_variables ] }
+      gql_submit_pull_request_review: { title: "make a GraphQL change: submit a review", fields: [ { label: Change, source: words, text: "submits a pending review" }, *gql_document, *gql_variables ] }
+      gql_merge_pull_request: { title: "make a GraphQL change: merge a pull request", fields: [ { label: Change, source: words, text: "merges a pull request" }, *gql_document, *gql_variables ] }
+      gql_enable_pull_request_auto_merge: { title: "make a GraphQL change: merge when checks pass", fields: [ { label: Change, source: words, text: "sets a pull request to merge when its checks pass" }, *gql_document, *gql_variables ] }
+      gql_create_linked_branch: { title: "make a GraphQL change: create a branch for an issue", fields: [ { label: Change, source: words, text: "creates a branch linked to an issue" }, *gql_document, *gql_variables ] }
+      gql_update_pull_request_branch: { title: "make a GraphQL change: update a pull request's branch", fields: [ { label: Change, source: words, text: "adds a commit to a pull request's branch that brings it up to date with its base" }, *gql_document, *gql_variables ] }
+      gql_delete_issue: { title: "make a GraphQL change: delete an issue", fields: [ { label: Change, source: words, text: "deletes an issue" }, *gql_document, *gql_variables ] }
+      gql_delete_issue_comment: { title: "make a GraphQL change: delete a comment", fields: [ { label: Change, source: words, text: "deletes a comment on an issue or pull request" }, *gql_document, *gql_variables ] }
+      gql_delete_discussion_comment: { title: "make a GraphQL change: delete a discussion comment", fields: [ { label: Change, source: words, text: "deletes a comment on a discussion" }, *gql_document, *gql_variables ] }
+      other_changes_graphql: { title: "a GitHub change Aurora has no description for", raw: true }
+      other_changes: { title: "a GitHub request Aurora has no description for", raw: true }
     agent:
-      summary: "Repositories, issues, pull requests, files and search on github.com (REST, GraphQL, git over HTTPS)."
+      summary: "Repositories, issues, pull requests, files and search on github.com (REST, GraphQL, git over HTTPS) and the gh command."
       instructions: |
         Use the REST API at https://api.github.com, GraphQL at https://api.github.com/graphql and
-        git over HTTPS (https://github.com/<owner>/<repo>.git). Aurora adds the credentials; never
-        ask for or write a token. Send JSON request bodies so approvals can show what a change
-        does. A 403 or 404 for a repository you expect to exist means the connection lacks access
-        to it. A GitHub App installation has no user: list repositories with
-        GET /installation/repositories. Pull requests are issues too: comment on them through the
-        issue comment endpoint. Only requests that are one of this app's operations are sent: any
-        other path or method is refused, whatever you were granted; say so when you need one.
-        Write a number as plain digits. Reviewing and line comments, changing a pull request,
-        adding or removing a label, asking for reviews, starting a workflow, creating a release,
-        setting a commit status and re-running or cancelling an Actions run take no query string
-        and only a JSON body with the documented fields, labels as {"labels": ["name"]}; cancelling
-        a run and removing a label take no body. A review cannot carry its line comments, so post
-        each on its own. Name a workflow by its file name or its number; a file name that starts
-        with a digit cannot be shown for approval, so use its number. Git LFS files come down with
-        a normal clone where git-lfs is installed. Uploading a file GitHub does not already have
-        through Git LFS does not work: GitHub asks for a credential you are not given, so the push
-        fails with a message saying so; tell the person instead of retrying. Releasing another
-        person's lock (git lfs unlock --force) is asked about on its own: only do it when the
-        person asks for it.
+        git over HTTPS (https://github.com/<owner>/<repo>.git); the gh command works too. Aurora
+        adds the credentials; never ask for or write a token. Send JSON bodies so approvals can
+        show what a change does; write a number as plain digits. A 403 or 404 for a repository you
+        expect means the connection lacks access. A GitHub App installation has no user: list
+        repositories with GET /installation/repositories. Pull requests are issues too: comment on
+        them through the issue comment endpoint. Use a named operation (aurora-agent search finds
+        it) when there is one: a person can allow those ahead of time. A change none of them
+        describes (Other changes) is held for a person every time, who sees the raw request; a
+        read none of them describes is off unless a person turned it on. Access, tokens, secrets,
+        hooks, settings and administration are refused: do not try another spelling. Changes send
+        only the documented fields and no query string; cancelling a run, removing a label and
+        deleting a ref take no body. A GraphQL change sends only query, operationName and
+        variables, and is a named change only with exactly one mutation field: two fields, an
+        alias, a fragment or __typename beside it is Other changes. Merging (gh pr merge, also
+        --auto) and deleting or overwriting (a branch or tag, moving a tag, a forced push, an
+        issue or a comment) ask first; gh project ... and gh repo create ask every time. A review
+        cannot carry line comments: post each on its own. Name a workflow by file name or number;
+        a file name starting with a digit cannot be shown for approval, so use its number. Git LFS
+        downloads come with a normal clone. Uploading a file GitHub does not already have fails
+        with a message saying so; tell the person instead of retrying. Releasing another person's
+        lock (git lfs unlock --force) only when the person asks.
+      operations: operations.json
   - about:
       id: github-ghes
       name: GitHub Enterprise Server
@@ -829,6 +1100,7 @@ apps:
       first_prompt: "Which pull requests are waiting for my review?"
       category: development
       api_docs: https://docs.github.com/en/enterprise-server@latest/rest
+      api_spec: https://github.com/github/rest-api-description/raw/main/descriptions/ghes-3.20/ghes-3.20.yaml
       connect_note:
         text: "An administrator registers the GitHub Enterprise Server host first (Self-hosted apps); then choose it when connecting. For a GitHub App installation enter the same host name again as the server host, together with the app id, installation id and the private key."
         url: https://docs.github.com/en/enterprise-server@latest/rest
@@ -958,255 +1230,392 @@ apps:
       stale_codes:
         - { status: 401, body_contains: Bad credentials }
       reauth_codes: [bad_refresh_token]
-    # As the github.com app: what no tool names is refused, and a write's number is digits.
+    # As the github.com app: what no tool names is refused, a write's number is digits, and the
+    # tools are the same fifteen. Here the API is under /api/v3, GraphQL at /api/graphql, and
+    # git and Git LFS are on the same host outside /api (`except_path`), so a tool that holds a
+    # git or Git LFS route is bounded by the whole host.
     grants:
       block_untooled: true
+    refuse:
+      message: "Access, tokens, secrets, hooks, settings and administration are for a person in GitHub."
+      paths:
+        # 1. Tokens and identities
+        - { host: "{instance}", methods: *all, path: "/api/v3/app/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/app-manifests/**" }
+        - { host: "{instance}", methods: *all, path: /api/v3/installation/token }
+        - { host: "{instance}", methods: *all, path: "/api/v3/applications/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/authorizations/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/user/gpg_keys/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/user/keys/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/user/ssh_signing_keys/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/users/*/keys" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/users/*/gpg_keys" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/users/*/ssh_signing_keys" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/personal-access-tokens/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/personal-access-token-requests/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/credential-authorizations/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/keys/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/actions/runners/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/actions/runners/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/enterprises/**" }
+        # 2. Instance administration (the setup and management console are at the root)
+        - { host: "{instance}", methods: *all, path: "/api/v3/admin/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/enterprise/**" }
+        - { host: "{instance}", methods: *all, path: "/setup/**" }
+        - { host: "{instance}", methods: *all, path: "/manage/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/scim/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/users/*/site_admin" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/users/*/suspended" }
+        # 3. Secrets in settings
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/actions/secrets/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/actions/variables/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/actions/organization-secrets" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/actions/organization-variables" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/dependabot/secrets/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/codespaces/secrets/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/environments/*/secrets/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/environments/*/variables/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/agents/secrets/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/agents/variables/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/actions/secrets/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/actions/variables/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/dependabot/secrets/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/codespaces/secrets/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/private-registries/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/agents/secrets/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/agents/variables/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/user/codespaces/secrets/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/hooks/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/hooks/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/repos/*/*/secret-scanning/**" }
+        - { host: "{instance}", methods: *all, path: "/api/v3/orgs/*/secret-scanning/**" }
+        # 4. Who may do what (writes)
+        - { host: "{instance}", methods: *writes, path: "/api/v3/repos/*/*/collaborators/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/repos/*/*/invitations/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/repos/*/*/branches/*/protection/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/repos/*/*/rulesets/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/repos/*/*/transfer" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/repos/*/*/actions/permissions/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/repos/*/*/environments/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/repos/*/*/import/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/repos/*/*" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/rulesets/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/members/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/memberships/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/teams/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/invitations/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/outside_collaborators/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/organization-roles/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/custom-repository-roles/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/security-managers/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/actions/permissions/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*/actions/runner-groups/**" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/orgs/*" }
+        - { host: "{instance}", methods: *writes, path: "/api/v3/teams/**" }
     tools:
       read:
         items:
-          - { id: get_authenticated_user, description: "Shows the GitHub account Aurora is connected as.", name: Get the connected user, host: "{instance}", path: /api/v3/user, methods: [GET], connect_methods: [token, oauth, oauth_app] }
-          - { id: list_user_repos, description: "Lists your repositories.", name: List your repositories, host: "{instance}", path: /api/v3/user/repos, methods: [GET], connect_methods: [token, oauth, oauth_app] }
-          - { id: list_installation_repos, description: "Lists the repositories the GitHub App is installed on.", name: List repositories of the installation, host: "{instance}", path: /api/v3/installation/repositories, methods: [GET], connect_methods: [github_app] }
-          - { id: get_repo, description: "Reads one repository's details.", name: Get a repository, host: "{instance}", path: "/api/v3/repos/*/*", methods: [GET] }
-          - { id: list_issues, description: "Lists the issues of a repository.", name: List issues, host: "{instance}", path: "/api/v3/repos/*/*/issues", methods: [GET] }
-          - { id: get_issue, description: "Reads one issue.", name: Get an issue, host: "{instance}", path: "/api/v3/repos/*/*/issues/*", methods: [GET] }
-          - { id: list_issue_comments, description: "Lists the comments on an issue or pull request.", name: List issue and pull request comments, host: "{instance}", path: "/api/v3/repos/*/*/issues/*/comments", methods: [GET] }
-          - { id: list_pulls, description: "Lists the pull requests of a repository.", name: List pull requests, host: "{instance}", path: "/api/v3/repos/*/*/pulls", methods: [GET] }
-          - { id: get_pull, description: "Reads one pull request.", name: Get a pull request, host: "{instance}", path: "/api/v3/repos/*/*/pulls/*", methods: [GET] }
-          - { id: list_pull_files, description: "Lists the files a pull request changes.", name: List pull request files, host: "{instance}", path: "/api/v3/repos/*/*/pulls/*/files", methods: [GET] }
-          - { id: get_contents, description: "Reads a file or folder of a repository.", name: Get repository contents, host: "{instance}", path: "/api/v3/repos/*/*/contents/**", methods: [GET] }
-          - { id: list_commits, description: "Lists the commits of a repository.", name: List commits, host: "{instance}", path: "/api/v3/repos/*/*/commits", methods: [GET] }
-          - { id: search_issues, description: "Searches issues and pull requests.", name: Search issues and pull requests, host: "{instance}", path: /api/v3/search/issues, methods: [GET] }
-          - { id: search_code, description: "Searches the code of repositories.", name: Search code, host: "{instance}", path: /api/v3/search/code, methods: [GET] }
-          - { id: graphql_query, description: "Runs a read-only GraphQL query against GitHub.", name: GraphQL query, host: "{instance}", path: /api/graphql, methods: [POST], graphql: query }
-          # Git is recognised by how a path ends: never under the server's API, where a name could
-          # end the same way.
-          - { id: git_fetch, description: "Clones or fetches a repository over HTTPS.", name: Clone and fetch over HTTPS, host: "{instance}", path: "/*/*/**", except_path: "/api/**", methods: [GET, POST], git: fetch }
-          - { id: search_repositories, description: "Searches repositories.", name: Search repositories, host: "{instance}", path: /api/v3/search/repositories, methods: [GET] }
-          - { id: search_commits, description: "Searches commits.", name: Search commits, host: "{instance}", path: /api/v3/search/commits, methods: [GET] }
-          - { id: search_users, description: "Searches users and organizations.", name: Search users, host: "{instance}", path: /api/v3/search/users, methods: [GET] }
-          - { id: get_user, description: "Reads a user's public profile.", name: Get a user, host: "{instance}", path: "/api/v3/users/*", methods: [GET] }
-          - { id: list_user_public_repos, description: "Lists a user's repositories.", name: List a user's repositories, host: "{instance}", path: "/api/v3/users/*/repos", methods: [GET] }
-          - { id: get_org, description: "Reads an organization's profile.", name: Get an organization, host: "{instance}", path: "/api/v3/orgs/*", methods: [GET] }
-          - { id: list_org_repos, description: "Lists an organization's repositories.", name: List an organization's repositories, host: "{instance}", path: "/api/v3/orgs/*/repos", methods: [GET] }
-          - { id: get_rate_limit, description: "Shows how many requests are left before the server limits them.", name: Check the rate limit, host: "{instance}", path: /api/v3/rate_limit, methods: [GET] }
-          - { id: list_branches, description: "Lists the branches of a repository and reads one of them.", name: Read branches, host: "{instance}", path: "/api/v3/repos/*/*/branches/**", methods: [GET] }
-          - { id: list_tags, description: "Lists the tags of a repository.", name: List tags, host: "{instance}", path: "/api/v3/repos/*/*/tags", methods: [GET] }
-          - { id: get_commit, description: "Reads one commit, with its checks, statuses, comments and pull requests.", name: Get a commit and its checks, host: "{instance}", path: "/api/v3/repos/*/*/commits/*/**", methods: [GET] }
-          - { id: compare_commits, description: "Compares two branches, tags or commits.", name: Compare commits, host: "{instance}", path: "/api/v3/repos/*/*/compare/**", methods: [GET] }
-          - { id: get_git_objects, description: "Reads references, commits, trees, blobs and tags of a repository's Git data.", name: Read Git references and objects, host: "{instance}", path: "/api/v3/repos/*/*/git/**", methods: [GET] }
-          - { id: get_check_runs, description: "Reads a check run and its annotations.", name: Get a check run, host: "{instance}", path: "/api/v3/repos/*/*/check-runs/**", methods: [GET] }
-          - { id: get_check_suites, description: "Reads a check suite and its check runs.", name: Get a check suite, host: "{instance}", path: "/api/v3/repos/*/*/check-suites/**", methods: [GET] }
-          - { id: get_readme, description: "Reads a repository's README.", name: Get the README, host: "{instance}", path: "/api/v3/repos/*/*/readme/**", methods: [GET] }
-          - { id: list_labels, description: "Lists the labels of a repository and reads one of them.", name: Read labels, host: "{instance}", path: "/api/v3/repos/*/*/labels/**", methods: [GET] }
-          - { id: list_milestones, description: "Lists the milestones of a repository and reads one of them.", name: Read milestones, host: "{instance}", path: "/api/v3/repos/*/*/milestones/**", methods: [GET] }
-          - { id: list_releases, description: "Reads releases and downloads their files.", name: Read releases, host: "{instance}", path: "/api/v3/repos/*/*/releases/**", methods: [GET] }
-          - { id: list_issue_events, description: "Lists what happened to an issue or pull request.", name: List issue events, host: "{instance}", path: "/api/v3/repos/*/*/issues/*/events", methods: [GET] }
-          - { id: get_issue_timeline, description: "Reads the timeline of an issue or pull request.", name: Get an issue timeline, host: "{instance}", path: "/api/v3/repos/*/*/issues/*/timeline", methods: [GET] }
-          - { id: list_issue_labels, description: "Lists the labels on an issue or pull request.", name: List the labels on an issue, host: "{instance}", path: "/api/v3/repos/*/*/issues/*/labels", methods: [GET] }
-          - { id: list_repo_issue_comments, description: "Reads one issue or pull request comment by its number.", name: Get an issue comment, host: "{instance}", path: "/api/v3/repos/*/*/issues/comments/*", methods: [GET] }
-          - { id: list_pull_reviews, description: "Lists the reviews of a pull request, with their comments.", name: Read pull request reviews, host: "{instance}", path: "/api/v3/repos/*/*/pulls/*/reviews/**", methods: [GET] }
-          - { id: list_pull_review_comments, description: "Lists the comments on the lines of a pull request.", name: List pull request line comments, host: "{instance}", path: "/api/v3/repos/*/*/pulls/*/comments", methods: [GET] }
-          - { id: list_repo_review_comments, description: "Reads one comment on a line of a pull request by its number.", name: Get a pull request line comment, host: "{instance}", path: "/api/v3/repos/*/*/pulls/comments/*", methods: [GET] }
-          - { id: list_pull_commits, description: "Lists the commits of a pull request.", name: List pull request commits, host: "{instance}", path: "/api/v3/repos/*/*/pulls/*/commits", methods: [GET] }
-          - { id: list_requested_reviewers, description: "Lists who was asked to review a pull request.", name: List requested reviewers, host: "{instance}", path: "/api/v3/repos/*/*/pulls/*/requested_reviewers", methods: [GET] }
-          - { id: get_pull_merge_status, description: "Says whether a pull request was merged.", name: Check whether a pull request was merged, host: "{instance}", path: "/api/v3/repos/*/*/pulls/*/merge", methods: [GET] }
-          - { id: list_workflows, description: "Lists Actions workflows and the runs of one of them.", name: Read Actions workflows, host: "{instance}", path: "/api/v3/repos/*/*/actions/workflows/**", methods: [GET] }
-          - { id: list_workflow_runs, description: "Reads Actions runs, their jobs, artifacts and logs.", name: Read Actions runs, host: "{instance}", path: "/api/v3/repos/*/*/actions/runs/**", methods: [GET] }
-          - { id: get_workflow_job, description: "Reads an Actions job and its log.", name: Read Actions jobs and logs, host: "{instance}", path: "/api/v3/repos/*/*/actions/jobs/**", methods: [GET] }
-          - { id: list_artifacts, description: "Lists Actions artifacts and downloads them.", name: Read Actions artifacts, host: "{instance}", path: "/api/v3/repos/*/*/actions/artifacts/**", methods: [GET] }
+          - id: read_issues_pulls
+            name: Read issues and pull requests
+            description: "Reads issues, pull requests, their comments, reviews, files, labels, milestones and issue searches, and your own lists."
+            host: "{instance}"
+            path: "/api/v3/**"
+            methods: [GET]
+            routes:
+              - { id: list_issues, path: "/api/v3/repos/*/*/issues", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_issue, path: "/api/v3/repos/*/*/issues/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_issue_comments, path: "/api/v3/repos/*/*/issues/*/comments", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_pulls, path: "/api/v3/repos/*/*/pulls", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_pull, path: "/api/v3/repos/*/*/pulls/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_pull_files, path: "/api/v3/repos/*/*/pulls/*/files", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: search_issues, path: /api/v3/search/issues, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_labels, path: "/api/v3/repos/*/*/labels/**", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_milestones, path: "/api/v3/repos/*/*/milestones/**", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_issue_events, path: "/api/v3/repos/*/*/issues/*/events", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_issue_timeline, path: "/api/v3/repos/*/*/issues/*/timeline", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_issue_labels, path: "/api/v3/repos/*/*/issues/*/labels", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_repo_issue_comments, path: "/api/v3/repos/*/*/issues/comments/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_pull_reviews, path: "/api/v3/repos/*/*/pulls/*/reviews/**", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_pull_review_comments, path: "/api/v3/repos/*/*/pulls/*/comments", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_repo_review_comments, path: "/api/v3/repos/*/*/pulls/comments/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_pull_commits, path: "/api/v3/repos/*/*/pulls/*/commits", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_requested_reviewers, path: "/api/v3/repos/*/*/pulls/*/requested_reviewers", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_pull_merge_status, path: "/api/v3/repos/*/*/pulls/*/merge", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: issues_family, path: "/api/v3/repos/*/*/issues/**", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: pulls_family, path: "/api/v3/repos/*/*/pulls/**", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: issues_account, path: /api/v3/issues, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: issues_user, path: /api/v3/user/issues, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: issues_org, path: "/api/v3/orgs/*/issues", methods: [GET], answer_drop: *drop_clone_token }
           # Git LFS, as on github.com; an Enterprise Server also keeps objects itself, under
           # `/storage/lfs/<id>/objects/<oid>`, where the gateway adds the connection's own
           # credential.
-          - id: git_lfs_fetch
-            description: "Downloads Git LFS files over HTTPS and lists file locks."
-            name: Download Git LFS files
+          - id: read_code
+            name: Read code
+            description: "Reads a repository's files, README, commits, Git data, branches, tags, releases and comparisons; searches code and commits; clones and fetches over HTTPS; downloads Git LFS files."
             host: "{instance}"
             path: "/**"
-            except_path: "/api/**"
             methods: [GET, POST]
+            replaces: [git_lfs_fetch]
             routes:
-              - tail: "*.git/info/lfs/objects/batch"
+              - { id: get_contents, path: "/api/v3/repos/*/*/contents/**", methods: [GET] }
+              - { id: list_commits, path: "/api/v3/repos/*/*/commits", methods: [GET] }
+              - { id: search_code, path: /api/v3/search/code, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: git_fetch, path: "/*/*/**", except_path: "/api/**", methods: [GET, POST], git: fetch }
+              - { id: list_branches, path: "/api/v3/repos/*/*/branches/**", methods: [GET] }
+              - { id: list_tags, path: "/api/v3/repos/*/*/tags", methods: [GET] }
+              - { id: get_commit, path: "/api/v3/repos/*/*/commits/*/**", methods: [GET] }
+              - { id: compare_commits, path: "/api/v3/repos/*/*/compare/**", methods: [GET] }
+              - { id: get_git_objects, path: "/api/v3/repos/*/*/git/**", methods: [GET] }
+              - { id: get_readme, path: "/api/v3/repos/*/*/readme/**", methods: [GET] }
+              - { id: list_releases, path: "/api/v3/repos/*/*/releases/**", methods: [GET] }
+              - { id: search_commits, path: /api/v3/search/commits, methods: [GET] }
+              - { id: comments_family, path: "/api/v3/repos/*/*/comments/**", methods: [GET] }
+              - { id: tarball_family, path: "/api/v3/repos/*/*/tarball/**", methods: [GET] }
+              - { id: zipball_family, path: "/api/v3/repos/*/*/zipball/**", methods: [GET] }
+              - id: git_lfs_fetch_batch
+                tail: "*.git/info/lfs/objects/batch"
+                except_path: "/api/**"
                 methods: [POST]
                 when_body: { member: operation, value: download }
                 refuse_query: true
                 body_check: { json_only: true, media_type: application/vnd.git-lfs+json }
                 answer_shape: *lfs_download_answer
-              - { tail: "storage/lfs/*/objects/*", methods: [GET], refuse_query: true }
-              - { tail: "*.git/info/lfs/locks", methods: [GET] }
-              - tail: "*.git/info/lfs/locks/verify"
+              - { id: git_lfs_fetch_object, tail: "storage/lfs/*/objects/*", except_path: "/api/**", methods: [GET], refuse_query: true }
+              - { id: git_lfs_fetch_locks, tail: "*.git/info/lfs/locks", except_path: "/api/**", methods: [GET] }
+              - id: git_lfs_fetch_locks_verify
+                tail: "*.git/info/lfs/locks/verify"
+                except_path: "/api/**"
                 methods: [POST]
                 refuse_query: true
                 body_check: *lfs_verify_locks
+          - id: read_workflows
+            name: Read workflows and checks
+            description: "Reads Actions workflows, runs, jobs, logs and artifacts, and check runs and suites."
+            host: "{instance}"
+            path: "/api/v3/**"
+            methods: [GET]
+            routes:
+              - { id: get_check_runs, path: "/api/v3/repos/*/*/check-runs/**", methods: [GET] }
+              - { id: get_check_suites, path: "/api/v3/repos/*/*/check-suites/**", methods: [GET] }
+              - { id: list_workflows, path: "/api/v3/repos/*/*/actions/workflows/**", methods: [GET] }
+              - { id: list_workflow_runs, path: "/api/v3/repos/*/*/actions/runs/**", methods: [GET] }
+              - { id: get_workflow_job, path: "/api/v3/repos/*/*/actions/jobs/**", methods: [GET] }
+              - { id: list_artifacts, path: "/api/v3/repos/*/*/actions/artifacts/**", methods: [GET] }
+          - id: look_up
+            name: Look up people, organizations and repositories
+            description: "Shows the connected account, users, organizations, repositories and their lists, repository and user searches, and the rate limit."
+            host: "{instance}"
+            path: "/api/v3/**"
+            methods: [GET]
+            routes:
+              - { id: get_authenticated_user, path: /api/v3/user, methods: [GET], connect_methods: [token, oauth, oauth_app], answer_drop: *drop_clone_token }
+              - { id: list_user_repos, path: /api/v3/user/repos, methods: [GET], connect_methods: [token, oauth, oauth_app], answer_drop: *drop_clone_token }
+              - { id: list_installation_repos, path: /api/v3/installation/repositories, methods: [GET], connect_methods: [github_app], answer_drop: *drop_clone_token }
+              - { id: get_repo, path: "/api/v3/repos/*/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: search_repositories, path: /api/v3/search/repositories, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: search_users, path: /api/v3/search/users, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_user, path: "/api/v3/users/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_user_public_repos, path: "/api/v3/users/*/repos", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_org, path: "/api/v3/orgs/*", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_org_repos, path: "/api/v3/orgs/*/repos", methods: [GET], answer_drop: *drop_clone_token }
+              - { id: get_rate_limit, path: /api/v3/rate_limit, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: list_public_repos, path: /api/v3/repositories, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: user_orgs, path: /api/v3/user/orgs, methods: [GET], answer_drop: *drop_clone_token }
+              - { id: users_orgs, path: "/api/v3/users/*/orgs", methods: [GET], answer_drop: *drop_clone_token }
+          - id: graphql_queries
+            name: Read anything the account can read
+            description: "Lets the agent ask GitHub's query API (GraphQL) for anything the connected account can read, in one request. The gh command needs it. While this is allowed, the read lines above do not limit what the agent reads."
+            host: "{instance}"
+            path: /api/graphql
+            methods: [POST]
+            routes:
+              - { id: graphql_query, path: /api/graphql, methods: [POST], graphql: query }
+          - id: other_reads
+            name: Other reads
+            description: "Any other read under the GitHub API that is not refused. Off unless a rule names it."
+            host: "{instance}"
+            path: "/api/v3/**"
+            methods: [GET]
+            default: off
+            fallback: true
+            routes:
+              - { id: other_reads, path: "/api/v3/**", methods: [GET], answer_drop: *drop_clone_token }
       write:
         items:
-          - { id: create_issue, description: "Opens a new issue.", name: Create an issue, host: "{instance}", path: "/api/v3/repos/*/*/issues", methods: [POST] }
-          - { id: update_issue, description: "Edits or closes an issue.", name: Update or close an issue, host: "{instance}", path: "/api/v3/repos/*/*/issues/*", number_segments: [7], methods: [PATCH] }
-          - { id: create_issue_comment, description: "Adds a comment to an issue or pull request.", name: Comment on an issue or pull request, host: "{instance}", path: "/api/v3/repos/*/*/issues/*/comments", number_segments: [7], methods: [POST] }
-          - { id: create_pull, description: "Opens a pull request.", name: Create a pull request, host: "{instance}", path: "/api/v3/repos/*/*/pulls", methods: [POST] }
-          - { id: merge_pull, description: "Merges a pull request.", name: Merge a pull request, host: "{instance}", path: "/api/v3/repos/*/*/pulls/*/merge", number_segments: [7], methods: [PUT] }
-          - { id: write_contents, description: "Creates, changes or deletes a file in a repository.", name: "Create, change or delete a repository file", host: "{instance}", path: "/api/v3/repos/*/*/contents/**", methods: [PUT, DELETE] }
-          - { id: create_ref, description: "Creates a branch or tag.", name: Create a branch or tag, host: "{instance}", path: "/api/v3/repos/*/*/git/refs", methods: [POST] }
-          - { id: graphql_mutation, description: "Runs a GraphQL mutation, a change made through GitHub's GraphQL API.", name: GraphQL mutation, host: "{instance}", path: /api/graphql, methods: [POST], graphql: mutation }
-          - { id: git_push, description: "Pushes commits to a repository over HTTPS.", name: Push code over HTTPS, host: "{instance}", path: "/*/*/**", except_path: "/api/**", methods: [GET, POST], git: push }
-          - id: update_pull
-            description: "Changes a pull request: its title, description, state or the branch it merges into."
-            name: Update a pull request
+          - id: comment
+            name: Comment
+            description: "Comments on issues and pull requests, on lines of a pull request, and replies."
             host: "{instance}"
-            path: "/api/v3/repos/*/*/pulls/*"
-            number_segments: [7]
-            methods: [PATCH]
-            refuse_query: true
-            body_check: *update_pull_body
-          - id: create_pull_review
-            description: "Reviews a pull request: approves it, asks for changes or comments."
-            name: Review a pull request
-            host: "{instance}"
-            path: "/api/v3/repos/*/*/pulls/*/reviews"
-            number_segments: [7]
+            path: "/api/**"
             methods: [POST]
-            refuse_query: true
-            body_check: *review_body
-          - id: submit_pull_review
-            description: "Submits a review that was started and not yet sent."
-            name: Submit a pending review
+            routes:
+              - { id: create_issue_comment, path: "/api/v3/repos/*/*/issues/*/comments", number_segments: [7], methods: [POST], refuse_query: true, body_check: *comment_body }
+              - { id: create_pull_review_comment, path: "/api/v3/repos/*/*/pulls/*/comments", number_segments: [7], methods: [POST], refuse_query: true, body_check: *line_comment_body }
+              - { id: reply_pull_review_comment, path: "/api/v3/repos/*/*/pulls/*/comments/*/replies", number_segments: [7, 9], methods: [POST], refuse_query: true, body_check: *reply_body }
+              - { id: gql_add_comment, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [addComment], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_issue_comment, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [updateIssueComment], refuse_query: true, body_check: *gql_body }
+              - { id: gql_add_discussion_comment, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [addDiscussionComment], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_discussion_comment, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [updateDiscussionComment], refuse_query: true, body_check: *gql_body }
+          - id: change_issues
+            name: Change issues
+            description: "Opens, edits and closes issues; adds and removes labels."
             host: "{instance}"
-            path: "/api/v3/repos/*/*/pulls/*/reviews/*/events"
-            number_segments: [7, 9]
-            methods: [POST]
-            refuse_query: true
-            body_check: *submit_review_body
-          - id: create_pull_review_comment
-            description: "Comments on a line or a file of a pull request."
-            name: Comment on a line of a pull request
+            path: "/api/**"
+            methods: [POST, PATCH, DELETE]
+            routes:
+              - { id: create_issue, path: "/api/v3/repos/*/*/issues", methods: [POST], refuse_query: true, answer_drop: *drop_clone_token, body_check: *create_issue_body }
+              - { id: update_issue, path: "/api/v3/repos/*/*/issues/*", number_segments: [7], methods: [PATCH], refuse_query: true, answer_drop: *drop_clone_token, body_check: *update_issue_body }
+              - { id: add_issue_labels, path: "/api/v3/repos/*/*/issues/*/labels", number_segments: [7], methods: [POST], refuse_query: true, body_check: *labels_body }
+              - { id: remove_issue_label, path: "/api/v3/repos/*/*/issues/*/labels/*", number_segments: [7], methods: [DELETE], refuse_query: true, body_check: *no_body }
+              - { id: gql_create_issue, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [createIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_issue, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [updateIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_close_issue, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [closeIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_reopen_issue, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [reopenIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_add_labels_to_labelable, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [addLabelsToLabelable], refuse_query: true, body_check: *gql_body }
+              - { id: gql_remove_labels_from_labelable, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [removeLabelsFromLabelable], refuse_query: true, body_check: *gql_body }
+              - { id: gql_replace_actors_for_assignable, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [replaceActorsForAssignable], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_issue_issue_type, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [updateIssueIssueType], refuse_query: true, body_check: *gql_body }
+              - { id: gql_pin_issue, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [pinIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_unpin_issue, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [unpinIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_lock_lockable, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [lockLockable], refuse_query: true, body_check: *gql_body }
+              - { id: gql_unlock_lockable, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [unlockLockable], refuse_query: true, body_check: *gql_body }
+              - { id: gql_add_sub_issue, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [addSubIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_remove_sub_issue, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [removeSubIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_add_blocked_by, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [addBlockedBy], refuse_query: true, body_check: *gql_body }
+              - { id: gql_remove_blocked_by, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [removeBlockedBy], refuse_query: true, body_check: *gql_body }
+              - { id: gql_create_discussion, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [createDiscussion], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_discussion, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [updateDiscussion], refuse_query: true, body_check: *gql_body }
+          - id: change_pull_requests
+            name: Change pull requests
+            description: "Opens, edits and closes pull requests; asks people to review."
             host: "{instance}"
-            path: "/api/v3/repos/*/*/pulls/*/comments"
-            number_segments: [7]
-            methods: [POST]
-            refuse_query: true
-            body_check: *line_comment_body
-          - id: reply_pull_review_comment
-            description: "Replies to a comment on a line of a pull request."
-            name: Reply to a pull request line comment
+            path: "/api/**"
+            methods: [POST, PATCH]
+            routes:
+              - { id: create_pull, path: "/api/v3/repos/*/*/pulls", methods: [POST], refuse_query: true, answer_drop: *drop_clone_token, body_check: *create_pull_body }
+              - { id: update_pull, path: "/api/v3/repos/*/*/pulls/*", number_segments: [7], methods: [PATCH], refuse_query: true, answer_drop: *drop_clone_token, body_check: *update_pull_body }
+              - { id: request_reviewers, path: "/api/v3/repos/*/*/pulls/*/requested_reviewers", number_segments: [7], methods: [POST], refuse_query: true, answer_drop: *drop_clone_token, body_check: *reviewers_body }
+              - { id: gql_create_pull_request, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [createPullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_pull_request, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [updatePullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_close_pull_request, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [closePullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_reopen_pull_request, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [reopenPullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_mark_pull_request_ready_for_review, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [markPullRequestReadyForReview], refuse_query: true, body_check: *gql_body }
+              - { id: gql_convert_pull_request_to_draft, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [convertPullRequestToDraft], refuse_query: true, body_check: *gql_body }
+              - { id: gql_request_reviews, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [requestReviews], refuse_query: true, body_check: *gql_body }
+              - { id: gql_request_reviews_by_login, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [requestReviewsByLogin], refuse_query: true, body_check: *gql_body }
+              - { id: gql_revert_pull_request, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [revertPullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_disable_pull_request_auto_merge, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [disablePullRequestAutoMerge], refuse_query: true, body_check: *gql_body }
+          - id: review
+            name: Review
+            description: "Reviews a pull request: approves, asks for changes or comments; submits a pending review."
             host: "{instance}"
-            path: "/api/v3/repos/*/*/pulls/*/comments/*/replies"
-            number_segments: [7, 9]
+            path: "/api/**"
             methods: [POST]
-            refuse_query: true
-            body_check: *reply_body
-          - id: add_issue_labels
-            description: "Adds labels to an issue or pull request."
-            name: Add labels
-            host: "{instance}"
-            path: "/api/v3/repos/*/*/issues/*/labels"
-            number_segments: [7]
-            methods: [POST]
-            refuse_query: true
-            body_check: *labels_body
-          - { id: remove_issue_label, description: "Removes one label from an issue or pull request.", name: Remove a label, host: "{instance}", path: "/api/v3/repos/*/*/issues/*/labels/*", number_segments: [7], methods: [DELETE], refuse_query: true, body_check: *no_body }
-          - id: request_reviewers
-            description: "Asks people or teams to review a pull request."
-            name: Request reviewers
-            host: "{instance}"
-            path: "/api/v3/repos/*/*/pulls/*/requested_reviewers"
-            number_segments: [7]
-            methods: [POST]
-            refuse_query: true
-            body_check: *reviewers_body
-          - id: rerun_workflow_run
-            description: "Runs all jobs of an Actions run again."
-            name: Re-run an Actions run
-            host: "{instance}"
-            path: "/api/v3/repos/*/*/actions/runs/*/rerun"
-            number_segments: [8]
-            methods: [POST]
-            refuse_query: true
-            body_check: *rerun_body
-          - id: rerun_failed_jobs
-            description: "Runs the failed jobs of an Actions run again."
-            name: Re-run the failed jobs
-            host: "{instance}"
-            path: "/api/v3/repos/*/*/actions/runs/*/rerun-failed-jobs"
-            number_segments: [8]
-            methods: [POST]
-            refuse_query: true
-            body_check: *rerun_body
-          - { id: cancel_workflow_run, description: "Cancels an Actions run that is in progress.", name: Cancel an Actions run, host: "{instance}", path: "/api/v3/repos/*/*/actions/runs/*/cancel", number_segments: [8], methods: [POST], refuse_query: true, body_check: *no_body }
-          - id: dispatch_workflow
-            description: "Starts an Actions workflow on a branch or tag, with its inputs."
-            name: Start an Actions workflow
-            host: "{instance}"
-            path: "/api/v3/repos/*/*/actions/workflows/*/dispatches"
-            methods: [POST]
-            refuse_query: true
-            body_check: *dispatch_body
-          - id: create_release
-            description: "Creates a release, and the tag for it where there is none."
-            name: Create a release
-            host: "{instance}"
-            path: "/api/v3/repos/*/*/releases"
-            methods: [POST]
-            refuse_query: true
-            body_check: *release_body
-          - id: create_commit_status
-            description: "Reports a check's result on a commit."
-            name: Set a commit status
-            host: "{instance}"
-            path: "/api/v3/repos/*/*/statuses/*"
-            methods: [POST]
-            refuse_query: true
-            body_check: *status_body
-          - id: git_lfs_push
-            description: "Uploads Git LFS files over HTTPS, locks files and releases this account's own locks."
-            name: Upload Git LFS files and lock files
+            routes:
+              - { id: create_pull_review, path: "/api/v3/repos/*/*/pulls/*/reviews", number_segments: [7], methods: [POST], refuse_query: true, body_check: *review_body }
+              - { id: submit_pull_review, path: "/api/v3/repos/*/*/pulls/*/reviews/*/events", number_segments: [7, 9], methods: [POST], refuse_query: true, body_check: *submit_review_body }
+              - { id: gql_add_pull_request_review, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [addPullRequestReview], refuse_query: true, body_check: *gql_body }
+              - { id: gql_submit_pull_request_review, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [submitPullRequestReview], refuse_query: true, body_check: *gql_body }
+          - id: change_code
+            name: Change code
+            description: "Pushes branches and tags over HTTPS, uploads Git LFS files, writes files over the API, creates and moves refs, creates releases, sets commit statuses."
             host: "{instance}"
             path: "/**"
-            except_path: "/api/**"
-            methods: [POST, PUT]
+            methods: [GET, POST, PUT, PATCH, DELETE]
+            replaces: [git_lfs_push, graphql_mutation]
             routes:
-              - tail: "*.git/info/lfs/objects/batch"
+              - id: write_contents
+                path: "/api/v3/repos/*/*/contents/**"
+                methods: [PUT, DELETE]
+                refuse_query: true
+                body_check: { json_only: true, allow_keys: [message, content, sha, branch, committer, author], kinds: { message: [string], content: [string], sha: [string], branch: [string] }, only_keys: { committer: [name, email], author: [name, email] } }
+              - { id: create_ref, path: "/api/v3/repos/*/*/git/refs", methods: [POST], refuse_query: true, body_check: { json_only: true, allow_keys: [ref, sha], kinds: { ref: [string], sha: [string] } } }
+              - { id: update_ref, path: "/api/v3/repos/*/*/git/refs/heads/**", methods: [PATCH], when_body: { member: force, value: false, or_absent: true }, refuse_query: true, body_check: *update_ref_body }
+              - { id: create_release, path: "/api/v3/repos/*/*/releases", methods: [POST], refuse_query: true, body_check: *release_body }
+              - { id: create_commit_status, path: "/api/v3/repos/*/*/statuses/*", methods: [POST], refuse_query: true, body_check: *status_body }
+              - { id: git_push, path: "/*/*/**", except_path: "/api/**", methods: [GET, POST], git: push, push_updates: plain }
+              - id: git_lfs_push_batch
+                tail: "*.git/info/lfs/objects/batch"
+                except_path: "/api/**"
                 methods: [POST]
                 when_body: { member: operation, value: upload }
                 refuse_query: true
-                body_check: *lfs_upload_batch
+                body_check: { json_only: true, media_type: application/vnd.git-lfs+json, allow_keys: [operation, transfers, objects, ref, hash_algo], kinds: { operation: [string], hash_algo: [string] }, only_keys: { ref: [name] }, entry_keys: { objects: [oid, size] } }
                 answer_shape: *lfs_upload_answer
                 own_server_actions: *lfs_own_server
-              - { tail: "storage/lfs/*/objects/*", methods: [PUT], refuse_query: true }
-              - tail: "*.git/info/lfs/objects/verify"
-                methods: [POST]
-                refuse_query: true
-                body_check: *lfs_verify_object
-              - tail: "*.git/info/lfs/locks"
-                methods: [POST]
-                refuse_query: true
-                body_check: *lfs_lock
-              - tail: "*.git/info/lfs/locks/*/unlock"
-                methods: [POST]
-                when_body: { member: force, value: false, or_absent: true }
-                refuse_query: true
-                body_check: *lfs_unlock
-          - id: git_lfs_force_unlock
-            description: "Releases a Git LFS file lock by force, also one another person holds."
-            name: Release a file lock by force
+              - { id: git_lfs_push_object, tail: "storage/lfs/*/objects/*", except_path: "/api/**", methods: [PUT], refuse_query: true }
+              - { id: git_lfs_push_verify, tail: "*.git/info/lfs/objects/verify", except_path: "/api/**", methods: [POST], refuse_query: true, body_check: *lfs_verify_object }
+              - { id: git_lfs_push_lock, tail: "*.git/info/lfs/locks", except_path: "/api/**", methods: [POST], refuse_query: true, body_check: *lfs_lock }
+              - { id: git_lfs_push_unlock, tail: "*.git/info/lfs/locks/*/unlock", except_path: "/api/**", methods: [POST], when_body: { member: force, value: false, or_absent: true }, refuse_query: true, body_check: *lfs_unlock }
+              - { id: gql_create_linked_branch, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [createLinkedBranch], refuse_query: true, body_check: *gql_body }
+              - { id: gql_update_pull_request_branch, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [updatePullRequestBranch], refuse_query: true, body_check: *gql_body }
+          - id: run_workflows
+            name: Run workflows
+            description: "Starts an Actions workflow; re-runs and cancels runs."
             host: "{instance}"
-            path: "/**"
-            except_path: "/api/**"
+            path: "/api/**"
             methods: [POST]
+            routes:
+              - { id: rerun_workflow_run, path: "/api/v3/repos/*/*/actions/runs/*/rerun", number_segments: [8], methods: [POST], refuse_query: true, body_check: *rerun_body }
+              - { id: rerun_failed_jobs, path: "/api/v3/repos/*/*/actions/runs/*/rerun-failed-jobs", number_segments: [8], methods: [POST], refuse_query: true, body_check: *rerun_body }
+              - { id: cancel_workflow_run, path: "/api/v3/repos/*/*/actions/runs/*/cancel", number_segments: [8], methods: [POST], refuse_query: true, body_check: *no_body }
+              - { id: dispatch_workflow, path: "/api/v3/repos/*/*/actions/workflows/*/dispatches", methods: [POST], refuse_query: true, body_check: *dispatch_body }
+          - id: merge
+            name: Merge
+            description: "Merges a pull request or sets it to merge when its checks pass."
+            host: "{instance}"
+            path: "/api/**"
+            methods: [PUT, POST]
             approval: ask
             routes:
-              - tail: "*.git/info/lfs/locks/*/unlock"
-                methods: [POST]
-                when_body: { member: force, value: true }
-                refuse_query: true
-                body_check: *lfs_unlock
+              - { id: merge_pull, path: "/api/v3/repos/*/*/pulls/*/merge", number_segments: [7], methods: [PUT], refuse_query: true, body_check: { json_only: true, empty_ok: true, allow_keys: [commit_title, commit_message, sha, merge_method], kinds: { commit_title: [string], commit_message: [string], sha: [string], merge_method: [string] } } }
+              - { id: gql_merge_pull_request, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [mergePullRequest], refuse_query: true, body_check: *gql_body }
+              - { id: gql_enable_pull_request_auto_merge, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [enablePullRequestAutoMerge], refuse_query: true, body_check: *gql_body }
+          - id: delete_or_overwrite
+            name: Delete or overwrite
+            description: "Deletes a branch or tag (over the API or by a push), moves a tag, moves a ref by force, deletes an issue or a comment, releases another person's file lock."
+            host: "{instance}"
+            path: "/**"
+            methods: [POST, PATCH, DELETE]
+            approval: ask
+            replaces: [git_push, graphql_mutation]
+            routes:
+              - { id: delete_ref, path: "/api/v3/repos/*/*/git/refs/**", methods: [DELETE], refuse_query: true, body_check: *no_body }
+              - { id: update_tag_ref, path: "/api/v3/repos/*/*/git/refs/tags/**", methods: [PATCH], refuse_query: true, body_check: *update_ref_body }
+              - { id: update_ref_force, path: "/api/v3/repos/*/*/git/refs/**", methods: [PATCH], when_body: { member: force, value: true }, refuse_query: true, body_check: *update_ref_body }
+              - { id: git_push_delete, path: "/*/*/**", except_path: "/api/**", methods: [POST], git: push, push_updates: destructive_or_unreadable }
+              - { id: git_lfs_force_unlock, tail: "*.git/info/lfs/locks/*/unlock", except_path: "/api/**", methods: [POST], when_body: { member: force, value: true }, refuse_query: true, body_check: *lfs_unlock }
+              - { id: gql_delete_issue, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [deleteIssue], refuse_query: true, body_check: *gql_body }
+              - { id: gql_delete_issue_comment, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [deleteIssueComment], refuse_query: true, body_check: *gql_body }
+              - { id: gql_delete_discussion_comment, path: /api/graphql, methods: [POST], graphql: mutation, graphql_fields: [deleteDiscussionComment], refuse_query: true, body_check: *gql_body }
+          - id: other_changes
+            name: Other changes
+            description: "Any other change, by the API or by a GraphQL change the package does not name. Always asks, with the raw request."
+            host: "{instance}"
+            path: "/api/**"
+            methods: [POST, PUT, PATCH, DELETE]
+            approval: always
+            fallback: true
+            routes:
+              - { id: other_changes_graphql, path: /api/graphql, methods: [POST], graphql: mutation }
+              - { id: other_changes, path: "/api/v3/**", methods: [POST, PUT, PATCH, DELETE], body_check: { json_only: true, empty_ok: true }, answer_drop: *drop_clone_token }
+    roles:
+      - { id: reader, name: Reader, description: "Reads everything the connected account can read; changes nothing.", tools: [read_issues_pulls, read_code, read_workflows, look_up, graphql_queries] }
+      - { id: reviewer, name: Reviewer, description: "Everything a Reader can, and comments and reviews pull requests.", tools: [read_issues_pulls, read_code, read_workflows, look_up, graphql_queries, comment, review] }
+      - { id: contributor, name: Contributor, description: "Everything a Reviewer can, and opens and edits issues and pull requests, pushes code and runs workflows.", tools: [read_issues_pulls, read_code, read_workflows, look_up, graphql_queries, comment, review, change_issues, change_pull_requests, change_code, run_workflows] }
+      - { id: maintainer, name: Maintainer, description: "Everything a Contributor can, and merges, deletes or overwrites, and makes any other change; those are asked about.", tools: [read_issues_pulls, read_code, read_workflows, look_up, graphql_queries, comment, review, change_issues, change_pull_requests, change_code, run_workflows, merge, delete_or_overwrite, other_changes] }
     approvals:
       create_issue:
         title: create an issue
         fields:
           - { label: Owner, source: path, segment: 4 }
           - { label: Repository, source: path, segment: 5 }
-          - { label: Title, source: body, steps: [ { json: /title } ] }
-          - { label: Body, source: body, steps: [ { json: /body } ] }
+          - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
+          - { label: Body, source: body, steps: [ { json: /body } ], whole: true }
+          - { label: Labels, source: body, steps: [ { names: /labels } ], whole: true }
+          - { label: Assigned to, source: body, steps: [ { names: /assignees } ], whole: true }
+          - { label: Milestone, source: body, steps: [ { json: /milestone } ], whole: true }
+          - { label: Type, source: body, steps: [ { json: /type } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/issues"
       update_issue:
         title: update an issue
@@ -1214,8 +1623,14 @@ apps:
           - { label: Owner, source: path, segment: 4 }
           - { label: Repository, source: path, segment: 5 }
           - { label: Issue, source: path, segment: 7 }
-          - { label: State, source: body, steps: [ { json: /state } ] }
-          - { label: Body, source: body, steps: [ { json: /body } ] }
+          - { label: State, source: body, steps: [ { json: /state } ], whole: true }
+          - { label: Reason, source: body, steps: [ { json: /state_reason } ], whole: true }
+          - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
+          - { label: Body, source: body, steps: [ { json: /body } ], whole: true }
+          - { label: Labels, source: body, steps: [ { names: /labels } ], whole: true }
+          - { label: Assigned to, source: body, steps: [ { names: /assignees } ], whole: true }
+          - { label: Milestone, source: body, steps: [ { json: /milestone } ], whole: true }
+          - { label: Type, source: body, steps: [ { json: /type } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/issues/{path.7}"
       create_issue_comment:
         title: comment on an issue or pull request
@@ -1223,17 +1638,19 @@ apps:
           - { label: Owner, source: path, segment: 4 }
           - { label: Repository, source: path, segment: 5 }
           - { label: Issue, source: path, segment: 7 }
-          - { label: Comment, source: body, steps: [ { json: /body } ] }
+          - { label: Comment, source: body, steps: [ { json: /body } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/issues/{path.7}"
       create_pull:
         title: create a pull request
         fields:
           - { label: Owner, source: path, segment: 4 }
           - { label: Repository, source: path, segment: 5 }
-          - { label: Title, source: body, steps: [ { json: /title } ] }
-          - { label: Body, source: body, steps: [ { json: /body } ] }
-          - { label: From, source: body, steps: [ { json: /head } ] }
-          - { label: Into, source: body, steps: [ { json: /base } ] }
+          - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
+          - { label: Body, source: body, steps: [ { json: /body } ], whole: true }
+          - { label: From, source: body, steps: [ { json: /head } ], whole: true }
+          - { label: Into, source: body, steps: [ { json: /base } ], whole: true }
+          - { label: Draft, source: body, steps: [ { json: /draft } ], whole: true }
+          - { label: Maintainers can push to it, source: body, steps: [ { json: /maintainer_can_modify } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/pulls"
       merge_pull:
         title: merge a pull request
@@ -1241,7 +1658,8 @@ apps:
           - { label: Owner, source: path, segment: 4 }
           - { label: Repository, source: path, segment: 5 }
           - { label: Pull request, source: path, segment: 7 }
-          - { label: Method, source: body, steps: [ { json: /merge_method } ] }
+          - { label: Method, source: body, steps: [ { json: /merge_method } ], whole: true }
+          - { label: Only if the head is, source: body, steps: [ { json: /sha } ], whole: true }
           - { label: Commit title, source: body, steps: [ { json: /commit_title } ], whole: true }
           - { label: Commit message, source: body, steps: [ { json: /commit_message } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/pull/{path.7}"
@@ -1249,18 +1667,17 @@ apps:
         title: change a file in a repository
         file_warnings:
           files: [ { segments_from: 7 } ]
-          marked:
-            - kind: ci
-              say: "Changes CI configuration: this can run code with the project's CI secrets."
-              paths: [".github/workflows/**", ".github/actions/**"]
-            - kind: review
-              say: "Changes who must review."
-              paths: ["CODEOWNERS", "docs/CODEOWNERS", ".github/CODEOWNERS"]
+          marked: *github_marked_files
         fields:
           - { label: Owner, source: path, segment: 4 }
           - { label: Repository, source: path, segment: 5 }
           - { label: File, source: path_from, segment: 7, whole: true }
-          - { label: Branch, source: body, steps: [ { json: /branch } ] }
+          - { label: Branch, source: body, steps: [ { json: /branch } ], whole: true }
+          - { label: Replaces version, source: body, steps: [ { json: /sha } ], whole: true }
+          - { label: Author name, source: body, steps: [ { json: /author/name } ], whole: true }
+          - { label: Author e-mail, source: body, steps: [ { json: /author/email } ], whole: true }
+          - { label: Committer name, source: body, steps: [ { json: /committer/name } ], whole: true }
+          - { label: Committer e-mail, source: body, steps: [ { json: /committer/email } ], whole: true }
           - { label: Message, source: body, steps: [ { json: /message } ], whole: true }
           - { label: Content, source: body, steps: [ { json: /content }, { base64: {} } ] }
       create_ref:
@@ -1268,19 +1685,56 @@ apps:
         fields:
           - { label: Owner, source: path, segment: 4 }
           - { label: Repository, source: path, segment: 5 }
-          - { label: Ref, source: body, steps: [ { json: /ref } ] }
-          - { label: From, source: body, steps: [ { json: /sha } ] }
-      graphql_mutation:
-        title: make a change through GraphQL
+          - { label: Ref, source: body, steps: [ { json: /ref } ], whole: true }
+          - { label: From, source: body, steps: [ { json: /sha } ], whole: true }
+          - *ci_note
+      update_ref:
+        title: move a branch to another commit
         fields:
-          - { label: Operation, source: body, steps: [ { graphql: operation_name } ] }
-          - { label: Fields, source: body, steps: [ { graphql: field_names } ] }
+          - { label: Owner, source: path, segment: 4 }
+          - { label: Repository, source: path, segment: 5 }
+          - { label: Ref, source: path_from, segment: 8, whole: true }
+          - { label: To commit, source: body, steps: [ { json: /sha } ], whole: true }
+          - { label: Forced, source: body, steps: [ { json: /force } ], whole: true }
+          - *ci_note
+      update_tag_ref:
+        title: move a tag or another ref to another commit
+        fields:
+          - { label: Owner, source: path, segment: 4 }
+          - { label: Repository, source: path, segment: 5 }
+          - { label: Ref, source: path_from, segment: 8, whole: true }
+          - { label: To commit, source: body, steps: [ { json: /sha } ], whole: true }
+          - { label: Forced, source: body, steps: [ { json: /force } ], whole: true }
+          - { label: Note, source: words, text: "Moving a tag overwrites it, whatever else the request says." }
+      update_ref_force:
+        title: move a ref to another commit by force
+        fields:
+          - { label: Owner, source: path, segment: 4 }
+          - { label: Repository, source: path, segment: 5 }
+          - { label: Ref, source: path_from, segment: 8, whole: true }
+          - { label: To commit, source: body, steps: [ { json: /sha } ], whole: true }
+          - { label: Forced, source: body, steps: [ { json: /force } ], whole: true }
+          - { label: Note, source: words, text: "A forced move overwrites the ref's history." }
+      delete_ref:
+        title: delete a branch or tag
+        fields:
+          - { label: Owner, source: path, segment: 4 }
+          - { label: Repository, source: path, segment: 5 }
+          - { label: Ref, source: path_from, segment: 8, whole: true }
       git_push:
         title: push code
         fields:
           - { label: Owner, source: path, segment: 1 }
           - { label: Repository, source: path, segment: 2 }
-      # The added writes, as on github.com.
+          - { label: Branches and tags, source: push_updates }
+          - { label: Note, source: words, text: "A forced update looks like any update; no file is shown." }
+      git_push_delete:
+        title: push code that deletes a branch or tag, moves a tag, or whose list could not be read
+        fields:
+          - { label: Owner, source: path, segment: 1 }
+          - { label: Repository, source: path, segment: 2 }
+          - { label: Branches and tags, source: push_updates }
+          - { label: Note, source: words, text: "A forced update looks like any update; no file is shown." }
       update_pull:
         title: update a pull request
         fields:
@@ -1371,6 +1825,7 @@ apps:
           - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/rerun", whole: true }
           - { label: Run, source: path, segment: 8 }
           - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ], whole: true }
+          - *ci_run_note
         link: "https://{request.host}/{path.4}/{path.5}/actions/runs/{path.8}"
       rerun_failed_jobs:
         title: run the failed jobs of an Actions run again
@@ -1379,6 +1834,7 @@ apps:
           - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/rerun-failed-jobs", whole: true }
           - { label: Run, source: path, segment: 8 }
           - { label: Debug logging, source: body, steps: [ { json: /enable_debug_logging } ], whole: true }
+          - *ci_run_note
         link: "https://{request.host}/{path.4}/{path.5}/actions/runs/{path.8}"
       cancel_workflow_run:
         title: cancel an Actions run
@@ -1386,6 +1842,7 @@ apps:
           - { label: Owner, source: tail_segment, tail: "repos/{}/*/actions/runs/*/cancel", whole: true }
           - { label: Repository, source: tail_segment, tail: "repos/*/{}/actions/runs/*/cancel", whole: true }
           - { label: Run, source: path, segment: 8 }
+          - { label: Note, source: words, text: "This stops the run of the repository's workflow." }
         link: "https://{request.host}/{path.4}/{path.5}/actions/runs/{path.8}"
       dispatch_workflow:
         title: start an Actions workflow
@@ -1395,6 +1852,7 @@ apps:
           - { label: Workflow, source: tail_segment, tail: "repos/*/*/actions/workflows/{}/dispatches", name_or_number: true, whole: true }
           - { label: Ref, source: body, steps: [ { json: /ref } ], whole: true }
           - { label: Inputs, source: body, steps: [ { inputs: /inputs } ], whole: true }
+          - *ci_run_note
         link: "https://{request.host}/{path.4}/{path.5}/actions"
       create_release:
         title: create a release
@@ -1410,6 +1868,7 @@ apps:
           - { label: Mark as latest, source: body, steps: [ { json: /make_latest } ], whole: true }
           - { label: Add generated notes, source: body, steps: [ { json: /generate_release_notes } ], whole: true }
           - { label: Discussion in, source: body, steps: [ { json: /discussion_category_name } ], whole: true }
+          - *ci_note
         link: "https://{request.host}/{path.4}/{path.5}/releases"
       create_commit_status:
         title: set a commit status
@@ -1421,28 +1880,44 @@ apps:
           - { label: Check, source: body, steps: [ { json: /context } ], whole: true }
           - { label: Description, source: body, steps: [ { json: /description } ], whole: true }
           - { label: Links to, source: body, steps: [ { json: /target_url } ], whole: true }
+          - { label: Note, source: words, text: "A status can let a branch be merged or keep it from being merged." }
         link: "https://{request.host}/{path.4}/{path.5}"
-      git_lfs_push:
-        title: upload Git LFS files or change file locks
+      git_lfs_push_batch:
+        title: upload Git LFS files
         fields:
           - { label: Repository, source: repository, whole: true }
-          - { label: Request, at: "*.git/info/lfs/objects/batch", source: words, text: uploads Git LFS objects }
-          - { label: Request, at: "storage/lfs/*/objects/*", source: words, text: "uploads one Git LFS object (its content is not shown)" }
-          - { label: Request, at: "*.git/info/lfs/objects/verify", source: words, text: confirms an uploaded Git LFS object }
-          - { label: Request, at: "*.git/info/lfs/locks", source: words, text: locks a file }
-          - { label: Request, at: "*.git/info/lfs/locks/*/unlock", source: words, text: releases a file lock of this account }
-          - { label: Objects, at: "*.git/info/lfs/objects/batch", source: body, steps: [ { lfs_objects: /objects } ], whole: true }
-          # An object upload names no repository, only the server's own storage area.
+          - { label: Request, source: words, text: uploads Git LFS objects }
+          - { label: Objects, source: body, steps: [ { lfs_objects: /objects } ], whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
+      # An object upload names no repository, only the server's own storage area.
+      git_lfs_push_object:
+        title: upload one Git LFS file
+        fields:
+          - { label: Request, source: words, text: "uploads one Git LFS object (its content is not shown)" }
           - { label: Storage area, source: tail_segment, tail: "storage/lfs/{}/objects/*" }
           - { label: Object, source: tail_segment, tail: "storage/lfs/*/objects/{}" }
-          - { label: Size in bytes, at: "storage/lfs/*/objects/*", source: header, name: content-length }
-          - { label: Object, at: "*.git/info/lfs/objects/verify", source: body, steps: [ { json: /oid } ], whole: true }
-          - { label: Size in bytes, at: "*.git/info/lfs/objects/verify", source: body, steps: [ { json: /size } ], whole: true }
-          - { label: File to lock, at: "*.git/info/lfs/locks", source: body, steps: [ { json: /path } ], whole: true }
+          - { label: Size in bytes, source: header, name: content-length }
+      git_lfs_push_verify:
+        title: confirm an uploaded Git LFS file
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, source: words, text: confirms an uploaded Git LFS object }
+          - { label: Object, source: body, steps: [ { json: /oid } ], whole: true }
+          - { label: Size in bytes, source: body, steps: [ { json: /size } ], whole: true }
+      git_lfs_push_lock:
+        title: lock a file
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, source: words, text: locks a file }
+          - { label: File to lock, source: body, steps: [ { json: /path } ], whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
+      git_lfs_push_unlock:
+        title: release a file lock of this account
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, source: words, text: releases a file lock of this account }
           - { label: Lock, source: tail_segment, tail: "*.git/info/lfs/locks/{}/unlock" }
-          - { label: Ref, at: "*.git/info/lfs/objects/batch", source: body, steps: [ { json: /ref/name } ], whole: true }
-          - { label: Ref, at: "*.git/info/lfs/locks", source: body, steps: [ { json: /ref/name } ], whole: true }
-          - { label: Ref, at: "*.git/info/lfs/locks/*/unlock", source: body, steps: [ { json: /ref/name } ], whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
       git_lfs_force_unlock:
         title: release a file lock by force
         fields:
@@ -1450,26 +1925,73 @@ apps:
           - { label: Lock, source: tail_segment, tail: "*.git/info/lfs/locks/{}/unlock" }
           - { label: Breaks another person's lock, source: body, steps: [ { json: /force } ], whole: true }
           - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
+      gql_add_comment: { title: "make a GraphQL change: add a comment", fields: [ { label: Change, source: words, text: "adds a comment to an issue, pull request or discussion" }, *gql_document, *gql_variables ] }
+      gql_update_issue_comment: { title: "make a GraphQL change: edit a comment", fields: [ { label: Change, source: words, text: "edits a comment on an issue or pull request" }, *gql_document, *gql_variables ] }
+      gql_add_discussion_comment: { title: "make a GraphQL change: comment on a discussion", fields: [ { label: Change, source: words, text: "adds a comment to a discussion" }, *gql_document, *gql_variables ] }
+      gql_update_discussion_comment: { title: "make a GraphQL change: edit a discussion comment", fields: [ { label: Change, source: words, text: "edits a comment on a discussion" }, *gql_document, *gql_variables ] }
+      gql_create_issue: { title: "make a GraphQL change: open an issue", fields: [ { label: Change, source: words, text: "opens an issue" }, *gql_document, *gql_variables ] }
+      gql_update_issue: { title: "make a GraphQL change: edit an issue", fields: [ { label: Change, source: words, text: "edits an issue" }, *gql_document, *gql_variables ] }
+      gql_close_issue: { title: "make a GraphQL change: close an issue", fields: [ { label: Change, source: words, text: "closes an issue" }, *gql_document, *gql_variables ] }
+      gql_reopen_issue: { title: "make a GraphQL change: reopen an issue", fields: [ { label: Change, source: words, text: "reopens an issue" }, *gql_document, *gql_variables ] }
+      gql_add_labels_to_labelable: { title: "make a GraphQL change: add labels", fields: [ { label: Change, source: words, text: "adds labels to an issue, pull request or discussion" }, *gql_document, *gql_variables ] }
+      gql_remove_labels_from_labelable: { title: "make a GraphQL change: remove labels", fields: [ { label: Change, source: words, text: "removes labels from an issue, pull request or discussion" }, *gql_document, *gql_variables ] }
+      gql_replace_actors_for_assignable: { title: "make a GraphQL change: assign people", fields: [ { label: Change, source: words, text: "sets who an issue or pull request is assigned to" }, *gql_document, *gql_variables ] }
+      gql_update_issue_issue_type: { title: "make a GraphQL change: set the type of an issue", fields: [ { label: Change, source: words, text: "sets the type of an issue" }, *gql_document, *gql_variables ] }
+      gql_pin_issue: { title: "make a GraphQL change: pin an issue", fields: [ { label: Change, source: words, text: "pins an issue to the top of its repository" }, *gql_document, *gql_variables ] }
+      gql_unpin_issue: { title: "make a GraphQL change: unpin an issue", fields: [ { label: Change, source: words, text: "unpins an issue" }, *gql_document, *gql_variables ] }
+      gql_lock_lockable: { title: "make a GraphQL change: lock a conversation", fields: [ { label: Change, source: words, text: "locks the conversation of an issue, pull request or discussion" }, *gql_document, *gql_variables ] }
+      gql_unlock_lockable: { title: "make a GraphQL change: unlock a conversation", fields: [ { label: Change, source: words, text: "unlocks the conversation of an issue, pull request or discussion" }, *gql_document, *gql_variables ] }
+      gql_add_sub_issue: { title: "make a GraphQL change: add a sub-issue", fields: [ { label: Change, source: words, text: "makes an issue a sub-issue of another" }, *gql_document, *gql_variables ] }
+      gql_remove_sub_issue: { title: "make a GraphQL change: remove a sub-issue", fields: [ { label: Change, source: words, text: "takes a sub-issue out of its parent issue" }, *gql_document, *gql_variables ] }
+      gql_add_blocked_by: { title: "make a GraphQL change: mark an issue as blocked", fields: [ { label: Change, source: words, text: "marks an issue as blocked by another" }, *gql_document, *gql_variables ] }
+      gql_remove_blocked_by: { title: "make a GraphQL change: remove a blocking issue", fields: [ { label: Change, source: words, text: "removes an issue that blocks another" }, *gql_document, *gql_variables ] }
+      gql_create_discussion: { title: "make a GraphQL change: start a discussion", fields: [ { label: Change, source: words, text: "starts a discussion" }, *gql_document, *gql_variables ] }
+      gql_update_discussion: { title: "make a GraphQL change: edit a discussion", fields: [ { label: Change, source: words, text: "edits a discussion" }, *gql_document, *gql_variables ] }
+      gql_create_pull_request: { title: "make a GraphQL change: open a pull request", fields: [ { label: Change, source: words, text: "opens a pull request" }, *gql_document, *gql_variables ] }
+      gql_update_pull_request: { title: "make a GraphQL change: edit a pull request", fields: [ { label: Change, source: words, text: "edits a pull request" }, *gql_document, *gql_variables ] }
+      gql_close_pull_request: { title: "make a GraphQL change: close a pull request", fields: [ { label: Change, source: words, text: "closes a pull request" }, *gql_document, *gql_variables ] }
+      gql_reopen_pull_request: { title: "make a GraphQL change: reopen a pull request", fields: [ { label: Change, source: words, text: "reopens a pull request" }, *gql_document, *gql_variables ] }
+      gql_mark_pull_request_ready_for_review: { title: "make a GraphQL change: mark a pull request ready", fields: [ { label: Change, source: words, text: "marks a draft pull request ready for review" }, *gql_document, *gql_variables ] }
+      gql_convert_pull_request_to_draft: { title: "make a GraphQL change: turn a pull request into a draft", fields: [ { label: Change, source: words, text: "turns a pull request into a draft" }, *gql_document, *gql_variables ] }
+      gql_request_reviews: { title: "make a GraphQL change: ask for reviews", fields: [ { label: Change, source: words, text: "asks people or teams to review a pull request" }, *gql_document, *gql_variables ] }
+      gql_request_reviews_by_login: { title: "make a GraphQL change: ask for reviews by name", fields: [ { label: Change, source: words, text: "asks people, teams or bots, by name, to review a pull request" }, *gql_document, *gql_variables ] }
+      gql_revert_pull_request: { title: "make a GraphQL change: revert a pull request", fields: [ { label: Change, source: words, text: "opens a pull request that reverts another" }, *gql_document, *gql_variables ] }
+      gql_disable_pull_request_auto_merge: { title: "make a GraphQL change: turn off automatic merge", fields: [ { label: Change, source: words, text: "turns off merging a pull request when its checks pass" }, *gql_document, *gql_variables ] }
+      gql_add_pull_request_review: { title: "make a GraphQL change: review a pull request", fields: [ { label: Change, source: words, text: "adds a review to a pull request: approves, asks for changes or comments" }, *gql_document, *gql_variables ] }
+      gql_submit_pull_request_review: { title: "make a GraphQL change: submit a review", fields: [ { label: Change, source: words, text: "submits a pending review" }, *gql_document, *gql_variables ] }
+      gql_merge_pull_request: { title: "make a GraphQL change: merge a pull request", fields: [ { label: Change, source: words, text: "merges a pull request" }, *gql_document, *gql_variables ] }
+      gql_enable_pull_request_auto_merge: { title: "make a GraphQL change: merge when checks pass", fields: [ { label: Change, source: words, text: "sets a pull request to merge when its checks pass" }, *gql_document, *gql_variables ] }
+      gql_create_linked_branch: { title: "make a GraphQL change: create a branch for an issue", fields: [ { label: Change, source: words, text: "creates a branch linked to an issue" }, *gql_document, *gql_variables ] }
+      gql_update_pull_request_branch: { title: "make a GraphQL change: update a pull request's branch", fields: [ { label: Change, source: words, text: "adds a commit to a pull request's branch that brings it up to date with its base" }, *gql_document, *gql_variables ] }
+      gql_delete_issue: { title: "make a GraphQL change: delete an issue", fields: [ { label: Change, source: words, text: "deletes an issue" }, *gql_document, *gql_variables ] }
+      gql_delete_issue_comment: { title: "make a GraphQL change: delete a comment", fields: [ { label: Change, source: words, text: "deletes a comment on an issue or pull request" }, *gql_document, *gql_variables ] }
+      gql_delete_discussion_comment: { title: "make a GraphQL change: delete a discussion comment", fields: [ { label: Change, source: words, text: "deletes a comment on a discussion" }, *gql_document, *gql_variables ] }
+      other_changes_graphql: { title: "a GitHub change Aurora has no description for", raw: true }
+      other_changes: { title: "a GitHub request Aurora has no description for", raw: true }
     agent:
-      summary: "Repositories, issues, pull requests, files and search on a GitHub Enterprise Server (REST, GraphQL, git over HTTPS)."
+      summary: "Repositories, issues, pull requests, files and search on a GitHub Enterprise Server (REST, GraphQL, git over HTTPS) and the gh command."
       instructions: |
         Use the REST API at <address>/api/v3, GraphQL at <address>/api/graphql and git over HTTPS
-        (<address>/<owner>/<repo>.git), where <address> is the address shown with the account.
-        Aurora adds the credentials; never ask for or write a token, and never send a request for
-        this connection to another host. Send JSON request bodies so approvals can show what a
-        change does. A GitHub App installation has no user: list repositories with
-        GET /api/v3/installation/repositories. Pull requests are issues too: comment on them
-        through the issue comment endpoint. Only requests that are one of this app's operations
-        are sent: any other path or method is refused, whatever you were granted; say so when you
-        need one. Write a number as plain digits. Reviewing and line comments, changing a pull
-        request, adding or removing a label, asking for reviews, starting a workflow, creating a
-        release, setting a commit status and re-running or cancelling an Actions run take no query
-        string and only a JSON body with the documented fields, labels as {"labels": ["name"]};
-        cancelling a run and removing a label take no body. A review cannot carry its line
-        comments, so post each on its own. Name a workflow by its file name or its number; a file
-        name that starts with a digit cannot be shown for approval, so use its number. Git LFS
-        files come down with a normal clone where git-lfs is installed. The batch answer carries
-        no credential header: send object requests as given, without one; an upload the server
-        takes only with such a header fails with a message saying so, so tell the person instead
-        of retrying. Releasing another person's lock (git lfs unlock --force) is asked about on its
-        own: only do it when the person asks for it.
+        (<address>/<owner>/<repo>.git), where <address> is the address shown with the account; the
+        gh command works too, with GH_HOST set to it. Aurora adds the credentials; never ask for or
+        write a token, and never send a request for this connection to another host. Send JSON
+        bodies so approvals can show what a change does; write a number as plain digits. A GitHub
+        App installation has no user: list repositories with GET /api/v3/installation/repositories.
+        Pull requests are issues too: comment on them through the issue comment endpoint. Use a
+        named operation (aurora-agent search finds it) when there is one: a person can allow those
+        ahead of time. A change none of them describes (Other changes) is held for a person every
+        time, who sees the raw request; a read none of them describes is off unless a person turned
+        it on. Access, tokens, secrets, hooks, settings and administration are refused: do not try
+        another spelling. Changes send only the documented fields and no query string; cancelling a
+        run, removing a label and deleting a ref take no body. A GraphQL change sends only query,
+        operationName and variables, and is a named change only with exactly one mutation field:
+        two fields, an alias, a fragment or __typename beside it is Other changes. Merging (gh pr
+        merge, also --auto) and deleting or overwriting (a branch or tag, moving a tag, a forced
+        push, an issue or a comment) ask first; gh project ... and gh repo create ask every time.
+        Name a workflow by file name or
+        number; a file name starting with a digit cannot be shown for approval, so use its number.
+        Git LFS downloads come with a normal clone; send object requests as given, without a
+        credential header. An upload the server takes only with one fails with a message saying so;
+        tell the person instead of retrying. Releasing another person's lock (git lfs unlock
+        --force) only when the person asks.
+      operations: operations.json
