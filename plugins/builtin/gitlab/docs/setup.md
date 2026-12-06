@@ -38,6 +38,25 @@ to GitLab; agents never see the token.
 
 Aurora uses the authorization code flow with PKCE.
 
+## Roles and what people allow
+
+What an agent may do is chosen from four **roles**, or line by line from fourteen things GitLab can do:
+
+- **Reader** reads issues, merge requests, code, pipelines, people and projects, and changes nothing.
+- **Reviewer** is a Reader that also comments, starts discussions and approves merge requests.
+- **Contributor** is a Reviewer that also opens and edits issues and merge requests, pushes code and runs pipelines.
+- **Maintainer** is a Contributor that also merges, deletes or overwrites, and makes any other change. Merging,
+  deleting or overwriting (a branch, a tag, a file, a push that deletes or moves one) and every other change ask a
+  person first.
+
+The lines are: Read issues and merge requests, Read code, Read pipelines and jobs, Look up people, groups and
+projects, Comment, Change issues, Change merge requests, Review, Change code, Run pipelines, Merge, Delete or
+overwrite, and two catch-alls: **Other reads** (any read that is not refused; off until someone turns it on) and
+**Other changes** (any other write; always asks and shows the raw request).
+
+The token's **`api` scope** is what lets an agent change anything; with `read_api` the agent can only read, whatever
+the role says. A token's own GitLab role (Reporter, Developer, Maintainer) still limits it on top of Aurora's.
+
 ## What agents can do
 
 Reading is allowed by default: your profile, projects and groups, issues and comments, merge
@@ -45,7 +64,8 @@ requests, diffs, comments and discussions (including the ones on a line of code)
 commit comments, pipelines, jobs and job logs, branches, commits, repository files, and
 `git clone` / `git fetch` with the Git LFS downloads that go with them (file locks listed).
 
-Changing things is a separate permission and is held for approval: creating or updating issues and
+Changing things is a separate permission and follows your approval settings (Merge, Delete or overwrite and
+Other changes ask by default): creating or updating issues and
 merge requests, commenting, starting a discussion on a merge request (on a line, several lines or a
 file), replying in an issue or merge request discussion, commenting on a commit, merging, approving a merge request or withdrawing your approval, running,
 retrying or cancelling pipelines, creating or deleting branches, committing and changing files, and
@@ -58,7 +78,8 @@ when it changes CI configuration (`.gitlab-ci.yml` or anything under `.gitlab/`;
 configuration elsewhere gets no warning for that file) or who must review (`CODEOWNERS` at the root, in
 `docs/` or in `.gitlab/`). A `git push` shows no files, so it carries no such warning, and neither does a
 merge. A commit cannot start from another project. Resolving discussions, editing or
-deleting comments are not available. An approval, and its withdrawal, is made as the connected
+deleting comments and other changes with no line of their own go through Other changes, which shows the raw
+request. An approval, and its withdrawal, is made as the connected
 account (it can withdraw only its own); a project that asks for a password to approve refuses the agent.
 
 Uploading Git LFS files, locking files and releasing the account's own locks is its own permission beside
@@ -77,10 +98,14 @@ serves objects from separate object storage (direct download) gives addresses on
 ordinary requests to another host, sent without any GitLab credential and only if your egress rules allow the
 host.
 
-**Only the operations listed here are sent, even with full access.** Any other request to GitLab is
-refused: GraphQL, the pipeline trigger and personal or impersonation token routes, project and
-group settings, variables, packages, job artifacts, archives, web pages, `HEAD` requests and paths ending
-in `.json` among them (`…/merge.json` would merge, so no rule lets it through either). An issue, merge
+**Some requests are never sent, even with full access:** GraphQL, tokens and keys (personal, project, group,
+deploy, impersonation, trigger and runner tokens), CI variables and schedules, webhooks and integrations,
+project and group settings, members and who may approve, protected branches, imports and exports, instance
+administration, web pages and `HEAD` requests. Paths ending in `.json`, with a trailing or double slash or an
+encoded dot are refused as the same request (`…/merge.json` would merge, so no rule lets it through either). A
+request that matches none of the listed operations is a read (**Other reads**, off unless allowed) or a change
+(**Other changes**, always asked about), never something that goes through unseen. What GitLab sends back about
+runners and imports (`runners_token`, `import_url`) is removed from every answer. An issue, merge
 request or suggestion number in an address is digits only, with no leading zero: GitLab would read
 `issues/1.json`, `issues/1.txt` or `issues/01` as issue 1, so such an address is refused. Branch and file
 names may end however they like.
