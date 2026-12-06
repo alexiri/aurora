@@ -438,7 +438,7 @@ apps:
           # document read for certain as queries.
           - id: graphql_queries
             name: Read anything the account can read
-            description: "Lets the agent ask GitHub's query API (GraphQL) for anything the connected account can read, in one request. The gh command needs it. While this is allowed, the read lines above do not limit what the agent reads."
+            description: "Lets the agent ask GitHub's query API (GraphQL) for anything the connected account can read. The gh command needs it. While this is allowed, the read lines above do not limit what the agent reads."
             host: api.github.com
             path: /graphql
             methods: [POST]
@@ -1422,7 +1422,7 @@ apps:
               - { id: users_orgs, path: "/api/v3/users/*/orgs", methods: [GET], answer_drop: *drop_clone_token }
           - id: graphql_queries
             name: Read anything the account can read
-            description: "Lets the agent ask GitHub's query API (GraphQL) for anything the connected account can read, in one request. The gh command needs it. While this is allowed, the read lines above do not limit what the agent reads."
+            description: "Lets the agent ask GitHub's query API (GraphQL) for anything the connected account can read. The gh command needs it. While this is allowed, the read lines above do not limit what the agent reads."
             host: "{instance}"
             path: /api/graphql
             methods: [POST]
