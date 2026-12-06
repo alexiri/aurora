@@ -76,6 +76,7 @@ mod grants_apps;
 mod grants_bulk;
 mod grants_connections;
 mod grants_custom_only;
+mod grants_roles;
 mod groups;
 mod groups_idp;
 mod harness_selection;

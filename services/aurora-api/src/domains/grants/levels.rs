@@ -61,13 +61,29 @@ pub fn require_offered(
 ///   `full_grant_forbidden`).
 #[must_use]
 pub fn expand(level: Level, tools: &[Tool]) -> PutConnectionGrant {
-    let ids = |read: bool| -> Vec<String> {
-        tools
-            .iter()
-            .filter(|t| is_read(t) == read)
-            .map(|t| t.id.clone())
-            .collect()
-    };
+    // A tool that is off by default is outside every level (07): it never appears in a list, so
+    // a level cannot switch "Other reads" on. A tool that always asks goes to the ask list and
+    // never to the allow list, whatever its group.
+    let always = |t: &Tool| t.approval.as_deref() == Some("always");
+    let on = |t: &&Tool| t.default != "off";
+    let allowed: Vec<String> = tools
+        .iter()
+        .filter(on)
+        .filter(|t| is_read(t) && !always(t))
+        .map(|t| t.id.clone())
+        .collect();
+    let asked_always: Vec<String> = tools
+        .iter()
+        .filter(on)
+        .filter(|t| is_read(t) && always(t))
+        .map(|t| t.id.clone())
+        .collect();
+    let writes: Vec<String> = tools
+        .iter()
+        .filter(on)
+        .filter(|t| !is_read(t))
+        .map(|t| t.id.clone())
+        .collect();
     match level {
         Level::Act => PutConnectionGrant {
             mode: GrantMode::Full,
@@ -79,16 +95,16 @@ pub fn expand(level: Level, tools: &[Tool]) -> PutConnectionGrant {
         },
         Level::Read => PutConnectionGrant {
             mode: GrantMode::Custom,
-            allow_tools: ids(true),
-            ask_tools: Vec::new(),
+            allow_tools: allowed,
+            ask_tools: asked_always,
             ask_timeout_secs: None,
             role_id: None,
             ask_changes: None,
         },
         Level::Ask => PutConnectionGrant {
             mode: GrantMode::Custom,
-            allow_tools: ids(true),
-            ask_tools: ids(false),
+            allow_tools: allowed,
+            ask_tools: [asked_always, writes].concat(),
             ask_timeout_secs: None,
             role_id: None,
             ask_changes: None,
@@ -374,12 +390,14 @@ pub fn classify(full: bool, allow: &[String], ask: &[String], tools: &[Tool]) ->
             Decision::Block
         }
     };
-    let reads_allowed = tools
-        .iter()
-        .filter(|t| is_read(t))
-        .all(|t| decide(t) == Decision::Allow);
-    let writes: Vec<(&Tool, Decision)> = tools
-        .iter()
+    // A tool that is off by default is outside every level (07): it does not count either way.
+    // A read tool that always asks is "allowed" as far as a level goes when it asks.
+    let live = || tools.iter().filter(|t| t.default != "off");
+    let reads_allowed = live().filter(|t| is_read(t)).all(|t| {
+        let d = decide(t);
+        d == Decision::Allow || (d == Decision::Ask && t.approval.as_deref() == Some("always"))
+    });
+    let writes: Vec<(&Tool, Decision)> = live()
         .filter(|t| !is_read(t))
         .map(|t| (t, decide(t)))
         .collect();
@@ -408,10 +426,7 @@ pub fn classify(full: bool, allow: &[String], ask: &[String], tools: &[Tool]) ->
         .into_iter()
         .filter(|l| !(sends_only && *l == Level::Read))
         .map(|l| {
-            let n = tools
-                .iter()
-                .filter(|t| level_decision(l, t) != decide(t))
-                .count();
+            let n = live().filter(|t| level_decision(l, t) != decide(t)).count();
             (l, n)
         })
         .min_by_key(|(_, n)| *n)
@@ -498,6 +513,34 @@ mod tests {
         let f = expand(Level::Act, &t);
         assert_eq!(f.mode, GrantMode::Full);
         assert!(f.allow_tools.is_empty() && f.ask_tools.is_empty());
+    }
+
+    #[test]
+    fn a_level_never_names_an_off_tool_and_never_allows_an_always_tool() {
+        let mut off = tool("other_reads", "read");
+        off.default = "off".into();
+        let mut always = tool("other_changes", "write");
+        always.approval = Some("always".into());
+        let mut t = catalogue();
+        t.push(off);
+        t.push(always);
+        for l in [Level::Read, Level::Ask] {
+            let g = expand(l, &t);
+            assert!(
+                !g.allow_tools
+                    .iter()
+                    .chain(&g.ask_tools)
+                    .any(|i| i == "other_reads"),
+                "{l:?} names an off tool"
+            );
+            assert!(
+                !g.allow_tools.contains(&"other_changes".to_owned()),
+                "{l:?}"
+            );
+            // And what it expands to still reads as the level.
+            let c = classify(false, &g.allow_tools, &g.ask_tools, &t);
+            assert_eq!(c.choice, Choice::Level(l), "{l:?}");
+        }
     }
 
     fn ids(v: &[&str]) -> Vec<String> {
