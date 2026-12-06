@@ -4,13 +4,13 @@
     {
       "id": "delete_ref",
       "method": "DELETE",
-      "path": "/repos/{owner}/{repo}/git/refs/{ref}",
-      "summary": "Delete a branch or tag (a person approves it first, under Delete or overwrite)",
+      "path": "/repos/{owner}/{repo}/git/refs/heads/{branch}",
+      "summary": "Delete a branch (a person approves it first, under Delete or overwrite). A tag, or a branch with a slash in its name, is deleted with --method DELETE --path /repos/<owner>/<repo>/git/refs/tags/<tag>",
       "tags": ["git"],
       "params": [
         { "name": "owner", "in": "path", "required": true, "type": "string", "description": "The account owner of the repository." },
         { "name": "repo", "in": "path", "required": true, "type": "string", "description": "The name of the repository without the '.git' extension." },
-        { "name": "ref", "in": "path", "required": true, "type": "string", "description": "The reference without 'refs/': heads/<branch> or tags/<tag>." }
+        { "name": "branch", "in": "path", "required": true, "type": "string", "description": "The branch name, one path segment (no slash)." }
       ],
       "body": null,
       "pagination": null,
@@ -19,13 +19,13 @@
     {
       "id": "update_ref",
       "method": "PATCH",
-      "path": "/repos/{owner}/{repo}/git/refs/{ref}",
-      "summary": "Move a branch to another commit (a tag is moved with a person's approval, under Delete or overwrite, and so is a move with force)",
+      "path": "/repos/{owner}/{repo}/git/refs/heads/{branch}",
+      "summary": "Move a branch to another commit (a move with force asks a person first, under Delete or overwrite; a tag, or a branch with a slash in its name, is moved with --method PATCH --path /repos/<owner>/<repo>/git/refs/tags/<tag> and also asks)",
       "tags": ["git"],
       "params": [
         { "name": "owner", "in": "path", "required": true, "type": "string", "description": "The account owner of the repository." },
         { "name": "repo", "in": "path", "required": true, "type": "string", "description": "The name of the repository without the '.git' extension." },
-        { "name": "ref", "in": "path", "required": true, "type": "string", "description": "The reference without 'refs/': heads/<branch> or tags/<tag>." }
+        { "name": "branch", "in": "path", "required": true, "type": "string", "description": "The branch name, one path segment (no slash)." }
       ],
       "body": {
         "content_type": "application/json",
