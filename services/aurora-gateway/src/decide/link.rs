@@ -46,6 +46,7 @@ impl Hops for LinkHops {
             truncated: false,
             app_id: None,
             tool_id: None,
+            route_id: None,
             tool_tags: Default::default(),
             winning_credential: None,
             is_llm_host: false,
@@ -226,6 +227,8 @@ impl PolicyHandler {
             )
         });
         ctx.tool_id = tool.map(|t| t.id.clone());
+        // These lanes take no `routes` (the linter refuses them): the route is the tool.
+        ctx.route_id = ctx.tool_id.clone();
         // This lane applies no response projection or answer shape (see the LDAP check in
         // `handle_with`).
         if tool.is_some_and(aurora_registry::manifest::ToolItem::filters_answer) {
@@ -245,6 +248,7 @@ impl PolicyHandler {
             truncated: false,
             app_id: ctx.app_id.clone(),
             tool_id: ctx.tool_id.clone(),
+            route_id: ctx.route_id.clone(),
             tool_tags: tool
                 .zip(app)
                 .map(|(t, a)| apps::tool_tags(a, t, None))
@@ -314,6 +318,7 @@ impl PolicyHandler {
                     connection_id: Some(dbc.conn.id),
                     app_id: ctx.app_id.as_deref(),
                     tool_id: ctx.tool_id.as_deref(),
+                    route_id: ctx.route_id.as_deref(),
                     batch: &crate::hygiene::AuroraHeaders::default(),
                     summary: &summary,
                     rule_timeout_secs: d.approval_timeout_secs,

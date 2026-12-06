@@ -123,6 +123,9 @@ struct Ctx {
     injected: i16,
     app_id: Option<String>,
     tool_id: Option<String>,
+    /// (P6-GL2-1) The route of the tool the request took (the tool's id for a tool without
+    /// routes): audit only, no decision reads it.
+    route_id: Option<String>,
     /// (P5-MODELS-2, C-880) the model an LLM request with an injected key asked for (audit only).
     llm_model: Option<String>,
     connection_id: Option<Uuid>,
@@ -153,6 +156,7 @@ impl Ctx {
             path: self.path.clone(),
             app_id: self.app_id.clone(),
             tool_id: self.tool_id.clone(),
+            route_id: self.route_id.clone(),
             connection_id: self.connection_id,
             secret_id: self.secret_id,
             decision: self.decision,
@@ -1204,6 +1208,7 @@ impl PolicyHandler {
             injected: 0,
             app_id: None,
             tool_id: None,
+            route_id: None,
             llm_model: None,
             connection_id: None,
             counter_fallback: false,
@@ -1474,8 +1479,8 @@ impl PolicyHandler {
         } else {
             Vec::new()
         };
-        let tool = app_match.as_ref().and_then(|m| {
-            apps::identify_tool(
+        let identified = app_match.as_ref().and_then(|m| {
+            apps::identify_route(
                 m,
                 &host,
                 port,
@@ -1488,10 +1493,12 @@ impl PolicyHandler {
                 winner.as_ref().and_then(Cand::connect_method),
             )
         });
+        let tool = identified.map(|i| i.tool);
         ctx.tool_id = tool.map(|t| t.id.clone());
+        ctx.route_id = identified.map(|i| i.route_id.to_owned());
         // The route of a tool with `routes` the request takes: its refusals and its answer's
         // shape hold beside the tool's own.
-        let route = tool.and_then(|t| t.route(&app_path, method.as_str(), &body_prefix, truncated));
+        let route = identified.and_then(|i| i.route);
         // A tool's declared body shape is enforced before any rule, approval or injection:
         // nothing the approval card cannot show is ever held for a person's approval. Fail
         // closed: a body the gateway cannot check in full is refused too.
@@ -1599,7 +1606,7 @@ impl PolicyHandler {
         // (FIX-331 review, D-555) A card that shows a body value whole (a commit message next
         // to a file's content) reads a longer prefix: past it, the request is refused rather
         // than asked about with the value unshown. Rules still read only their own buffer.
-        let peek_max = crate::hold::summary_peek(app_match.as_ref(), ctx.tool_id.as_deref());
+        let peek_max = crate::hold::summary_peek(app_match.as_ref(), ctx.route_id.as_deref());
         let (peek, peek_truncated) = if may_hold && truncated && body_prefix.len() < peek_max {
             let (p, t, b) = buffer_prefix(body, peek_max).await;
             body = b;
@@ -1620,12 +1627,13 @@ impl PolicyHandler {
             truncated,
             app_id: ctx.app_id.clone(),
             tool_id: ctx.tool_id.clone(),
+            route_id: ctx.route_id.clone(),
             tool_tags: app_match
                 .as_ref()
-                .map(|m| match tool {
-                    Some(t) => apps::tool_tags(
+                .map(|m| match &identified {
+                    Some(i) => apps::route_tags(
                         m.app,
-                        t,
+                        i,
                         match &winner {
                             Some(Cand::App(c)) => Some(c.as_ref()),
                             _ => None,
@@ -1855,7 +1863,7 @@ impl PolicyHandler {
             let planned = crate::hold::plan_card_lookups(
                 registry.as_deref(),
                 app_match.as_ref(),
-                ctx.tool_id.as_deref(),
+                ctx.route_id.as_deref(),
                 &crate::hold::SummaryRequest {
                     method: &ctx.method,
                     host: &host,
@@ -1945,7 +1953,7 @@ impl PolicyHandler {
             if let Some(why) = crate::hold::card_unshown(
                 registry.as_deref(),
                 app_match.as_ref(),
-                ctx.tool_id.as_deref(),
+                ctx.route_id.as_deref(),
                 &crate::hold::SummaryRequest {
                     method: &ctx.method,
                     host: &host,
@@ -1998,7 +2006,7 @@ impl PolicyHandler {
                 self.summarizer.as_deref(),
                 registry.as_deref(),
                 app_match.as_ref(),
-                ctx.tool_id.as_deref(),
+                ctx.route_id.as_deref(),
                 &crate::hold::SummaryRequest {
                     method: &ctx.method,
                     host: &host,
@@ -2031,6 +2039,7 @@ impl PolicyHandler {
                 connection_id: ctx.connection_id,
                 app_id: ctx.app_id.as_deref(),
                 tool_id: ctx.tool_id.as_deref(),
+                route_id: ctx.route_id.as_deref(),
                 batch: &aurora_headers,
                 summary: &summary,
                 rule_timeout_secs: d.approval_timeout_secs,
@@ -2158,7 +2167,7 @@ impl PolicyHandler {
             &ctx.method,
             &path,
             &host,
-            tool.map(|t| (t.id.as_str(), t.scopes.as_slice())),
+            identified.map(|i| (i.tool.id.as_str(), i.scopes())),
         ) {
             return Outcome::Respond(self.refuse(ctx, &err, decision));
         }
@@ -2187,7 +2196,9 @@ impl PolicyHandler {
                 )))
             })
             .or_else(|| {
-                tool.and_then(|t| t.project.clone())
+                route
+                    .and_then(|r| r.project.clone())
+                    .or_else(|| tool.and_then(|t| t.project.clone()))
                     .map(AnswerFilter::Project)
             });
         if answer.is_some() {
@@ -2925,6 +2936,7 @@ impl RequestHandler for PolicyHandler {
             injected: 0,
             app_id: None,
             tool_id: None,
+            route_id: None,
             llm_model: None,
             connection_id: None,
             counter_fallback: false,
@@ -2957,6 +2969,7 @@ impl RequestHandler for PolicyHandler {
             injected: 0,
             app_id: None,
             tool_id: None,
+            route_id: None,
             llm_model: None,
             connection_id: None,
             counter_fallback: false,
@@ -2981,6 +2994,7 @@ impl RequestHandler for PolicyHandler {
             injected: 0,
             app_id: None,
             tool_id: None,
+            route_id: None,
             llm_model: None,
             connection_id: None,
             counter_fallback: false,
@@ -3008,6 +3022,7 @@ impl RequestHandler for PolicyHandler {
             truncated: false,
             app_id: None,
             tool_id: None,
+            route_id: None,
             tool_tags: Default::default(),
             winning_credential: None,
             is_llm_host: rv.is_llm_host,
@@ -3149,6 +3164,7 @@ impl RequestHandler for PolicyHandler {
             injected: 0,
             app_id: None,
             tool_id: None,
+            route_id: None,
             llm_model: None,
             connection_id: None,
             counter_fallback: false,
@@ -3355,6 +3371,7 @@ impl DbSession {
             injected: 0,
             app_id: Some(self.conn.app_id.clone()),
             tool_id: None,
+            route_id: None,
             llm_model: None,
             connection_id: Some(self.conn.id),
             counter_fallback: false,
@@ -3394,8 +3411,8 @@ impl DbSession {
         let bytes = statement.as_bytes();
         let body_prefix = bytes[..bytes.len().min(limit)].to_vec();
         let truncated = bytes.len() > limit;
-        let tool = app.and_then(|a| {
-            apps::identify_tool_in(
+        let identified = app.and_then(|a| {
+            apps::identify_route_in(
                 a,
                 false,
                 &self.host,
@@ -3409,7 +3426,9 @@ impl DbSession {
                 self.conn.connect_method.as_deref(),
             )
         });
+        let tool = identified.map(|i| i.tool);
         ctx.tool_id = tool.map(|t| t.id.clone());
+        ctx.route_id = identified.map(|i| i.route_id.to_owned());
         // The database lane relays the server's rows and applies no response projection or answer
         // shape (see the LDAP check in `handle_with`): the statement is refused before any rule
         // or approval.
@@ -3428,6 +3447,7 @@ impl DbSession {
             truncated,
             app_id: ctx.app_id.clone(),
             tool_id: ctx.tool_id.clone(),
+            route_id: ctx.route_id.clone(),
             tool_tags: tool
                 .zip(app)
                 .map(|(t, a)| apps::tool_tags(a, t, None))
@@ -3495,6 +3515,7 @@ impl DbSession {
                     connection_id: Some(self.conn.id),
                     app_id: None,
                     tool_id: None,
+                    route_id: None,
                     batch: &crate::hygiene::AuroraHeaders::default(),
                     summary: &summary,
                     // RFE-011a (D-56): the rule's approval timeout applies to statements too.

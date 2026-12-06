@@ -420,6 +420,8 @@ pub struct HoldRequest<'a> {
     /// approval can say what it is about and offer Always allow for that tool.
     pub app_id: Option<&'a str>,
     pub tool_id: Option<&'a str>,
+    /// (P6-GL2-1) The route the request took (audit; the card was chosen by it).
+    pub route_id: Option<&'a str>,
     pub batch: &'a AuroraHeaders,
     pub summary: &'a ApprovalSummary,
     /// (RFE-011a) The decision's rule-level timeout (minimum of the set values of the matching
@@ -843,6 +845,7 @@ impl Holds {
             connection_id: r.connection_id,
             app_id: r.app_id.map(clip),
             tool_id: r.tool_id.map(clip),
+            route_id: r.route_id.map(clip),
             rule_logical_id: r.rule.map(|x| x.0),
             rule_name: r
                 .rule

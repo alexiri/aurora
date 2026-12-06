@@ -551,6 +551,7 @@ impl PolicyHandler {
             injected: i16::from(sent),
             app_id: Some(c.app.entry.app_id.clone()),
             tool_id: Some(format!("lookup:{name}")),
+            route_id: None,
             llm_model: None,
             connection_id: Some(c.conn.id),
             counter_fallback: false,

@@ -265,8 +265,8 @@ pub fn pick(mut sel: Vec<Cand>, named: Option<&str>) -> Pick {
 // (FIX-159, D-329, C-930) App and tool identification is one function in `aurora-registry`, shared
 // with the policy simulator and the effective view.
 pub use aurora_registry::identify::{
-    AppMatch, identify_tool, identify_tool_in, needs_body, tool_tags as registry_tool_tags,
-    unmatched_tags,
+    AppMatch, Identified, identify_route, identify_route_in, identify_tool, identify_tool_in,
+    needs_body, tool_tags as registry_tool_tags, unmatched_tags,
 };
 
 pub fn identify_app<'a>(l: &'a Loaded, host: &str, port: u16, path: &str) -> Option<AppMatch<'a>> {
@@ -281,6 +281,11 @@ pub fn identify_instance_app<'a>(l: &'a Loaded, app_id: &str, path: &str) -> Opt
 
 pub fn tool_tags(app: &AppEntry, t: &ToolItem, conn: Option<&ConnCand>) -> ToolTags {
     registry_tool_tags(app, t, conn.map(|c| c.scopes.as_slice()))
+}
+
+/// [`tool_tags`] of the route the request took.
+pub fn route_tags(app: &AppEntry, i: &Identified<'_>, conn: Option<&ConnCand>) -> ToolTags {
+    aurora_registry::identify::route_tags(app, i, conn.map(|c| c.scopes.as_slice()))
 }
 
 /// Decrypted credentials of one connection plus what templates may reference.

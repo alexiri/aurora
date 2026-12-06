@@ -466,7 +466,7 @@ fn execute(
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
-    let tool = identify_tool(
+    let identified = crate::apps::identify_route(
         &m,
         &host,
         port,
@@ -478,6 +478,7 @@ fn execute(
         &param_headers,
         c.connection.method.as_deref(),
     );
+    let tool = identified.map(|i| i.tool);
     let mut obs = json!({ "app": m.app.app_id, "tool": tool.map(|t| t.id.as_str()) });
     // A request two tools could be is refused under every grant (the evaluator's own rule).
     if tool.is_none()
@@ -531,8 +532,7 @@ fn execute(
         .filter(|(k, _)| k.eq_ignore_ascii_case("content-type"))
         .map(|(_, v)| *v)
         .collect();
-    let route =
-        tool.and_then(|t| t.route(&app_path, method.as_str(), body, c.request.body_truncated));
+    let route = identified.and_then(|i| i.route);
     let checks = [
         tool.and_then(|t| t.body_check.as_ref()),
         route.and_then(|r| r.body_check.as_ref()),
@@ -716,7 +716,7 @@ fn execute(
     let planned = crate::hold::plan_card_lookups(
         Some(l),
         Some(&m),
-        tool.map(|t| t.id.as_str()),
+        identified.map(|i| i.route_id),
         &SummaryRequest {
             method: method.as_str(),
             host: &host,
@@ -765,11 +765,11 @@ fn execute(
     }
     // (FIX-331) Nor is a request asked about whose card cannot show a `whole` value; read as
     // much of the body as the live gateway reads for that card.
-    let peek_max = crate::hold::summary_peek(Some(&m), tool.map(|t| t.id.as_str()));
+    let peek_max = crate::hold::summary_peek(Some(&m), identified.map(|i| i.route_id));
     if let Some(why) = crate::hold::card_unshown(
         Some(l),
         Some(&m),
-        tool.map(|t| t.id.as_str()),
+        identified.map(|i| i.route_id),
         &SummaryRequest {
             method: method.as_str(),
             host: &host,
@@ -798,7 +798,7 @@ fn execute(
     let summary = build_summary(
         Some(l),
         Some(&m),
-        tool.map(|t| t.id.as_str()),
+        identified.map(|i| i.route_id),
         &SummaryRequest {
             method: method.as_str(),
             host: &host,

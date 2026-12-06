@@ -494,6 +494,10 @@ request_decisions! {
     ToolScopeMissing => "tool_scope_missing",
     AppUntooledBlocked => "app_untooled_blocked",
     ReadOnlyConnection => "read_only_connection",
+    // (P6-GL2-1) Added with the whole P6-GITLAB2 batch so that the later briefs need no migration.
+    AppPathRefused => "app_path_refused",
+    ToolDefaultOff => "tool_default_off",
+    PushTooManyRefs => "push_too_many_refs",
 }
 
 impl std::fmt::Display for RequestDecision {
@@ -525,6 +529,8 @@ pub struct RequestLogRow {
     pub path: String,
     pub app_id: Option<String>,
     pub tool_id: Option<String>,
+    /// (P6-GL2-1) The route the request took; audit only.
+    pub route_id: Option<String>,
     pub connection_id: Option<Uuid>,
     pub secret_id: Option<Uuid>,
     pub decision: RequestDecision,
@@ -562,7 +568,7 @@ pub async fn insert_request_log(
          credential_kind, lane, method, host, path, app_id, tool_id, connection_id, secret_id, \
          decision, rule_logical_id, rule_name, upstream_status, status, error_code, injected, \
          latency_ms, bytes_up, bytes_down, context_label, speaker_user_id, approval_id, resumed, \
-         llm_model) ",
+         llm_model, route_id) ",
     );
     qb.push_values(rows, |mut b, r| {
         b.push_bind(r.id)
@@ -595,7 +601,8 @@ pub async fn insert_request_log(
             .push_bind(r.speaker_user_id)
             .push_bind(r.approval_id)
             .push_bind(r.resumed)
-            .push_bind(&r.llm_model);
+            .push_bind(&r.llm_model)
+            .push_bind(&r.route_id);
     });
     qb.build().execute(pool).await?;
     Ok(())
@@ -619,6 +626,8 @@ pub struct NewApproval {
     /// (P5-UX-16, C-982) The app and tool the request matched.
     pub app_id: Option<String>,
     pub tool_id: Option<String>,
+    /// (P6-GL2-1) The route the request took; audit and the card's choice, no decision.
+    pub route_id: Option<String>,
     pub rule_logical_id: Option<Uuid>,
     pub rule_name: Option<String>,
     pub summary: serde_json::Value,
@@ -638,9 +647,9 @@ pub async fn insert_approval<'e, E: PgExecutor<'e>>(
         "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, turn_id, \
          gateway_instance_id, method, host, path, connection_id, rule_logical_id, rule_name, \
          summary, batch_id, batch_label, batch_total, context_label, app_id, tool_id, status, \
-         deadline) \
+         deadline, route_id) \
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$19,$20,$21,'pending', \
-                 now() + make_interval(secs => $18))",
+                 now() + make_interval(secs => $18), $22)",
     )
     .bind(a.id)
     .bind(a.org_id)
@@ -663,6 +672,7 @@ pub async fn insert_approval<'e, E: PgExecutor<'e>>(
     .bind(&a.context_label)
     .bind(&a.app_id)
     .bind(&a.tool_id)
+    .bind(&a.route_id)
     .execute(exec)
     .await?;
     Ok(())
@@ -939,9 +949,9 @@ pub async fn insert_parked(
         "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, turn_id, \
          gateway_instance_id, method, host, path, connection_id, rule_logical_id, rule_name, \
          summary, batch_id, batch_label, batch_total, context_label, status, deadline, \
-         parked, fp_salt, fingerprint, app_id, tool_id, card_lookups) \
+         parked, fp_salt, fingerprint, app_id, tool_id, card_lookups, route_id) \
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$19,'pending', \
-                 now() + make_interval(secs => $18), true, $20, $21, $22, $23, $24) \
+                 now() + make_interval(secs => $18), true, $20, $21, $22, $23, $24, $25) \
          RETURNING deadline",
     )
     .bind(a.id)
@@ -968,6 +978,7 @@ pub async fn insert_parked(
     .bind(&a.app_id)
     .bind(&a.tool_id)
     .bind(card_lookups)
+    .bind(&a.route_id)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
