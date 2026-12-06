@@ -456,8 +456,9 @@ pub fn rules(app: &App, path: &str, bytes: &[u8], out: &mut Vec<Violation>) {
         // (P6-CARD-3) The context header is the one Aurora header an operation may name: on a
         // tool whose approval declares hints for it to carry.
         let hinted = o
-            .tool
+            .route
             .as_ref()
+            .or(o.tool.as_ref())
             .and_then(|t| app.approvals.get(t))
             .is_some_and(|a| !a.hints.is_empty());
         for (j, p) in o.params.iter().enumerate() {

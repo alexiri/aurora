@@ -126,12 +126,17 @@ pub(super) fn generate(m: &Model, app: &AppEntry, overlay: Vec<OOperation>) -> R
     let mut generated = 0usize;
     let mut skipped = [0usize; 3];
     for o in &m.ops {
-        let Some(mut op) = ops::convert(o, &mut notes) else {
+        let mut own_notes = Vec::new();
+        let Some(mut op) = ops::convert(o, &mut own_notes) else {
+            // Not a plain path template: never in the index, whatever route would take it.
             continue;
         };
         op.tool = None;
         match operation_scope(app, &op) {
-            OperationScope::Named { route, .. } => op.route = Some(route),
+            OperationScope::Named { route, .. } => {
+                op.route = Some(route);
+                notes.extend(own_notes);
+            }
             OperationScope::Fallback => {
                 skipped[0] += 1;
                 continue;
