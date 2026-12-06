@@ -4734,8 +4734,10 @@ not know a key refuses the package (`min_core`).
   is neither is returned as stored with `tool: null`. The same for request-log rows (C-1265).
   `Approval.asked_by` of kind `package` gains `always: bool` (C-1262). `card` rows for the push card are the existing
   `ApprovalSummary` fields, one row per ref (`created|updated|deleted <name>`, `moved <name> to another commit` for a tag) and the fixed line; the raw card's
-  rows are `Method`, `Path`, `Query` and `Body` (each whole, untrusted plain text; a body is a block). Nothing in
-  `ApprovalSummary` changes shape. The audit rows `approval.decided`, `approval.expired` and the transcript events
+  rows are `Method`, `Path`, `Query` and `Body` (each whole, untrusted plain text; a body is a block). The card
+  (`Approval.summary`, the stored `ApprovalSummary`) gains `raw: bool` (P6-GL2-4C): true when the hold's card is a raw
+  card (`approvals.<route>.raw`), written where the gateway builds the card and read as `false` on an older
+  approval; display only, the gateway still decides what is held. Nothing else in `ApprovalSummary` changes shape. The audit rows `approval.decided`, `approval.expired` and the transcript events
   carry `route_id` with `tool_id`. Migration: `approvals.route_id` (`03 §Planned changes`).
 - C-1265 **"Always allow" names its coverage; the request log names the route** (amends C-982, C-1043).
   `Approval` gains `always_allow?: { tool: { id, name }, covers: string }` when `can_always_allow` is true:
