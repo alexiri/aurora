@@ -296,6 +296,12 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
             b"<html>RT</html>",
         ))));
     }
+    // A 204 with nothing in it, as after a DELETE: nothing to drop, so it passes as it is.
+    if parts.uri.path() == "/drop/empty" {
+        let mut r = Response::new(Full::new(Bytes::new()));
+        *r.status_mut() = http::StatusCode::NO_CONTENT;
+        return Ok(r);
+    }
     if parts.uri.path() == "/drop/404" {
         let mut r = Response::new(Full::new(Bytes::from_static(br#"{"runners_token":"RT"}"#)));
         *r.status_mut() = http::StatusCode::NOT_FOUND;
