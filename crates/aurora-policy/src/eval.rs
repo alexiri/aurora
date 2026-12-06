@@ -62,6 +62,10 @@ pub enum BlockReason {
     /// (FIX-136, D-241) The matched tool needs a scope the winning connection does not have;
     /// decided before any rule.
     ToolScopeMissing,
+    /// (P6-GL2-2, SEC-198) The app's `refuse.paths` refuses the request; decided before any rule.
+    AppPathRefused,
+    /// (P6-GL2-2, SEC-202) The matched tool is `default: off` and no rule names it.
+    ToolDefaultOff,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +187,10 @@ pub enum Via {
     /// (FIX-341) The request could be two of the app's tools (`ToolTags::ambiguous`): refused
     /// before any rule, whatever credential wins, with `AppUntooledBlocked` as the reason.
     AmbiguousToolBlocked,
+    /// (P6-GL2-2, SEC-198) `refuse.paths` refused the request before any rule.
+    AppPathRefused,
+    /// (P6-GL2-2, SEC-202) "Off unless turned on": a `default: off` tool no rule names.
+    DefaultOffBlocked,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -214,6 +222,9 @@ pub struct Decision {
     /// (P5-TOOLASK, C-1043) `NeedsApproval` because the matched tool's package default is `ask`
     /// and no rule allowed it: the approval's reason is the app, not a rule.
     pub package_ask: bool,
+    /// (P6-GL2-2, SEC-201, C-1262) The matched tool is `approval: always`: the hold is the app's
+    /// and "Always allow" is never offered for it.
+    pub always_ask: bool,
 }
 
 impl Decision {
@@ -412,6 +423,17 @@ fn eval_scope(p: &ScopePolicy, f: &RequestFacts, counters: &dyn RateCounter) -> 
         approval_timeout: None,
         in_doubt: false,
     };
+    // (P6-GL2-2, SEC-198) What the app refuses by name: before anything else, whoever wins.
+    if !f.connect_time && f.tool_tags.path_refused {
+        return finish(
+            Vec::new(),
+            None,
+            Via::AppPathRefused,
+            Some(Verdict::Block {
+                reason: BlockReason::AppPathRefused,
+            }),
+        );
+    }
     if blocks_ambiguous(f) {
         return finish(
             Vec::new(),
@@ -614,11 +636,47 @@ pub fn evaluate(
                 })
             })
     };
-    let package_ask = verdict == Verdict::Allow
+    // (P6-GL2-2, SEC-202) A `default: off` tool is allowed only by a rule that names it (every
+    // other allow is inert for it, `Rule::targets_match`), so an allow that no rule of either
+    // scope made is the Default Rule's, a missing rule's or an uncredentialed pass: blocked.
+    let rule_allowed = |s: &ScopeResult| {
+        s.trace.via == Via::Rule
+            && matches!(
+                s.trace.verdict,
+                Some(Verdict::Allow | Verdict::NeedsApproval)
+            )
+    };
+    let default_off_block = facts.tool_tags.default_off
+        && !facts.connect_time
+        && matches!(verdict, Verdict::Allow | Verdict::NeedsApproval)
+        && !rule_allowed(&o)
+        && !rule_allowed(&w);
+    let (verdict, decided_by) = if default_off_block {
+        (
+            Verdict::Block {
+                reason: BlockReason::ToolDefaultOff,
+            },
+            Some(ScopeKind::Workspace),
+        )
+    } else {
+        (verdict, decided_by)
+    };
+    let mut w = w;
+    if default_off_block {
+        w.trace.via = Via::DefaultOffBlocked;
+        w.trace.verdict = Some(verdict);
+    }
+    // (P6-GL2-2, SEC-201) `approval: always`: every allow of the tool is held, also one that
+    // names it. A block, a limit and an ask rule are as they were.
+    let always_ask = facts.tool_tags.ask_always
+        && !facts.connect_time
+        && matches!(verdict, Verdict::Allow | Verdict::NeedsApproval);
+    let package_ask = (verdict == Verdict::Allow
         && facts.tool_tags.ask_default
         && !facts.connect_time
         && !explicit_allow(org, &o)
-        && !explicit_allow(ws, &w);
+        && !explicit_allow(ws, &w))
+        || (always_ask && verdict == Verdict::Allow);
     let verdict = if package_ask {
         Verdict::NeedsApproval
     } else {
@@ -651,5 +709,6 @@ pub fn evaluate(
         },
         hits,
         package_ask,
+        always_ask,
     }
 }

@@ -457,6 +457,16 @@ impl Rule {
     /// Block rules are unaffected: the restrictions only tighten, and custom grants compile a
     /// toolless `block` as their rule 3.
     pub fn targets_match(&self, f: &RequestFacts) -> bool {
+        // (P6-GL2-2, SEC-202) A tool that is `default: off` is allowed only by a target that
+        // names it: every other allow (full, levels, network, a target-less rule, a toolless
+        // target, a secret) is inert for it, as a toolless target is for a `custom_only` app.
+        if f.tool_tags.default_off && !f.connect_time && self.action == Action::Allow {
+            return f.tool_id.as_deref().is_some_and(|id| {
+                self.targets
+                    .iter()
+                    .any(|t| t.matches(f) && t.names_tool(id))
+            });
+        }
         // A target-less rule matches everything, so as an *allow* it is the same full-style
         // grant: inert for a `custom_only` winner (corpus `p4g_11`).
         if self.targets.is_empty() {

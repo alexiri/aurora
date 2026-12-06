@@ -489,7 +489,12 @@ fn execute(
             &app_path,
             query.as_deref(),
             method.as_str(),
+            body,
+            c.request.body_truncated,
+            &param_headers,
+            c.connection.method.as_deref(),
         )
+        .tags
         .ambiguous
     {
         if let Some(o) = obs.as_object_mut() {

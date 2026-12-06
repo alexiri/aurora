@@ -340,8 +340,8 @@ pub fn tools(a: &AppEntry) -> Vec<Tool> {
                 graphql: i.graphql.as_ref().map(s),
                 git: i.git.as_ref().map(s),
                 approval: i.approval.as_ref().map(s),
-                default: "on".to_owned(),
-                fallback: false,
+                default: if i.default.is_some() { "off" } else { "on" }.to_owned(),
+                fallback: i.fallback,
                 routes: i
                     .routes_effective()
                     .map(|r| ToolRouteInfo {

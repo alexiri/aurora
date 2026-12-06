@@ -10,7 +10,9 @@ use aurora_policy::facts::ToolTags;
 use aurora_policy::graphql::{self, GraphqlKind as PolicyGql};
 
 use crate::index::{HostIndex, Snapshot, host_serves, path_prefix_matches};
-use crate::manifest::{GitKind, GraphqlKind, RouteRef, ToolItem, ToolRoute};
+use crate::manifest::{
+    GitKind, GraphqlKind, RefusedPath, RouteRef, ToolDefaultApproval, ToolItem, ToolRoute,
+};
 use crate::snapshot::{AppEntry, HostEntry};
 
 /// The app serving the request (host entry of the snapshot, longest path prefix).
@@ -362,23 +364,22 @@ fn reaches_apart_from_path(
     host_serves(app, r.host(), host, port, instance) && r.reaches_methods_and_tail(path, method)
 }
 
-/// A request a tool would take but for what stands where it takes only a number
-/// (`issues/1.json`): the server may read the number and drop the rest, so it is refused
-/// rather than left untooled, which would step around the rules that name the tool.
+/// The route would take the request but for what stands where it takes only a number
+/// (`issues/1.json`, `issues/007`): the server may read the number and drop the rest, so it is
+/// refused rather than left untooled, which would step around the rules that name the tool.
 fn number_with_more(
     app: &AppEntry,
     instance: bool,
+    r: &RouteRef<'_>,
     host: &str,
     port: u16,
     path: &str,
     method: &str,
 ) -> bool {
-    routes(app).any(|r| {
-        r.has_number_segments()
-            && r.path_holds(path, false)
-            && !r.path_holds(path, true)
-            && reaches_apart_from_path(app, instance, &r, host, port, path, method)
-    })
+    r.has_number_segments()
+        && r.path_holds(path, false)
+        && !r.path_holds(path, true)
+        && reaches_apart_from_path(app, instance, r, host, port, path, method)
 }
 
 /// `path` without a format suffix of its last segment: every shorter reading of it, one per
@@ -395,13 +396,14 @@ fn without_suffix(path: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// A request a tool would take without a format suffix, on a server that drops one
-/// (`grants.refuse_format_suffix`): refused rather than left untooled. An address a tool takes
-/// as it is (a branch named `main.json`) is that tool's and does not count for it.
+/// The route would take the request without a format suffix, on a server that drops one
+/// (`grants.refuse_format_suffix`): refused rather than left untooled. An address a route takes
+/// as it is (a branch named `main.json`) is that route's and does not count for it.
 #[allow(clippy::too_many_arguments)]
 fn suffixed(
     app: &AppEntry,
     instance: bool,
+    r: &RouteRef<'_>,
     host: &str,
     port: u16,
     path: &str,
@@ -411,13 +413,39 @@ fn suffixed(
     app.grants.refuse_format_suffix
         && without_suffix(path).any(|bare| {
             let git = aurora_policy::git::classify(bare, query);
-            number_with_more(app, instance, host, port, bare, method)
-                || routes(app).any(|r| {
-                    serves_route(app, instance, &r, host, port, bare, method)
-                        && (!serves_route(app, instance, &r, host, port, path, method)
-                            || r.git().is_some_and(|k| git_is(k, git)))
-                })
+            number_with_more(app, instance, r, host, port, bare, method)
+                || (serves_route(app, instance, r, host, port, bare, method)
+                    && (!serves_route(app, instance, r, host, port, path, method)
+                        || r.git().is_some_and(|k| git_is(k, git))))
         })
+}
+
+/// (P6-GL2-2, SEC-198) The entry of the app's `refuse.paths` that refuses the request, if any:
+/// its host (default: every host of the app), a method it lists, and its path pattern on the
+/// path as every tool sees it. With `grants.refuse_format_suffix` the address with a format
+/// suffix taken off also counts; `*` takes any segment, so a number with a leading zero does
+/// not escape a pattern that names one.
+#[must_use]
+pub fn refused_path<'a>(
+    app: &'a AppEntry,
+    instance: bool,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+) -> Option<&'a RefusedPath> {
+    app.refuse.as_ref()?.paths.iter().find(|e| {
+        e.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+            && e.host
+                .as_deref()
+                .is_none_or(|h| host_serves(app, h, host, port, instance))
+            && {
+                let pat = aurora_policy::PathPattern::lenient(&e.path);
+                pat.matches(path)
+                    || (app.grants.refuse_format_suffix
+                        && without_suffix(path).any(|bare| pat.matches(bare)))
+            }
+    })
 }
 
 /// A path a tool with `routes` covers (whatever its `except_path`) that a tool found by its
@@ -619,42 +647,113 @@ pub fn identify_route_in<'a>(
     headers: &[(&str, &str)],
     connect_method: Option<&str>,
 ) -> Option<Identified<'a>> {
-    let gql = graphql::classify(body_prefix, truncated, query);
     let git = aurora_policy::git::classify(path, query);
-    if git_or_another(app, instance, host, port, path, method, git)
+    // (P6-GL2-2, SEC-198) What the app refuses by name is no tool's, whatever else it is.
+    if refused_path(app, instance, host, port, path, method).is_some()
+        || git_or_another(app, instance, host, port, path, method, git)
         || git_under_dash(app, instance, host, port, path, method, git)
         || route_or_another(app, instance, host, port, path, method)
     {
         return None;
     }
-    let params = aurora_policy::ParamInput {
+    let input = RequestInput {
+        host,
+        port,
+        path,
         query,
-        headers,
-        body: body_prefix,
+        method,
+        body_prefix,
         truncated,
+        headers,
+        connect_method,
     };
-    routes(app)
-        .find(|r| {
-            // (FIX-123, D-214) A tool restricted to other connect methods is not this
-            // connection's.
-            r.applies_to(connect_method)
-                && serves_route(app, instance, r, host, port, path, method)
-                // (P4-GRANTS, Q8, D-124, SEC-68) fail closed: any doubt means "not this tool"
-                // and classification continues down the catalogue.
-                && r.params()
-                    .is_none_or(|p| aurora_policy::params::matches(p, &params))
-                && r.graphql().is_none_or(|k| {
-                    matches!(
-                        (k, gql),
-                        (GraphqlKind::Query, PolicyGql::Query)
-                            | (GraphqlKind::Mutation, PolicyGql::Mutation)
-                    )
-                })
-                && r.git().is_none_or(|k| git_is(k, git))
-                && r.when_body()
-                    .is_none_or(|w| w.holds(body_prefix, truncated))
+    // (P6-GL2-2) Matching order: the named tools, then (no) the near-miss rule, then the
+    // fallback tools. A request a named route nearly takes never reaches a fallback.
+    let pick = |fallback: bool| {
+        routes(app)
+            .filter(|r| r.tool.fallback == fallback)
+            .find(|r| route_takes(app, instance, r, &input))
+    };
+    if let Some(r) = pick(false) {
+        return Some(Identified::of(r));
+    }
+    if near_miss(app, instance, &input).is_some() {
+        return None;
+    }
+    pick(true).map(Identified::of)
+}
+
+/// What a request is, as the matching of routes reads it.
+struct RequestInput<'r> {
+    host: &'r str,
+    port: u16,
+    path: &'r str,
+    query: Option<&'r str>,
+    method: &'r str,
+    body_prefix: &'r [u8],
+    truncated: bool,
+    headers: &'r [(&'r str, &'r str)],
+    connect_method: Option<&'r str>,
+}
+
+/// The route takes the request: everything it says holds.
+fn route_takes(app: &AppEntry, instance: bool, r: &RouteRef<'_>, q: &RequestInput<'_>) -> bool {
+    // (FIX-123, D-214) A tool restricted to other connect methods is not this connection's.
+    r.applies_to(q.connect_method)
+        && serves_route(app, instance, r, q.host, q.port, q.path, q.method)
+        && route_conditions_hold(r, q)
+}
+
+/// The route's own conditions on the request hold (not its host, path, methods and tail).
+fn route_conditions_hold(r: &RouteRef<'_>, q: &RequestInput<'_>) -> bool {
+    let git = aurora_policy::git::classify(q.path, q.query);
+    route_conditions_hold_but_body(r, q)
+        && r.git().is_none_or(|k| git_is(k, git))
+        && r.when_body()
+            .is_none_or(|w| w.holds(q.body_prefix, q.truncated))
+}
+
+/// (P6-GL2-2, SEC-198) The near-miss rule: the first route of a non-fallback tool that the
+/// request would take if its hardening were ignored, and that did not take it. Hardening is a
+/// format suffix on the last segment (for an app that drops one), a `number_segments` segment
+/// that is not plain digits, and a `when_body` that picks no route. Not a near miss: another
+/// host, method or path shape, a `params` condition or kind that does not hold, an
+/// `except_path` hit.
+fn near_miss<'a>(
+    app: &'a AppEntry,
+    instance: bool,
+    q: &RequestInput<'_>,
+) -> Option<RouteRef<'a>> {
+    routes(app).filter(|r| !r.tool.fallback).find(|r| {
+        r.applies_to(q.connect_method)
+            && !r.excepted(q.path)
+            && route_conditions_hold_but_body(r, q)
+            && (number_with_more(app, instance, r, q.host, q.port, q.path, q.method)
+                || suffixed(app, instance, r, q.host, q.port, q.path, q.query, q.method)
+                || (r.when_body().is_some()
+                    && serves_route(app, instance, r, q.host, q.port, q.path, q.method)))
+    })
+}
+
+/// [`route_conditions_hold`] without the `git` kind and the `when_body`, which a near miss is
+/// about (P4-GRANTS, Q8, D-124, SEC-68: fail closed, any doubt means "not this tool").
+fn route_conditions_hold_but_body(r: &RouteRef<'_>, q: &RequestInput<'_>) -> bool {
+    let gql = graphql::classify(q.body_prefix, q.truncated, q.query);
+    let params = aurora_policy::ParamInput {
+        query: q.query,
+        headers: q.headers,
+        body: q.body_prefix,
+        truncated: q.truncated,
+    };
+    r.params()
+        .is_none_or(|p| aurora_policy::params::matches(p, &params))
+        && r.graphql().is_none_or(|k| {
+            matches!(
+                (k, gql),
+                (GraphqlKind::Query, PolicyGql::Query)
+                    | (GraphqlKind::Mutation, PolicyGql::Mutation)
+            )
         })
-        .map(Identified::of)
 }
 
 /// (FIX-136, D-241) The tool needs scopes (any of) and the connection's known scopes hold none of
@@ -671,16 +770,20 @@ pub fn tags(
     graphql: bool,
     git: bool,
     scope_missing: bool,
-    ask_default: bool,
+    approval: Option<ToolDefaultApproval>,
+    default_off: bool,
 ) -> ToolTags {
     ToolTags {
         scope_missing,
         graphql,
         git,
         write,
-        // (P5-TOOLASK, C-1042) Only a write tool can default to Ask (the linter refuses the rest).
-        ask_default: ask_default && write,
-        ambiguous: false,
+        // (P5-TOOLASK, C-1042) Only a write tool can default to Ask or always ask (the linter
+        // refuses the rest).
+        ask_default: write && approval == Some(ToolDefaultApproval::Ask),
+        ask_always: write && approval == Some(ToolDefaultApproval::Always),
+        default_off,
+        ..ToolTags::default()
     }
 }
 
@@ -689,26 +792,62 @@ pub fn tags(
 /// a body member picks, when the body picked none, and one a tool would take but for what
 /// follows the digits of a number or for a format suffix the app's server drops: a server may
 /// still read it as that tool's, and a rule that names it would be stepped around.
-pub fn unmatched_tags(
-    m: &AppMatch<'_>,
+#[allow(clippy::too_many_arguments)]
+pub fn unmatched_tags<'a>(
+    m: &AppMatch<'a>,
     host: &str,
     port: u16,
     path: &str,
     query: Option<&str>,
     method: &str,
-) -> ToolTags {
+    body_prefix: &[u8],
+    truncated: bool,
+    headers: &[(&str, &str)],
+    connect_method: Option<&str>,
+) -> Unmatched<'a> {
     let git = aurora_policy::git::classify(path, query);
-    let body_picks = routes(m.app).any(|r| {
-        r.when_body().is_some() && serves_route(m.app, m.instance, &r, host, port, path, method)
-    });
-    ToolTags {
-        ambiguous: body_picks
-            || number_with_more(m.app, m.instance, host, port, path, method)
-            || suffixed(m.app, m.instance, host, port, path, query, method)
-            || git_or_another(m.app, m.instance, host, port, path, method, git)
-            || git_under_dash(m.app, m.instance, host, port, path, method, git)
-            || route_or_another(m.app, m.instance, host, port, path, method),
-        ..ToolTags::default()
+    let q = RequestInput {
+        host,
+        port,
+        path,
+        query,
+        method,
+        body_prefix,
+        truncated,
+        headers,
+        connect_method,
+    };
+    let near = near_miss(m.app, m.instance, &q);
+    let path_refused = refused_path(m.app, m.instance, host, port, path, method).is_some();
+    Unmatched {
+        tags: ToolTags {
+            ambiguous: near.is_some()
+                || git_or_another(m.app, m.instance, host, port, path, method, git)
+                || git_under_dash(m.app, m.instance, host, port, path, method, git)
+                || route_or_another(m.app, m.instance, host, port, path, method),
+            path_refused,
+            ..ToolTags::default()
+        },
+        near,
+    }
+}
+
+/// [`unmatched_tags`]: the tags, and the named route a near miss nearly took.
+pub struct Unmatched<'a> {
+    pub tags: ToolTags,
+    pub near: Option<RouteRef<'a>>,
+}
+
+impl Unmatched<'_> {
+    /// The near route in words for a person or an agent: its card's title, else its tool's name.
+    /// Never an id.
+    #[must_use]
+    pub fn near_title(&self, app: &AppEntry) -> Option<String> {
+        self.near.as_ref().map(|r| {
+            app.approvals
+                .get(r.id())
+                .map_or_else(|| r.tool.name.clone(), |a| a.title.clone())
+        })
     }
 }
 
@@ -730,7 +869,8 @@ pub fn tool_tags(app: &AppEntry, t: &ToolItem, known_scopes: Option<&[String]>) 
                     .iter()
                     .any(|r| !r.scopes.is_empty() && scope_missing(&r.scopes, k))
         }),
-        t.approval.is_some(),
+        t.approval,
+        t.default.is_some(),
     )
 }
 
@@ -748,6 +888,7 @@ pub fn route_tags(app: &AppEntry, i: &Identified<'_>, known_scopes: Option<&[Str
         r.graphql().is_some(),
         r.git().is_some(),
         known_scopes.is_some_and(|k| scope_missing(i.scopes(), k)),
-        i.tool.approval.is_some(),
+        i.tool.approval,
+        i.tool.default.is_some(),
     )
 }
