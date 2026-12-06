@@ -1160,7 +1160,15 @@ async fn the_gitlab_workflow_operations_are_called_by_name() {
         assert_eq!(seen.len(), before + 1, "{}", args[0]);
         let r = seen.last().unwrap();
         assert_eq!(r.method, method, "{}", args[0]);
-        assert_eq!(r.target, target, "{}", args[0]);
+        // The same address with the same query members: the order they are sent in follows the
+        // operation's parameter list and carries no meaning.
+        let sorted = |t: &str| {
+            let (path, query) = t.split_once('?').unwrap_or((t, ""));
+            let mut pairs: Vec<&str> = query.split('&').filter(|s| !s.is_empty()).collect();
+            pairs.sort_unstable();
+            (path.to_owned(), pairs.join("&"))
+        };
+        assert_eq!(sorted(&r.target), sorted(&target), "{}", args[0]);
         if body.is_null() {
             assert!(r.body.is_empty(), "{}", args[0]);
         } else {
