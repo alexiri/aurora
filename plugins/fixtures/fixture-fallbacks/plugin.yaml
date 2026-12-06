@@ -1,0 +1,92 @@
+package:
+  id: fixture-fallbacks
+  version: 1.0.0
+  contract: 1
+  min_core: 0.1.0
+  publisher: fixtures
+  name: Fixture Fallbacks
+  description: Phase 6 fixture, named routes, fallback tools, refused paths, answer_drop, GraphQL fields and roles
+apps:
+  - about:
+      id: store-demo
+      name: Store demo
+      description: A service whose API is read by family and changed by named routes
+      category: testing
+      web_hosts: [app.store.example.test]
+    credentials:
+      - { name: token, secret: true }
+    connect:
+      - id: api_key
+        kind: fields
+        fields:
+          - { name: token, label: Access token, type: secret, required: true }
+    hosts:
+      - match: { host: api.store.example.test }
+        inject:
+          - bearer: "{credentials.token}"
+    grants: { block_untooled: true, refuse_format_suffix: true }
+    refuse:
+      paths:
+        - { methods: [POST, PUT, PATCH, DELETE], path: "/api/v4/settings/**" }
+        - { methods: [POST], path: "/api/v4/tokens/*/revoke" }
+    tools:
+      read:
+        items:
+          - id: read_things
+            name: Read things
+            description: Things, by family
+            host: api.store.example.test
+            path: "/api/v4/things/**"
+            methods: [GET]
+            answer_drop: [runners_token, import_url]
+          - id: other_reads
+            name: Other reads
+            description: Any other read of the API
+            default: off
+            fallback: true
+            host: api.store.example.test
+            path: "/api/v4/**"
+            methods: [GET]
+      write:
+        items:
+          - id: merge
+            name: Merge
+            description: Merge a thing
+            host: api.store.example.test
+            path: "/api/v4/things/*/merge"
+            methods: [PUT]
+            number_segments: [4]
+          - id: notes
+            name: Notes
+            description: Add a note through GraphQL
+            host: api.store.example.test
+            path: "/graphql"
+            methods: [POST]
+            routes:
+              - { id: add_note, path: "/graphql", methods: [POST], graphql: mutation, graphql_fields: [addNote] }
+          - id: other_changes
+            name: Other changes
+            description: Any other change of the API
+            approval: always
+            fallback: true
+            replaces: [old_change]
+            host: api.store.example.test
+            path: "/**"
+            methods: [POST, PUT, PATCH, DELETE]
+            routes:
+              - { id: api_write, path: "/api/v4/**" }
+              - { id: graphql_any, path: "/graphql", methods: [POST], graphql: mutation }
+    approvals:
+      merge:
+        title: Merge a thing
+        fields:
+          - { label: Thing, source: path, segment: 4 }
+      add_note:
+        title: Add a note
+        fields:
+          - { label: Fields, source: body, steps: [ { graphql: field_names } ] }
+      api_write: { title: A request with no description, raw: true }
+      graphql_any: { title: A GraphQL request with no description, raw: true }
+    roles:
+      - { id: reader, name: Reader, description: Read things, tools: [read_things] }
+      - { id: changer, name: Changer, description: "Read things, merge and add notes", tools: [read_things, merge, notes] }
