@@ -8,7 +8,7 @@
 set -euo pipefail
 
 usage() { sed -n '2,6s/^# //p' "$0" >&2; exit 2; }
-[ $# -ge 2 ] && [ $# -le 3 ] || usage
+if [ $# -lt 2 ] || [ $# -gt 3 ]; then usage; fi
 g=$1; key=$2; state=${3:-all}
 [[ $g =~ ^[0-9]+$ ]] || { echo "ticket-mrs: GROUP_ID is the group's number" >&2; exit 2; }
 [[ $key =~ ^[A-Za-z][A-Za-z0-9_]*-[0-9]+$ ]] || { echo "ticket-mrs: TICKET_KEY looks like ABC-123" >&2; exit 2; }
