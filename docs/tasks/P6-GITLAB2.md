@@ -1,7 +1,9 @@
 # P6-GITLAB2: GitLab 2.0 and GitHub 3.0, tools as capabilities — **proposal — phase 6**
 
-> **Status: proposal (2026-12-06). The owner accepted the design and asked for this write-up (D-572); six questions
-> found while writing it are open (below). Nothing is built until they are answered.** How it came about, the same
+> **Status: proposal (2026-12-06), design accepted (D-572); the six questions answered the same day (D-573: "4. Do
+> it in this brief. All other recommendations accepted": every recommendation, and a push's branches are part of
+> this step, not a later one). Next: the spec batch and the briefs, then the owner's go to build.** How it came
+> about, the same
 > day: the owner asked for an approve tool (FIX-352), an unapprove tool (FIX-353) and a group-wide merge request
 > search (FIX-354), each a release of the GitLab app; on why approving was refused at all: "I'm wondering if that's
 > really the right call now, it's not very code-mode, is it?"; on more search tools: "I'm a bit worried about the
@@ -77,10 +79,10 @@ Nothing is sent that its approver could not see, and what is refused is refused 
 | **Change issues** | write | create, update, close an issue | by the grant |
 | **Change merge requests** | write | create, update, close a merge request | by the grant |
 | **Review** | write | approve, withdraw an approval | by the grant |
-| **Change code** | write | `git push`, LFS uploads and own locks, commits and file writes over the API, applying suggestions, creating a branch | by the grant |
+| **Change code** | write | a `git push` that creates or updates branches and tags (§9), LFS uploads and own locks, commits and file writes over the API, applying suggestions, creating a branch | by the grant |
 | **Run pipelines** | write | start, retry and cancel a pipeline; play, retry and cancel a job | by the grant |
 | **Merge** | write | merge a merge request | asks first (`approval: ask`) |
-| **Delete or overwrite** | write | delete a branch or a tag, a commit over the API with `force`, release another person's file lock | asks first |
+| **Delete or overwrite** | write | delete a branch or a tag (over the API, or by a `git push`, §9), a commit over the API with `force`, release another person's file lock | asks first |
 | **Other reads** | read | any other `GET` under `/api/v4` that is not refused (§3) | **off** unless a person switches it on |
 | **Other changes** | write | any other write under `/api/v4` that is not refused (§3) | **always asks**, raw card (§4) |
 
@@ -91,8 +93,8 @@ merge requests.
 
 **Not what was said in the design discussion: a force push.** The gateway sees a `git push` as one request and
 cannot tell a forced one from a fast-forward (that needs the repository's history). GitLab's protected branches
-decide it, as today. "Delete or overwrite" holds what the gateway can see. See Q-P6-GL2-4 for showing a push's
-branches.
+decide it, as today. "Delete or overwrite" holds what the gateway can see, which includes a push that deletes a
+branch or tag (§9).
 
 ### 3. Refused, by name
 Today "refused" means "no tool matched". With fallback tools it has to be said. The app's `refuse` block gains
@@ -105,7 +107,7 @@ hardening as tools (a format suffix or an odd number does not escape it):
   trigger-pipeline route, webhooks, integrations, secure files, runners (registration and authentication tokens).
 - **Who may do what** (writes only; reads are in "Look up" or "Other reads"): members, protected branches and tags,
   approval rules, push rules; editing, deleting, archiving, transferring, importing or exporting a project or group.
-  See Q-P6-GL2-5.
+  Changing who may do what, and removing a project, stay a person's job (Q-P6-GL2-5, answered).
 
 Two more rules keep a fallback from becoming a way around a named route:
 - **A near miss is refused, not passed on.** A request that would be a named route but for its hardening (a format
@@ -142,20 +144,21 @@ teams, branch protection and rulesets, repository settings, delete and transfer,
 
 **GraphQL on GitHub** (it cannot simply be refused: `gh` needs it):
 - `graphql_query` stays a read route. It reads whatever the token can read, wider than the families, so it sits in
-  its own read tool, **GraphQL queries**, on by default as today (Q-P6-GL2-3).
+  its own read tool, **GraphQL queries**, on by default as today and in the Reader role (Q-P6-GL2-3, answered).
 - A mutation is classified by its **top-level field names** (the reader the `graphql` card decoder already has). A
   document with exactly one mutation field that the package maps (`addComment` → Comment, `createPullRequest` →
   Change pull requests, `addPullRequestReview` / `submitPullRequestReview` → Review, `mergePullRequest` → Merge, the
   dozen `gh` uses) is that tool, with a card for it. Any other mutation, several fields in one document, or a
   document that cannot be read for certain is **Other changes**: always asks, the document and variables shown whole
-  (Q-P6-GL2-2). This closes today's way around `merge_pull`.
+  (Q-P6-GL2-2, answered: the mutations `gh` uses are mapped in the same step). This closes today's way around
+  `merge_pull`.
 
 ### 6. What agents see
 - **Operations index.** Generated with `aurora plugin import-openapi` from the vendor's description, limited to what
   the tools can reach (the families and named routes), then a hand-kept overlay for the operations agents use most
   (better summaries, parameter notes, `%2F` warnings). Not the whole API: an operations file holds at most 2,000
   operations and 512 KiB (`AGENT_OPERATIONS_MAX`, `AGENT_OPERATIONS_FILE_MAX`), and listing what "Other changes" could
-  reach would advertise the escape hatch as the normal way (Q-P6-GL2-6). GitLab publishes its wider description in
+  reach would advertise the escape hatch as the normal way (Q-P6-GL2-6, answered). GitLab publishes its wider description in
   Swagger 2 form; the import reads OpenAPI 3, so the spec says whether the import learns Swagger 2 or the package
   build converts it.
 - **Skills** stay task-shaped (review a merge request, a failed pipeline, line comments, suggestions, a ticket's
@@ -172,7 +175,11 @@ teams, branch protection and rulesets, repository settings, delete and transfer,
   **Reader** (the four read tools; GitHub also GraphQL queries), **Reviewer** (+ Comment, Review), **Contributor**
   (+ Change issues, Change merge requests, Change code, Run pipelines), **Maintainer** (+ Merge, Delete or
   overwrite, Other changes). "Other reads" is in no role.
-- The existing three choices (D-344) stay and answer a different question. See Q-P6-GL2-1.
+- **Two controls** for an app that declares roles (Q-P6-GL2-1, answered). **Role** says which things the agent may
+  do. The existing choice (D-344) says whether its changes ask: **Ask before changes** or **Change without asking**;
+  it is not shown for Reader, which is today's Read only. Tools that ask first or always ask do so under either.
+  An organization's limit on its accounts ("Agents may at most: …") gains "at most this role". Apps without roles
+  keep the three choices as they are.
 
 ### 8. The upgrade
 - Major versions (GitLab 2.0.0, GitHub 3.0.0). Tool ids change, so the activation converts every grant in the same
@@ -191,6 +198,24 @@ teams, branch protection and rulesets, repository settings, delete and transfer,
 - From the owner's go until this ships, **no new per-endpoint tools** for GitLab or GitHub, except to fix something
   broken.
 
+### 9. A push says which branches (Q-P6-GL2-4: in this step, the owner's answer)
+Today a push card shows the group or user and nothing else, and every push is one tool. A push request starts with
+its list of updates, one line per branch or tag: the old commit, the new commit and the name. The gateway reads
+that list (not the commits that follow it) for every app with a `git: push` route, GitLab, GitHub and GitHub
+Enterprise alike:
+- **The card lists each branch and tag** with what happens to it: created, updated or deleted, and the repository
+  whole. A push of more names than a card lists is refused, with the limit in the message, not cut.
+- **A push that deletes a branch or tag is "Delete or overwrite"** (asks first), also when the same push updates
+  others. A push that only creates and updates is "Change code". So a person who lets an agent push without asking
+  is still asked before it removes a branch.
+- **A list that cannot be read for certain** (a body that is compressed in a way the gateway does not read, a list
+  longer than the buffer, a line that is not an update) makes the push "Delete or overwrite" with a card that says
+  the branches could not be read. It is never treated as the milder tool.
+- **What it cannot show:** a forced update looks like any update (§2), and the card shows no file (as today; the CI
+  and CODEOWNERS warnings stay on commits and file writes over the API). The card says both in one line.
+- The spec fixes the details against real clients (git over HTTPS as the sandbox image has it, a push with push
+  options, a signed push, a push of many branches, an LFS push beside it) on GitLab CE and github.com.
+
 ### Rejected
 - **Dropping `block_untooled` and nothing else.** Writes with no card under "Change without asking", GraphQL around
   every rule, administrator token routes open: what FIX-341 and D-565 closed.
@@ -202,7 +227,11 @@ teams, branch protection and rulesets, repository settings, delete and transfer,
 - **GitLab GraphQL as a tool.** No command agents use needs it, and one endpoint that does everything defeats the
   cards. To revisit if GitLab retires REST routes.
 
-## Questions for the owner (recommendation first)
+## Questions for the owner (all answered 2026-12-06, D-573)
+The owner: "4. Do it in this brief. All other recommendations accepted." So: Q-P6-GL2-1 (a), -2 (a), -3 (a), -5 (a),
+-6 (a); and for Q-P6-GL2-4 more than was recommended: a push's branches are part of this step (§9), and GitLab 2.0.0
+and GitHub 3.0.0 ship with it, not a later brief. The questions as they were asked:
+
 - **Q-P6-GL2-1: Roles and the three choices.** The design said "four presets on top"; the dashboard already has
   Read only / Ask before changes / Change without asking (D-344) for every app.
   - (a) Recommended: two controls for apps that declare roles. **Role** says which things (Reader, Reviewer,
@@ -224,6 +253,7 @@ teams, branch protection and rulesets, repository settings, delete and transfer,
   - (a) Recommended: a later brief in this proposal: the push card lists them, and a push that deletes a branch or
     tag is "Delete or overwrite". A forced update still looks like any update.
   - (b) Not now.
+  - **Answer: neither. In this step** ("Do it in this brief"): §9, brief P6-GL2-3, before the two packages.
 - **Q-P6-GL2-5: Settings and membership writes** (members, branch protection, approval rules, project settings,
   delete, transfer).
   - (a) Recommended: refused by name. Changing who may do what, and removing a project, stay a person's job.
@@ -247,29 +277,33 @@ teams, branch protection and rulesets, repository settings, delete and transfer,
 - **Other apps** (Atlassian, Microsoft 365, Grafana) keep one tool per endpoint until someone asks; the mechanism is
   not GitLab's (app format principle 1: needed by two apps, which GitLab and GitHub are).
 
-## Briefs (after the answers; the spec batch first)
+## Briefs (the spec batch first; then the owner's go to build)
 - **Spec batch:** `09` (routes with ids and path matchers, cards per route, `refuse.paths`, the near-miss rule,
-  fallbacks, `default: off`, `approval: always`, the raw card, `roles`, GraphQL field classification), `07` (grants,
-  the evaluator's order, conversion), `06` (holds), `14` (the access table, roles, Always allow), `24` (operations
-  from the vendor's description), `26` and the GitHub section; C and SEC rows; the exact families and refused paths
-  of both apps, checked on a GitLab CE and on github.com.
+  fallbacks, `default: off`, `approval: always`, the raw card, `roles`, GraphQL field classification, a push's
+  update list as a classifier and a card source), `07` (grants, the evaluator's order, conversion), `06` (holds, the
+  push's list in the body prefix), `14` (the access table, roles beside the two ask choices, the organization's limit
+  by role, Always allow), `24` (operations from the vendor's description), `26` and the GitHub section; C and SEC
+  rows; the exact families and refused paths of both apps, checked on a GitLab CE and on github.com.
 - **P6-GL2-1** (Rust: `aurora-registry`, `aurora-policy`, gateway): routes inside tools, route ids in the log, trace
   and approvals, cards per route, the upgrade comparison per route. Opus security review.
 - **P6-GL2-2** (Rust): `refuse.paths`, the near-miss rule, fallback tools, `default: off`, `approval: always`, the raw
   card. Opus security review.
-- **P6-GL2-3** (Rust API + web): grant conversion at activation, roles, the access table with routes under each line,
-  what "Always allow" names. Tests move with the UI.
-- **P6-GL2-4** (app): GitLab 2.0.0: tools, routes, refused paths, operations index and overlay, skills and scripts;
-  every route and refusal on a real GitLab CE.
-- **P6-GL2-5** (app + Rust): GitHub 3.0.0 for both apps, mutation classification by field name.
-- **P6-GL2-6** (Rust, if Q-P6-GL2-4 is (a)): a push's branches on its card; deletes are "Delete or overwrite".
+- **P6-GL2-3** (Rust: gateway, `aurora-policy`, `aurora-summary`): a push's update list (§9): the card lists each
+  branch and tag, a delete or an unreadable list is the stricter route, checked against real git clients. Opus
+  security review.
+- **P6-GL2-4** (Rust API + web): grant conversion at activation, roles beside the two ask choices, the organization's
+  limit by role, the access table with routes under each line, what "Always allow" names. Tests move with the UI.
+- **P6-GL2-5** (app): GitLab 2.0.0: tools, routes, refused paths, operations index and overlay, skills and scripts;
+  every route and refusal, and pushes that create, update and delete, on a real GitLab CE.
+- **P6-GL2-6** (app + Rust): GitHub 3.0.0 for both apps, mutation classification by field name with the mutations
+  `gh` uses mapped.
 - **P6-GL2-7:** the real journeys on a throwaway cluster (a review with approval, a ticket's merge requests, an
-  unnamed read and an unnamed write through the fallbacks, the upgrade of an install with custom grants), and the
-  operator's upgrade note.
+  unnamed read and an unnamed write through the fallbacks, a push that deletes a branch, the upgrade of an install
+  with custom grants), and the operator's upgrade note.
 
-Order: 1 → 2 → 3 beside 4 → 5 → 6, 7 last. 1 and 2 are the registry and the evaluator: one lane, nothing else in
-those crates beside it.
+Order: 1 → 2 → 3 in one lane (the registry, the evaluator and the gateway: nothing else in those crates beside it),
+then 4 beside 5, then 6, 7 last.
 
 ## Numbers
-D-572 (the owner's acceptance of the design and the go for this proposal). C, SEC and migration numbers are taken
-when it is specified.
+D-572 (the owner's acceptance of the design and the go for this proposal), D-573 (the answers). C, SEC and migration
+numbers are taken when it is specified.
