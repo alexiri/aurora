@@ -671,3 +671,28 @@ async fn no_level_switches_other_reads_on() {
         }
     }
 }
+
+/// (P6-GL2-4C, C-1259) `GET /v1/apps/{app}` lists the roles the active version declares,
+/// narrowest first, and an app without roles lists none.
+#[tokio::test]
+async fn app_detail_lists_the_declared_roles_and_none_without() {
+    let w = world().await;
+    let (s, v) = w.call(Method::GET, "/v1/apps/store-demo", None).await;
+    assert_eq!(s, 200, "{v}");
+    let ids: Vec<&str> = v["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["reader", "changer"], "{v}");
+    let changer = &v["roles"][1];
+    assert!(changer["name"].is_string() && changer["description"].is_string());
+    assert!(!changer["tools"].as_array().unwrap().is_empty(), "{v}");
+    // Declared data only.
+    assert!(v["roles"][0].get("grants").is_none());
+
+    let (s, v) = w.call(Method::GET, "/v1/apps/plain_app", None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["roles"], json!([]), "{v}");
+}
