@@ -43,6 +43,49 @@ export function alwaysLabel(a: Pick<Approval, "always_allow">): string {
   return name ? `Always allow: ${name}` : "Always allow";
 }
 
+/**
+ * (P6-GL2-4B, C-1264) The card of a request no route describes lists Method, Path and then Query / Body (or a GraphQL
+ * Document) as the server wrote them. The API sends no flag for it, so the card is recognised by its first two rows.
+ */
+export function isRawCard(a: Pick<Approval, "summary">): boolean {
+  const f = a.summary?.fields ?? [];
+  return f.length >= 2 && f[0]?.label === "Method" && f[1]?.label === "Path";
+}
+
+/** The fixed last line of a push card (`09 §3.4`). */
+export const PUSH_FIXED_LINE = "A forced update looks like any update; no file is shown.";
+export const isPushList = (value: string): boolean => value.split("\n").at(-1) === PUSH_FIXED_LINE;
+
+/**
+ * (P6-GL2-4B, SEC-199, D-575) A push card: one row per branch or tag, "created x", "updated x", "deleted x" or "moved x to
+ * another commit". A deleted or moved row is in the danger tone **and** says the word. Names are untrusted plain text, each whole
+ * and wrapping. The fixed line and the unreadable-push sentence are plain notes.
+ */
+function PushRows({ text }: { text: string }) {
+  const lines = text.split("\n");
+  const note = lines.pop();
+  const rows = lines.map((l) => /^(created|updated|deleted) (.+)$/s.exec(l) ?? /^(moved) (.+) to another commit$/s.exec(l));
+  return (
+    <div className="min-w-0 space-y-1" data-testid="push-rows">
+      <ul className="min-w-0 space-y-1">
+        {lines.map((l, i) => {
+          const m = rows[i];
+          if (!m) return <li key={i} className="break-words text-ink-2">{l}</li>;
+          const danger = m[1] === "deleted" || m[1] === "moved";
+          return (
+            <li key={i} className={cn("flex min-w-0 flex-wrap items-baseline gap-x-2", danger && "font-medium text-danger-ink")} data-tone={danger ? "danger" : undefined}>
+              <span className="shrink-0">{m[1]}</span>
+              <span className="min-w-0 break-all font-mono text-xs">{m[2]}</span>
+              {m[1] === "moved" ? <span className="shrink-0">to another commit</span> : null}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-xs text-ink-2">{note}</p>
+    </div>
+  );
+}
+
 const RULE_LINK_CLASS = "font-medium text-link underline";
 
 /**
@@ -90,6 +133,7 @@ export function ApprovalQuestion({ approval: a, now, onDecide, pending, message,
   const left = countdown(a.deadline, now);
   // Several proposed texts in one card are each closed to a few lines.
   const blocks = a.summary.fields.filter((f) => f.block).length;
+  const raw = isRawCard(a);
   return (
     <div ref={ref} id={`approval-${a.id}`} tabIndex={focused ? -1 : undefined} aria-current={focused ? "true" : undefined} className="space-y-3 text-ink outline-none">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
@@ -102,9 +146,43 @@ export function ApprovalQuestion({ approval: a, now, onDecide, pending, message,
         <Sentence a={a} />
       </p>
       {a.summary.text ? <p className="whitespace-pre-wrap text-sm text-ink-2">{a.summary.text}</p> : null}
+      {raw && a.tool?.name ? (
+        <p className="-mt-2 text-sm text-ink-2" data-testid="raw-subtitle">
+          {a.tool.name}
+          {a.asked_by && "always" in a.asked_by && a.asked_by.always === true ? " · always asks" : ""}
+        </p>
+      ) : null}
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
         {a.summary.fields.map((f, i) =>
-          f.block ? (
+          raw ? (
+            // (P6-GL2-4B, SEC-201) A request no route describes: each row whole. Method and Path are untrusted plain text in
+            // a monospace value; Query and Body are quoted blocks, never cut.
+            f.label === "Method" || f.label === "Path" ? (
+              <div key={i} className="contents">
+                <dt className="text-muted">{f.label}</dt>
+                <dd className="min-w-0 break-all font-mono text-xs">{f.value}</dd>
+              </div>
+            ) : f.block || f.label === "Query" || f.label === "Body" || f.label === "Document" ? (
+              <div key={i} className="col-span-2 min-w-0 space-y-1">
+                <dt className="text-muted">{f.label}</dt>
+                <dd className="min-w-0">
+                  <QuotedBlock label={f.label} heading={f.block?.heading} text={f.value} lines={f.block?.lines ?? f.value.split("\n").length} note={f.block?.note} compact={blocks > 1} />
+                </dd>
+              </div>
+            ) : (
+              <div key={i} className="contents">
+                <dt className="text-muted">{f.label}</dt>
+                <dd className="break-words">{f.value}</dd>
+              </div>
+            )
+          ) : f.block && isPushList(f.value) ? (
+            <div key={i} className="col-span-2 min-w-0 space-y-1">
+              <dt className="text-muted">{f.label}</dt>
+              <dd className="min-w-0">
+                <PushRows text={f.value} />
+              </dd>
+            </div>
+          ) : f.block ? (
             // (P6-CARD-4) A proposed text takes the card's whole width, in its own bounded box.
             <div key={i} className="col-span-2 min-w-0 space-y-1">
               <dt className="text-muted">{f.label}</dt>
@@ -126,7 +204,7 @@ export function ApprovalQuestion({ approval: a, now, onDecide, pending, message,
           </div>
         ) : null}
       </dl>
-      {showRequest ? (
+      {showRequest && !raw ? (
         <p className="flex min-w-0 flex-wrap items-center gap-2 rounded-control bg-canvas px-3 py-2 font-mono text-xs text-ink-2">
           <span className="rounded bg-subtle px-1.5 py-0.5 font-semibold text-ink">{a.method}</span>
           <span className="min-w-0 break-all">
