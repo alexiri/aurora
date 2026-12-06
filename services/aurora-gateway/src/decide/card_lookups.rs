@@ -176,6 +176,7 @@ pub(crate) fn refusal(a: &Approval, results: &LookupResults) -> String {
 pub(crate) fn unshown_code(why: &aurora_summary::template::Unshown) -> &'static str {
     match why {
         aurora_summary::template::Unshown::BodyRefused(_) => "tool_body_refused",
+        aurora_summary::template::Unshown::TooManyRefs(_) => "push_too_many_refs",
         _ => "card_text_not_whole",
     }
 }
@@ -190,6 +191,10 @@ pub(crate) fn unshown_refusal(why: &aurora_summary::template::Unshown) -> String
             aurora_core::limits::CARD_BLOCK_BYTES_MAX / 1024,
         ),
         Unshown::BodyRefused(_) => "A person has to be able to read everything this request sends before it goes. This one has a part that cannot be shown whole (a file or form upload, a compressed or very long body, or a body read two ways). Send it as a short JSON body or use a named operation.".to_owned(),
+        Unshown::TooManyRefs(count) => format!(
+            "This push changes {count} branches or tags, and a person can be shown at most {} before approving, so none of it was sent. Push fewer at once (one branch per push is the safest) and try again.",
+            aurora_core::limits::CARD_PUSH_REFS_MAX,
+        ),
         Unshown::Unread(label) => format!(
             "This request was not sent and nobody was asked to approve it: \"{label}\" cannot be read for certain from the request, so an approval card could not show it. Send one JSON body with `Content-Type: application/json`, each name once, no longer than {} KiB in all (split a larger change into several smaller requests).",
             aurora_core::limits::APPROVAL_WHOLE_BODY_PEEK / 1024,

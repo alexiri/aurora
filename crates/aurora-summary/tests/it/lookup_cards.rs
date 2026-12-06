@@ -41,6 +41,7 @@ fn card(a: &Approval, path: &str, results: &LookupResults) -> Vec<(String, Strin
         raw_path: path,
         lookups: results,
         hints: aurora_summary::template::no_hints(),
+        push: None,
     };
     summarize(a, &inp)
         .fields
@@ -232,6 +233,7 @@ fn plan(
         raw_path: raw,
         lookups: aurora_summary::template::no_lookups(),
         hints: aurora_summary::template::no_hints(),
+        push: None,
     };
     plan_lookups(a, &inp)
         .into_iter()

@@ -757,6 +757,7 @@ fn execute(
             raw_path: &app_path,
             lookups: &none,
             hints: &hints,
+            push: None,
         },
     );
     let (card_results, lookup_obs) = fixture_lookups(
@@ -810,6 +811,7 @@ fn execute(
             raw_path: &app_path,
             lookups: &card_results,
             hints: &hints,
+            push: None,
         },
     ) && let Some(o) = obs.as_object_mut()
     {
@@ -839,6 +841,7 @@ fn execute(
             raw_path: &app_path,
             lookups: &card_results,
             hints: &hints,
+            push: None,
         },
     );
     if let Some(o) = obs.as_object_mut() {
@@ -1277,6 +1280,7 @@ fn link_summary(l: &Loaded, obs: &mut Value, method: &str, host: &str, body: &[u
             raw_path: "/",
             lookups: template::no_lookups(),
             hints: template::no_hints(),
+            push: None,
         },
     );
     if let Some(o) = obs.as_object_mut() {

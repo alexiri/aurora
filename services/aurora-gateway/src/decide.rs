@@ -1554,18 +1554,27 @@ impl PolicyHandler {
             || app_match
                 .as_ref()
                 .is_some_and(|m| apps::needs_body(m, &host, port, &app_path, method.as_str()));
-        let (body_prefix, truncated, mut body) = if rv.needs_body() || may_hold || llm_body {
-            let limit = if rv.needs_body() || llm_body {
-                self.condition_body_limit
-                    .load(std::sync::atomic::Ordering::Relaxed)
+        // (P6-GL2-3, SEC-199) A push a `push_updates` route may take: the start of the body holds
+        // the update list, buffered whole whatever else wants the body.
+        let push_body = app_match.as_ref().is_some_and(|m| {
+            apps::needs_push_body(m, &host, port, &app_path, query.as_deref(), method.as_str())
+        });
+        let (body_prefix, truncated, mut body) =
+            if rv.needs_body() || may_hold || llm_body || push_body {
+                let mut limit = if rv.needs_body() || llm_body {
+                    self.condition_body_limit
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                } else {
+                    APPROVAL_BODY_PEEK
+                };
+                if push_body {
+                    limit = limit.max(aurora_core::limits::PUSH_UPDATES_PREFIX_MAX);
+                }
+                let (p, t, b) = buffer_prefix(body, limit).await;
+                (p.to_vec(), t, b)
             } else {
-                APPROVAL_BODY_PEEK
+                (Vec::new(), false, body)
             };
-            let (p, t, b) = buffer_prefix(body, limit).await;
-            (p.to_vec(), t, b)
-        } else {
-            (Vec::new(), false, body)
-        };
         // (P4-GRANTS, Q8) Headers for `params` conditions; an unreadable value stays visible (as
         // a replacement character) so that doubt can never look like "absent" or "identity".
         let param_headers: Vec<(&str, &str)> = if app_match.is_some() {
@@ -1590,6 +1599,11 @@ impl PolicyHandler {
                 winner.as_ref().and_then(Cand::connect_method),
             )
         });
+        // (P6-GL2-3, SEC-199) The update list the matching read, for the push card: only for
+        // a route that declares `push_updates`.
+        let push_updates = identified
+            .filter(|i| i.route.is_some_and(|r| r.push_updates.is_some()))
+            .map(|_| apps::read_push(method.as_str(), &param_headers, &body_prefix, truncated));
         let tool = identified.map(|i| i.tool);
         ctx.tool_id = tool.map(|t| t.id.clone());
         ctx.route_id = identified.map(|i| i.route_id.to_owned());
@@ -1997,6 +2011,7 @@ impl PolicyHandler {
                     raw_path: &app_path,
                     lookups: aurora_summary::template::no_lookups(),
                     hints: &aurora_headers.context,
+                    push: push_updates.as_ref(),
                 },
             );
             card_results = match (&winner, &registry, &app_match) {
@@ -2087,6 +2102,7 @@ impl PolicyHandler {
                     raw_path: &app_path,
                     lookups: &card_results,
                     hints: &aurora_headers.context,
+                    push: push_updates.as_ref(),
                 },
             ) {
                 let err = ApiError::new(
@@ -2098,7 +2114,13 @@ impl PolicyHandler {
                     "app_id": ctx.app_id,
                     "tool_id": ctx.tool_id,
                 }));
-                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
+                // (P6-GL2-3) A held push naming more refs than a card lists is refused.
+                let decision = if matches!(why, aurora_summary::template::Unshown::TooManyRefs(_)) {
+                    RequestDecision::PushTooManyRefs
+                } else {
+                    RequestDecision::Error
+                };
+                return Outcome::Respond(self.refuse(ctx, &err, decision));
             }
         }
         if d.verdict == Verdict::NeedsApproval
@@ -2143,6 +2165,7 @@ impl PolicyHandler {
                     raw_path: &app_path,
                     lookups: &card_results,
                     hints: &aurora_headers.context,
+                    push: push_updates.as_ref(),
                 },
             )
             .await;

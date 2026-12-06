@@ -34,6 +34,7 @@ fn card(tool: &str, body: &Value) -> Vec<(String, String)> {
         raw_path: "/api/v1/provisioning/alert-rules/rule-1",
         lookups: aurora_summary::template::no_lookups(),
         hints: aurora_summary::template::no_hints(),
+        push: None,
     };
     summarize(approval, &inp)
         .fields
