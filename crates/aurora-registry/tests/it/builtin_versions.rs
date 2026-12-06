@@ -230,9 +230,11 @@ fn github_2_8_0_file_warnings_stay_and_going_back_to_2_7_0_reports_them_lost() {
 /// for the file name the card would redact.
 #[test]
 fn gitlab_1_17_0_asks_for_digits_in_numbers_and_replaces_1_16_0_without_widening() {
-    check("gitlab", "1.16.0", "1.17.0");
-    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    let new = read("tests/fixtures/previous/gitlab-1.17.0.yaml");
+    assert_eq!(new.package.version, "1.17.0");
     let old = read("tests/fixtures/previous/gitlab-1.16.0.yaml");
+    assert_eq!(old.package.version, "1.16.0");
+    assert!(widens(&old, &new).is_empty(), "1.16.0 -> 1.17.0 widens");
     let mut reached = Vec::new();
     let mut rows = Vec::new();
     let mut refusals = Vec::new();
@@ -275,12 +277,29 @@ const GITLAB_NUMBERED: [&str; 18] = [
     "update_merge_request",
 ];
 
+/// (FIX-352, D-569) 1.18.0 adds the write tool `approve_merge_request` and nothing else an upgrade
+/// reports, as every earlier new tool did.
+#[test]
+fn gitlab_1_18_0_adds_approve_and_widens_nothing_else_of_1_17_0() {
+    let w = check_upgrade("gitlab", "1.17.0", "1.18.0");
+    assert_eq!(
+        w,
+        [aurora_registry::diff::Widening::NewTool {
+            app: "gitlab".to_owned(),
+            tool: "approve_merge_request".to_owned(),
+            write: true,
+        }]
+    );
+}
+
 /// (FIX-342) So does 1.16.0 on the four GitLab writes of files.
 #[test]
 fn gitlab_1_16_0_adds_file_warnings_and_replaces_1_15_0_without_widening() {
-    check("gitlab", "1.15.0", "1.17.0");
-    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    let new = read("tests/fixtures/previous/gitlab-1.16.0.yaml");
     let old = read("tests/fixtures/previous/gitlab-1.15.0.yaml");
+    assert_eq!(new.package.version, "1.16.0");
+    assert_eq!(old.package.version, "1.15.0");
+    assert!(widens(&old, &new).is_empty(), "1.15.0 -> 1.16.0 widens");
     assert_eq!(lost_warnings(&widens(&new, &old)), 4 * 5);
 }
 
@@ -479,9 +498,9 @@ fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening()
 }
 
 /// What the shipped GitLab version widens of `previous`: the three Git LFS tools (new tools,
-/// FIX-344), and nothing else.
+/// FIX-344) and, from 1.18.0, `approve_merge_request` (FIX-352), and nothing else.
 fn adds_only_git_lfs(previous: &str) {
-    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.17.0")
+    let mut added: Vec<(String, String, bool)> = check_upgrade("gitlab", previous, "1.18.0")
         .into_iter()
         .map(|w| match w {
             aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
@@ -492,6 +511,7 @@ fn adds_only_git_lfs(previous: &str) {
     assert_eq!(
         added,
         [
+            ("gitlab", "approve_merge_request", true),
             ("gitlab", "git_lfs_fetch", false),
             ("gitlab", "git_lfs_force_unlock", true),
             ("gitlab", "git_lfs_push", true),

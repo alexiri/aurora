@@ -372,6 +372,87 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge" }
   expect: { app: gitlab }
+- name: "approve_merge_request"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/approve" }
+  expect:
+    tool: approve_merge_request
+    summary: { title: "approve a merge request", fields: { Project: "42", "Merge request": "3" } }
+- name: "approve_merge_request: the sha is on the card whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/approve"
+    headers: { content-type: application/json }
+    body: '{"sha":"3f2a9c1d"}'
+  expect:
+    tool: approve_merge_request
+    summary:
+      title: "approve a merge request"
+      fields: { Project: "42", Merge request: "3", Only if the branch is at (sha): "3f2a9c1d" }
+- name: "approve_merge_request: the typed operation's request is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/approve"
+    headers: { content-type: application/json }
+    body: '{"sha":"abc123"}'
+  expect:
+    tool: approve_merge_request
+    summary:
+      title: "approve a merge request"
+      fields: { Project: "42", Merge request: "3", Only if the branch is at (sha): "abc123" }
+# The person's own password is never sent by an agent.
+- name: "approve_merge_request: an approval_password is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/approve"
+    headers: { content-type: application/json }
+    body: '{"sha":"abc123","approval_password":"hunter2"}'
+  expect: { tool: approve_merge_request, refused: tool_body_refused }
+- name: "approve_merge_request: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/approve?sha=abc123"
+  expect: { tool: approve_merge_request, refused: tool_query_refused }
+- name: "approve_merge_request: a form body is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/approve"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "sha=abc123"
+  expect: { tool: approve_merge_request, refused: tool_body_refused }
+- name: "approve_merge_request: a body that is not JSON is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/approve"
+    headers: { content-type: application/json }
+    body: "sha=abc123"
+  expect: { tool: approve_merge_request, refused: request_input_refused }
+- name: "negative approve_merge_request: a format suffix selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/approve.json" }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
+- name: "negative approve_merge_request: a number with a letter selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/merge_requests/1x/approve" }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
+- name: "negative approve_merge_request: a number with a leading zero selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/merge_requests/007/approve" }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
+- name: "negative approve_merge_request: PUT selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/approve" }
+  expect: { app: gitlab, no_tool: true }
+- name: "negative approve_merge_request: GET selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/approve" }
+  expect: { app: gitlab, no_tool: true }
 - name: "create_merge_request_note"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

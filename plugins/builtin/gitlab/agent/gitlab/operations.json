@@ -505,6 +505,24 @@
       "tool": "merge_merge_request"
     },
     {
+      "id": "approve_merge_request",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}/approve",
+      "summary": "Approve a merge request (a write)",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "sha", "type": "string", "description": "Approve only if this is the merge request's head commit (the one you reviewed)" }
+        ]
+      },
+      "tool": "approve_merge_request"
+    },
+    {
       "id": "list_merge_request_notes",
       "method": "GET",
       "path": "/api/v4/projects/{project}/merge_requests/{iid}/notes",
