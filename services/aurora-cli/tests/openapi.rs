@@ -428,3 +428,41 @@ fn a_scoped_import_over_the_limit_fails_with_the_counts_and_writes_nothing() {
     );
     assert!(!d.join("agent/widgets/operations.json").exists());
 }
+
+/// (P6-GL2-5) The shipped GitLab operations index is what the import makes of GitLab's OpenAPI 3
+/// description, the shipped manifest and the overlay: regenerating changes nothing. Needs the
+/// description (the URL in the package's `about.api_spec`), so it is opt-in.
+///
+/// ```sh
+/// AURORA_GITLAB_OPENAPI=/path/to/openapi_v3.yaml \
+///   scripts/dev/test.sh <lane> rust -p aurora-cli regenerating_the_gitlab --run-ignored only
+/// ```
+#[test]
+#[ignore = "needs GitLab's OpenAPI description (AURORA_GITLAB_OPENAPI)"]
+fn regenerating_the_gitlab_operations_index_changes_nothing() {
+    let spec = std::env::var("AURORA_GITLAB_OPENAPI").expect("AURORA_GITLAB_OPENAPI");
+    let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/builtin/gitlab");
+    let d = tmp();
+    let o = aurora(&[
+        "plugin",
+        "import-openapi",
+        &spec,
+        "--app",
+        "gitlab",
+        "--host",
+        "gitlab.com",
+        "--dir",
+        s(&d),
+        "--manifest",
+        s(&pkg.join("plugin.yaml")),
+        "--overlay",
+        s(&pkg.join("overlay/operations.overlay.json")),
+    ]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let made = std::fs::read(d.join("agent/gitlab/operations.json")).unwrap();
+    let shipped = std::fs::read(pkg.join("agent/gitlab/operations.json")).unwrap();
+    assert!(
+        made == shipped,
+        "the shipped operations.json is stale: regenerate it"
+    );
+}
