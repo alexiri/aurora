@@ -1735,9 +1735,6 @@ impl PolicyHandler {
             .as_ref()
             .zip(unmatched.as_ref())
             .and_then(|(m, u)| u.near_title(m.app));
-        if let Some(near) = unmatched.as_ref().and_then(|u| u.near.as_ref()) {
-            ctx.route_id = Some(near.id().to_owned());
-        }
         let facts = RequestFacts {
             host: host.clone(),
             port,
@@ -2154,7 +2151,14 @@ impl PolicyHandler {
                 method: &ctx.method,
                 host: &host,
                 path: &red_path,
-                rule: ctx.rule.as_ref().map(|(i, n)| (*i, n.as_str())),
+                // (P6-GL2-2, SEC-201) A hold the tool's `approval: always` made, under a rule
+                // that allows it, is the app's: no rule is named, and "Always allow" has none to
+                // turn into an allowance.
+                rule: ctx
+                    .rule
+                    .as_ref()
+                    .filter(|_| !(d.always_ask && d.package_ask))
+                    .map(|(i, n)| (*i, n.as_str())),
                 package_ask: d.package_ask,
                 connection_id: ctx.connection_id,
                 app_id: ctx.app_id.as_deref(),

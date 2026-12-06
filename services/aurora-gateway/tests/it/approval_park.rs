@@ -175,6 +175,8 @@ pub(crate) struct Opts {
     pub default_timeout_secs: u64,
     pub park_cfg: Option<ParkConfig>,
     pub llm_host: bool,
+    /// A snapshot other than the default one (its tools are `read_item` and `write_item`).
+    pub snap: Option<Value>,
 }
 
 impl Default for Opts {
@@ -184,6 +186,7 @@ impl Default for Opts {
             default_timeout_secs: 7200,
             park_cfg: None,
             llm_host: false,
+            snap: None,
         }
     }
 }
@@ -313,7 +316,7 @@ pub(crate) async fn start(pool: sqlx::PgPool, o: Opts) -> Env {
         }
     });
     let store = SnapshotStore::new();
-    store.install(parse("h1", snapshot()).unwrap());
+    store.install(parse("h1", o.snap.clone().unwrap_or_else(snapshot)).unwrap());
     // `llm_host`: the mock upstream is a governed LLM endpoint (its host is an endpoint host).
     let llm = Arc::new(
         aurora_llm::ProviderRegistry::from_config(&LlmSection {
@@ -976,4 +979,223 @@ async fn a_denied_request_is_answered_without_a_new_approval_inside_the_cooldown
         log.iter()
             .any(|r| r.decision == "approval_denied" && r.approval_id == Some(id))
     );
+}
+
+/// (P6-GL2-2, SEC-201) The default snapshot with the write tool a fallback that always asks and
+/// shows a raw card.
+fn raw_snapshot() -> Value {
+    let mut s = snapshot();
+    s["apps"][0]["tools"]["write"]["items"] = json!([{
+        "id": "write_item", "name": "Other changes", "description": "Any other change",
+        "host": "127.0.0.1", "path": "/items", "methods": ["POST", "PUT"],
+        "approval": "always", "fallback": true
+    }]);
+    s["apps"][0]["grants"] = json!({"custom_only": false, "block_untooled": true});
+    s["apps"][0]["approvals"] = json!({
+        "write_item": {"title": "A request with no description", "fields": [], "raw": true}
+    });
+    s
+}
+
+/// `send_ex` with request headers (`extra` ends in CRLF).
+async fn send_hdr(env: &Env, method: &str, path: &str, extra: &str, body: &str) -> Reply {
+    let mut s = crate::common::connect(env.proxy).await;
+    let auth = base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"));
+    let req = format!(
+        "{method} http://{up}{path} HTTP/1.1\r\nHost: {up}\r\nProxy-Authorization: Basic {auth}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len(),
+        up = env.up
+    );
+    crate::common::write_flushed(&mut s, req.as_bytes()).await;
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(15), s.read_to_end(&mut out)).await;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    Reply {
+        status,
+        head: head.to_owned(),
+        body: body.to_owned(),
+    }
+}
+
+const JSON_HDR: &str = "Content-Type: application/json\r\n";
+
+async fn decide_row(pool: &sqlx::PgPool, id: Uuid, status: &str, ws: Uuid) {
+    sqlx::query(
+        "UPDATE approvals SET status=$2, decided_at=now() WHERE id=$1 AND status='pending'",
+    )
+    .bind(id)
+    .bind(status)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_notify('aurora_approval', $1)")
+        .bind(json!({"id": id, "workspace_id": ws, "event": "decided"}).to_string())
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// A request held on a raw card shows the request whole and is waited for, never parked, in a
+/// world where the same request on an ordinary tool is parked at once.
+#[tokio::test]
+async fn a_raw_card_hold_shows_the_request_and_is_never_parked() {
+    let db = aurora_testkit::TestDb::new().await;
+    // Control: the same world with the ordinary tool parks (so a hold that is not parked is
+    // the raw card's doing).
+    let control = start(db.pool().clone(), Opts::default()).await;
+    assert_eq!(
+        send_hdr(&control, "POST", "/items", JSON_HDR, "{\"a\":1}")
+            .await
+            .code(),
+        "approval_parked"
+    );
+    let db = aurora_testkit::TestDb::new().await;
+    let env = Arc::new(
+        start(
+            db.pool().clone(),
+            Opts {
+                snap: Some(raw_snapshot()),
+                ..Opts::default()
+            },
+        )
+        .await,
+    );
+    let e2 = env.clone();
+    let t = tokio::spawn(async move {
+        send_hdr(
+            &e2,
+            "POST",
+            "/items?a=1&a=2",
+            JSON_HDR,
+            "{\"x\": [1, 2],\"y\":\"z\"}",
+        )
+        .await
+    });
+    let id = pending(db.pool(), env.w.ws).await;
+    let (parked, title, summary): (bool, Option<String>, Value) =
+        sqlx::query_as("SELECT parked, summary->>'title', summary FROM approvals WHERE id=$1")
+            .bind(id)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert!(!parked, "a raw-card hold is never parked");
+    assert_eq!(title.as_deref(), Some("A request with no description"));
+    let rows: Vec<(String, String)> = summary["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["label"].as_str().unwrap().to_owned(),
+                f["value"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let row = |l: &str| rows.iter().find(|(k, _)| k == l).map(|(_, v)| v.as_str());
+    assert_eq!(row("Method"), Some("POST"), "{rows:?}");
+    assert_eq!(row("Path"), Some("/items"), "{rows:?}");
+    assert_eq!(row("Query"), Some("a=1\na=2"), "{rows:?}");
+    assert_eq!(row("Body"), Some(r#"{"x":[1,2],"y":"z"}"#), "{rows:?}");
+    decide_row(db.pool(), id, "approved", env.w.ws).await;
+    let r = t.await.unwrap();
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(env.hits.load(Ordering::SeqCst), 1);
+}
+
+/// The bodies a raw card cannot show whole are refused, and no approval is created for them.
+#[tokio::test]
+async fn a_raw_card_refuses_a_body_it_cannot_show_whole_and_creates_no_approval() {
+    let db = aurora_testkit::TestDb::new().await;
+    let env = start(
+        db.pool().clone(),
+        Opts {
+            snap: Some(raw_snapshot()),
+            ..Opts::default()
+        },
+    )
+    .await;
+    let big = format!("{{\"k\":\"{}\"}}", "z".repeat(300 * 1024));
+    let long = format!("{{\"k\":\"{}\"}}", "z\\n".repeat(30_000));
+    for (label, headers, body) in [
+        (
+            "form",
+            "Content-Type: application/x-www-form-urlencoded\r\n",
+            "a=1&b=2".to_owned(),
+        ),
+        (
+            "multipart",
+            "Content-Type: multipart/form-data; boundary=x\r\n",
+            "--x--".to_owned(),
+        ),
+        ("no type", "", "{\"a\":1}".to_owned()),
+        (
+            "gzip",
+            "Content-Type: application/json\r\nContent-Encoding: gzip\r\n",
+            "{}".to_owned(),
+        ),
+        ("repeated member", JSON_HDR, "{\"a\":1,\"a\":2}".to_owned()),
+        ("over the peek", JSON_HDR, big),
+        ("over the card budget", JSON_HDR, long),
+    ] {
+        let r = send_hdr(&env, "POST", "/items", headers, &body).await;
+        assert_eq!(r.status, 403, "{label}: {}", r.body);
+        assert!(
+            ["tool_body_refused", "card_text_not_whole"].contains(&r.code().as_str()),
+            "{label}: {}",
+            r.body
+        );
+        assert!(!r.body.contains("approval_id"), "{label}: {}", r.body);
+    }
+    assert_eq!(rows(db.pool(), env.w.ws).await.len(), 0, "no approval row");
+    assert_eq!(env.hits.load(Ordering::SeqCst), 0);
+}
+
+/// A rule that names the tool and allows it does not stop the hold; a rule that asks and one
+/// that allows are held alike, and neither is parked.
+#[tokio::test]
+async fn a_rule_that_names_an_always_tool_and_allows_it_still_holds() {
+    let db = aurora_testkit::TestDb::new().await;
+    let env = Arc::new(
+        start(
+            db.pool().clone(),
+            Opts {
+                snap: Some(raw_snapshot()),
+                ..Opts::default()
+            },
+        )
+        .await,
+    );
+    env.edit(|ws, conns| {
+        let c = conns[0].id;
+        ws.derived.clear();
+        ws.derived
+            .push(derived("d1", c, "write_item", false, json!([])));
+    });
+    let e2 = env.clone();
+    let t =
+        tokio::spawn(async move { send_hdr(&e2, "POST", "/items", JSON_HDR, "{\"a\":1}").await });
+    let id = pending(db.pool(), env.w.ws).await;
+    let (parked, rule_name, rule_id): (bool, Option<String>, Option<Uuid>) =
+        sqlx::query_as("SELECT parked, rule_name, rule_logical_id FROM approvals WHERE id=$1")
+            .bind(id)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert!(!parked);
+    assert_eq!(
+        rule_name.as_deref(),
+        Some("This app asks before this action")
+    );
+    assert_eq!(rule_id, None);
+    decide_row(db.pool(), id, "denied", env.w.ws).await;
+    let r = t.await.unwrap();
+    assert_eq!(r.code(), "manual_approval_denied", "{}", r.body);
+    assert!(r.body.contains("no description in Aurora"), "{}", r.body);
+    assert_eq!(env.hits.load(Ordering::SeqCst), 0);
 }
