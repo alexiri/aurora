@@ -109,3 +109,6 @@ TERMINAL_WAKE_WAIT no-row
 # P6-FRICTION (P6-FRIC-1A added the limits): P6-FRIC-4 reads the known-issue ones.
 FRICTION_KNOWN_ISSUE_MAX unread
 FRICTION_KNOWN_ISSUES_PER_APP unread
+# P6-GITLAB2 (spec step, 2026-12-06): P6-GL2-3 adds both to limits.rs and removes these lines.
+PUSH_UPDATES_PREFIX_MAX doc-only
+CARD_PUSH_REFS_MAX doc-only
