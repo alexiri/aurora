@@ -1016,8 +1016,8 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     existing redact dialog. On touch screens, tapping a message shows the
     toolbar.
     (Phase 5, P5-CHAT-2, D-228, C-725; board "P5-CHAT · Reply":) the toolbar is
-    a `Toolbar` (`shadow-pop`, 2 px padding) 22 px above the bubble's outer top
-    corner, holding **Reply** (`ReplyIcon`, tooltip "Reply" + `R`), **Copy
+    a `Toolbar` (`shadow-pop`, 2 px padding) at the bubble's outer top corner,
+    holding **Reply** (`ReplyIcon`, tooltip "Reply" + `R`), **Copy
     message** (`CopyIcon`) and **More message actions** (`MoreIcon`), whose `Menu`
     holds **Copy link** (`LinkIcon`), a separator, then **Redact…** in
     `danger-ink`.
@@ -1035,8 +1035,20 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       that message has focus, WCAG 2.1.4). Copy link writes
       `<origin>/o/<org>/w/<ws>/agents/<handle>?c=<conversation id>&m=<seq>` to the
       clipboard and confirms with "Link copied" in a polite live region.
+    - Where it sits (owner 2026-12-06, FIX-355, D-576): the toolbar never covers
+      the text of the message it belongs to. It is anchored to the bubble (or
+      the file card), not to the full-width row, and sits at the bubble's
+      **top-right** corner on both sides: an agent's message as well as the
+      person's. Its bottom edge is at most 4 px below the bubble's top edge, so
+      it overlaps only the bubble's top padding; it rises into the gap above
+      and may overlap the previous message while shown. On an agent's message
+      it also stands 8 px out past the bubble's right edge; on the person's
+      message its right edge is the bubble's (the column edge), never past it.
+      It never widens the page (no horizontal scroll at 390 px).
     - Below 768 px a tap shows the toolbar under the bubble with 44 px buttons,
-      Reply carrying its text label (board "P5-CHAT · Phone").
+      Reply carrying its text label (board "P5-CHAT · Phone"), right-aligned
+      with the bubble's right edge and pushing the next message down rather
+      than covering it.
   - **Tool calls.**
     - A turn's consecutive tool and gateway calls fold into one
       `ToolCallGroup`: a `<details>` row reading "Used N tools · total
