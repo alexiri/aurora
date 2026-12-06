@@ -58,9 +58,9 @@ POST_READS = {("grafana", "query_datasources"): "D-462"}
 # and changes nothing (D-564).
 POST_READ_ROUTES = {
     key: entry
-    # GitLab 2.0.0 (P6-GL2-5) holds the same routes in `read_code`; GitHub keeps its tool id.
-    for app, tool in (("gitlab", "read_code"), ("github", "git_lfs_fetch"),
-                      ("github-ghes", "git_lfs_fetch"))
+    # GitLab 2.0.0 (P6-GL2-5) and GitHub 3.0.0 (P6-GL2-6) hold the same routes in `read_code`.
+    for app, tool in (("gitlab", "read_code"), ("github", "read_code"),
+                      ("github-ghes", "read_code"))
     for key, entry in (
         ((app, tool, "*.git/info/lfs/objects/batch"),
          ("FIX-343", {"member": "operation", "value": "download"}, False)),
@@ -70,7 +70,10 @@ POST_READ_ROUTES = {
 
 
 def read_route(app_id, tool_id, route):
-    if set(route["methods"]) <= {"GET", "HEAD"} or route.get("git") == "fetch":
+    # A GraphQL route that takes only a document read for certain as queries is a read (the
+    # gateway reads the document; any doubt is a mutation and never reaches it).
+    if (set(route["methods"]) <= {"GET", "HEAD"} or route.get("git") == "fetch"
+            or route.get("graphql") == "query"):
         return True
     listed = POST_READ_ROUTES.get((app_id, tool_id, route.get("tail")))
     if listed is None:

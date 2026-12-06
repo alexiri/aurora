@@ -96,7 +96,7 @@
     url: "https://api.github.com/repos/example/demo/pulls/12/merge"
     headers: { content-type: application/json }
     body: '{"commit_message":"Fine","commit_message":"Something else"}'
-  expect: { tool: merge, route: merge_pull, refused: card_text_not_whole }
+  expect: { tool: merge, route: merge_pull, refused: tool_body_refused }
 - name: "negative merge_pull: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/pulls/12/merge" }
@@ -134,7 +134,7 @@
     headers: { content-type: application/json }
     body: '{"message":"Update readme","message":"Delete the tests","content":"aGVsbG8=","branch":"feature-x"}'
   # (FIX-331 review, D-555) Nobody is asked about a commit whose message the card cannot show.
-  expect: { tool: change_code, route: write_contents, refused: card_text_not_whole }
+  expect: { tool: change_code, route: write_contents, refused: tool_body_refused }
 - name: "write_contents: a body that is not JSON is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -142,7 +142,7 @@
     url: "https://api.github.com/repos/example/demo/contents/README.md"
     headers: { content-type: application/json }
     body: 'message=Update+readme&content=aGVsbG8%3D'
-  expect: { tool: change_code, route: write_contents, refused: card_text_not_whole }
+  expect: { tool: change_code, route: write_contents, refused: tool_body_refused }
 - name: "write_contents: a change to a workflow is pointed out"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -193,19 +193,20 @@
     headers: { content-type: application/json }
     body: '{"query":"mutation AddStar { addStar(input: {starrableId: \"R_example\"}) { clientMutationId } }","operationName":"AddStar"}'
   expect:
-    tool: graphql_mutation
-    summary: { title: "make a change through GraphQL", fields: { Operation: AddStar, Fields: addStar } }
+    tool: other_changes
+    route: other_changes_graphql
+    summary: { title: "a GitHub change Aurora has no description for" }
 - name: "negative graphql_mutation: GET selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/graphql" }
   expect: { app: github }
 - name: "git_push: the push service is the write tool"
   connection: { credentials: { access_token: "tok-git-1" } }
-  request: { method: POST, url: "https://github.com/example/demo.git/git-receive-pack" }
+  request: { method: POST, url: "https://github.com/example/demo.git/git-receive-pack", headers: { content-type: application/x-git-receive-pack-request }, body: "0000" }
   expect:
     tool: change_code
     route: git_push
-    summary: { title: "push code", fields: { Owner: example, Repository: demo.git } }
+    summary: { title: "push code", fields: { Owner: example, Repository: demo.git, "Branches and tags": "No branch or tag is changed.\nA forced update looks like any update; no file is shown." } }
     upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } }
 - name: "negative git_push: a fetch is not a push"
   connection: { credentials: { access_token: "tok-git-1" } }

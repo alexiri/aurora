@@ -824,14 +824,12 @@ apps:
           - { label: Owner, source: path, segment: 1 }
           - { label: Repository, source: path, segment: 2 }
           - { label: Branches and tags, source: push_updates }
-          - { label: Note, source: words, text: "A forced update looks like any update; no file is shown." }
       git_push_delete:
         title: push code that deletes a branch or tag, moves a tag, or whose list could not be read
         fields:
           - { label: Owner, source: path, segment: 1 }
           - { label: Repository, source: path, segment: 2 }
           - { label: Branches and tags, source: push_updates }
-          - { label: Note, source: words, text: "A forced update looks like any update; no file is shown." }
       update_pull:
         title: update a pull request
         fields:
@@ -1727,14 +1725,12 @@ apps:
           - { label: Owner, source: path, segment: 1 }
           - { label: Repository, source: path, segment: 2 }
           - { label: Branches and tags, source: push_updates }
-          - { label: Note, source: words, text: "A forced update looks like any update; no file is shown." }
       git_push_delete:
         title: push code that deletes a branch or tag, moves a tag, or whose list could not be read
         fields:
           - { label: Owner, source: path, segment: 1 }
           - { label: Repository, source: path, segment: 2 }
           - { label: Branches and tags, source: push_updates }
-          - { label: Note, source: words, text: "A forced update looks like any update; no file is shown." }
       update_pull:
         title: update a pull request
         fields:

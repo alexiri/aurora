@@ -8,7 +8,7 @@
 - name: "negative search_repositories: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/search/repositories" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "search_commits"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/search/commits?q=fix+repo%3Aexample%2Fdemo" }
@@ -16,7 +16,7 @@
 - name: "negative search_commits: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/search/commits" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "search_users"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/search/users?q=octo" }
@@ -24,7 +24,7 @@
 - name: "negative search_users: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/search/users" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "get_user"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/users/octocat" }
@@ -32,7 +32,7 @@
 - name: "negative get_user: DELETE selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/users/octocat" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_user_public_repos"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/users/octocat/repos?per_page=100" }
@@ -40,7 +40,7 @@
 - name: "negative list_user_public_repos: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/users/octocat/repos" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "get_org"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/orgs/example" }
@@ -48,7 +48,7 @@
 - name: "negative get_org: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://api.github.com/orgs/example" }
-  expect: { app: github, no_tool: true }
+  expect: { refused: app_path_refused, app: github, no_tool: true }
 - name: "list_org_repos"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/orgs/example/repos" }
@@ -56,7 +56,7 @@
 - name: "negative list_org_repos: creating a repository selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/orgs/example/repos" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "get_rate_limit"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/rate_limit" }
@@ -64,7 +64,7 @@
 - name: "negative get_rate_limit: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/rate_limit" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_branches"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/branches/main" }
@@ -72,7 +72,7 @@
 - name: "negative list_branches: removing protection selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/branches/main/protection" }
-  expect: { app: github, no_tool: true }
+  expect: { refused: app_path_refused, app: github, no_tool: true }
 - name: "list_tags"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/tags" }
@@ -80,7 +80,7 @@
 - name: "negative list_tags: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/tags" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "get_commit: with its check runs"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/commits/main/check-runs" }
@@ -88,7 +88,7 @@
 - name: "negative get_commit: a commit comment is not sent"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/commits/abc123/comments", headers: { content-type: application/json }, body: '{"body":"x"}' }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "compare_commits"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/compare/main...topic" }
@@ -96,7 +96,7 @@
 - name: "negative compare_commits: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/compare/main...topic" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "get_git_objects"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/git/ref/heads/main" }
@@ -104,7 +104,7 @@
 - name: "negative get_git_objects: deleting a reference selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/git/refs/heads/topic" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: delete_or_overwrite, app: github }
 - name: "get_check_runs"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/check-runs/5/annotations" }
@@ -112,7 +112,7 @@
 - name: "negative get_check_runs: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://api.github.com/repos/example/demo/check-runs/5" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "get_check_suites"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/check-suites/5" }
@@ -120,7 +120,7 @@
 - name: "negative get_check_suites: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/check-suites/5/rerequest" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "get_readme"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/readme" }
@@ -128,7 +128,7 @@
 - name: "negative get_readme: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/readme" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_labels"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/labels" }
@@ -136,7 +136,7 @@
 - name: "negative list_labels: deleting a label selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/labels/bug" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_milestones"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/milestones/3" }
@@ -144,7 +144,7 @@
 - name: "negative list_milestones: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/milestones" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_releases"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/releases/latest" }
@@ -152,7 +152,7 @@
 - name: "negative list_releases: deleting a release selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/releases/1" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_issue_events"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/issues/7/events" }
@@ -160,7 +160,7 @@
 - name: "negative list_issue_events: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/issues/7/events" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "get_issue_timeline"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/issues/7/timeline" }
@@ -168,7 +168,7 @@
 - name: "negative get_issue_timeline: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/issues/7/timeline" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_issue_labels"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/issues/7/labels" }
@@ -176,7 +176,7 @@
 - name: "negative list_issue_labels: replacing all labels selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/issues/7/labels", headers: { content-type: application/json }, body: '{"labels":[]}' }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_repo_issue_comments"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/issues/comments/55" }
@@ -184,7 +184,7 @@
 - name: "negative list_repo_issue_comments: editing a comment selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://api.github.com/repos/example/demo/issues/comments/55", headers: { content-type: application/json }, body: '{"body":"x"}' }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_pull_reviews"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/pulls/12/reviews" }
@@ -192,7 +192,7 @@
 - name: "negative list_pull_reviews: dismissing a review selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/pulls/12/reviews/3/dismissals" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_pull_review_comments"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/pulls/12/comments" }
@@ -200,7 +200,7 @@
 - name: "negative list_pull_review_comments: DELETE selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/pulls/12/comments" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_repo_review_comments"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/pulls/comments/55" }
@@ -208,7 +208,7 @@
 - name: "negative list_repo_review_comments: deleting a comment selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/pulls/comments/55" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_pull_commits"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/pulls/12/commits" }
@@ -216,7 +216,7 @@
 - name: "negative list_pull_commits: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/pulls/12/commits" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_requested_reviewers"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/pulls/12/requested_reviewers" }
@@ -224,7 +224,7 @@
 - name: "negative list_requested_reviewers: removing a request selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/pulls/12/requested_reviewers" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "get_pull_merge_status"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/pulls/12/merge" }
@@ -232,7 +232,7 @@
 - name: "negative get_pull_merge_status: DELETE selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/pulls/12/merge" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_workflows"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/actions/workflows/ci.yml/runs" }
@@ -248,7 +248,7 @@
 - name: "negative list_workflow_runs: deleting a run selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/actions/runs/8" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "get_workflow_job: its log"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/actions/jobs/9/logs" }
@@ -256,7 +256,7 @@
 - name: "negative get_workflow_job: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/actions/jobs/9/rerun" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "list_artifacts"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/actions/artifacts/9/zip" }
@@ -264,11 +264,11 @@
 - name: "negative list_artifacts: deleting an artifact selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/actions/artifacts/9" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "negative list_workflow_runs: the secrets of Actions are no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/repos/example/demo/actions/secrets" }
-  expect: { app: github, no_tool: true }
+  expect: { refused: app_path_refused, app: github, no_tool: true }
 # Writes.
 - name: "update_pull: the card shows every change"
   connection: { credentials: { access_token: "tok-fixture-1" } }
@@ -285,7 +285,7 @@
 - name: "negative update_pull: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/pulls/12" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "negative update_pull: a number with more behind it is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://api.github.com/repos/example/demo/pulls/12abc", headers: { content-type: application/json }, body: '{"state":"closed"}' }
@@ -305,7 +305,7 @@
 - name: "negative create_pull_review: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/pulls/12/reviews" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "refused create_pull_review input: line comments inside a review"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/pulls/12/reviews", headers: { content-type: application/json }, body: '{"event":"COMMENT","comments":[{"path":"a","line":1,"body":"c"}]}' }
@@ -325,7 +325,7 @@
 - name: "negative submit_pull_review: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/pulls/12/reviews/3/events" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "create_pull_review_comment: on a range of lines"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -341,7 +341,7 @@
 - name: "negative create_pull_review_comment: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/pulls/12/comments" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "reply_pull_review_comment"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/pulls/12/comments/55/replies", headers: { content-type: application/json }, body: '{"body":"Done"}' }
@@ -353,7 +353,7 @@
 - name: "negative reply_pull_review_comment: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/pulls/12/comments/55/replies" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "add_issue_labels"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/issues/7/labels", headers: { content-type: application/json }, body: '{"labels":["bug","urgent"]}' }
@@ -365,7 +365,7 @@
 - name: "negative add_issue_labels: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/issues/7/labels" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "remove_issue_label"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/issues/7/labels/bug" }
@@ -377,7 +377,7 @@
 - name: "negative remove_issue_label: removing all labels selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.github.com/repos/example/demo/issues/7/labels" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "request_reviewers"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/pulls/12/requested_reviewers", headers: { content-type: application/json }, body: '{"reviewers":["octo","mona"],"team_reviewers":["core"]}' }
@@ -389,7 +389,7 @@
 - name: "negative request_reviewers: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/pulls/12/requested_reviewers" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "rerun_workflow_run"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/actions/runs/8/rerun", headers: { content-type: application/json }, body: '{"enable_debug_logging":true}' }
@@ -401,7 +401,7 @@
 - name: "negative rerun_workflow_run: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/actions/runs/8/rerun" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "rerun_failed_jobs: without a body"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/actions/runs/8/rerun-failed-jobs" }
@@ -420,7 +420,7 @@
 - name: "negative rerun_failed_jobs: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/actions/runs/8/rerun-failed-jobs" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "cancel_workflow_run"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/actions/runs/8/cancel" }
@@ -432,7 +432,7 @@
 - name: "negative cancel_workflow_run: forcing a cancel selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/actions/runs/8/force-cancel" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "refused cancel_workflow_run input: a cancel takes no body"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/actions/runs/8/cancel", headers: { content-type: application/json }, body: '{}' }
@@ -448,7 +448,7 @@
 - name: "negative dispatch_workflow: disabling a workflow selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/actions/workflows/ci.yml/disable" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "create_release: the card shows every member"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -464,7 +464,7 @@
 - name: "negative create_release: editing a release selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://api.github.com/repos/example/demo/releases/1" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }
 - name: "create_commit_status"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/statuses/6dcb09b5b57875f334f61aebed695e2e4193db5e", headers: { content-type: application/json }, body: '{"state":"success","context":"ci/build","description":"Passed","target_url":"https://ci.example.org/runs/8"}' }
@@ -476,4 +476,4 @@
 - name: "negative create_commit_status: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/statuses/abc123" }
-  expect: { app: github, no_tool: true }
+  expect: { tool: other_changes, app: github }

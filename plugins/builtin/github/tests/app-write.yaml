@@ -122,19 +122,20 @@
     headers: { content-type: application/json }
     body: '{"query":"mutation AddStar { addStar(input: {starrableId: \"R_example\"}) { clientMutationId } }","operationName":"AddStar"}'
   expect:
-    tool: graphql_mutation
-    summary: { title: "make a change through GraphQL", fields: { Operation: AddStar, Fields: addStar } }
+    tool: other_changes
+    route: other_changes_graphql
+    summary: { title: "a GitHub change Aurora has no description for" }
 - name: "github app: negative graphql_mutation: GET selects no tool"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com/graphql" }
   expect: { app: github }
 - name: "github app: git_push: the push service is the write tool"
   connection: { method: github_app, credentials: { access_token: "tok-git-1" } }
-  request: { method: POST, url: "https://github.com/example/demo.git/git-receive-pack" }
+  request: { method: POST, url: "https://github.com/example/demo.git/git-receive-pack", headers: { content-type: application/x-git-receive-pack-request }, body: "0000" }
   expect:
     tool: change_code
     route: git_push
-    summary: { title: "push code", fields: { Owner: example, Repository: demo.git } }
+    summary: { title: "push code", fields: { Owner: example, Repository: demo.git, "Branches and tags": "No branch or tag is changed.\nA forced update looks like any update; no file is shown." } }
     upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } }
 - name: "github app: negative git_push: a fetch is not a push"
   connection: { method: github_app, credentials: { access_token: "tok-git-1" } }

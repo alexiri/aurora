@@ -140,7 +140,7 @@
     url: "https://api.github.com/graphql"
     headers: { content-type: application/json }
     body: '{"query":"mutation AddStar { addStar(input: {starrableId: \"R_example\"}) { clientMutationId } }","operationName":"AddStar"}'
-  expect: { app: github, tool: graphql_mutation }
+  expect: { app: github, tool: other_changes, route: other_changes_graphql }
 - name: "unparseable graphql body matches no tool (fail closed)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -148,7 +148,7 @@
     url: "https://api.github.com/graphql"
     headers: { content-type: application/json }
     body: 'not json'
-  expect: { app: github }
+  expect: { refused: tool_body_refused, app: github }
 - name: "git_fetch: the ref advertisement uses basic auth on github.com"
   connection: { credentials: { access_token: "tok-git-1" } }
   request: { method: GET, url: "https://github.com/example/demo.git/info/refs?service=git-upload-pack" }
