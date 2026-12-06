@@ -54546,6 +54546,13 @@
             ],
             "description": "`ready` | `consumed` | `expired` | `revoked`; only for approved parked approvals."
           },
+          "route_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(P6-GL2-1, C-1264) The route of the tool the request took; the card is the route's.\nDisplay only: Always allow and rules name the tool."
+          },
           "rule_logical_id": {
             "type": [
               "string",
@@ -54569,6 +54576,13 @@
           },
           "summary": {
             "$ref": "#/components/schemas/ApprovalSummary"
+          },
+          "tool_description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(P6-GL2-1) The tool's description, for the Always allow text; filled with the app."
           },
           "tool_id": {
             "type": [
@@ -70534,6 +70548,13 @@
                   ],
                   "description": "`ready` | `consumed` | `expired` | `revoked`; only for approved parked approvals."
                 },
+                "route_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "(P6-GL2-1, C-1264) The route of the tool the request took; the card is the route's.\nDisplay only: Always allow and rules name the tool."
+                },
                 "rule_logical_id": {
                   "type": [
                     "string",
@@ -70557,6 +70578,13 @@
                 },
                 "summary": {
                   "$ref": "#/components/schemas/ApprovalSummary"
+                },
+                "tool_description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "(P6-GL2-1) The tool's description, for the Always allow text; filled with the app."
                 },
                 "tool_id": {
                   "type": [
@@ -82280,6 +82308,13 @@
           "app_id": {
             "type": "string"
           },
+          "route_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(P6-GL2-1) The route of that tool the request took (the tool's id for a tool without\nroutes). Evidence only: rules and grants name the tool."
+          },
           "tool_id": {
             "type": [
               "string",
@@ -85690,7 +85725,10 @@
           "path",
           "methods",
           "connect_methods",
-          "scopes"
+          "scopes",
+          "default",
+          "fallback",
+          "routes"
         ],
         "properties": {
           "approval": {
@@ -85707,11 +85745,19 @@
             },
             "description": "(FIX-123, D-214) Connect method ids the tool works with; empty = every method."
           },
+          "default": {
+            "type": "string",
+            "description": "(P6-GL2-1, C-1259) The tool's default decision: `on` for now."
+          },
           "description": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "fallback": {
+            "type": "boolean",
+            "description": "(P6-GL2-1, C-1259) Whether the tool takes the requests no other tool does; constant\n`false` until fallbacks exist."
           },
           "git": {
             "type": [
@@ -85748,6 +85794,13 @@
           },
           "path": {
             "type": "string"
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolRouteInfo"
+            },
+            "description": "(P6-GL2-1, C-1259) The request shapes the tool covers (\"What it covers\"); read-only\ninformation, never something a rule or grant names. A tool without routes has one,\nwith its own id."
           },
           "scopes": {
             "type": "array",
@@ -87024,6 +87077,34 @@
               "null"
             ],
             "description": "`internet_access` for a rule people wrote (the dashboard builds the address)."
+          }
+        }
+      },
+      "ToolRouteInfo": {
+        "type": "object",
+        "description": "One route of a tool in the catalogue (information only).",
+        "required": [
+          "id",
+          "summary",
+          "methods",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "path": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string",
+            "description": "The route's card title, else the tool's name."
           }
         }
       },

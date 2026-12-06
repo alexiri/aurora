@@ -21,7 +21,7 @@ function render(ui: ReactElement) {
 }
 
 const tool = (id: string, name: string, group: "read" | "write", over: Partial<Tool> = {}): Tool => ({
-  id, name, group, host: "indico.example.org", path: `/${id}`, methods: group === "read" ? ["GET"] : ["POST"], connect_methods: [], scopes: [], wildcard: false, ...over,
+  id, name, group, host: "indico.example.org", path: `/${id}`, methods: group === "read" ? ["GET"] : ["POST"], connect_methods: [], scopes: [], wildcard: false, default: "on", fallback: false, routes: [], ...over,
 });
 const tools: Tool[] = [
   tool("get_event", "Read an event", "read"),

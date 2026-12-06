@@ -154,6 +154,9 @@ export const GATEWAY_DECISION = {
   tool_query_refused: { label: "Refused: query string" },
   tool_scope_missing: { label: "Refused: missing permission" },
   app_untooled_blocked: { label: "Refused: not an app tool" },
+  app_path_refused: { label: "Refused: address closed to agents" },
+  tool_default_off: { label: "Refused: switched off" },
+  push_too_many_refs: { label: "Refused: too many branches or tags" },
   read_only_connection: { label: "Refused: read-only connection" },
   error: { label: "Error" },
 } satisfies LabelTable;
