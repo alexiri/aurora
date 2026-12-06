@@ -7,7 +7,7 @@
 set -euo pipefail
 
 usage() { sed -n '2,5s/^# //p' "$0" >&2; exit 2; }
-[ $# -ge 2 ] && [ $# -le 3 ] || usage
+if [ $# -lt 2 ] || [ $# -gt 3 ]; then usage; fi
 p=$1; iid=$2; max=${3:-1500}
 [[ $p =~ ^[0-9]+$ && $iid =~ ^[0-9]+$ && $max =~ ^[0-9]+$ ]] || { echo "mr-review-pack: PROJECT_ID, IID and MAX_DIFF_LINES are numbers" >&2; exit 2; }
 
