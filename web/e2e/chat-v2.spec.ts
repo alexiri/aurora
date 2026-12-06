@@ -430,3 +430,84 @@ for (const width of [1250, 390]) {
     });
   });
 }
+
+// FIX-355 (D-576): the message toolbar sits at the bubble's top-right corner, clear of the text; below 768 px it is
+// under the bubble, in flow, with a labelled Reply.
+const TB_AGENT = "The importer timeout comes from the retry budget, so I would raise it first and then re-run the nightly job.";
+const TB_PERSON = "Please check the importer timeout again.";
+const TB_AGENT2 = "Done: the retry budget is raised.";
+const tbEvents = (first: "agent" | "person"): Ev[] => {
+  const ts = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const queued = (seq: number, m: number, text: string): Ev => ({ seq, type: "turn.queued", ts: ts(m), payload: { turn_id: `t${seq}`, speaker_label: "Ada Lovelace", door: "dashboard", text, attachments: [] } });
+  const said = (seq: number, m: number, text: string): Ev => ({ seq, type: "text", ts: ts(m), payload: { turn_id: "t1", message_id: `m${seq}`, text } });
+  const file: Ev = { seq: 3, type: "attachment", ts: ts(7), payload: { turn_id: "t1", attachment_id: "00000000-0000-4000-8000-000000000300", filename: "retry-budget.txt", content_type: "text/plain", size: 512 } };
+  return first === "agent"
+    ? [said(1, 10, TB_AGENT), queued(2, 9, TB_PERSON), file, said(4, 6, TB_AGENT2)]
+    : [queued(1, 10, TB_PERSON), said(2, 9, TB_AGENT), file, said(4, 6, TB_AGENT2)];
+};
+type Box = { x: number; y: number; width: number; height: number };
+const intersects = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+  test.describe(`message toolbar placement, ${width} px`, () => {
+    test.use({ viewport: { width, height } });
+    const desktop = width >= 768;
+
+    for (const first of ["agent", "person"] as const) {
+      test(`first message from the ${first}: the toolbar is clear of the text and inside the transcript`, async ({ page }) => {
+        await openChat(page, "light", { ...DEFAULT, events: { [MINE.id]: tbEvents(first) } }, `?c=${MINE.id}`);
+        // The shown toolbar of each kind of message: [row seq, the element holding its text, who wrote it].
+        const cases: [number, string, "agent" | "person"][] =
+          first === "agent"
+            ? [[1, TB_AGENT, "agent"], [2, TB_PERSON, "person"], [3, "retry-budget.txt", "agent"]]
+            : [[1, TB_PERSON, "person"], [2, TB_AGENT, "agent"], [3, "retry-budget.txt", "agent"]];
+        const nextSeq = (seq: number) => (seq === 3 ? 4 : seq + 1);
+        // The log follows its end; the first message is checked at the top of the transcript.
+        await page.getByRole("log").evaluate((el) => (el.scrollTop = 0));
+        for (const [seq, text, side] of cases) {
+          const row = page.locator(`[data-seq="${seq}"]`);
+          // row > [the message's box > [content, toolbar]]: the content is the bubble (or the file card).
+          const bubble = row.locator(":scope > div > div").first();
+          const toolbar = row.getByRole("toolbar", { name: "Message actions" });
+          if (desktop) await bubble.hover();
+          else await bubble.click();
+          await expect(toolbar).toHaveCSS("opacity", "1");
+          const t = (await toolbar.boundingBox())!;
+          const b = (await bubble.boundingBox())!;
+          const words = (await row.getByText(text, { exact: false }).first().boundingBox())!;
+          expect(intersects(t, words), `${first}-first, seq ${seq}: the toolbar covers the text`).toBe(false);
+          if (desktop) {
+            expect(t.y + t.height, `seq ${seq}: toolbar bottom vs bubble top`).toBeLessThanOrEqual(b.y + 4 + 0.5);
+            const right = t.x + t.width;
+            expect(Math.abs(right - (b.x + b.width + (side === "agent" ? 8 : 0))), `seq ${seq}: toolbar right edge`).toBeLessThanOrEqual(1);
+          } else {
+            expect(t.y, `seq ${seq}: toolbar under the bubble`).toBeGreaterThanOrEqual(b.y + b.height - 0.5);
+            expect(Math.abs(t.x + t.width - (b.x + b.width)), `seq ${seq}: right-aligned with the bubble`).toBeLessThanOrEqual(1);
+            await expect(toolbar.getByRole("button", { name: "Reply" })).toHaveText("Reply");
+            const next = (await page.locator(`[data-seq="${nextSeq(seq)}"]`).boundingBox())!;
+            expect(next.y, `seq ${seq}: the next message starts below the toolbar`).toBeGreaterThanOrEqual(t.y + t.height - 0.5);
+            expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
+          }
+          if (seq === 1) {
+            const log = (await page.getByRole("log").boundingBox())!;
+            expect(t.y, "the first message's toolbar is clipped at the top").toBeGreaterThanOrEqual(log.y - 0.5);
+            expect(t.x + t.width, "clipped at the right").toBeLessThanOrEqual(log.x + log.width + 0.5);
+          }
+          if (!desktop) await bubble.click(); // hide again
+        }
+      });
+    }
+
+    if (!desktop) {
+      test("hidden, the toolbar takes no room under the bubble", async ({ page }) => {
+        await openChat(page, "light", { ...DEFAULT, events: { [MINE.id]: tbEvents("agent") } }, `?c=${MINE.id}`);
+        const row = page.locator('[data-seq="1"]');
+        const bubble = (await row.locator(":scope > div > div").first().boundingBox())!;
+        const whole = (await row.boundingBox())!;
+        expect(whole.height, "the hidden toolbar leaves a gap under the bubble").toBeLessThanOrEqual(bubble.height + 0.5);
+        await row.locator(":scope > div > div").first().click();
+        expect((await row.boundingBox())!.height, "the shown toolbar pushes the next message down").toBeGreaterThan(bubble.height + 30);
+      });
+    }
+  });
+}
