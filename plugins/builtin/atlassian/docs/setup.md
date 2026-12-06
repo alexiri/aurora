@@ -76,7 +76,9 @@ resources.
 Reading is allowed by default:
 
 - **Jira** (cloud REST v3, Data Center REST v2): the connected user, projects, issues, JQL search,
-  comments and the transitions available for an issue.
+  comments and the transitions available for an issue. On Data Center also what the connected
+  account may do in a project (for example create issues) and the fields of a create screen, so an
+  agent can tell a missing permission from a bad request.
 - **Confluence** (cloud REST v2 plus the v1 search endpoint, Data Center `/rest/api`): spaces, pages
   and their child pages, comments, and CQL search.
 

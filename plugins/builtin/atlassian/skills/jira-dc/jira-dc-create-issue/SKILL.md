@@ -28,6 +28,30 @@ The first lists the projects visible to the token's user (`key`, `name`); pick t
 the project, including its `issueTypes` (`id`, `name`, `subtask`). Use only a type the project lists; ask
 the person when it is not clear.
 
+Before you create, check that the account may:
+
+```sh
+aurora-agent call jira-dc get_my_permissions projectKey=ABC --out /tmp/aurora-agent/permissions.json
+```
+
+Read `permissions.CREATE_ISSUES.havePermission` in the answer. When it is `false`, do not try to create:
+Jira would only answer with misleading field errors. Tell the person that the account (`get_myself` shows
+its name) may not create issues in ABC, that a Jira project administrator grants this (usually by adding the
+account to a project role such as Developer), and offer the issue text so someone else can file it. Browsing
+a project and commenting on it do not need this permission, so a project you can read may still refuse a
+create. If the check itself is refused or fails, say so and treat a missing create permission as the likely
+cause of any create error.
+
+To see what the create screen of a type holds, and which fields are `required`:
+
+```sh
+aurora-agent call jira-dc get_create_fields projectIdOrKey=ABC issueTypeId=10001 --out /tmp/aurora-agent/fields.json
+```
+
+Each entry has `fieldId`, `name`, `required` and often `allowedValues`; send every `required: true` field.
+Use it when the person names fields to set or a create fails on one field. An empty `400` answer means the
+account may not create issues there, or an id is wrong: check `get_my_permissions` and the ids.
+
 ## 2. Create
 
 Write the description in Markdown to `draft.md`; `md2jira` converts it to Jira wiki markup and builds the
@@ -44,12 +68,20 @@ aurora-agent call jira-dc create_issue --body @issue.json --out /tmp/aurora-agen
   Markdown and convert. `md2jira < draft.md` alone prints the markup.
 - Other optional fields go into `issue.json` under `fields`: `assignee: {"name": "<login>"}` (Data Center
   uses the user name), `parent: {"key": "ABC-1"}` for a subtask.
-- A `400` names the missing or unknown field in `errors`: a project can require fields. Report the
-  field to the person; do not guess a value.
+- A `400` with "Field '...' cannot be set. It is not on the appropriate screen, or unknown." on `summary`,
+  `project` or `issuetype`, or on every field you sent, means the account may not create issues in that
+  project: check `get_my_permissions`, tell the person, and stop. The body is not wrong. A `403` saying the
+  account has no permission to create issues means the same. On one other field, that field is not on the
+  create screen: check `get_create_fields`, then drop it or ask the person. Any other `400` names a field the
+  project requires or a value it refuses; report the field to the person and do not guess a value. Never
+  retry with other variations of the body.
 - Confirm project, type and summary with the person first. Create **once**; after an error or a timeout
   search for the issue (`jira-find-similar`, or `search_issues` on the summary) before trying again.
 
 ## 3. Comment on an existing issue
+
+Check first that the account may comment (`get_my_permissions projectKey=ABC`, read
+`permissions.ADD_COMMENTS.havePermission`); when it is `false`, tell the person instead of trying.
 
 ```sh
 "$SKILLS_DIR/jira-dc-create-issue/scripts/md2jira" --comment-json < comment.md > comment.json

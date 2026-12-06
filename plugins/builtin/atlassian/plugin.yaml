@@ -1,6 +1,6 @@
 package:
   id: atlassian
-  version: 1.7.0
+  version: 1.8.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -304,6 +304,8 @@ apps:
           - { id: get_myself, description: "Shows the Jira account Aurora is connected as.", name: Get the connected user, host: "{instance}", path: /rest/api/2/myself, methods: [GET] }
           - { id: list_projects, description: "Lists or searches the Jira projects you can see.", name: List projects, host: "{instance}", path: /rest/api/2/project, methods: [GET] }
           - { id: get_project, description: "Reads one Jira project.", name: Get a project, host: "{instance}", path: "/rest/api/2/project/*", methods: [GET] }
+          - { id: get_my_permissions, description: "Shows what the connected Jira account may do in a project or issue, such as create issues or comment.", name: Get my permissions, host: "{instance}", path: /rest/api/2/mypermissions, methods: [GET] }
+          - { id: get_create_fields, description: "Lists the fields you can set, and the required ones, when creating an issue of a type in a project.", name: Get the fields for creating an issue, host: "{instance}", path: "/rest/api/2/issue/createmeta/*/issuetypes/*", methods: [GET] }
           - { id: search_issues, description: "Searches Jira issues with a JQL query.", name: Search issues with JQL, host: "{instance}", path: /rest/api/2/search, methods: [GET] }
           - { id: get_issue, description: "Reads one Jira issue with its fields.", name: Get an issue, host: "{instance}", path: "/rest/api/2/issue/*", methods: [GET] }
           - { id: list_issue_comments, description: "Lists the comments on a Jira issue.", name: List issue comments, host: "{instance}", path: "/rest/api/2/issue/*/comment", methods: [GET] }
