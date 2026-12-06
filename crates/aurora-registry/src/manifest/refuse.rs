@@ -27,6 +27,21 @@ pub struct Refuse {
     /// Scopes a pasted token must not carry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_scopes: Option<RefusedScopes>,
+    /// (P6-GL2-2, SEC-198) Addresses the app is never sent, whatever tool, grant or credential:
+    /// in declaration order. Absent = none (and no change to the package's snapshot hash).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<RefusedPath>,
+}
+
+/// One refused address: the methods and a path pattern (`*` one segment, `**` at the end),
+/// on one host of the app or on every one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefusedPath {
+    pub methods: Vec<String>,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +73,24 @@ impl RefusedScopes {
     }
 }
 
+impl RefusedPath {
+    /// This entry refuses every request `old` refuses: its methods hold all of `old`'s, its host
+    /// is the same or every host, and its path covers `old`'s.
+    #[must_use]
+    pub fn refuses_all_of(&self, old: &RefusedPath) -> bool {
+        old.methods
+            .iter()
+            .all(|m| self.methods.iter().any(|n| n.eq_ignore_ascii_case(m)))
+            && match (&self.host, &old.host) {
+                (None, _) => true,
+                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                (Some(_), None) => false,
+            }
+            && aurora_policy::PathPattern::lenient(&self.path)
+                .covers(&aurora_policy::PathPattern::lenient(&old.path))
+    }
+}
+
 fn sentence(s: &str) -> bool {
     !s.trim().is_empty()
         && s.chars().count() <= REFUSE_MESSAGE_MAX
@@ -75,7 +108,11 @@ fn name(s: &str) -> bool {
 pub fn problems(app: &App) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     let Some(r) = &app.refuse else { return out };
-    if r.request_headers.is_empty() && r.request_params.is_empty() && r.token_scopes.is_none() {
+    if r.request_headers.is_empty()
+        && r.request_params.is_empty()
+        && r.token_scopes.is_none()
+        && r.paths.is_empty()
+    {
         out.push(("/refuse", "`refuse` refuses nothing".to_owned()));
     }
     for (at, list) in [
@@ -158,6 +195,15 @@ pub fn dropped(old: &App, new: &App) -> Vec<String> {
             .into_iter()
             .map(|p| format!("the `{p}` request parameter")),
     );
+    for old_entry in &was.paths {
+        if !now.paths.iter().any(|n| n.refuses_all_of(old_entry)) {
+            out.push(format!(
+                "requests for `{}` {}",
+                old_entry.methods.join("/"),
+                old_entry.path
+            ));
+        }
+    }
     if let Some(t) = &was.token_scopes {
         let kept: &[String] = match &now.token_scopes {
             Some(n) if n.path == t.path && n.at == t.at => &n.scopes,

@@ -28,6 +28,8 @@ pub const APPROVAL_EMAIL_PER_USER_HOUR: u32 = 20;
 pub const APPROVAL_DECIDE_IDS_MAX: usize = 1_000;
 /// (P6-GL2-1) Most routes one tool of an app package holds.
 pub const TOOL_ROUTES_MAX: usize = 64;
+/// (P6-GL2-2) Most entries of an app's `refuse.paths`.
+pub const REFUSE_PATHS_MAX: usize = 256;
 /// (P4-011B, RFE-011b) default `approvals.park.threshold_secs`: effective timeouts above it park.
 pub const PARK_THRESHOLD: Duration = Duration::from_secs(900);
 /// (P4-011B) default `approvals.park.max_timeout_secs`: the longest deadline of a parked approval.

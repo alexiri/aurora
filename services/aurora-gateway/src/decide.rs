@@ -89,7 +89,9 @@ pub struct PolicyHandler {
 mod card_lookups;
 mod link;
 pub(crate) mod refuse;
-pub(crate) use card_lookups::{read_tool_accepts, refusal as card_refusal, unshown_refusal};
+pub(crate) use card_lookups::{
+    read_tool_accepts, refusal as card_refusal, unshown_code, unshown_refusal,
+};
 
 pub struct PolicyHandlerParts {
     pub resolver: Arc<Resolver>,
@@ -110,6 +112,25 @@ fn cred_kind(k: CredentialKind) -> &'static str {
 }
 
 /// Per-request facts shared by the log row and the post hook.
+/// What an agent is told besides the usual answer when a hold on a request that has no
+/// description was denied or expired.
+const RAW_CARD_SENTENCE: &str = " This request has no description in Aurora, so a person has to read the raw request to decide, every time. If what you want has a named operation, use it instead (`aurora-agent search <words>`): those are shown in plain words and a person can allow them ahead of time.";
+
+pub(crate) struct AppWords<'a> {
+    id: Option<&'a str>,
+    name: Option<&'a str>,
+    /// The named route a near miss nearly took, in words (its card's title).
+    near: Option<&'a str>,
+}
+
+impl AppWords<'_> {
+    const NONE: AppWords<'static> = AppWords {
+        id: None,
+        name: None,
+        near: None,
+    };
+}
+
 struct Ctx {
     identity: Arc<Ident>,
     lane: &'static str,
@@ -955,6 +976,9 @@ impl PolicyHandler {
     }
 
     /// Maps a non-allow verdict to its guidance error and log decision.
+    ///
+    /// `words` names the app and the route a near miss nearly took, for the agent's text.
+    #[allow(clippy::too_many_arguments)]
     fn verdict_error(
         &self,
         rv: &ResolvedHost,
@@ -963,10 +987,46 @@ impl PolicyHandler {
         path: &str,
         host: &str,
         tool: Option<(&str, &[String])>,
+        words: AppWords<'_>,
     ) -> Option<(ApiError, RequestDecision)> {
         let policy_url = self.url(rv, "policy");
+        let app_name = words.name.unwrap_or("This app");
         match d.verdict {
             Verdict::Allow => None,
+            // (P6-GL2-2, SEC-198) Refused by name before anything: no rule can allow it.
+            Verdict::Block {
+                reason: BlockReason::AppPathRefused,
+            } => Some((
+                ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "blocked_by_policy",
+                    format!(
+                        "{app_name} does not allow agents to use {method} {path}. That address deals with access tokens and keys, secrets and settings, who may do what in a project or group, or another API Aurora keeps closed. It stays a person's job: tell the person what you need done and let them do it in {app_name}. Trying another spelling of the same address will not work."
+                    ),
+                )
+                .with_details(json!({
+                    "reason": "app_path_refused", "method": method, "path": path,
+                    "app_id": words.id
+                })),
+                RequestDecision::AppPathRefused,
+            )),
+            // (P6-GL2-2, SEC-202) The tool is off unless a rule names it.
+            Verdict::Block {
+                reason: BlockReason::ToolDefaultOff,
+            } => Some((
+                ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "blocked_by_policy",
+                    format!(
+                        "{app_name} has this read, but it is switched off for you: a person can turn it on in the agent's access. If a named operation does what you need, use it (`aurora-agent search <words>`)."
+                    ),
+                )
+                .with_details(json!({
+                    "reason": "tool_default_off", "app_id": words.id,
+                    "tool_id": tool.map(|(id, _)| id),
+                })),
+                RequestDecision::ToolDefaultOff,
+            )),
             // (FIX-136, D-241) The token cannot serve the tool: refused before injection, so the
             // agent gets a clear answer instead of an upstream 403 and the token is not sent.
             Verdict::Block {
@@ -1029,19 +1089,22 @@ impl PolicyHandler {
                 ApiError::new(
                     StatusCode::FORBIDDEN,
                     "blocked_by_policy",
-                    if [&d.trace.organization, &d.trace.workspace]
+                    if words.near.is_some() {
+                        format!(
+                            "{method} {path} looks like an operation {app_name} has, but it is written in a way Aurora does not pass on (an extra ending such as `.json`, a number that is not plain digits, or a part that is not allowed). Write the address exactly as the operation lists it (`aurora-agent search`) and try again."
+                        )
+                    } else if [&d.trace.organization, &d.trace.workspace]
                         .iter()
                         .any(|t| t.via == Via::AmbiguousToolBlocked)
                     {
-                        "This address could be a git operation or another of the app's tools, so it is refused. No rule can allow it."
+                        "This address could be a git operation or another of the app's tools, so it is refused. No rule can allow it.".to_owned()
                     } else {
-                        "This app only allows the operations in its tool list, and this request matches none of them. No rule can allow it."
-                    }
-                    .to_owned(),
+                        "This app only allows the operations in its tool list, and this request matches none of them. No rule can allow it.".to_owned()
+                    },
                 )
                 .with_details(json!({
                     "reason": "app_untooled_blocked", "method": method, "path": path,
-                    "manage_url": policy_url
+                    "manage_url": policy_url, "near_route": words.near
                 })),
                 RequestDecision::AppUntooledBlocked,
             )),
@@ -1288,6 +1351,40 @@ impl PolicyHandler {
             ),
         };
         let own_server = own_server && app_match.is_some();
+        // (P6-GL2-2, SEC-198) What the app refuses by name (`refuse.paths`) is refused first,
+        // under every grant, whatever credential would win: none is selected, nothing injected.
+        if let Some(m) = &app_match
+            && let Some(entry) = aurora_registry::identify::refused_path(
+                m.app,
+                m.instance,
+                &host,
+                port,
+                &app_path,
+                method.as_str(),
+            )
+        {
+            ctx.app_id = Some(m.entry.app_id.clone());
+            let message = m
+                .app
+                .refuse
+                .as_ref()
+                .and_then(|r| r.message.as_deref())
+                .map_or_else(String::new, |s| format!(" {s}"));
+            let err = ApiError::new(
+                StatusCode::FORBIDDEN,
+                "blocked_by_policy",
+                format!(
+                    "This app refuses {} requests to {}.{message} No rule can allow it.",
+                    entry.methods.join("/"),
+                    entry.path
+                ),
+            )
+            .with_details(json!({
+                "reason": "app_path_refused", "method": method.as_str(), "path": path,
+                "refused_methods": entry.methods, "refused_path": entry.path,
+            }));
+            return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::AppPathRefused));
+        }
         // (FIX-339, SEC-195) What the app is never sent (a way to act as somebody else) is
         // refused for every request to it, before anything is decided about it.
         let body = match app_match
@@ -1617,6 +1714,27 @@ impl PolicyHandler {
                 truncated || body_prefix.len() > peek_max,
             )
         };
+        // (P6-GL2-2) A request of the app that took no tool: whether a named route nearly took
+        // it (refused, never a fallback's), in words for the refusal, and by id for the log.
+        let unmatched = match (&app_match, &identified) {
+            (Some(m), None) => Some(apps::unmatched_tags(
+                m,
+                &host,
+                port,
+                &app_path,
+                query.as_deref(),
+                method.as_str(),
+                &body_prefix,
+                truncated,
+                &param_headers,
+                winner.as_ref().and_then(Cand::connect_method),
+            )),
+            _ => None,
+        };
+        let near_title = app_match
+            .as_ref()
+            .zip(unmatched.as_ref())
+            .and_then(|(m, u)| u.near_title(m.app));
         let facts = RequestFacts {
             host: host.clone(),
             port,
@@ -1628,27 +1746,18 @@ impl PolicyHandler {
             app_id: ctx.app_id.clone(),
             tool_id: ctx.tool_id.clone(),
             route_id: ctx.route_id.clone(),
-            tool_tags: app_match
-                .as_ref()
-                .map(|m| match &identified {
-                    Some(i) => apps::route_tags(
-                        m.app,
-                        i,
-                        match &winner {
-                            Some(Cand::App(c)) => Some(c.as_ref()),
-                            _ => None,
-                        },
-                    ),
-                    None => apps::unmatched_tags(
-                        m,
-                        &host,
-                        port,
-                        &app_path,
-                        query.as_deref(),
-                        method.as_str(),
-                    ),
-                })
-                .unwrap_or_default(),
+            tool_tags: match (&app_match, &identified) {
+                (Some(m), Some(i)) => apps::route_tags(
+                    m.app,
+                    i,
+                    match &winner {
+                        Some(Cand::App(c)) => Some(c.as_ref()),
+                        _ => None,
+                    },
+                ),
+                (Some(_), None) => unmatched.as_ref().map(|u| u.tags).unwrap_or_default(),
+                _ => aurora_policy::facts::ToolTags::default(),
+            },
             winning_credential: winner.as_ref().map(Cand::credential),
             is_llm_host: rv.is_llm_host,
             identity: fi,
@@ -1772,12 +1881,20 @@ impl PolicyHandler {
         // (P4-011B-1, C-820) Whether an approval of this request could be parked, as far as it
         // can be told without the whole body: every condition of `07 §Park and resume` but the
         // complete body and the speaker, which are checked where the body is read.
+        // (P6-GL2-2, SEC-201) A request held on a raw card (one no route describes) is never
+        // parked: a person reads the raw request each time it is asked, never ahead of time.
+        let raw_card = app_match
+            .as_ref()
+            .zip(ctx.route_id.as_deref())
+            .and_then(|(m, r)| m.app.approvals.get(r))
+            .is_some_and(|a| a.raw);
         let park_on = match &self.holds {
             Some(holds)
                 if d.verdict == Verdict::NeedsApproval && released.is_none() && !granted =>
             {
                 let cfg = holds.park_config();
                 let eligible = cfg.enabled
+                    && !raw_card
                     && identity.kind == CredentialKind::Context
                     && identity.byo.is_none()
                     && identity.turn_id.is_some()
@@ -1974,7 +2091,7 @@ impl PolicyHandler {
             ) {
                 let err = ApiError::new(
                     StatusCode::FORBIDDEN,
-                    "card_text_not_whole",
+                    card_lookups::unshown_code(&why),
                     card_lookups::unshown_refusal(&why),
                 )
                 .with_details(json!({
@@ -2034,7 +2151,14 @@ impl PolicyHandler {
                 method: &ctx.method,
                 host: &host,
                 path: &red_path,
-                rule: ctx.rule.as_ref().map(|(i, n)| (*i, n.as_str())),
+                // (P6-GL2-2, SEC-201) A hold the tool's `approval: always` made, under a rule
+                // that allows it, is the app's: no rule is named, and "Always allow" has none to
+                // turn into an allowance.
+                rule: ctx
+                    .rule
+                    .as_ref()
+                    .filter(|_| !(d.always_ask && d.package_ask))
+                    .map(|(i, n)| (*i, n.as_str())),
                 package_ask: d.package_ask,
                 connection_id: ctx.connection_id,
                 app_id: ctx.app_id.as_deref(),
@@ -2122,7 +2246,10 @@ impl PolicyHandler {
                     let err = ApiError::new(
                         StatusCode::FORBIDDEN,
                         "manual_approval_denied",
-                        "A reviewer denied this request. Do not retry it unchanged.",
+                        format!(
+                            "A reviewer denied this request. Do not retry it unchanged.{}",
+                            if raw_card { RAW_CARD_SENTENCE } else { "" }
+                        ),
                     )
                     .with_details(json!({ "approval_id": id }));
                     return Outcome::Respond(self.refuse(
@@ -2135,7 +2262,10 @@ impl PolicyHandler {
                     let err = ApiError::new(
                         StatusCode::FORBIDDEN,
                         "manual_approval_expired",
-                        "No reviewer decided in time, so this request was not sent.",
+                        format!(
+                            "No reviewer decided in time, so this request was not sent.{}",
+                            if raw_card { RAW_CARD_SENTENCE } else { "" }
+                        ),
                     )
                     .with_details(json!({ "approval_id": id }));
                     return Outcome::Respond(self.refuse(
@@ -2168,6 +2298,11 @@ impl PolicyHandler {
             &path,
             &host,
             identified.map(|i| (i.tool.id.as_str(), i.scopes())),
+            AppWords {
+                id: ctx.app_id.as_deref(),
+                name: app_match.as_ref().map(|m| m.app.about.name.as_str()),
+                near: near_title.as_deref(),
+            },
         ) {
             return Outcome::Respond(self.refuse(ctx, &err, decision));
         }
@@ -2181,6 +2316,12 @@ impl PolicyHandler {
         // readable, so the request asks for no compressed encoding (an upstream that compresses
         // anyway is withheld, never streamed unchecked). Removed before injection, so no
         // signature covers the header.
+        // (P6-GL2-2, SEC-204) An `answer_drop` of the route, else of the tool: the shape first,
+        // then the drop.
+        let drop_names: Vec<String> = route
+            .and_then(|r| r.answer_drop.clone())
+            .or_else(|| tool.and_then(|t| t.answer_drop.clone()))
+            .unwrap_or_default();
         let answer = route
             .and_then(|r| {
                 Some(AnswerFilter::Shape(Box::new(
@@ -2192,6 +2333,7 @@ impl PolicyHandler {
                             host: host.clone(),
                             port,
                         },
+                        drop: drop_names.clone(),
                     },
                 )))
             })
@@ -2200,7 +2342,8 @@ impl PolicyHandler {
                     .and_then(|r| r.project.clone())
                     .or_else(|| tool.and_then(|t| t.project.clone()))
                     .map(AnswerFilter::Project)
-            });
+            })
+            .or_else(|| (!drop_names.is_empty()).then(|| AnswerFilter::Drop(drop_names.clone())));
         if answer.is_some() {
             headers.remove("accept-encoding");
         }
@@ -3096,7 +3239,7 @@ impl RequestHandler for PolicyHandler {
         );
         let mut ctx = ctx;
         ctx.rule = d.deciding_rule().map(|r| (r.logical_id, r.name.clone()));
-        match self.verdict_error(&rv, &d, "CONNECT", "/", host, None) {
+        match self.verdict_error(&rv, &d, "CONNECT", "/", host, None, AppWords::NONE) {
             None => {
                 // A CONNECT counts as one request (consumed once, when it is allowed).
                 if let Settled::Refuse(err, decision) =
@@ -3566,7 +3709,7 @@ impl DbSession {
         {
             ctx.decision = RequestDecision::Approved;
         } else if let Some((err, decision)) =
-            h.verdict_error(&rv, &d, "POST", &path, &self.host, None)
+            h.verdict_error(&rv, &d, "POST", &path, &self.host, None, AppWords::NONE)
         {
             h.refuse(ctx, &err, decision);
             return if err.status() == StatusCode::SERVICE_UNAVAILABLE {

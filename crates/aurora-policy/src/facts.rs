@@ -103,6 +103,18 @@ pub struct ToolTags {
     /// rule, whatever credential wins and whether or not the app blocks untooled requests.
     #[serde(default)]
     pub ambiguous: bool,
+    /// (P6-GL2-2, SEC-198) The app's `refuse.paths` refuses the request: blocked before any
+    /// rule, whatever credential wins. Not at `CONNECT` time.
+    #[serde(default)]
+    pub path_refused: bool,
+    /// (P6-GL2-2, SEC-202, C-1262) The matched tool is `default: off`: no rule without `tools`
+    /// allows it, only a target that names it.
+    #[serde(default)]
+    pub default_off: bool,
+    /// (P6-GL2-2, SEC-201, C-1262) The matched tool is `approval: always`: every allow of it
+    /// becomes an approval, also one that names the tool.
+    #[serde(default)]
+    pub ask_always: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

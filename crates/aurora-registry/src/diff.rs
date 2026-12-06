@@ -87,6 +87,24 @@ pub enum Widening {
         app: String,
         tool: String,
     },
+    /// (P6-GL2-2) A tool lost `default: off` (every whole-connection allow covers it now) or
+    /// `approval: always` (a rule that names it allows it now). `what` says which.
+    DefaultWidened {
+        app: String,
+        tool: String,
+        what: String,
+    },
+    /// (P6-GL2-2) A role of the app lists a tool it did not: grants of the role reach further.
+    RoleGainsTool {
+        app: String,
+        role: String,
+        tool: String,
+    },
+    /// (P6-GL2-2) The app has a role the installed version did not.
+    RoleAdded {
+        app: String,
+        role: String,
+    },
     /// (FIX-344) A tool's body check is dropped, or accepts a body it refused.
     BodyCheck {
         app: String,
@@ -309,6 +327,7 @@ pub fn old_tools_of(new: &Manifest, old: &Manifest) -> BTreeMap<String, BTreeSet
             let from = t
                 .routes_effective()
                 .map(|r| r.id().to_owned())
+                .chain(t.replaces.iter().cloned())
                 .filter(|id| before.contains(id))
                 .collect();
             (t.id.clone(), from)
@@ -456,6 +475,23 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
                 }),
         );
         tools::loosened(was, a, &mut out);
+        // (P6-GL2-2) A role is the way a grant reaches a tool: a tool added to a role widens
+        // the grants that name it; a new role is listed so the review shows what can be picked.
+        for r in &a.roles {
+            match was.roles.iter().find(|o| o.id == r.id) {
+                None => out.push(Widening::RoleAdded {
+                    app: a.about.id.clone(),
+                    role: r.id.clone(),
+                }),
+                Some(o) => out.extend(r.tools.iter().filter(|t| !o.tools.contains(t)).map(|t| {
+                    Widening::RoleGainsTool {
+                        app: a.about.id.clone(),
+                        role: r.id.clone(),
+                        tool: t.clone(),
+                    }
+                })),
+            }
+        }
     }
     out.sort();
     out.dedup();

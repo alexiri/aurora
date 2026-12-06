@@ -23,6 +23,50 @@ pub fn classify(body_prefix: &[u8], truncated: bool, url_query: Option<&str>) ->
     }
 }
 
+/// (P6-GL2-2, SEC-200) The one field a request's one operation selects at its top level
+/// (the name, never the alias), only when the document was read for certain: one JSON object
+/// (no batch), a `query` string and an `operationName` that is absent, null or a string, a URL
+/// that overrides none of them, a body read in full and no longer than the condition buffer,
+/// exactly one operation whose selection holds exactly one field (a fragment spread or inline
+/// fragment there, or a second field such as `__typename`, is doubt). Anything else is `None`.
+pub fn top_level_field(body: &[u8], truncated: bool, url_query: Option<&str>) -> Option<String> {
+    use graphql_parser::query::Selection;
+    if truncated
+        || body.len() > aurora_core::limits::CONDITION_BODY_BUFFER
+        || url_query.is_some_and(url_may_override)
+    {
+        return None;
+    }
+    let root = json::parse(body)?;
+    let Node::Object(_) = &root else { return None };
+    let Lookup::Found(Node::Scalar(Value::String(query))) = root.get("query") else {
+        return None;
+    };
+    match root.get("operationName") {
+        Lookup::Missing | Lookup::Found(Node::Scalar(Value::Null | Value::String(_))) => {}
+        _ => return None,
+    }
+    let doc = parse_query::<String>(query).ok()?;
+    let mut ops = doc.definitions.iter().filter_map(|d| match d {
+        Definition::Operation(op) => Some(op),
+        Definition::Fragment(_) => None,
+    });
+    let op = ops.next()?;
+    if ops.next().is_some() {
+        return None;
+    }
+    let set = match op {
+        OperationDefinition::SelectionSet(s) => s,
+        OperationDefinition::Query(q) => &q.selection_set,
+        OperationDefinition::Mutation(m) => &m.selection_set,
+        OperationDefinition::Subscription(s) => &s.selection_set,
+    };
+    match set.items.as_slice() {
+        [Selection::Field(f)] => Some(f.name.clone()),
+        _ => None,
+    }
+}
+
 /// The request parameters of a GraphQL operation. Some servers let the URL's override the
 /// body's.
 const OPERATION_PARAMETERS: [&str; 3] = ["query", "operationName", "extensions"];
@@ -144,5 +188,59 @@ mod tests {
         assert_eq!(c(r#"{"query":"{ a "}"#), Mutation);
         assert_eq!(c(r#"{"query":"fragment F on T { a }"}"#), Mutation);
         assert_eq!(c(r#""query""#), Mutation);
+    }
+
+    fn f(body: &str) -> Option<String> {
+        top_level_field(body.as_bytes(), false, None)
+    }
+
+    /// (P6-GL2-2, SEC-200) Only a document read for certain with one operation of one
+    /// top-level field names that field.
+    #[test]
+    fn the_one_top_level_field() {
+        assert_eq!(
+            f(r#"{"query":"mutation M($i: ID!) { addNote(id: $i) { id } }"}"#).as_deref(),
+            Some("addNote")
+        );
+        // The alias is ignored.
+        assert_eq!(
+            f(r#"{"query":"mutation { x: addNote { id } }"}"#).as_deref(),
+            Some("addNote")
+        );
+        assert_eq!(
+            f(r#"{"query":"{ viewer { id } }","operationName":null}"#).as_deref(),
+            Some("viewer")
+        );
+        // A fragment definition used below the field does not change the field.
+        assert_eq!(
+            f(r#"{"query":"mutation { addNote { ...F } } fragment F on N { id }"}"#).as_deref(),
+            Some("addNote")
+        );
+        for doubt in [
+            r#"{"query":"mutation { addNote { id } __typename }"}"#,
+            r#"{"query":"mutation { addNote { id } deleteAll { id } }"}"#,
+            r#"{"query":"mutation { ...F } fragment F on M { addNote { id } }"}"#,
+            r#"{"query":"mutation { ... on M { addNote { id } } }"}"#,
+            r#"{"query":"mutation A { addNote { id } } mutation B { deleteAll { id } }","operationName":"A"}"#,
+            r#"[{"query":"mutation { addNote { id } }"}]"#,
+            r#"{"query":"mutation { addNote "}"#,
+            r#"{"query":"mutation { addNote { id } }","operationName":5}"#,
+            r#"{"query":"mutation { addNote { id } }","query":"mutation { deleteAll { id } }"}"#,
+            r#"{"operationName":"x"}"#,
+            "not json",
+        ] {
+            assert_eq!(f(doubt), None, "{doubt}");
+        }
+        let body = br#"{"query":"mutation { addNote { id } }"}"#;
+        assert_eq!(top_level_field(body, true, None), None);
+        assert_eq!(
+            top_level_field(body, false, Some("query=mutation%20%7B%20x%20%7D")),
+            None
+        );
+        let long = format!(
+            r#"{{"query":"mutation {{ addNote {{ id }} }}","x":"{}"}}"#,
+            "z".repeat(300_000)
+        );
+        assert_eq!(top_level_field(long.as_bytes(), false, None), None);
     }
 }

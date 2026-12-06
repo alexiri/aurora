@@ -87,6 +87,8 @@ fn name_of(v: Verdict) -> (&'static str, Option<&'static str>) {
                 BlockReason::AppUntooledBlocked => "app_untooled_blocked",
                 BlockReason::ReadOnlyConnection => "read_only_connection",
                 BlockReason::ToolScopeMissing => "tool_scope_missing",
+                BlockReason::AppPathRefused => "app_path_refused",
+                BlockReason::ToolDefaultOff => "tool_default_off",
             }),
         ),
     }

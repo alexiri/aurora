@@ -269,6 +269,9 @@ pub struct AppEntry {
     /// (FIX-339) what the app is never sent; absent in older snapshots (hashes unchanged).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refuse: Option<Refuse>,
+    /// (P6-GL2-2) role presets in declaration order; absent in older snapshots (hashes unchanged).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<crate::manifest::Role>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -553,6 +556,7 @@ pub fn compile_with_agent_files(
                 grants: a.grants,
                 library: a.library.clone(),
                 refuse: a.refuse.clone(),
+                roles: a.roles.clone(),
             });
             if let Some(o) = &a.own_server {
                 snap.own_server_hosts.push(HostEntry {

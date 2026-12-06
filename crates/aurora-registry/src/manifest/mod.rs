@@ -12,7 +12,7 @@ pub use body_check::*;
 pub use client_path::*;
 pub use file_warnings::*;
 pub use model::*;
-pub use refuse::{Refuse, RefusedScopes};
+pub use refuse::{Refuse, RefusedPath, RefusedScopes};
 pub use route::*;
 
 use crate::Violation;

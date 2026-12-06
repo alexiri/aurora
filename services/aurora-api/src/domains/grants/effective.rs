@@ -307,7 +307,12 @@ pub(crate) fn tool_eval(
             t.graphql.is_some(),
             t.git.is_some(),
             aurora_registry::identify::scope_missing(&t.scopes, &c.scopes),
-            t.approval.is_some(),
+            match t.approval.as_deref() {
+                Some("ask") => Some(aurora_registry::manifest::ToolDefaultApproval::Ask),
+                Some("always") => Some(aurora_registry::manifest::ToolDefaultApproval::Always),
+                _ => None,
+            },
+            t.default == "off",
         ),
         winning_credential: Some(cred.clone()),
         is_llm_host: false,
@@ -396,9 +401,15 @@ fn reason_for(
             label: format!("Limited by {org_name}"),
             link: None,
         }),
-        Via::AppUntooledBlocked | Via::AmbiguousToolBlocked | Via::ToolScopeBlocked => {
-            Some(package())
-        }
+        Via::AppUntooledBlocked
+        | Via::AmbiguousToolBlocked
+        | Via::ToolScopeBlocked
+        | Via::AppPathRefused => Some(package()),
+        Via::DefaultOffBlocked => Some(ToolReason {
+            layer: "package".into(),
+            label: "Off until someone turns it on.".into(),
+            link: None,
+        }),
         Via::Rule => {
             let m = matched?;
             if derived.contains(&m.logical_id) {

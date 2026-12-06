@@ -9,8 +9,8 @@ use aurora_policy::PathPattern;
 use super::Widening;
 use crate::manifest::{
     AnswerLeaf, AnswerShape, App, Approval, BodyCheck, Decoder, FileWarnings, Grants,
-    INSTANCE_HOST, MarkedFiles, RouteRef, Source, SummaryField, ToolItem, ToolRoute, WhenBody,
-    file_pattern_covers, tail_covers, tails_may_meet,
+    INSTANCE_HOST, MarkedFiles, RouteRef, Source, SummaryField, ToolDefaultApproval, ToolItem,
+    ToolRoute, WhenBody, file_pattern_covers, tail_covers, tails_may_meet,
 };
 
 /// A tool of one version, with its group and its place in the order requests are matched in
@@ -185,8 +185,19 @@ fn reach_covers(wide: &RouteRef<'_>, narrow: &RouteRef<'_>) -> bool {
             w.member == n.member && w.value == n.value && (w.or_absent || !n.or_absent)
         }
     };
+    // (P6-GL2-2) A route with no field list takes every document; one with a list, only those
+    // whose one field it names.
+    let fields = match (
+        wide.route.and_then(|r| r.graphql_fields.as_ref()),
+        narrow.route.and_then(|r| r.graphql_fields.as_ref()),
+    ) {
+        (None, _) => true,
+        (Some(w), Some(n)) => n.iter().all(|f| w.contains(f)),
+        (Some(_), None) => false,
+    };
     let (wm, nm) = (wide.methods(), narrow.methods());
-    wide.host().eq_ignore_ascii_case(narrow.host())
+    fields
+        && wide.host().eq_ignore_ascii_case(narrow.host())
         && path(wide).covers(&path(narrow))
         && we.as_deref().is_none_or(|w| {
             ne.as_deref()
@@ -330,7 +341,16 @@ fn routes_loosened(app: &str, id: &str, old: &ToolItem, new: &ToolItem, out: &mu
                 !now.and_then(|r| r.own_server_actions.as_ref())
                     .is_some_and(|n| (&n.list, &n.actions) == (&kept.list, &kept.actions))
             });
-            if shape_grew || addresses_pass {
+            // (P6-GL2-2) A dropped name that is no longer dropped by the tool or the route
+            // reaches the caller.
+            let drop_shrank = was.answer_drop.as_ref().is_some_and(|names| {
+                let still = |n: &String| {
+                    new.answer_drop.iter().flatten().any(|k| k == n)
+                        || now.is_some_and(|r| r.answer_drop.iter().flatten().any(|k| k == n))
+                };
+                !names.iter().all(still)
+            });
+            if shape_grew || addresses_pass || drop_shrank {
                 found.push(Widening::Projection {
                     app: app(),
                     tool: tool(),
@@ -434,6 +454,12 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             refuse_query: _,
             project: _,
             routes: _,
+            // `tool`: `DefaultWidened`, the matching order (`fallback`) and `routes_loosened`.
+            default: _,
+            fallback: _,
+            answer_drop: _,
+            // Mapping of old ids for the conversion of grants, not compared.
+            replaces: _,
         } = tool;
         // All in `BodyCheck::looser_than`, but `json_only`, which has its own line.
         let BodyCheck {
@@ -468,6 +494,8 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             title: _,
             link: _,
             summarize: _,
+            // `card`: a raw card dropped from a write tool is a card row.
+            raw: _,
         } = card;
         let SummaryField {
             // `card`; the label and heading are words.
@@ -525,6 +553,9 @@ const _: fn(&ToolRoute, &WhenBody, &AnswerShape) = |route, when, shape| {
         answer_shape: _,
         // `routes_loosened`.
         own_server_actions: _,
+        answer_drop: _,
+        // What it takes of a GraphQL document: `reach_covers`.
+        graphql_fields: _,
     } = route;
     let WhenBody {
         member: _,
@@ -567,8 +598,41 @@ fn tool(
             tool: t(),
         });
     }
-    if old.approval.is_some() && new.approval.is_none() {
+    if old.approval == Some(ToolDefaultApproval::Ask) && new.approval.is_none() {
         out.push(Widening::AskDefault {
+            app: app(),
+            tool: t(),
+        });
+    }
+    // (P6-GL2-2) `default: off` dropped: every whole-connection allow now covers the tool.
+    // `approval: always` dropped or weakened: a rule that names the tool now allows it.
+    if old.default.is_some() && new.default.is_none() {
+        out.push(Widening::DefaultWidened {
+            app: app(),
+            tool: t(),
+            what: "is no longer off unless turned on".to_owned(),
+        });
+    }
+    if old.approval == Some(ToolDefaultApproval::Always)
+        && new.approval != Some(ToolDefaultApproval::Always)
+    {
+        out.push(Widening::DefaultWidened {
+            app: app(),
+            tool: t(),
+            what: "no longer always asks".to_owned(),
+        });
+    }
+    if let Some(names) = &old.answer_drop
+        && !names.iter().all(|n| {
+            new.answer_drop.iter().flatten().any(|k| k == n)
+                || (!new.routes.is_empty()
+                    && new
+                        .routes
+                        .iter()
+                        .all(|r| r.answer_drop.iter().flatten().any(|k| k == n)))
+        })
+    {
+        out.push(Widening::Projection {
             app: app(),
             tool: t(),
         });

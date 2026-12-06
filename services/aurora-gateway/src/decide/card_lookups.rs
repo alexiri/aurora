@@ -171,6 +171,15 @@ pub(crate) fn refusal(a: &Approval, results: &LookupResults) -> String {
     }
 }
 
+/// (P6-GL2-2) The code a request is refused with when its card cannot show it in full: a raw
+/// card's body that is not shown whole is `tool_body_refused`.
+pub(crate) fn unshown_code(why: &aurora_summary::template::Unshown) -> &'static str {
+    match why {
+        aurora_summary::template::Unshown::BodyRefused(_) => "tool_body_refused",
+        _ => "card_text_not_whole",
+    }
+}
+
 /// (FIX-331, D-555) The sentence of a request whose card cannot show a value in full.
 pub(crate) fn unshown_refusal(why: &aurora_summary::template::Unshown) -> String {
     use aurora_summary::template::Unshown;
@@ -180,6 +189,7 @@ pub(crate) fn unshown_refusal(why: &aurora_summary::template::Unshown) -> String
             aurora_core::limits::CARD_BLOCK_LINES_MAX,
             aurora_core::limits::CARD_BLOCK_BYTES_MAX / 1024,
         ),
+        Unshown::BodyRefused(_) => "A person has to be able to read everything this request sends before it goes. This one has a part that cannot be shown whole (a file or form upload, a compressed or very long body, or a body read two ways). Send it as a short JSON body or use a named operation.".to_owned(),
         Unshown::Unread(label) => format!(
             "This request was not sent and nobody was asked to approve it: \"{label}\" cannot be read for certain from the request, so an approval card could not show it. Send one JSON body with `Content-Type: application/json`, each name once, no longer than {} KiB in all (split a larger change into several smaller requests).",
             aurora_core::limits::APPROVAL_WHOLE_BODY_PEEK / 1024,

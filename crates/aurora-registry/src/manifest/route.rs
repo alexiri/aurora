@@ -73,6 +73,14 @@ pub struct ToolRoute {
     /// the server asked are answered as errors instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_server_actions: Option<OwnServerActions>,
+    /// (P6-GL2-2, SEC-200) With `graphql`: the route takes only a document read for certain as
+    /// one operation of one top-level field named here (the alias is ignored).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql_fields: Option<Vec<String>>,
+    /// (P6-GL2-2, SEC-204) Member names removed at every depth of a successful JSON answer, for
+    /// every caller (after `answer_shape`, when both are declared).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_drop: Option<Vec<String>>,
 }
 
 /// Entries of the list `list` of an answer hold named requests to make next, under `actions`,
@@ -166,6 +174,8 @@ pub struct Reduction {
     pub shape: AnswerShape,
     pub own_server_actions: Option<OwnServerActions>,
     pub origin: Origin,
+    /// (P6-GL2-2) With the shape: names removed at every depth after the shape is applied.
+    pub drop: Vec<String>,
 }
 
 impl Reduction {
@@ -173,11 +183,51 @@ impl Reduction {
     #[must_use]
     pub fn apply(&self, body: &[u8]) -> Option<Vec<u8>> {
         let reduced = self.shape.reduce(body)?;
-        match &self.own_server_actions {
-            Some(own) => own.apply(body, &reduced, &self.origin),
-            None => Some(reduced),
+        let shaped = match &self.own_server_actions {
+            Some(own) => own.apply(body, &reduced, &self.origin)?,
+            None => reduced,
+        };
+        if self.drop.is_empty() {
+            Some(shaped)
+        } else {
+            drop_members(&shaped, &self.drop).filter(|_| drop_members(body, &self.drop).is_some())
         }
     }
+}
+
+/// (P6-GL2-2, SEC-204) `body` with every member named in `names` removed at every depth, top-level
+/// arrays included; everything else as the server sent it. `None` (the answer is withheld) when
+/// the body is not one JSON value or an object repeats a dropped name: which of the two a
+/// receiver reads is not for the gateway to guess.
+#[must_use]
+pub fn drop_members(body: &[u8], names: &[String]) -> Option<Vec<u8>> {
+    fn repeats(node: &aurora_policy::json::Node, names: &[String]) -> bool {
+        use aurora_policy::json::Node;
+        match node {
+            Node::Scalar(_) => false,
+            Node::Array(items) => items.iter().any(|n| repeats(n, names)),
+            Node::Object(members) => members.iter().enumerate().any(|(i, (k, v))| {
+                (names.contains(k) && members[..i].iter().any(|(o, _)| o == k)) || repeats(v, names)
+            }),
+        }
+    }
+    fn strip(v: &mut Value, names: &[String]) {
+        match v {
+            Value::Array(items) => items.iter_mut().for_each(|i| strip(i, names)),
+            Value::Object(map) => {
+                map.retain(|k, _| !names.contains(k));
+                map.values_mut().for_each(|i| strip(i, names));
+            }
+            _ => {}
+        }
+    }
+    let node = aurora_policy::json::parse(body)?;
+    if repeats(&node, names) {
+        return None;
+    }
+    let mut v: Value = serde_json::from_slice(body).ok()?;
+    strip(&mut v, names);
+    serde_json::to_vec(&v).ok()
 }
 
 impl ToolRoute {
@@ -340,10 +390,11 @@ impl ToolItem {
     #[must_use]
     pub fn filters_answer(&self) -> bool {
         self.project.is_some()
+            || self.answer_drop.is_some()
             || self
                 .routes
                 .iter()
-                .any(|r| r.answer_shape.is_some() || r.project.is_some())
+                .any(|r| r.answer_shape.is_some() || r.project.is_some() || r.answer_drop.is_some())
     }
 }
 

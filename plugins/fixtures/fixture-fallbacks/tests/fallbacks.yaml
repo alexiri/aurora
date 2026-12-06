@@ -1,0 +1,56 @@
+- name: a named change takes its tool
+  connection: { credentials: { token: "tk" } }
+  request: { method: PUT, url: "https://api.store.example.test/api/v4/things/5/merge" }
+  expect: { app: store-demo, tool: merge, upstream: { headers: { authorization: "Bearer tk" } } }
+- name: a read in the family takes the named read
+  connection: { credentials: { token: "tk" } }
+  request: { method: GET, url: "https://api.store.example.test/api/v4/things/5/notes" }
+  expect: { app: store-demo, tool: read_things }
+- name: a read no named route could be is the fallback read
+  connection: { credentials: { token: "tk" } }
+  request: { method: GET, url: "https://api.store.example.test/api/v4/users" }
+  expect: { app: store-demo, tool: other_reads }
+- name: a change no named route could be is the fallback change
+  connection: { credentials: { token: "tk" } }
+  request: { method: POST, url: "https://api.store.example.test/api/v4/projects" }
+  expect: { app: store-demo, tool: other_changes }
+- name: near miss, a suffix on a named change never reaches the fallback
+  connection: { credentials: { token: "tk" } }
+  request: { method: PUT, url: "https://api.store.example.test/api/v4/things/5/merge.json" }
+  expect: { refused: app_untooled_blocked }
+- name: near miss, a number with a leading zero
+  connection: { credentials: { token: "tk" } }
+  request: { method: PUT, url: "https://api.store.example.test/api/v4/things/007/merge" }
+  expect: { refused: app_untooled_blocked }
+- name: near miss, an encoded dot in the number
+  connection: { credentials: { token: "tk" } }
+  request: { method: PUT, url: "https://api.store.example.test/api/v4/things/1%2E5/merge" }
+  expect: { refused: app_untooled_blocked }
+- name: a refused path is refused
+  connection: { credentials: { token: "tk" } }
+  request: { method: POST, url: "https://api.store.example.test/api/v4/settings/x" }
+  expect: { refused: app_path_refused }
+- name: a refused path with the suffix taken off
+  connection: { credentials: { token: "tk" } }
+  request: { method: POST, url: "https://api.store.example.test/api/v4/tokens/3/revoke.json" }
+  expect: { refused: app_path_refused }
+- name: the nearest request a refused path does not take
+  connection: { credentials: { token: "tk" } }
+  request: { method: GET, url: "https://api.store.example.test/api/v4/settings/x" }
+  expect: { app: store-demo, tool: other_reads }
+- name: a GraphQL mutation of one named field takes the named route
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://api.store.example.test/graphql"
+    headers: { content-type: application/json }
+    body: '{"query":"mutation { addNote(id: 1) { id } }"}'
+  expect: { app: store-demo, tool: notes }
+- name: any other mutation is the fallback change
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://api.store.example.test/graphql"
+    headers: { content-type: application/json }
+    body: '{"query":"mutation { addNote(id: 1) { id } __typename }"}'
+  expect: { app: store-demo, tool: other_changes }

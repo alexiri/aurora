@@ -120,6 +120,21 @@ async fn apply_always(
     let conn = connections::get(&mut **tx, connection_id)
         .await?
         .ok_or_else(|| always_not_available("The account is gone."))?;
+    // (P6-GL2-2, SEC-201) A tool the app always asks about is never allowed ahead of time.
+    let asks_always = crate::domains::plugins::registry::active_typed_on(tx)
+        .await?
+        .as_ref()
+        .and_then(|sn| sn.app(&conn.app_id))
+        .map(crate::domains::apps::service::tools)
+        .is_some_and(|ts| {
+            ts.iter()
+                .any(|t| t.id == tool_id && t.approval.as_deref() == Some("always"))
+        });
+    if asks_always {
+        return Err(always_not_available(
+            "This app asks before every use of this tool, so it cannot be allowed ahead of time.",
+        ));
+    }
     if conn.workspace_id.is_none()
         && levels::connection_limit(conn.limit_level.as_deref(), &conn.access) != Level::Act
     {

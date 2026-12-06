@@ -176,7 +176,9 @@ fn scope_trace(t: &aurora_policy::eval::ScopeTrace, derived: &HashSet<Uuid>) -> 
         v @ (Via::AppUntooledBlocked
         | Via::AmbiguousToolBlocked
         | Via::ReadOnlyBlocked
-        | Via::ToolScopeBlocked) => pre_rule_entry(v).map(|(name, reason)| (name, reason, true)),
+        | Via::ToolScopeBlocked
+        | Via::AppPathRefused
+        | Via::DefaultOffBlocked) => pre_rule_entry(v).map(|(name, reason)| (name, reason, true)),
         Via::Rule | Via::Nothing => None,
     };
     if let Some((name, reason, matched)) = default {
@@ -223,6 +225,8 @@ fn pre_rule_entry(via: Via) -> Option<(&'static str, &'static str)> {
             "ambiguous_tool",
         )),
         Via::ReadOnlyBlocked => Some(("Read-only connection", "read_only_connection")),
+        Via::AppPathRefused => Some(("The app refuses this address", "app_path_refused")),
+        Via::DefaultOffBlocked => Some(("Off unless turned on", "tool_default_off")),
         Via::ToolScopeBlocked => {
             Some(("Connection lacks a scope the action needs", "scope_missing"))
         }
@@ -620,14 +624,21 @@ pub async fn run(
                 i,
                 winner.filter(|c| c.app).map(|c| c.scopes.as_slice()),
             ),
-            None => identify::unmatched_tags(
-                &r.matched,
-                &host,
-                port,
-                &r.app_path,
-                query.as_deref(),
-                &method,
-            ),
+            None => {
+                identify::unmatched_tags(
+                    &r.matched,
+                    &host,
+                    port,
+                    &r.app_path,
+                    query.as_deref(),
+                    &method,
+                    &body_prefix,
+                    truncated,
+                    &param_headers,
+                    winner.and_then(|c| c.connect_method.as_deref()),
+                )
+                .tags
+            }
         })
         .unwrap_or_default();
     let facts = RequestFacts {
@@ -711,7 +722,9 @@ pub async fn run(
                 BlockReason::Rule
                 | BlockReason::AppUntooledBlocked
                 | BlockReason::ReadOnlyConnection
-                | BlockReason::ToolScopeMissing,
+                | BlockReason::ToolScopeMissing
+                | BlockReason::AppPathRefused
+                | BlockReason::ToolDefaultOff,
         } => (Some(SimReason::Rule), Some("blocked_by_policy")),
         Verdict::Block {
             reason: BlockReason::DefaultDenied,
@@ -850,7 +863,9 @@ async fn open_lane(state: &AppState, i: OpenInput<'_>) -> Result<Simulation, Api
                 BlockReason::Rule
                 | BlockReason::AppUntooledBlocked
                 | BlockReason::ReadOnlyConnection
-                | BlockReason::ToolScopeMissing,
+                | BlockReason::ToolScopeMissing
+                | BlockReason::AppPathRefused
+                | BlockReason::ToolDefaultOff,
         } => (
             SimVerdict::Block,
             Some(SimReason::Rule),

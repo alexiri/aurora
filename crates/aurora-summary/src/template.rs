@@ -780,7 +780,128 @@ pub fn wants_hook(a: &Approval) -> bool {
 /// there is no template for the tool.
 #[must_use]
 pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
+    if a.raw {
+        return raw_card(a, inp).0;
+    }
     build(a, inp).0
+}
+
+/// (P6-GL2-2, SEC-201) The card of a request no route describes: the method, the decoded path,
+/// the query pairs as sent and the body, each shown whole, or the request is not asked about.
+/// A body is accepted only when absent or JSON (`application/json` or `+json`, UTF-8, no
+/// content encoding, no repeated member name at any depth, read in full).
+fn raw_card(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
+    let mut fields = vec![SummaryField::line("Method", inp.method.to_owned())];
+    let mut room = Budget::default();
+    let mut hidden = false;
+    let mut unshown: Option<Unshown> = None;
+    let mut row = |label: &str, value: String, fields: &mut Vec<SummaryField>| {
+        let multi = block::has_lines(&value)
+            || value.chars().count() > SUMMARY_VALUE_MAX
+            || value.chars().any(block::unseen);
+        if !multi {
+            fields.push(SummaryField::line(label.to_owned(), value));
+            return;
+        }
+        let text = block::block_text(&value);
+        if room.take(&text.text) {
+            hidden |= text.hidden;
+            fields.push(block_field(label.to_owned(), text, None));
+        } else {
+            unshown.get_or_insert_with(|| Unshown::TooLong(label.to_owned()));
+            fields.push(SummaryField::line(label.to_owned(), TOO_LONG));
+        }
+    };
+    // The path as the server reads it: percent-decoded once.
+    let path = percent_decode_str(inp.raw_path)
+        .decode_utf8_lossy()
+        .into_owned();
+    row("Path", path, &mut fields);
+    // The query pairs as sent, a name given twice shown twice.
+    if let Some(q) = inp.query.filter(|q| !q.is_empty()) {
+        row(
+            "Query",
+            q.split('&').collect::<Vec<_>>().join("\n"),
+            &mut fields,
+        );
+    }
+    let mut refused: Option<&'static str> = None;
+    if inp.truncated {
+        refused = Some("the body is too long to be shown whole");
+    } else if !inp.body_prefix.is_empty() {
+        let media = (inp.header)("content-type")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let (essence, params) = media.split_once(';').unwrap_or((media.as_str(), ""));
+        let essence = essence.trim();
+        let utf8 = params
+            .split(';')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .all(|p| {
+                p.strip_prefix("charset=")
+                    .is_some_and(|c| c.trim_matches('"') == "utf-8")
+            });
+        let json_media = essence == "application/json" || essence.ends_with("+json");
+        let encoded = (inp.header)("content-encoding")
+            .is_some_and(|e| !e.trim().is_empty() && !e.trim().eq_ignore_ascii_case("identity"));
+        match (
+            json_media && utf8 && !encoded,
+            std::str::from_utf8(inp.body_prefix),
+        ) {
+            (true, Ok(text)) => match json::parse(inp.body_prefix) {
+                Some(doc) if !repeats_a_name(&doc) => {
+                    let mut shown = false;
+                    // A GraphQL request: the document and its variables, each whole.
+                    if let Node::Object(members) = &doc
+                        && let Some((_, Node::Scalar(serde_json::Value::String(q)))) =
+                            members.iter().find(|(k, _)| k == "query")
+                        && members.iter().all(|(k, _)| {
+                            matches!(
+                                k.as_str(),
+                                "query" | "variables" | "operationName" | "extensions"
+                            )
+                        })
+                    {
+                        row("Document", q.clone(), &mut fields);
+                        for (k, v) in members.iter().filter(|(k, _)| k != "query") {
+                            row(k, compact(v), &mut fields);
+                        }
+                        shown = true;
+                    }
+                    if !shown {
+                        row("Body", compact(&doc), &mut fields);
+                    }
+                    let _ = text;
+                }
+                _ => refused = Some("the body is not JSON, or names a member twice"),
+            },
+            _ => refused = Some("the body is not UTF-8 JSON sent as it is"),
+        }
+    }
+    if let Some(why) = refused {
+        unshown = Some(Unshown::BodyRefused(why));
+    }
+    if hidden {
+        fields.insert(
+            0,
+            crate::warning(
+                "Some text below has characters that cannot be seen, written out as \\u{…}. Read \
+                 it carefully before you approve."
+                    .to_owned(),
+            ),
+        );
+    }
+    let summary = ApprovalSummary {
+        title: a.title.clone(),
+        fields,
+        text: None,
+        link: None,
+        group: None,
+        source: SummarySource::Template,
+    }
+    .clamp();
+    (summary, unshown)
 }
 
 /// (FIX-331, D-555) Why a value the entry declares `whole` cannot be shown on the card, so
@@ -792,6 +913,9 @@ pub enum Unshown {
     /// The request cannot be read where it is: too long a body, one with two readings, or
     /// (FIX-331 review) one none of the `whole` values could be read from; the field's label.
     Unread(String),
+    /// (P6-GL2-2) A raw card's request has a body the card cannot show whole (a form, a
+    /// multipart or compressed body, a repeated member name, one too long): why.
+    BodyRefused(&'static str),
 }
 
 /// (FIX-331 review) Whether one of the entry's `whole` body values is read the way the receiver
@@ -816,15 +940,19 @@ fn whole_body_understood(a: &Approval, inp: &Input<'_>) -> bool {
 /// prefix.
 #[must_use]
 pub fn reads_whole_body(a: &Approval) -> bool {
-    a.fields
-        .iter()
-        .any(|f| f.whole && matches!(f.source, Source::Body { .. }))
+    a.raw
+        || a.fields
+            .iter()
+            .any(|f| f.whole && matches!(f.source, Source::Body { .. }))
 }
 
 /// (FIX-331) Whether the card [`summarize`] builds leaves a `whole` value of the entry
 /// unshown.
 #[must_use]
 pub fn unshown(a: &Approval, inp: &Input<'_>) -> Option<Unshown> {
+    if a.raw {
+        return raw_card(a, inp).1;
+    }
     if !a.fields.iter().any(|f| f.whole) {
         return None;
     }
@@ -938,6 +1066,7 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
             match member_shown(&f.source, inp) {
                 Member::AsRead => {}
                 Member::Empty(say) => value = Some(say.to_owned()),
+                Member::Compact(text) => value = Some(text),
                 Member::Unread => {
                     unshown.get_or_insert_with(|| Unshown::Unread(f.label.clone()));
                     continue;
@@ -1156,6 +1285,8 @@ enum Member {
     Unread,
     /// It is a list with more entries than a card lists.
     TooLong,
+    /// (P6-GL2-2) An object or list: shown as compact JSON.
+    Compact(String),
 }
 
 /// For a field that reads one JSON pointer (a final `*` lists an array), a variable list, a
@@ -1246,7 +1377,48 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
             Member::Empty("\"\" (empty)")
         }
         Node::Scalar(_) if !list => Member::AsRead,
+        // (P6-GL2-2) A `whole` member that is an object or a list is shown as compact JSON,
+        // members in the order received; a name repeated at any depth has two readings.
+        Node::Object(_) | Node::Array(_) if !list && !decoded => {
+            if repeats_a_name(node) {
+                Member::Unread
+            } else {
+                Member::Compact(compact(node))
+            }
+        }
         _ => Member::Unread,
+    }
+}
+
+/// Whether an object anywhere in `node` names a member twice.
+fn repeats_a_name(node: &Node) -> bool {
+    match node {
+        Node::Scalar(_) => false,
+        Node::Array(items) => items.iter().any(repeats_a_name),
+        Node::Object(members) => members
+            .iter()
+            .enumerate()
+            .any(|(i, (n, v))| members[..i].iter().any(|(o, _)| o == n) || repeats_a_name(v)),
+    }
+}
+
+/// (P6-GL2-2) `node` as compact JSON: members in the order received, strings escaped, no space
+/// added.
+fn compact(node: &Node) -> String {
+    match node {
+        Node::Scalar(v) => v.to_string(),
+        Node::Array(items) => format!(
+            "[{}]",
+            items.iter().map(compact).collect::<Vec<_>>().join(",")
+        ),
+        Node::Object(members) => format!(
+            "{{{}}}",
+            members
+                .iter()
+                .map(|(k, v)| format!("{}:{}", serde_json::Value::String(k.clone()), compact(v)))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
     }
 }
 
@@ -3109,6 +3281,173 @@ mod tests {
         // Without a content type a form is read (Rack does).
         let s = run_typed(&a, None, None, b"body=Bare");
         assert_eq!(val(&s, "Comment (form)").as_deref(), Some("Bare"));
+    }
+
+    fn raw(
+        path: &str,
+        query: Option<&str>,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        truncated: bool,
+    ) -> (ApprovalSummary, Option<Unshown>) {
+        let a: Approval =
+            serde_json::from_value(json!({"title":"A request with no description","raw":true}))
+                .unwrap();
+        let headers: Vec<(String, String)> = headers
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let hdr = move |n: &str| {
+            headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(n))
+                .map(|(_, v)| v.clone())
+        };
+        let inp = Input {
+            method: "DELETE",
+            host: "forge.example.org",
+            base_path: None,
+            path,
+            query,
+            header: &hdr,
+            body_prefix: body,
+            truncated,
+            declared_hosts: &[],
+            web_hosts: &[],
+            injected_headers: &[],
+            raw_path: path,
+            lookups: no_lookups(),
+            hints: no_hints(),
+        };
+        (summarize(&a, &inp), unshown(&a, &inp))
+    }
+
+    fn row<'a>(s: &'a ApprovalSummary, label: &str) -> Option<&'a str> {
+        s.fields
+            .iter()
+            .find(|f| f.label == label)
+            .map(|f| f.value.as_str())
+    }
+
+    /// (P6-GL2-2, SEC-201) A raw card shows the method, the path decoded once, the query pairs
+    /// as sent and the body whole; a body it cannot show whole is refused.
+    #[test]
+    fn a_raw_card_shows_the_request_and_refuses_what_it_cannot_show_whole() {
+        let json = [("content-type", "application/json")];
+        let (s, bad) = raw(
+            "/api/v4/projects/a%2Fb/x%2e",
+            Some("a=1&a=2&b=%41"),
+            &json,
+            br#"{"b":[1, 2],"a":"x"}"#,
+            false,
+        );
+        assert!(bad.is_none(), "{s:?}");
+        assert_eq!(row(&s, "Method"), Some("DELETE"));
+        assert_eq!(row(&s, "Path"), Some("/api/v4/projects/a/b/x."));
+        assert_eq!(row(&s, "Query"), Some("a=1\na=2\nb=%41"));
+        assert_eq!(row(&s, "Body"), Some(r#"{"b":[1,2],"a":"x"}"#));
+        // No body at all is fine.
+        assert!(raw("/x", None, &[], b"", false).1.is_none());
+        // A GraphQL request: the document and its variables.
+        let (s, bad) = raw(
+            "/api/graphql",
+            None,
+            &json,
+            br#"{"query":"mutation { x }","variables":{"id":1}}"#,
+            false,
+        );
+        assert!(bad.is_none());
+        assert_eq!(row(&s, "Document"), Some("mutation { x }"));
+        assert_eq!(row(&s, "variables"), Some(r#"{"id":1}"#));
+        // Invisible characters in the path are written out.
+        let (s, _) = raw("/a%E2%80%AEb", None, &[], b"", false);
+        assert!(
+            row(&s, "Path").is_some_and(|p| p.contains("\\u{202E}")),
+            "{s:?}"
+        );
+        // What cannot be shown whole.
+        for (headers, body, trunc) in [
+            (
+                vec![("content-type", "application/x-www-form-urlencoded")],
+                &b"a=1"[..],
+                false,
+            ),
+            (
+                vec![("content-type", "multipart/form-data; boundary=x")],
+                &b"--x--"[..],
+                false,
+            ),
+            (
+                vec![
+                    ("content-type", "application/json"),
+                    ("content-encoding", "gzip"),
+                ],
+                &b"{}"[..],
+                false,
+            ),
+            (
+                vec![("content-type", "application/json")],
+                &br#"{"a":1,"a":2}"#[..],
+                false,
+            ),
+            (
+                vec![("content-type", "application/json")],
+                &br#"{"o":{"k":1,"k":1}}"#[..],
+                false,
+            ),
+            (
+                vec![("content-type", "application/json")],
+                &b"\xff\xfe"[..],
+                false,
+            ),
+            (vec![("content-type", "application/json")], &b"{}"[..], true),
+            (vec![], &b"{}"[..], false),
+        ] {
+            let (_, bad) = raw("/x", None, &headers, body, trunc);
+            assert!(
+                matches!(bad, Some(Unshown::BodyRefused(_))),
+                "{headers:?} {body:?}: {bad:?}"
+            );
+        }
+    }
+
+    /// (P6-GL2-2) A `whole` member that is an object or a list is shown as compact JSON in the
+    /// order received; a repeated name at any depth, or one too long for the card, is not shown.
+    #[test]
+    fn a_whole_object_is_shown_as_compact_json() {
+        let card = json!({"title":"T","fields":[
+            {"label":"Options","source":"body","steps":[{"json":"/o"}],"whole":true}]});
+        let s = run(
+            card.clone(),
+            "/",
+            None,
+            br#"{"o": { "b" : 1, "a": ["x" , "q\"r"], "c": {"d": null} }}"#,
+            false,
+        );
+        assert_eq!(
+            s.fields
+                .iter()
+                .find(|f| f.label == "Options")
+                .map(|f| f.value.as_str()),
+            Some(r#"{"b":1,"a":["x","q\"r"],"c":{"d":null}}"#),
+            "{s:?}"
+        );
+        let s = run(
+            card.clone(),
+            "/",
+            None,
+            br#"{"o": [1, {"k":1,"k":2}]}"#,
+            false,
+        );
+        assert!(s.fields.iter().all(|f| f.label != "Options"), "{s:?}");
+        let big = format!(r#"{{"o": {{"k": "{}"}}}}"#, "z".repeat(40_000));
+        let s = run(card, "/", None, big.as_bytes(), false);
+        assert!(
+            s.fields
+                .iter()
+                .all(|f| f.label != "Options" || f.value == crate::TOO_LONG),
+            "{s:?}"
+        );
     }
 
     #[test]

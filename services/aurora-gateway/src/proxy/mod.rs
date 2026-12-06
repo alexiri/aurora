@@ -721,9 +721,12 @@ impl Proxy {
                 }
             };
         }
-        let shaped = hook
-            .as_ref()
-            .is_some_and(|h| matches!(h.answer_filter(), Some(AnswerFilter::Shape(_))));
+        let shaped = hook.as_ref().is_some_and(|h| {
+            matches!(
+                h.answer_filter(),
+                Some(AnswerFilter::Shape(_) | AnswerFilter::Drop(_))
+            )
+        });
         if let Some(h) = hook
             && let Some(replacement) = h.on_response(resp.status(), resp.headers())
         {
@@ -831,6 +834,7 @@ async fn filtered_response(
     let bytes = match filter {
         AnswerFilter::Project(paths) => projected(paths, &prefix),
         AnswerFilter::Shape(reduction) => reduction.apply(&prefix),
+        AnswerFilter::Drop(names) => aurora_registry::manifest::drop_members(&prefix, names),
     };
     let Some(bytes) = bytes else {
         return Err(withheld());

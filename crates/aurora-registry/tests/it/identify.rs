@@ -91,7 +91,20 @@ pub(crate) fn unmatched_is_refused(
 ) -> bool {
     let snap = built_in(package);
     let found = built_in_app(&snap, app, host, path);
-    unmatched_tags(&found, host, 443, path, query, method).ambiguous
+    unmatched_tags(
+        &found,
+        host,
+        443,
+        path,
+        query,
+        method,
+        b"",
+        false,
+        &[],
+        None,
+    )
+    .tags
+    .ambiguous
 }
 
 /// The tool a request of a built-in package's app selects, on a registered instance when the

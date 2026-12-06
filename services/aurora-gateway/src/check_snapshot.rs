@@ -480,7 +480,28 @@ fn execute(
     );
     let tool = identified.map(|i| i.tool);
     let mut obs = json!({ "app": m.app.app_id, "tool": tool.map(|t| t.id.as_str()) });
-    // A request two tools could be is refused under every grant (the evaluator's own rule).
+    // (P6-GL2-2, SEC-198) An address the app refuses by name is refused before any tool.
+    if aurora_registry::identify::refused_path(
+        m.app,
+        m.instance,
+        &host,
+        port,
+        &app_path,
+        method.as_str(),
+    )
+    .is_some()
+    {
+        if let Some(o) = obs.as_object_mut() {
+            o.insert(
+                "refused".into(),
+                json!({ "code": "app_path_refused",
+                        "message": "The app does not allow agents to use this address." }),
+            );
+        }
+        return Ok(obs);
+    }
+    // A request two tools could be, or a named route nearly takes, is refused under every grant
+    // (the evaluator's own rule).
     if tool.is_none()
         && crate::apps::unmatched_tags(
             &m,
@@ -489,7 +510,12 @@ fn execute(
             &app_path,
             query.as_deref(),
             method.as_str(),
+            body,
+            c.request.body_truncated,
+            &param_headers,
+            c.connection.method.as_deref(),
         )
+        .tags
         .ambiguous
     {
         if let Some(o) = obs.as_object_mut() {
@@ -790,7 +816,7 @@ fn execute(
         o.insert("lookups".into(), Value::Object(lookup_obs));
         o.insert(
             "refused".into(),
-            json!({ "code": "card_text_not_whole",
+            json!({ "code": crate::decide::unshown_code(&why),
                     "message": crate::decide::unshown_refusal(&why) }),
         );
         return Ok(obs);

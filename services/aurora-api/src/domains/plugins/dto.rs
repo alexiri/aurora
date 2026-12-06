@@ -310,6 +310,17 @@ fn widening(w: &Widening) -> PluginWidening {
             "ask_default",
             format!("{app}: `{tool}` no longer asks for approval by default"),
         ),
+        Widening::DefaultWidened { app, tool, what } => {
+            ("default_widened", format!("{app}: `{tool}` {what}"))
+        }
+        Widening::RoleGainsTool { app, role, tool } => (
+            "role_gains_tool",
+            format!("{app}: the role `{role}` now includes the tool `{tool}`"),
+        ),
+        Widening::RoleAdded { app, role } => (
+            "role_added",
+            format!("{app}: new role `{role}` people can pick"),
+        ),
         Widening::BodyCheck { app, tool, dropped } => (
             "body_check",
             if *dropped {
