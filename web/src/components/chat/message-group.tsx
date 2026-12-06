@@ -139,7 +139,8 @@ function MessageToolbar({
           // the text); an agent's 8 px further out, the person's flush (the bubble ends at the column's edge).
           // Below 768 px: under the bubble, in flow, while shown, hovered or focused; hidden it is out of flow (no gap
           // under every bubble) but still in the tab order.
-          "absolute right-0 z-10 flex rounded-control border border-line bg-surface text-ink shadow-card dark:bg-canvas md:bottom-full md:translate-y-1",
+          // (Hidden below 768 px it is out of flow at the bubble's bottom edge, so it adds no scroll height under the last message.)
+          "absolute bottom-0 right-0 z-10 flex rounded-control border border-line bg-surface text-ink shadow-card dark:bg-canvas md:bottom-full md:translate-y-1",
           side === "agent" && "md:-right-2",
           "max-md:mt-1 max-md:self-end max-md:group-focus-within/msg:static max-md:group-hover/msg:static",
           // No fade: a focused control must never be (even briefly) invisible. The menu keeps it shown while open,
@@ -251,7 +252,9 @@ function Bubble({
         <div
           onClick={() => setShown((v) => !v)}
           className={cn(
+            // Own width: the in-flow toolbar below 768 px must not stretch the bubble.
             "min-w-0 space-y-2 break-words px-3.5 py-2.5 text-sm",
+            side === "person" ? "self-end" : "self-start",
             side === "person" ? "rounded-card rounded-tr-tail bg-bubble text-bubble-ink" : "rounded-card rounded-tl-tail bg-subtle text-ink",
           )}>
           {quote ? <QuoteStrip quote={quote} onJump={actions.jump} side={side} /> : null}
@@ -301,7 +304,7 @@ function FileMessage({
       }}
       className="group/msg flex w-full justify-start">
       <div className="relative flex min-w-0 max-w-bubble flex-col">
-        <div className="min-w-0">{children}</div>
+        <div className="min-w-0 self-start">{children}</div>
         <MessageToolbar convId={convId} seq={seq} text={text} shown={shown} side="agent" author={author} />
       </div>
     </div>

@@ -470,7 +470,11 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
           const bubble = row.locator(":scope > div > div").first();
           const toolbar = row.getByRole("toolbar", { name: "Message actions" });
           if (desktop) await bubble.hover();
-          else await bubble.click();
+          else {
+            // A tap, then the pointer away: the toolbar must stay by the tap alone, not by hover.
+            await bubble.click();
+            await page.mouse.move(0, 0);
+          }
           await expect(toolbar).toHaveCSS("opacity", "1");
           const t = (await toolbar.boundingBox())!;
           const b = (await bubble.boundingBox())!;
@@ -482,7 +486,9 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
             expect(Math.abs(right - (b.x + b.width + (side === "agent" ? 8 : 0))), `seq ${seq}: toolbar right edge`).toBeLessThanOrEqual(1);
           } else {
             expect(t.y, `seq ${seq}: toolbar under the bubble`).toBeGreaterThanOrEqual(b.y + b.height - 0.5);
-            expect(Math.abs(t.x + t.width - (b.x + b.width)), `seq ${seq}: right-aligned with the bubble`).toBeLessThanOrEqual(1);
+            // Right-aligned with the bubble; a bubble narrower than the toolbar (agent side) is overhung to the right.
+            const gap = t.x + t.width - (b.x + b.width);
+            expect(side === "person" || b.width >= t.width ? Math.abs(gap) : -gap, `seq ${seq}: right-aligned with the bubble`).toBeLessThanOrEqual(1);
             await expect(toolbar.getByRole("button", { name: "Reply" })).toHaveText("Reply");
             const next = (await page.locator(`[data-seq="${nextSeq(seq)}"]`).boundingBox())!;
             expect(next.y, `seq ${seq}: the next message starts below the toolbar`).toBeGreaterThanOrEqual(t.y + t.height - 0.5);
@@ -493,7 +499,13 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
             expect(t.y, "the first message's toolbar is clipped at the top").toBeGreaterThanOrEqual(log.y - 0.5);
             expect(t.x + t.width, "clipped at the right").toBeLessThanOrEqual(log.x + log.width + 0.5);
           }
-          if (!desktop) await bubble.click(); // hide again
+          if (!desktop) {
+            await bubble.click(); // a second tap hides it again
+            await page.mouse.move(0, 0);
+            // (A file card's own link takes focus on the tap, and focus within keeps the toolbar shown: that is the keyboard rule.)
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+            await expect(toolbar, `seq ${seq}: a second tap hides the toolbar`).toHaveCSS("opacity", "0");
+          }
         }
       });
     }
@@ -507,6 +519,58 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
         expect(whole.height, "the hidden toolbar leaves a gap under the bubble").toBeLessThanOrEqual(bubble.height + 0.5);
         await row.locator(":scope > div > div").first().click();
         expect((await row.boundingBox())!.height, "the shown toolbar pushes the next message down").toBeGreaterThan(bubble.height + 30);
+      });
+
+      test("a short bubble keeps its width when the toolbar shows; the hidden toolbar adds no scroll height", async ({ page }) => {
+        const ts = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+        const events: Ev[] = [
+          { seq: 1, type: "turn.queued", ts: ts(5), payload: { turn_id: "t1", speaker_label: "Ada Lovelace", door: "dashboard", text: "hi", attachments: [] } },
+          { seq: 2, type: "text", ts: ts(4), payload: { turn_id: "t1", message_id: "m2", text: "ok" } },
+        ];
+        await openChat(page, "light", { ...DEFAULT, events: { [MINE.id]: events } }, `?c=${MINE.id}`);
+        const log = page.getByRole("log");
+        // A hidden toolbar stays inside its row: it must not hang below it (that would add empty scroll height).
+        const hang = () =>
+          log.evaluate((el) =>
+            [...el.querySelectorAll<HTMLElement>("[data-seq]")].map((r) => r.querySelector('[role="toolbar"]')!.getBoundingClientRect().bottom - r.getBoundingClientRect().bottom),
+          );
+        for (const h of await hang()) expect(h, "a hidden toolbar hangs below its row").toBeLessThanOrEqual(0.5);
+        for (const seq of [1, 2]) {
+          const bubble = page.locator(`[data-seq="${seq}"]`).locator(":scope > div > div").first();
+          const before = (await bubble.boundingBox())!.width;
+          await bubble.click();
+          await page.mouse.move(0, 0);
+          await expect(page.locator(`[data-seq="${seq}"]`).getByRole("toolbar")).toHaveCSS("opacity", "1");
+          expect((await bubble.boundingBox())!.width, `seq ${seq}: the bubble stretches under its toolbar`).toBeCloseTo(before, 0);
+          await bubble.click();
+        }
+      });
+
+      test("keyboard: no focused control is ever invisible while Tab and Shift+Tab pass the messages", async ({ page }) => {
+        await openChat(page, "light", DEFAULT);
+        const invisibleFocus = () =>
+          page.evaluate(() => {
+            for (let el: Element | null = document.activeElement; el && el !== document.body; el = el.parentElement) {
+              const cs = getComputedStyle(el);
+              if (Number(cs.opacity) === 0 || cs.visibility === "hidden") return (document.activeElement as HTMLElement).outerHTML.slice(0, 80);
+            }
+            return null;
+          });
+        const toolbar = page.getByRole("toolbar", { name: "Message actions" }).first();
+        await expect(toolbar).toHaveCSS("opacity", "0");
+        await page.getByLabel("Message", { exact: true }).focus();
+        let reached = false;
+        for (let i = 0; i < 60 && !reached; i++) {
+          await page.keyboard.press("Shift+Tab");
+          expect(await invisibleFocus(), `Shift+Tab ${i + 1} landed on an invisible control`).toBeNull();
+          reached = await toolbar.getByRole("button").first().evaluate((el) => el === document.activeElement);
+        }
+        expect(reached, "the first message's first toolbar button was reached by keyboard").toBe(true);
+        await expect(toolbar).toHaveCSS("opacity", "1");
+        for (let i = 0; i < 8; i++) {
+          await page.keyboard.press("Tab");
+          expect(await invisibleFocus(), `Tab ${i + 1} landed on an invisible control`).toBeNull();
+        }
       });
     }
   });
