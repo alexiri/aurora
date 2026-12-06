@@ -742,6 +742,8 @@ async fn choose_accounts(
                     continue;
                 }
                 PutConnectionGrant {
+                    role_id: None,
+                    ask_changes: None,
                     mode: GrantMode::Custom,
                     allow_tools: allow,
                     ask_tools: ask,

@@ -265,6 +265,7 @@ pub async fn apply(conn: &mut PgConnection, c: &Computed) -> Result<Applied, Api
             &c.allow_tools,
             &[],
             None,
+            None,
         )
         .await?;
         credentials::notify_gateway_invalidate(&mut *conn, "agent", g.agent_id).await?;

@@ -342,6 +342,36 @@ pub async fn restrictions_by_connection(
         .collect())
 }
 
+/// (P6-GL2-4A, C-1260) Fill `role` and `compiled` of the role grants among `grants`.
+pub async fn resolve_roles(
+    state: &AppState,
+    grants: Vec<ConnectionGrant>,
+) -> Result<Vec<ConnectionGrant>, ApiError> {
+    let ids: Vec<Uuid> = grants
+        .iter()
+        .filter(|g| g.mode == GrantMode::Role)
+        .map(|g| g.connection_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(grants);
+    }
+    let snap = apps::snapshot(state).await?;
+    let app_of: HashMap<Uuid, String> = grants::connection_apps(&state.pool, &ids)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(grants
+        .into_iter()
+        .map(|g| {
+            let entry = snap
+                .as_ref()
+                .zip(app_of.get(&g.connection_id))
+                .and_then(|(s, app)| s.app(app));
+            g.resolved(entry)
+        })
+        .collect())
+}
+
 /// Grants of a connection on agents of workspaces the caller can own.
 pub async fn list_connection_grants(
     state: &AppState,
@@ -362,24 +392,38 @@ pub async fn list_connection_grants(
         .await?
         .remove(&connection_id)
         .unwrap_or_default();
-    Ok(rows
+    let visible: Vec<_> = rows
         .into_iter()
         .filter(|r| all || own.contains(&r.workspace_id))
-        .map(|r| ConnectionGrantView {
-            grant: ConnectionGrant::from(grants::ConnectionGrantRow {
-                id: r.id,
-                workspace_id: r.workspace_id,
-                agent_id: r.agent_id,
-                connection_id: r.connection_id,
-                mode: r.mode,
-                allow_tools: r.allow_tools,
-                ask_tools: r.ask_tools,
-                ask_timeout_secs: r.ask_timeout_secs,
-                role_id: r.role_id,
-                ask_changes: r.ask_changes,
-                created_at: r.created_at,
+        .collect();
+    let resolved = resolve_roles(
+        state,
+        visible
+            .iter()
+            .map(|r| {
+                ConnectionGrant::from(grants::ConnectionGrantRow {
+                    id: r.id,
+                    workspace_id: r.workspace_id,
+                    agent_id: r.agent_id,
+                    connection_id: r.connection_id,
+                    mode: r.mode.clone(),
+                    allow_tools: r.allow_tools.clone(),
+                    ask_tools: r.ask_tools.clone(),
+                    ask_timeout_secs: r.ask_timeout_secs,
+                    role_id: r.role_id.clone(),
+                    ask_changes: r.ask_changes,
+                    created_at: r.created_at,
+                })
+                .restricted(restr)
             })
-            .restricted(restr),
+            .collect(),
+    )
+    .await?;
+    Ok(visible
+        .into_iter()
+        .zip(resolved)
+        .map(|(r, grant)| ConnectionGrantView {
+            grant,
             agent_name: r.agent_name,
             workspace_id: r.workspace_id,
             workspace_name: r.workspace_name,
@@ -493,6 +537,8 @@ pub async fn bulk_grant_connection(
         allow_tools: req.allow_tools,
         ask_tools: req.ask_tools,
         ask_timeout_secs: req.ask_timeout_secs,
+        role_id: req.role_id,
+        ask_changes: req.ask_changes,
     };
     let mut tx = state.pool.begin().await.map_err(DbError::from)?;
     let mut items = Vec::new();
@@ -599,6 +645,8 @@ pub async fn grant_connection_access(
             if !body.allow_tools.is_empty()
                 || !body.ask_tools.is_empty()
                 || body.ask_timeout_secs.is_some()
+                || body.role_id.is_some()
+                || body.ask_changes.is_some()
             {
                 return Err(invalid(
                     "level_with_tools",
@@ -625,6 +673,8 @@ pub async fn grant_connection_access(
             allow_tools: body.allow_tools,
             ask_tools: body.ask_tools,
             ask_timeout_secs: body.ask_timeout_secs,
+            role_id: body.role_id,
+            ask_changes: body.ask_changes,
         },
         _ => {
             return Err(invalid(
@@ -660,14 +710,21 @@ async fn sync_connection_access(
     current: &str,
 ) -> Result<(), ApiError> {
     let snap = crate::domains::plugins::registry::active_typed_on(tx).await?;
-    let tools = snap
-        .as_ref()
-        .and_then(|s| s.app(app_id))
-        .map(apps::tools)
-        .unwrap_or_default();
+    let entry = snap.as_ref().and_then(|s| s.app(app_id));
+    let tools = entry.map(apps::tools).unwrap_or_default();
+    let roles = entry.map(|a| a.roles.as_slice()).unwrap_or_default();
     let rows = grants::list_for_connection(&mut **tx, connection_id).await?;
     let want = if rows.iter().any(|g| {
-        levels::access_for_saved(g.mode == "full", &g.allow_tools, &g.ask_tools, &tools) == "write"
+        let (allow, ask) = levels::grant_lists(
+            GrantMode::parse(&g.mode),
+            g.role_id.as_deref(),
+            g.ask_changes,
+            &g.allow_tools,
+            &g.ask_tools,
+            &tools,
+            roles,
+        );
+        levels::access_for_saved(g.mode == "full", &allow, &ask, &tools) == "write"
     }) {
         "write"
     } else {
@@ -904,6 +961,8 @@ pub async fn always_allow_tool_in_tx(
             allow_tools: allow,
             ask_tools: ask,
             ask_timeout_secs: timeout,
+            role_id: None,
+            ask_changes: None,
         },
         Origin::Approval(approval_id),
         AuditActor::from_caller(caller),
@@ -932,6 +991,8 @@ pub async fn grant_connection_as_system(
             allow_tools: Vec::new(),
             ask_tools: Vec::new(),
             ask_timeout_secs: None,
+            role_id: None,
+            ask_changes: None,
         },
         Origin::Credential,
         actor,
@@ -1000,9 +1061,44 @@ async fn write_connection_grant(
         )
         .with_details(json!({"app_id": conn.app_id})));
     }
+    let app_entry = snap.as_ref().and_then(|s| s.app(&conn.app_id));
+    let app_tools: Vec<crate::domains::apps::dto::Tool> =
+        app_entry.map(apps::tools).unwrap_or_default();
+    let roles = app_entry.map(|a| a.roles.as_slice()).unwrap_or_default();
     let (allow, ask) = match req.mode {
         GrantMode::Full => (Vec::new(), Vec::new()),
-        GrantMode::Custom => (dedupe(req.allow_tools), dedupe(req.ask_tools)),
+        GrantMode::Custom | GrantMode::Role => (dedupe(req.allow_tools), dedupe(req.ask_tools)),
+    };
+    // (P6-GL2-4A, C-1260, SEC-203) A role grant: the role must exist in the active version, the
+    // stored list holds only the always-allowed exceptions, and what it compiles to is what every
+    // later check (limit, access, the derived rules) sees.
+    let role_grant = if req.mode == GrantMode::Role {
+        Some(validate_role_grant(
+            &conn.app_id,
+            roles,
+            req.role_id.as_deref(),
+            req.ask_changes,
+            &allow,
+            &ask,
+            &app_tools,
+        )?)
+    } else {
+        if req.role_id.is_some() || req.ask_changes.is_some() {
+            return Err(invalid(
+                "role_with_mode",
+                "A role and its choice belong to a role grant only.",
+            ));
+        }
+        None
+    };
+    let (eff_allow, eff_ask) = match &role_grant {
+        Some(r) => aurora_policy::convert::compile_role(
+            &r.tools,
+            r.ask_changes,
+            &allow,
+            &levels::tool_infos(&app_tools),
+        ),
+        None => (allow.clone(), ask.clone()),
     };
     // (RFE-011a) The ask timeout belongs to custom grants that have ask tools, within bounds.
     let ask_timeout = match req.ask_timeout_secs {
@@ -1049,18 +1145,35 @@ async fn write_connection_grant(
                 "A tool is not in the app's catalogue.",
             ));
         }
+        // (07 §A tool that always asks) Allowed is never saved for it: it asks, or is blocked.
+        if let Some(t) = app_tools
+            .iter()
+            .find(|t| t.approval.as_deref() == Some("always") && allow.contains(&t.id))
+        {
+            return Err(tool_always_asks(&t.id));
+        }
     }
-    let app_tools: Vec<crate::domains::apps::dto::Tool> = snap
-        .as_ref()
-        .and_then(|s| s.app(&conn.app_id))
-        .map(apps::tools)
-        .unwrap_or_default();
     // (P5-UX-4, C-980, SEC-131) An organization's account has a limit; no grant above it is
     // written, whichever path asked (levels, custom lists, the bulk route, the journey). The
     // starter grants (`by == None`, written as the system) are the platform's own and unchecked.
     if conn.workspace_id.is_none() && by.is_some() {
         let limit = levels::connection_limit(conn.limit_level.as_deref(), &conn.access);
-        if levels::exceeds_limit(limit, req.mode == GrantMode::Full, &allow, &ask, &app_tools) {
+        if let Some(r) = &role_grant
+            && aurora_policy::convert::role_above_limit(
+                &levels::role_defs(roles),
+                &r.id,
+                conn.max_role_id.as_deref(),
+            )
+        {
+            return Err(role_above_limit(&conn, &r.id, roles));
+        }
+        if levels::exceeds_limit(
+            limit,
+            req.mode == GrantMode::Full,
+            &eff_allow,
+            &eff_ask,
+            &app_tools,
+        ) {
             return Err(ApiError::unprocessable(
                 "above_account_limit",
                 "This account's limit does not allow that choice.",
@@ -1092,7 +1205,7 @@ async fn write_connection_grant(
             &allow,
             &ask,
             ask_timeout,
-            None,
+            role_grant.as_ref().map(|r| (r.id.as_str(), r.ask_changes)),
             by,
         )
         .await?;
@@ -1107,7 +1220,7 @@ async fn write_connection_grant(
             &allow,
             &ask,
             ask_timeout,
-            None,
+            role_grant.as_ref().map(|r| (r.id.as_str(), r.ask_changes)),
             by,
         )
         .await?
@@ -1122,7 +1235,21 @@ async fn write_connection_grant(
         }
     };
     if let Some(p) = &previous
-        && narrows(p, req.mode, &allow, &ask)
+        && narrows(
+            p.mode == "full",
+            levels::grant_lists(
+                GrantMode::parse(&p.mode),
+                p.role_id.as_deref(),
+                p.ask_changes,
+                &p.allow_tools,
+                &p.ask_tools,
+                &app_tools,
+                roles,
+            ),
+            req.mode == GrantMode::Full,
+            &eff_allow,
+            &eff_ask,
+        )
     {
         // Held requests of this agent that would use the connection were approved or are waiting
         // under the wider grant; they do not survive its narrowing.
@@ -1136,7 +1263,9 @@ async fn write_connection_grant(
         .await?;
         resume::notify_ended(tx, &ended, "access_removed").await?;
     }
-    let grant = ConnectionGrant::from(g).restricted(restrictions);
+    let grant = ConnectionGrant::from(g)
+        .restricted(restrictions)
+        .resolved(app_entry);
     if !created {
         return Ok(Written {
             grant,
@@ -1153,9 +1282,10 @@ async fn write_connection_grant(
         conn.id,
         &conn.label,
         req.mode,
-        &allow,
-        &ask,
+        &eff_allow,
+        &eff_ask,
         ask_timeout,
+        role_grant.as_ref().map(|r| r.name.as_str()),
     )
     .await?;
     if conn.workspace_id.is_some() {
@@ -1177,13 +1307,19 @@ async fn write_connection_grant(
                 send_only: levels::send_only(&app_tools),
                 level: crate::domains::access_requests::service::level_of(
                     req.mode == GrantMode::Full,
-                    &allow,
-                    &ask,
+                    &eff_allow,
+                    &eff_ask,
                     &app_tools,
                 ),
             },
         )
         .await?;
+    }
+    let mut grant_meta = json!({"mode": req.mode.as_str(), "allow_tools": allow,
+                                "ask_tools": ask, "ask_timeout_secs": ask_timeout});
+    if let Some(r) = &role_grant {
+        grant_meta["role_id"] = json!(r.id);
+        grant_meta["ask_changes"] = json!(r.ask_changes);
     }
     let ev = event_by(
         actor,
@@ -1191,9 +1327,7 @@ async fn write_connection_grant(
         agent,
         with_via(
             origin,
-            json!({"connection_id": conn.id, "agent_handle": agent.handle,
-                   "grant": {"mode": req.mode.as_str(), "allow_tools": allow, "ask_tools": ask,
-                             "ask_timeout_secs": ask_timeout}}),
+            json!({"connection_id": conn.id, "agent_handle": agent.handle, "grant": grant_meta}),
         ),
     );
     Ok(Written {
@@ -1206,21 +1340,118 @@ async fn write_connection_grant(
 /// Whether replacing `old` by (`mode`, `allow`, `ask`) removes access: `full` becoming `custom`,
 /// or a custom grant losing a tool (moving a tool between allow and ask keeps it granted).
 fn narrows(
-    old: &grants::ConnectionGrantRow,
-    mode: GrantMode,
+    old_full: bool,
+    old: (Vec<String>, Vec<String>),
+    new_full: bool,
     allow: &[String],
     ask: &[String],
 ) -> bool {
-    match (old.mode.as_str(), mode) {
-        ("full", GrantMode::Full) => false,
-        ("full", GrantMode::Custom) => true,
-        (_, GrantMode::Full) => false,
-        (_, GrantMode::Custom) => old
-            .allow_tools
+    match (old_full, new_full) {
+        (true, false) => true,
+        (_, true) => false,
+        (false, false) => old
+            .0
             .iter()
-            .chain(&old.ask_tools)
+            .chain(&old.1)
             .any(|t| !allow.contains(t) && !ask.contains(t)),
     }
+}
+
+/// A validated role grant.
+struct RoleGrant {
+    id: String,
+    name: String,
+    tools: Vec<String>,
+    ask_changes: bool,
+}
+
+/// (C-1260) 422 `tool_always_asks`: Allowed is never saved for a tool with `approval: always`.
+fn tool_always_asks(tool_id: &str) -> ApiError {
+    ApiError::unprocessable(
+        "tool_always_asks",
+        "A person always decides this: choose Asks you or Blocked.",
+    )
+    .with_details(json!({"tool_id": tool_id}))
+}
+
+/// (C-1261, SEC-203) 422 `above_account_limit` for a role above the organization's role limit.
+fn role_above_limit(
+    conn: &connections::ConnectionRow,
+    role_id: &str,
+    roles: &[aurora_registry::manifest::Role],
+) -> ApiError {
+    let defs = levels::role_defs(roles);
+    let limit_role = aurora_policy::convert::role_cap(&defs, conn.max_role_id.as_deref())
+        .map(|i| defs[i].id.clone());
+    ApiError::unprocessable(
+        "above_account_limit",
+        "This account's limit does not allow that role.",
+    )
+    .with_details({
+        let mut d = crate::http::who_can::stub(
+            crate::http::who_can::WhoCanRole::OrgAdmin,
+            Some(conn.org_id),
+            None,
+        );
+        d["limit_role_id"] = json!(limit_role);
+        d["role_id"] = json!(role_id);
+        d
+    })
+}
+
+/// (07 §A role grant, other validation) A role grant names a role of the active version, stores
+/// only exceptions of its write group, and asks nothing else.
+fn validate_role_grant(
+    app_id: &str,
+    roles: &[aurora_registry::manifest::Role],
+    role_id: Option<&str>,
+    ask_changes: Option<bool>,
+    allow: &[String],
+    ask: &[String],
+    tools: &[crate::domains::apps::dto::Tool],
+) -> Result<RoleGrant, ApiError> {
+    let bad = |reason: &str, details: serde_json::Value| {
+        let mut d = details;
+        d["reason"] = json!(reason);
+        ApiError::unprocessable(
+            "role_grant_invalid",
+            "A role grant names a role, and may keep only changes of that role allowed without asking.",
+        )
+        .with_details(d)
+    };
+    if roles.is_empty() {
+        return Err(ApiError::unprocessable(
+            "roles_not_supported",
+            "This app has no roles: choose the tools it may use.",
+        )
+        .with_details(json!({"app_id": app_id})));
+    }
+    let Some(role_id) = role_id else {
+        return Err(bad("role_missing", json!({})));
+    };
+    let role = roles.iter().find(|r| r.id == role_id).ok_or_else(|| {
+        ApiError::unprocessable("role_unknown", "The app has no such role.")
+            .with_details(json!({"role_id": role_id}))
+    })?;
+    if !ask.is_empty() {
+        return Err(bad("ask_tools_not_empty", json!({})));
+    }
+    for id in allow {
+        let ok = tools
+            .iter()
+            .any(|t| &t.id == id && t.group == "write" && t.approval.as_deref() != Some("always"))
+            && role.tools.contains(id);
+        if !ok {
+            return Err(bad("exception_not_allowed", json!({"tool_id": id})));
+        }
+    }
+    Ok(RoleGrant {
+        id: role.id.clone(),
+        name: role.name.clone(),
+        tools: role.tools.clone(),
+        // Missing reads as Ask before changes: the safer of the two.
+        ask_changes: ask_changes.unwrap_or(true),
+    })
 }
 
 /// Remove the connection grant and its derived rules (404 when absent).
@@ -1313,6 +1544,8 @@ fn plan_lowering(
                         allow_tools: allow,
                         ask_tools: ask,
                         ask_timeout_secs: None,
+                        role_id: None,
+                        ask_changes: None,
                     }),
                 )
             };
@@ -1372,7 +1605,13 @@ pub async fn set_limit_in_tx(
     limit: levels::Level,
 ) -> Result<Vec<AuditEvent>, ApiError> {
     connections::lock_for_update(&mut **tx, conn.id).await?;
-    connections::set_limit(&mut **tx, conn.id, limit.as_str(), conn.max_role_id.as_deref()).await?;
+    connections::set_limit(
+        &mut **tx,
+        conn.id,
+        limit.as_str(),
+        conn.max_role_id.as_deref(),
+    )
+    .await?;
     let tools = app_tools_of(tx, &conn.app_id).await?;
     let rows = grants::list_views_for_connection(&mut **tx, conn.id).await?;
     // Each agent lowered below revokes for itself: every conversation first, once.

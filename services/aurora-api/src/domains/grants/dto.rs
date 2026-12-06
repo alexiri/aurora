@@ -28,6 +28,8 @@ impl From<SecretGrantRow> for SecretGrant {
 pub enum GrantMode {
     Full,
     Custom,
+    /// (P6-GL2-4A, C-1260) A role of the app and the Ask before changes choice.
+    Role,
 }
 
 impl GrantMode {
@@ -35,8 +37,34 @@ impl GrantMode {
         match self {
             Self::Full => "full",
             Self::Custom => "custom",
+            Self::Role => "role",
         }
     }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "full" => Self::Full,
+            "role" => Self::Role,
+            _ => Self::Custom,
+        }
+    }
+}
+
+/// The role a role grant names, in the active version's words.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct GrantRole {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
+/// What a role grant compiles to now: the tools it allows and the ones it asks about (every other
+/// tool of the app is blocked). Read only; never accepted in a request.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CompiledAccess {
+    pub allow_tools: Vec<String>,
+    pub ask_tools: Vec<String>,
 }
 
 /// (phase 4, P4-GRANTS, D-123, C-410) The app's manifest restrictions, so clients can explain
@@ -69,6 +97,13 @@ pub struct ConnectionGrant {
     pub ask_timeout_secs: Option<i32>,
     /// (phase 4, P4-GRANTS, C-410) restrictions of the connection's app.
     pub app_restrictions: AppRestrictions,
+    /// (P6-GL2-4A, C-1260) For `mode = role`: the role id and the Ask before changes choice; null otherwise.
+    pub role_id: Option<String>,
+    pub ask_changes: Option<bool>,
+    /// The role in the active version's words; null for another mode, or when the version has no such role.
+    pub role: Option<GrantRole>,
+    /// For `mode = role`: what the role compiles to now; null otherwise.
+    pub compiled: Option<CompiledAccess>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -76,6 +111,39 @@ impl ConnectionGrant {
     #[must_use]
     pub fn restricted(mut self, r: AppRestrictions) -> Self {
         self.app_restrictions = r;
+        self
+    }
+
+    /// Fill `role` and `compiled` of a role grant from the app of the active version.
+    #[must_use]
+    pub fn resolved(mut self, app: Option<&aurora_registry::snapshot::AppEntry>) -> Self {
+        if self.mode != GrantMode::Role {
+            return self;
+        }
+        let Some(app) = app else { return self };
+        let tools = crate::domains::apps::service::tools(app);
+        let role = self
+            .role_id
+            .as_deref()
+            .and_then(|id| app.roles.iter().find(|r| r.id == id));
+        self.role = role.map(|r| GrantRole {
+            id: r.id.clone(),
+            name: r.name.clone(),
+            description: r.description.clone(),
+        });
+        let (allow, ask) = super::levels::grant_lists(
+            self.mode,
+            self.role_id.as_deref(),
+            self.ask_changes,
+            &self.allow_tools,
+            &self.ask_tools,
+            &tools,
+            &app.roles,
+        );
+        self.compiled = Some(CompiledAccess {
+            allow_tools: allow,
+            ask_tools: ask,
+        });
         self
     }
 }
@@ -86,15 +154,15 @@ impl From<ConnectionGrantRow> for ConnectionGrant {
             id: r.id,
             agent_id: r.agent_id,
             connection_id: r.connection_id,
-            mode: if r.mode == "full" {
-                GrantMode::Full
-            } else {
-                GrantMode::Custom
-            },
+            mode: GrantMode::parse(&r.mode),
             allow_tools: r.allow_tools,
             ask_tools: r.ask_tools,
             ask_timeout_secs: r.ask_timeout_secs,
             app_restrictions: AppRestrictions::default(),
+            role_id: r.role_id,
+            ask_changes: r.ask_changes,
+            role: None,
+            compiled: None,
             created_at: r.created_at,
         }
     }
@@ -149,6 +217,11 @@ pub struct BulkConnectionGrantRequest {
     pub ask_tools: Vec<String>,
     #[serde(default)]
     pub ask_timeout_secs: Option<i64>,
+    /// `mode = role` only (P6-GL2-4A).
+    #[serde(default)]
+    pub role_id: Option<String>,
+    #[serde(default)]
+    pub ask_changes: Option<bool>,
 }
 
 /// `created` | `existing` (an existing grant is never modified).
@@ -197,6 +270,12 @@ pub struct PutConnectionGrant {
     /// (422 `approval_timeout_out_of_range`).
     #[serde(default)]
     pub ask_timeout_secs: Option<i64>,
+    /// `mode = role` only (P6-GL2-4A, C-1260): a role of the app's active version. Missing
+    /// `ask_changes` reads as `true` (Ask before changes).
+    #[serde(default)]
+    pub role_id: Option<String>,
+    #[serde(default)]
+    pub ask_changes: Option<bool>,
 }
 
 /// (P5-UX-4, C-980) Body of `PUT /agents/{agent}/grants/connections/{conn}`: a `level`, or a
@@ -216,6 +295,11 @@ pub struct PutConnectionAccess {
     pub ask_tools: Vec<String>,
     #[serde(default)]
     pub ask_timeout_secs: Option<i64>,
+    /// `mode = role` only (P6-GL2-4A).
+    #[serde(default)]
+    pub role_id: Option<String>,
+    #[serde(default)]
+    pub ask_changes: Option<bool>,
 }
 
 /// (FIX-154, C-896) Answer of `PUT /agents/{agent}/grants/apps/{app}`.

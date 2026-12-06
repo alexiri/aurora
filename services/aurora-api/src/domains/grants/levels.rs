@@ -74,20 +74,85 @@ pub fn expand(level: Level, tools: &[Tool]) -> PutConnectionGrant {
             allow_tools: Vec::new(),
             ask_tools: Vec::new(),
             ask_timeout_secs: None,
+            role_id: None,
+            ask_changes: None,
         },
         Level::Read => PutConnectionGrant {
             mode: GrantMode::Custom,
             allow_tools: ids(true),
             ask_tools: Vec::new(),
             ask_timeout_secs: None,
+            role_id: None,
+            ask_changes: None,
         },
         Level::Ask => PutConnectionGrant {
             mode: GrantMode::Custom,
             allow_tools: ids(true),
             ask_tools: ids(false),
             ask_timeout_secs: None,
+            role_id: None,
+            ask_changes: None,
         },
     }
+}
+
+/// The tools of the new law's view (`aurora_policy::convert`): group and approval only.
+#[must_use]
+pub fn tool_infos(tools: &[Tool]) -> Vec<aurora_policy::convert::ToolInfo> {
+    use aurora_policy::convert::{Approval, ToolInfo};
+    tools
+        .iter()
+        .map(|t| ToolInfo {
+            id: t.id.clone(),
+            write: !is_read(t),
+            approval: match t.approval.as_deref() {
+                Some("always") => Approval::Always,
+                Some(_) => Approval::Ask,
+                None => Approval::None,
+            },
+        })
+        .collect()
+}
+
+/// The roles of an app as the law reads them, narrowest first.
+#[must_use]
+pub fn role_defs(
+    roles: &[aurora_registry::manifest::Role],
+) -> Vec<aurora_policy::convert::RoleDef> {
+    roles
+        .iter()
+        .map(|r| aurora_policy::convert::RoleDef {
+            id: r.id.clone(),
+            tools: r.tools.clone(),
+        })
+        .collect()
+}
+
+/// The allow and ask lists a saved grant takes effect as: the stored lists, or for a role grant
+/// what its role compiles to (07 §A role grant). A role the version no longer has compiles to
+/// nothing (never to more).
+#[must_use]
+pub fn grant_lists(
+    mode: GrantMode,
+    role_id: Option<&str>,
+    ask_changes: Option<bool>,
+    allow: &[String],
+    ask: &[String],
+    tools: &[Tool],
+    roles: &[aurora_registry::manifest::Role],
+) -> (Vec<String>, Vec<String>) {
+    if mode != GrantMode::Role {
+        return (allow.to_vec(), ask.to_vec());
+    }
+    let Some(role) = role_id.and_then(|id| roles.iter().find(|r| r.id == id)) else {
+        return (Vec::new(), Vec::new());
+    };
+    aurora_policy::convert::compile_role(
+        &role.tools,
+        ask_changes.unwrap_or(true),
+        allow,
+        &tool_infos(tools),
+    )
 }
 
 /// The connection's `access` (`read` | `write`) for a set of agents' levels: `read` when every
@@ -108,7 +173,8 @@ pub fn access_for_levels(levels: &[Level]) -> &'static str {
 pub fn access_for_grant(grant: &PutConnectionGrant, tools: &[Tool]) -> &'static str {
     match grant.mode {
         GrantMode::Full => "write",
-        GrantMode::Custom => {
+        // A role grant is judged on the lists it compiles to (`grant_lists`).
+        GrantMode::Custom | GrantMode::Role => {
             let writes = |id: &String| tools.iter().any(|t| &t.id == id && !is_read(t));
             if grant.allow_tools.iter().chain(&grant.ask_tools).any(writes) {
                 "write"
@@ -374,6 +440,8 @@ pub fn access_for_saved(
             allow_tools: allow.to_vec(),
             ask_tools: ask.to_vec(),
             ask_timeout_secs: None,
+            role_id: None,
+            ask_changes: None,
         },
         tools,
     )
