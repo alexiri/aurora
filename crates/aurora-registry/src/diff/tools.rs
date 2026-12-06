@@ -782,6 +782,27 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
                 write: now.write,
             }),
         }
+        // A route with an id the tool's old version had none of; `from` is the old tool whose
+        // id the route took (by equality: `replaces` is P6-GL2-2).
+        for r in now.item.routes_effective() {
+            let known = before
+                .get(t)
+                .is_some_and(|w| w.item.routes_effective().any(|o| o.id() == r.id()));
+            if known || (r.route.is_none() && before.contains_key(t)) {
+                continue;
+            }
+            let from = before.get(r.id()).map(|_| r.id().to_owned());
+            // A tool's own implicit route is the tool: nothing new unless it took an old id.
+            if r.route.is_none() && from.is_none() {
+                continue;
+            }
+            out.push(Widening::RouteAdded {
+                app: id.clone(),
+                tool: (*t).to_owned(),
+                route: r.id().to_owned(),
+                from: from.filter(|f| f != t),
+            });
+        }
     }
     // A tool listed ahead of one it used to follow takes the requests both match.
     for (a, a_now) in &after {
@@ -805,6 +826,25 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
             grew(&still_serving(new, n.item, was.item), was.item, &connect).is_empty()
         }) {
             continue;
+        }
+        // With route ids: every request a route of the old tool took is taken by a route of the
+        // new tool (or, when the tool is gone, by a route that took its id).
+        if !legacy(was.item) || now.is_none_or(|n| !legacy(n.item)) {
+            let takers: Vec<RouteRef<'_>> = match now {
+                Some(n) => n.item.routes_effective().collect(),
+                None => after
+                    .values()
+                    .flat_map(|p| p.item.routes_effective())
+                    .filter(|r| r.id() == *t)
+                    .collect(),
+            };
+            if was
+                .item
+                .routes_effective()
+                .all(|o| takers.iter().any(|n| reach_covers(n, &o)))
+            {
+                continue;
+            }
         }
         if !new.grants.block_untooled || caught(t, was.item, now, &after, &connect) {
             out.push(Widening::ToolEscape {
