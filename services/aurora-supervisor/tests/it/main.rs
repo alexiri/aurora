@@ -6,6 +6,7 @@ mod common;
 mod exec_sftp;
 mod git_identity;
 mod home;
+mod home_pieces;
 mod inbound;
 mod pgrelay;
 mod previews;
