@@ -477,6 +477,19 @@ of that kind, with ids, and the rule above (no matcher of the tool's own beside 
   Built-in users: `gitlab` (1.15.0: the Git LFS batch answer, whose `Authorization` header never
   reaches a caller), and `github`/`github-ghes` (2.9.0: a download answer keeps no header and no
   upload action; an upload answer keeps no header that holds a credential).
+- **`answer_drop: [member names]`** (phase 6, P6-GITLAB2, D-572, D-573, SEC-204; a key of a tool and of a
+  route): the gateway removes **every member with one of these names at every depth** of a successful JSON
+  answer, top-level arrays included, for every caller and on every forwarding path `answer_shape` applies on;
+  everything else is kept as the server sent it. Needed because GitLab answers `GET /projects`,
+  `/projects/*`, `/groups/*` and other project lists with `runners_token` (a runner registration
+  credential) and `import_url` (which may hold a credential) to some accounts: without it that is a
+  credential leak to the agent. Rules as for `answer_shape`: the whole answer is withheld (`502
+  tool_response_unprojectable`) when it is over 1 MiB, not one JSON value, or repeats a dropped name in
+  one object; an error answer is withheld as for `project`; the request is sent without `Accept-Encoding`;
+  the response headers are reduced the same way (`Content-Type`, `Cache-Control`, `Date`, `X-Request-Id`);
+  a lane that cannot apply it refuses a tool or route that declares it (`403 tool_projection_unsupported`).
+  Both keys may be on one route: the shape first, then the drop. Linter: `answer_drop_invalid` (empty,
+  duplicates, a name not `[A-Za-z0-9_]{1,64}`, more than 32 names).
 - **`own_server_actions: {list, actions, message}`** (FIX-348, with `answer_shape`): the entries of the
   answer's list `list` hold named requests under `actions`, each at an `href`. Only an action on the
   server the request went to (scheme, host and port; there the gateway adds the connection's credential)
@@ -889,7 +902,7 @@ with `Action=DescribeInstances`, STS with `Action=GetCallerIdentity`), AWS JSON 
   changes which tool id the carved-out requests get: new tools arrive **blocked** in existing custom
   grants (fail closed), so the package's release notes say so and its fixtures cover both.
 
-#### Tools as capabilities (phase 6, P6-GITLAB2, D-572, D-573, SEC-198..SEC-203)
+#### Tools as capabilities (phase 6, P6-GITLAB2, D-572, D-573, SEC-198..SEC-204)
 
 Until now a tool was at once what a person allows, the request shape the gateway checks, the card and
 the name in the log, so an API of sixty endpoints was sixty tools, and what no tool named was refused
@@ -950,7 +963,9 @@ roles:
 - **A route.** `id` (unique across the app, `[a-z][a-z0-9_]*`, at most 64 characters), and **one** of `path`
   or `tail` (`tail` as FIX-343), with `host`, `methods` (each defaulting to the tool's outer bound when the
   tool has one, else required), `except_path`, `number_segments`, `git`, `graphql`, `when_body`, `params`,
-  `refuse_query`, `body_check`, `project`, `scopes` and `answer_shape`, each as it is documented for a tool,
+  `refuse_query`, `body_check`, `project`, `scopes`, `answer_shape`, `answer_drop` (phase 6, P6-GITLAB2, D-572,
+  D-573; below, with `answer_shape`) and `connect_methods` (a list of the app's `connect[]` ids, as a tool's;
+  the route's own list, else the tool's), each as it is documented for a tool,
   and two new keys, `graphql_fields` and `push_updates` (below). A route of a write tool that is asked
   about has a card under `approvals.<route id>`. A tool has at most 64 routes. A tool may still carry
   `host`, `path`, `methods` and `except_path` of its own as an **outer bound** (FIX-343: the git LFS
@@ -990,8 +1005,9 @@ an `except_path` hit; and a `graphql_fields` list that does not name the documen
 intended way to a `graphql: mutation` route without `graphql_fields`, below). A route that **matched** and then refused the query or the body
 (`refuse_query`, `body_check`, `json_only`) is refused with its own code: first match decides, nothing
 falls through from it. The refusal is `403 blocked_by_policy`, `details.reason = "app_untooled_blocked"`
-(the existing code, FIX-341) with `details.near_route = <route id>` of the route that nearly matched, also in
-the refusal text and the simulator's trace; before any rule, under every grant and whatever credential wins. So a rule that blocks or asks
+(the existing code, FIX-341) with `details.near_route` set to the route that nearly matched **in words** (its card title, never its id:
+agent-facing text cites no internal id, D-483), also in the refusal text; the simulator's trace and the request
+log carry the route id (`near_route`); before any rule, under every grant and whatever credential wins. So a rule that blocks or asks
 Merge is not answered by `…/merge.json`, `…/merge_requests/007/merge` or `…/merge_requests/1%2E5/merge`.
 
 **What an app refuses by name (`refuse.paths`, SEC-198).** `apps[].refuse` (FIX-339, above) gains
@@ -1038,7 +1054,8 @@ weakened.
 (matching order above). An app with any fallback tool must set `grants.block_untooled: true`
 (`fallback_needs_block_untooled`). **`replaces: [old tool ids]`** (at most 32): the tools of the previous version this
 tool absorbs, for the conversion of grants (`§10 Activation of a version that changes tool ids`); an old id
-that is a route id of the tool needs no entry. Neither key is compared in an upgrade as a widening by itself.
+that is a route id of the tool needs no entry. (phase 6, P6-GITLAB2, D-572, D-573) The same old id may be
+listed by, or be a route id of, **several** new tools. Neither key is compared in an upgrade as a widening by itself.
 
 **GraphQL fields (`graphql_fields`, SEC-200).** A route with `graphql: mutation` (or `query`) may list
 `graphql_fields: [addComment, …]` (1 to 16 field names, `[_A-Za-z][_0-9A-Za-z]*`). The route matches a
@@ -1150,8 +1167,8 @@ activates. In the snapshot `apps[].roles`, in declaration order.
 `route_id_clash` (a route id equal to the id of another tool), `route_path_or_tail` (a route with both or
 neither), `route_outside_tool`, `tool_description_required`, `fallback_not_last`, `fallback_path_not_family`,
 `fallback_number_segments`, `fallback_route_kind`, `fallback_write_not_always`, `fallback_write_needs_raw_card`,
-`fallback_read_not_off`, `fallback_needs_block_untooled`, `role_not_nested`, `fallback_shadows_route` (§6), `replaces_duplicate`, `replaces_route_clash`, `replaces_current_tool` (an id of
-`replaces` that is also a tool id of this version), `graphql_fields_without_graphql`, `graphql_fields_invalid`,
+`fallback_read_not_off`, `fallback_needs_block_untooled`, `role_not_nested`, `fallback_shadows_route` (§6), `replaces_repeated` (an id twice in one tool's `replaces`), `replaces_current_tool` (an id of
+`replaces` that is also a tool id of this version), `answer_drop_invalid`, `graphql_fields_without_graphql`, `graphql_fields_invalid`,
 `push_updates_without_push`, `push_updates_gap`, `push_updates_overlap`, `push_updates_card_missing`,
 `card_source_route` (`source: push_updates` on a route that is not `git: push`),
 `raw_card_with_fields` (a raw card that also has `fields`, `lookups`, `link` or `summarize`),
@@ -1423,6 +1440,10 @@ approvals:
   `json`, `variables`, `commit_actions` or `content_size` step that is there is never left off: an empty string
   reads `"" (empty)` (a content, its size of nothing), an empty list `(empty list)`, and a list with an entry
   that cannot be shown, or a member of the wrong kind, refuses the request. `null` counts as absent. A gateway that does not know `whole` ignores it.
+  (phase 6, P6-GITLAB2, D-572, D-573) **An object or an array** as the value of a `whole` field (GitHub's
+  mutation cards show `variables` whole) is shown as **compact JSON text**: the members in the order
+  received, strings escaped, no added space; it counts against the card's budget like any text and, when it
+  does not fit, refuses the request (`card_text_not_whole`).
   GitLab (1.10.0) sets it on the commit message of `apply_suggestion`, `apply_suggestions`, `create_commit` and
   `write_repository_file` (each way it can be sent) and on the merge and squash commit messages of
   `merge_merge_request`; (1.12.0) on every member of the issue, merge request, comment, reply, commit comment
@@ -1953,12 +1974,12 @@ if any of:
   `permissions.hooks` like the app's), and, for an app whose methods use `token`, a required credential
   that host templates read and a `fields` or `oauth2` method does not produce
   (`method_credential_unproduced`);
-- (phase 6, P6-GITLAB2, D-572, D-573, SEC-198..SEC-203) tools as capabilities (`§3.4 Tools as
+- (phase 6, P6-GITLAB2, D-572, D-573, SEC-198..SEC-204) tools as capabilities (`§3.4 Tools as
   capabilities`): `route_id_missing`, `route_id_duplicate`, `route_id_clash`, `route_path_or_tail`,
   `route_outside_tool`, `tool_description_required`; fallback tools `fallback_not_last`,
   `fallback_path_not_family`, `fallback_number_segments`, `fallback_route_kind`, `fallback_write_not_always`,
-  `fallback_write_needs_raw_card`, `fallback_read_not_off`, `fallback_needs_block_untooled`; `replaces_duplicate`, `replaces_route_clash`,
-  `replaces_current_tool`; `graphql_fields_without_graphql`, `graphql_fields_invalid`;
+  `fallback_write_needs_raw_card`, `fallback_read_not_off`, `fallback_needs_block_untooled`; `replaces_repeated`,
+  `replaces_current_tool`; `answer_drop_invalid`; `graphql_fields_without_graphql`, `graphql_fields_invalid`;
   `push_updates_without_push`, `push_updates_gap`, `push_updates_overlap`, `push_updates_card_missing`,
   `card_source_route`; `raw_card_with_fields`, `raw_card_on_read`; `refuse_path_invalid`; roles
   `role_duplicate_id`, `role_unknown_tool`, `role_empty`, `role_text_invalid`, `roles_too_many`, `role_not_nested`;
@@ -2183,7 +2204,7 @@ of packages that do not use them is byte-identical to before):
 - in `apps[].tools.<group>.items[]`: `default` (`"off"`), `approval` (`"ask"` or `"always"`), `fallback`
   (`true`), `replaces` (sorted), `description` as before, and `routes: [ { id, host, path | tail, methods,
   except_path, number_segments, git, graphql, graphql_fields, push_updates, when_body, params, refuse_query,
-  body_check, project, scopes, answer_shape } ]`, **in declaration order** (the matching order: tools in an
+  body_check, project, scopes, answer_shape, answer_drop, connect_methods } ]`, **in declaration order** (the matching order: tools in an
   array and routes in a tool are not sorted by id as the rest of the snapshot is). A tool without `routes`
   is emitted as before, with no `routes` key and its own matching keys; every consumer reads it as one route
   whose id is the tool's id, so the log, the trace and the approval record never see a tool without a route id;
@@ -2248,7 +2269,7 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
     added where there were none, narrowed or removed also count for `tool_escape`. Each new route that
     may take an old route's requests must keep its `refuse_query` (`query_check`), a body check at
     least as strict, `json_only` and `media_type` included (`body_check`, `json_only`), and an
-    `answer_shape` keeping no more (`projection`). A card field that gains or changes `at` shows on
+    `answer_shape` keeping no more, and an `answer_drop` dropping no fewer names (`projection`). A card field that gains or changes `at` shows on
     fewer requests (`card_row`);
   - a tool, with or without checks of its own, that now covers fewer requests or is gone
     (`tool_escape`: rules naming it no longer meet them), unless the app blocks untooled
@@ -2263,8 +2284,9 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
       route and where it came from); a route's own `path`, `methods`, `except_path`, `number_segments`, `params`, `git`,
       `graphql` and `when_body` compare as the same keys of a tool do, and a `graphql_fields` list that
       gains a field, or a `push_updates` that is dropped or goes from `delete_or_unreadable` to `no_delete`,
-      is `tool_reach` too; a route's `refuse_query`, `body_check`, `json_only` and `answer_shape` compare
-      as a tool's (`query_check`, `body_check`, `json_only`, `projection`), and a route's `scopes` as
+      is `tool_reach` too; a route's `refuse_query`, `body_check`, `json_only`, `answer_shape` and `answer_drop` compare
+      as a tool's (`query_check`, `body_check`, `json_only`, `projection`; an `answer_drop` dropped or
+      shortened is `projection`), and a route's `scopes` as
       `scopes`;
     - a request that a route of a tool took and no route of that tool takes any more, because the route is
       gone or narrower, is `tool_escape` (a rule that names the tool no longer meets it), also when a fallback
@@ -2373,9 +2395,12 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
   and their derived rules recompiled; there is no instant at which the old ids are inert and the new ones
   not yet named.
   - **The mapping.** For each tool *T* of the new version, `old(T)` is the set of tool ids of the version it
-    supersedes that equal a route id of *T* or are listed in *T*'s `replaces`. An old id belongs to at most
-    one new tool (the linter refuses a second, `replaces_duplicate`, and a `replaces` id that is also a route
-    id of another tool, `replaces_route_clash`). A tool with an empty `old(T)` is new: it is in no converted
+    supersedes that equal a route id of *T* or are listed in *T*'s `replaces`. (phase 6, P6-GITLAB2, D-572,
+    D-573) **An old id may belong to several new tools** (GitHub's old `graphql_mutation` becomes routes of six
+    tools; GitLab's old `git_push` is a route of Change code and is in Delete or overwrite's `replaces`): the
+    law below stays safe, because a new tool is Allowed only if every old tool mapped to it was. The linter
+    refuses only an id twice in one tool's own `replaces` (`replaces_repeated`) and an id that is also a tool
+    id of this version (`replaces_current_tool`). A tool with an empty `old(T)` is new: it is in no converted
     grant, as every added tool arrives blocked. An old id that maps to nothing is left as it is (inert, as
     for a removed tool today).
   - **`full` grants** stay `full` (they now cover every tool except those `default: off`, and `approval:

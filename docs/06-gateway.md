@@ -808,11 +808,14 @@ minted.
       cannot be read, whatever order the routes are declared in. The count of commands does not choose the
       route: `push_too_many_refs` applies only when the push is held (`§Approval holds`).
    3. **Near miss.** A request that no named route matched, but that one **would** match if its hardening
-      were ignored (a format suffix, a number segment that is not plain digits, a refused query or body; **not**
-      an `except_path` hit), is **refused and never passes to a fallback**: it gets `tool = None` with
+      were ignored (a format suffix, a number segment that is not plain digits or has a leading zero, a
+      `when_body` that picks no route; **not** a different host, method or path shape, a `params` condition that
+      does not hold, an `except_path` hit or a `graphql_fields` list that does not name the field), is **refused
+      and never passes to a fallback**: it gets `tool = None` with
       `near_route` set, and is blocked as an untooled request (403 `blocked_by_policy`, `reason =
-      "app_untooled_blocked"`) whether or not the app sets `block_untooled`; a query or body refusal the
-      route declares keeps its code (`tool_query_refused`, `tool_body_refused`, `request_input_refused`).
+      "app_untooled_blocked"`) whether or not the app sets `block_untooled`. A route that **matched** and then
+      refused the query or the body is no near miss: first match decides, and the refusal keeps its own code
+      (`tool_query_refused`, `tool_body_refused`, `request_input_refused`).
    4. **Fallback tools** (`fallback: true`), tried **last**, in declaration order, only for what no named route
       could be: the first fallback route that matches (a family path such as `/api/v4/**`, a method) is the
       request's tool and route. A GraphQL document that matched no named route goes to the app's fallback
@@ -941,6 +944,13 @@ minted.
     the first 64 KiB of its body are searched for it (raw and percent-encoded); a match replaces
     the response with 502 `upstream_echoed_credential`. Bytes beyond 64 KiB of a streamed body are
     not searched.
+    - (phase 6, P6-GITLAB2, D-572, D-573, SEC-204) **A route's answer reduction.** After the checks above, a
+      successful answer of a route that declares `answer_shape` is reduced to the shape (`09 §3.4`), and then, for a
+      route that declares `answer_drop`, every member whose name is listed is removed **at every depth**, top-level
+      arrays included, for every caller. An answer that cannot be reduced for certain (over 1 MiB, not one JSON
+      value, a repeated name) is withheld: `502 tool_response_unprojectable` (as for `project`); the request went out
+      without `Accept-Encoding`, and the response headers are cut to `Content-Type`, `Cache-Control`, `Date` and
+      `X-Request-Id`. A lane that cannot apply it refuses the route's tool (`403 tool_projection_unsupported`).
     - Upstream 401 and the app opted into stale-token detection (manifest
       `token.stale_codes`) on a body-less request → refresh once and resend
       with only the credential replaced.
@@ -1070,8 +1080,8 @@ Decisions are written by the API (`07 §Approvals`); first decision wins.
   through a push, the card lists **each branch and tag** the update list names, one row per ref: "created
   <name>", "updated <name>" or "deleted <name>", then the repository and the account whole, and the fixed line "A
   forced update looks like any update; no file is shown." A push whose list could not be read for certain is
-  the stricter route (`07`) and its card says "The branches of this push could not be read." (the same row,
-  no refs). A push that is **held** and whose card would list more than `CARD_PUSH_REFS_MAX` (50) refs is
+  the stricter route (`07`) and its card says "The branches and tags this push changes could not be read." (the same row,
+  no refs; `09 §3.4`). A push that is **held** and whose card would list more than `CARD_PUSH_REFS_MAX` (50) refs is
   **refused instead of held** (`push_too_many_refs`, as `CARD_COMMIT_ACTIONS_MAX` does for a commit's actions):
   no approval is created, and nothing is cut. A push that is allowed without a hold goes through whatever its
   size. The card shows ref names as the push sends them, as untrusted plain text, each
