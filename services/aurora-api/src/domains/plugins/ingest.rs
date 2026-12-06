@@ -431,7 +431,9 @@ async fn ingest_inner(
                 status: "pending_approval",
                 reason: Some("breaks_connections"),
             };
-        } else if !impact.converts.is_empty() && decision.reason != Some("claim_conflict") {
+        } else if (!impact.converts.is_empty() || impact.converts_tool_ids())
+            && decision.reason != Some("claim_conflict")
+        {
             // (P4-GRANTS, D-123) An upgrade that converts full grants to custom grants is never
             // activated automatically either: the admin sees "N agent grants will be converted".
             decision = Decision {

@@ -1,5 +1,6 @@
 //! Plugin package ingestion, trusted keys and package listing (BE-040).
 pub mod claims;
+pub mod convert;
 pub mod dto;
 pub mod ingest;
 pub mod internal;

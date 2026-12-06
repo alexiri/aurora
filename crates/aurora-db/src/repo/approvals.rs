@@ -1048,6 +1048,21 @@ pub async fn abandon_pending_depending_on(
     Ok(all)
 }
 
+/// How many approvals of these connections are still waiting: `pending` (held or parked) and
+/// `ready` grants of an approved park (what [`expire_for_app_update`] ends).
+pub async fn count_waiting(
+    conn: &mut sqlx::PgConnection,
+    connection_ids: &[Uuid],
+) -> Result<i64, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM approvals WHERE connection_id = ANY($1) \
+         AND (status = 'pending' OR resume_state = 'ready')",
+    )
+    .bind(connection_ids)
+    .fetch_one(conn)
+    .await?)
+}
+
 /// (P6-GL2-4A, C-1266, SEC-202) An activation that changed an app's tool ids expires every approval
 /// of the app's connections that is still waiting: `pending` (held or parked) -> `expired` with
 /// `expired_reason = 'app_updated'`, and a `ready` grant of an approved park -> `resume_state =

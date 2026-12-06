@@ -462,6 +462,61 @@ pub async fn load_scope_rows(
     Ok(rows)
 }
 
+/// A rule of a draft or published generation whose targets carry a `tools` list, for the
+/// conversion of an app's tool ids (P6-GL2-4A, C-1266).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ToolRuleRow {
+    pub id: Uuid,
+    pub generation_id: Uuid,
+    pub generation_status: String,
+    pub org_id: Uuid,
+    pub workspace_id: Option<Uuid>,
+    pub name: String,
+    pub enabled: bool,
+    pub action: String,
+    pub targets: serde_json::Value,
+}
+
+/// Every rule in a draft or published generation, in any organization, that has a target with a
+/// `tools` list. Callers pick the targets of the app they convert.
+pub async fn rules_with_tools(conn: &mut sqlx::PgConnection) -> Result<Vec<ToolRuleRow>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT r.id, r.generation_id, g.status AS generation_status, g.org_id, g.workspace_id, \
+                r.name, r.enabled, r.action, r.targets \
+         FROM policy_rules r JOIN policy_generations g ON g.id = r.generation_id \
+         WHERE g.status IN ('draft', 'published') AND r.targets::text LIKE '%\"tools\"%' \
+         ORDER BY r.id",
+    )
+    .fetch_all(conn)
+    .await?)
+}
+
+/// Rewrite one rule's targets (and `enabled`) in place; a draft's revision moves so an open editor
+/// notices.
+pub async fn rewrite_rule(
+    conn: &mut sqlx::PgConnection,
+    rule: &ToolRuleRow,
+    targets: &serde_json::Value,
+    enabled: bool,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE policy_rules SET targets = $2, enabled = $3, updated_at = now() WHERE id = $1",
+    )
+    .bind(rule.id)
+    .bind(targets)
+    .bind(enabled)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE policy_generations SET draft_revision = draft_revision + 1, updated_at = now() \
+         WHERE id = $1 AND status = 'draft'",
+    )
+    .bind(rule.generation_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 // ---- scope lookups used by validation / warnings ----
 
 /// Agents among `ids` that belong to the scope (workspace, or any workspace of the org).

@@ -350,20 +350,84 @@ pub async fn full_for_apps(
     .await?)
 }
 
+/// A connection grant of any mode on a connection of one of the asked apps, with what the
+/// conversion needs to recompile it (P6-GL2-4A, C-1266).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AppGrantRow {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub agent_id: Uuid,
+    pub connection_id: Uuid,
+    pub org_id: Uuid,
+    pub app_id: String,
+    pub label: String,
+    pub mode: String,
+    pub allow_tools: Vec<String>,
+    pub ask_tools: Vec<String>,
+    pub ask_timeout_secs: Option<i32>,
+    pub role_id: Option<String>,
+    pub ask_changes: Option<bool>,
+}
+
+/// Every connection grant, in any organization, on a connection of one of `app_ids`, by `id`.
+pub async fn for_apps(
+    conn: &mut sqlx::PgConnection,
+    app_ids: &[String],
+) -> Result<Vec<AppGrantRow>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT g.id, g.workspace_id, g.agent_id, g.connection_id, c.org_id, c.app_id, c.label, \
+                g.mode, g.allow_tools, g.ask_tools, g.ask_timeout_secs, g.role_id, g.ask_changes \
+         FROM grants g JOIN app_connections c ON c.id = g.connection_id \
+         WHERE c.app_id = ANY($1) AND g.mode IS NOT NULL ORDER BY g.id",
+    )
+    .bind(app_ids)
+    .fetch_all(conn)
+    .await?)
+}
+
+/// Rewrite a connection grant's mode and lists in an activation (the ask timeout is kept).
+pub async fn rewrite_connection_grant(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    mode: &str,
+    role: Option<(&str, bool)>,
+    allow_tools: &[String],
+    ask_tools: &[String],
+) -> Result<bool, DbError> {
+    Ok(sqlx::query(
+        "UPDATE grants SET mode = $2, role_id = $3, ask_changes = $4, allow_tools = $5, \
+         ask_tools = $6, \
+         ask_timeout_secs = CASE WHEN cardinality($6) > 0 THEN ask_timeout_secs END, \
+         updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(mode)
+    .bind(role.map(|r| r.0))
+    .bind(role.map(|r| r.1))
+    .bind(allow_tools)
+    .bind(ask_tools)
+    .execute(conn)
+    .await?
+    .rows_affected()
+        == 1)
+}
+
 /// Rewrite a `full` grant to a custom grant with exactly `allow_tools` (nothing to ask, no ask
 /// timeout); false when the grant is no longer `full`.
 pub async fn convert_full_to_custom(
     conn: &mut sqlx::PgConnection,
     id: Uuid,
     allow_tools: &[String],
+    ask_tools: &[String],
 ) -> Result<bool, DbError> {
     Ok(sqlx::query(
-        "UPDATE grants SET mode = 'custom', allow_tools = $2, ask_tools = '{}', \
+        "UPDATE grants SET mode = 'custom', allow_tools = $2, ask_tools = $3, \
          ask_timeout_secs = NULL, role_id = NULL, ask_changes = NULL, updated_at = now() \
          WHERE id = $1 AND mode = 'full'",
     )
     .bind(id)
     .bind(allow_tools)
+    .bind(ask_tools)
     .execute(conn)
     .await?
     .rows_affected()

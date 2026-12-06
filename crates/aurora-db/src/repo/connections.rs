@@ -343,6 +343,19 @@ pub async fn lock_for_update<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result
     Ok(())
 }
 
+/// `(id, app_id)` of every connection of the given apps, any organization, scope and status.
+pub async fn ids_of_apps(
+    conn: &mut sqlx::PgConnection,
+    app_ids: &[String],
+) -> Result<Vec<(Uuid, String)>, DbError> {
+    Ok(
+        sqlx::query_as("SELECT id, app_id FROM app_connections WHERE app_id = ANY($1) ORDER BY id")
+            .bind(app_ids)
+            .fetch_all(conn)
+            .await?,
+    )
+}
+
 /// (P5-UX-11, C-990) Sets an organization account's limit and, with it, the `access` the gateway
 /// enforces (`read` for `read`, `write` otherwise). Only organization-scoped rows are touched.
 pub async fn set_limit<'e, E: PgExecutor<'e>>(
