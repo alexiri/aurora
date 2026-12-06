@@ -73,6 +73,14 @@ pub struct ToolRoute {
     /// the server asked are answered as errors instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_server_actions: Option<OwnServerActions>,
+    /// (P6-GL2-2, SEC-200) With `graphql`: the route takes only a document read for certain as
+    /// one operation of one top-level field named here (the alias is ignored).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql_fields: Option<Vec<String>>,
+    /// (P6-GL2-2, SEC-204) Member names removed at every depth of a successful JSON answer, for
+    /// every caller (after `answer_shape`, when both are declared).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_drop: Option<Vec<String>>,
 }
 
 /// Entries of the list `list` of an answer hold named requests to make next, under `actions`,

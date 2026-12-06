@@ -206,6 +206,10 @@ pub struct App {
     /// refused (and no change to the package's snapshot hash).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refuse: Option<Refuse>,
+    /// (P6-GL2-2, SEC-203) Presets of tools, narrowest first; absent = none (and no change to
+    /// the package's snapshot hash).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<Role>,
 }
 
 /// `apps[].library` (phase 4, P4-GSL, D-149, SEC-84): three `GET` templates, a repository
@@ -1065,13 +1069,48 @@ pub struct ToolItem {
     /// snapshot hash). A gateway that does not know this key refuses the snapshot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<ToolRoute>,
+    /// (P6-GL2-2, SEC-202) `off`: no whole-connection allow covers the tool; only a rule that
+    /// names it allows it. Absent = covered as any tool (and no change to the snapshot hash).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<ToolDefault>,
+    /// (P6-GL2-2) The tool takes what no named route could be, after every other tool of its
+    /// group, and nothing a named route nearly matched.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fallback: bool,
+    /// (P6-GL2-2) Tool ids of the previous version this tool absorbs (the conversion of grants).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<String>,
+    /// (P6-GL2-2, SEC-204) As a route's `answer_drop`, for every route of the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_drop: Option<Vec<String>>,
 }
 
-/// (P5-TOOLASK, C-1042) The values of a tool's `approval`; only `ask` exists.
+/// (P6-GL2-2) The only value of a tool's `default`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolDefault {
+    Off,
+}
+
+/// (P5-TOOLASK, C-1042; P6-GL2-2) The values of a tool's `approval`: `ask` is the package's
+/// default that a rule can override; `always` holds every request, also under a rule that names
+/// the tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ToolDefaultApproval {
     Ask,
+    Always,
+}
+
+/// (P6-GL2-2, SEC-203) A preset a person picks instead of ticking tools: tools only, never
+/// routes, ordered from the narrowest to the widest by [`App::roles`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Role {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub tools: Vec<String>,
 }
 
 /// `apps[].grants` (phase 4, P4-GRANTS, D-123, SEC-67): restrictions that only tighten.
@@ -1120,6 +1159,10 @@ pub struct Approval {
     /// the package's snapshot hash. A gateway that does not know this key refuses the snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_warnings: Option<crate::manifest::FileWarnings>,
+    /// (P6-GL2-2, SEC-201) A raw card: for a request no route describes. It shows the method,
+    /// the decoded path, the query as sent and the body whole; it has no other keys.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub raw: bool,
 }
 
 /// (P6-CARD-3) One declared context hint.

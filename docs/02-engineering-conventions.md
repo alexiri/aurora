@@ -214,6 +214,7 @@ overridden by the named configuration key (`15`).
 | `APPROVAL_EMAIL_PER_USER_HOUR` | (phase 2, RFE-011a) 20 e-mails per user per hour (rest digested) | — | 07 |
 | `APPROVAL_DECIDE_IDS_MAX` | (phase 6, FIX-331, D-555) 1,000 approvals named as seen in one decision | — | 07 |
 | `TOOL_ROUTES_MAX` | (phase 6, P6-GL2-1) 64 routes per tool of an app package (was 16 as a local constant of the linter) | — | 09 |
+| `REFUSE_PATHS_MAX` | (phase 6, P6-GL2-2) 256 entries of an app's `refuse.paths` (the other `refuse` lists keep 8) | — | 09 |
 | `APPROVAL_BODY_PEEK` | 16 KiB | — | 06 |
 | `APPROVAL_WHOLE_BODY_PEEK` | (phase 6, FIX-331 review, D-555) 256 KiB of the body read for a card that shows a body value `whole`; a longer body is refused | — | 06 |
 | `CONDITION_BODY_BUFFER` | 256 KiB (4 KiB–8 MiB) | `gateway.condition_body_bytes` | 07 |
