@@ -1025,7 +1025,7 @@ async fn send_hdr(env: &Env, method: &str, path: &str, extra: &str, body: &str) 
 
 const JSON_HDR: &str = "Content-Type: application/json\r\n";
 
-async fn decide_row(pool: &sqlx::PgPool, id: Uuid, status: &str, ws: Uuid) {
+pub(crate) async fn decide_row(pool: &sqlx::PgPool, id: Uuid, status: &str, ws: Uuid) {
     sqlx::query(
         "UPDATE approvals SET status=$2, decided_at=now() WHERE id=$1 AND status='pending'",
     )

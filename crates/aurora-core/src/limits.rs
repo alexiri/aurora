@@ -529,6 +529,11 @@ pub const CARD_BLOCK_INDENT_MAX: usize = 80;
 /// so the commit message keeps room. A longer commit is refused where asked about, never cut:
 /// a person cannot read more before deciding, and `git push` carries large changes.
 pub const CARD_COMMIT_ACTIONS_MAX: u32 = 100;
+/// (P6-GL2-3) The most of a `git push` request's body, after decoding, that the gateway reads to
+/// find the list of ref updates; a list that does not end inside it is not read for certain.
+pub const PUSH_UPDATES_PREFIX_MAX: usize = 64 * KIB;
+/// (P6-GL2-3) The most refs a push card lists, one line each; a held push naming more is refused.
+pub const CARD_PUSH_REFS_MAX: u32 = 50;
 /// The most named inputs a card lists, one line each (the `inputs` decoder): what the server
 /// that declares it starts a workflow with. More is refused where asked about, never cut.
 pub const CARD_INPUTS_MAX: u32 = 25;
@@ -1134,6 +1139,8 @@ mod tests {
         assert_eq!(EVAL_JUDGE_MAX_TOKENS, 512);
         assert_eq!(EVAL_JUDGE_INPUT_MAX, 8192);
         assert_eq!(EVAL_RATIONALE_CHARS, 300);
+        assert_eq!(PUSH_UPDATES_PREFIX_MAX, 64 * 1024);
+        assert_eq!(CARD_PUSH_REFS_MAX, 50);
         assert_eq!(SSH_CERT_TTL, Duration::from_secs(900));
         assert_eq!(SSH_MINTS_PER_USER_AGENT_HOUR, 30);
         const { assert!(CONDITION_BODY_BUFFER_MIN <= CONDITION_BODY_BUFFER) };

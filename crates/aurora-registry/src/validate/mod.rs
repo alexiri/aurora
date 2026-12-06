@@ -1570,6 +1570,7 @@ fn lookup_rules(
                 Source::Method { .. }
                 | Source::PathFrom { .. }
                 | Source::Repository
+                | Source::PushUpdates
                 | Source::TailSegment { .. }
                 | Source::Words { .. } => cx.v(
                     "lookup_var_source",
@@ -1757,6 +1758,7 @@ fn find_rules(
         | Source::Method { .. }
         | Source::PathFrom { .. }
         | Source::Repository
+        | Source::PushUpdates
         | Source::TailSegment { .. }
         | Source::Words { .. } => false,
     };

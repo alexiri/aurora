@@ -1321,6 +1321,9 @@ pub enum Source {
     },
     /// (FIX-343) The repository the path addresses ([`crate::manifest::repository`]).
     Repository,
+    /// (P6-GL2-3, SEC-199) The branches and tags a `git push` changes, one line each, read by
+    /// the gateway from the push's update list (a card of a `git: push` route only).
+    PushUpdates,
     /// (FIX-343) The path segment at the `{}` of `tail`, for a path that ends so.
     TailSegment {
         tail: String,

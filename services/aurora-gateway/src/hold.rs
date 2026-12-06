@@ -49,6 +49,9 @@ pub struct SummaryRequest<'a> {
     pub lookups: &'a aurora_summary::template::LookupResults,
     /// (P6-CARD-3) The values of the request's context header (`hygiene`), for lookups only.
     pub hints: &'a aurora_summary::template::Hints,
+    /// (P6-GL2-3) The push's update list, read for the matching; `None` for a request that is
+    /// not a push of a route with `push_updates`.
+    pub push: Option<&'a aurora_policy::push::PushUpdates>,
 }
 
 /// (P6-CARD-1) The reads the tool's card asks for, planned from the request: nothing is sent
@@ -94,6 +97,7 @@ pub fn plan_card_lookups(
             raw_path: r.raw_path,
             lookups: r.lookups,
             hints: r.hints,
+            push: r.push,
         },
     )
 }
@@ -333,6 +337,7 @@ fn with_input<T>(
         raw_path: r.raw_path,
         lookups: r.lookups,
         hints: r.hints,
+        push: r.push,
     })
 }
 

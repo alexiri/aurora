@@ -53,6 +53,7 @@ fn render(r: &Request<'_>) -> (ApprovalSummary, Option<Unshown>) {
         raw_path: r.path,
         lookups: &r.lookups,
         hints: aurora_summary::template::no_hints(),
+        push: None,
     };
     (summarize(approval, &inp), unshown(approval, &inp))
 }

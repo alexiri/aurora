@@ -390,6 +390,85 @@ apps:
     }
 }
 
+/// (P6-GL2-3, SEC-199) The dry run of a push names the route by the update list in the body, as
+/// the gateway does: a delete or a list it cannot read is the stricter route, the discovery and
+/// a plain push the milder one.
+#[tokio::test]
+async fn simulate_a_push_names_the_route_by_its_update_list() {
+    let h = Harness::new().await;
+    let a = setup(&h).await;
+    let manifest = r#"package: { id: forge, version: 1.0.0, contract: 1, min_core: 0.1.0, publisher: acme, name: F }
+apps:
+  - about: { id: forge_app, name: Forge }
+    credentials: [ { name: api_token, secret: true } ]
+    connect:
+      - id: keys
+        kind: fields
+        fields: [ { name: api_token, label: T, type: secret, required: true } ]
+    tools:
+      write:
+        items:
+          - id: change_code
+            name: Change code
+            description: Push branches and new tags
+            host: forge.test.example
+            path: "/**"
+            methods: [GET, POST]
+            routes:
+              - { id: push_plain, path: "/*/*/**", methods: [GET, POST], git: push, push_updates: plain }
+          - id: delete_or_overwrite
+            name: Delete or overwrite
+            description: Delete a branch or tag, or move a tag
+            host: forge.test.example
+            path: "/**"
+            methods: [POST]
+            routes:
+              - { id: push_destructive, path: "/*/*/**", methods: [POST], git: push, push_updates: destructive_or_unreadable }
+    approvals:
+      push_plain: { title: Change code, fields: [{ label: Branches and tags, source: push_updates }] }
+      push_destructive: { title: Delete or overwrite, fields: [{ label: Branches and tags, source: push_updates }] }
+    hosts:
+      - match: { host: forge.test.example }
+        inject:
+          - bearer: "{credentials.api_token}"
+"#;
+    let v = a.upload_with(manifest, &[]).await;
+    let v = if v["status"] == "pending_approval" {
+        a.act(&v["id"], "approve").await.1
+    } else {
+        v
+    };
+    assert_eq!(v["status"], "active", "{v}");
+    let w = world(&h).await;
+    let z = "0".repeat(40);
+    let (o, n) = ("1".repeat(40), "2".repeat(40));
+    let pkt = |d: String| format!("{:04x}{d}", d.len() + 4);
+    let list = |old: &str, new: &str, name: &str| {
+        format!("{}0000", pkt(format!("{old} {new} {name}\0report-status")))
+    };
+    let url = "https://forge.test.example/o/r.git/git-receive-pack";
+    for (body, route) in [
+        (list(&z, &o, "refs/heads/new"), "push_plain"),
+        (list(&o, &n, "refs/heads/main"), "push_plain"),
+        (list(&z, &o, "refs/tags/v1"), "push_plain"),
+        ("0000".to_owned(), "push_plain"),
+        (list(&o, &z, "refs/heads/gone"), "push_destructive"),
+        (list(&o, &n, "refs/tags/v1"), "push_destructive"),
+        ("garbage".to_owned(), "push_destructive"),
+    ] {
+        let v = w.sim("POST", url, Some(body.as_str())).await;
+        assert_eq!(v["app"]["route_id"], route, "{body:?}: {v}");
+    }
+    let v = w
+        .sim(
+            "GET",
+            "https://forge.test.example/o/r.git/info/refs?service=git-receive-pack",
+            None,
+        )
+        .await;
+    assert_eq!(v["app"]["route_id"], "push_plain", "{v}");
+}
+
 #[tokio::test]
 async fn simulate_without_an_app_is_unchanged() {
     let h = Harness::new().await;

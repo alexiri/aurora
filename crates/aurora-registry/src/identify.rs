@@ -526,6 +526,78 @@ fn git_is(kind: GitKind, op: Option<aurora_policy::GitOp>) -> bool {
     )
 }
 
+/// (P6-GL2-3, SEC-199) The request is the discovery of a push: a `GET` of `info/refs`. It carries
+/// no update and changes no ref.
+#[must_use]
+pub fn is_push_discovery(method: &str, path: &str) -> bool {
+    method.eq_ignore_ascii_case("GET") && path.ends_with("/info/refs")
+}
+
+/// (P6-GL2-3, SEC-199) The update list of a push request as the gateway reads it, from the
+/// buffered start of the body. Only a `POST` has one; every other request, one with several
+/// `Content-Type` headers and one whose `Content-Encoding` is several is not read for certain.
+/// This is the one reading: the matching, the card and the simulator all call it.
+#[must_use]
+pub fn read_push(
+    method: &str,
+    headers: &[(&str, &str)],
+    body_prefix: &[u8],
+    truncated: bool,
+) -> aurora_policy::push::PushUpdates {
+    if !method.eq_ignore_ascii_case("POST") {
+        return aurora_policy::push::PushUpdates::Unreadable;
+    }
+    let mut types = headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("content-type"));
+    let content_type = match (types.next(), types.next()) {
+        (Some((_, v)), None) => Some(*v),
+        _ => None,
+    };
+    let encodings: Vec<&str> = headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("content-encoding"))
+        .map(|(_, v)| *v)
+        .collect();
+    let joined = (!encodings.is_empty()).then(|| encodings.join(","));
+    aurora_policy::push::read_push_updates(content_type, joined.as_deref(), body_prefix, truncated)
+}
+
+/// (P6-GL2-3) The update list a push's card shows: the list [`read_push`] gives, and for the
+/// discovery of a push (which carries none and changes nothing) the empty list read for certain.
+#[must_use]
+pub fn push_list_for_card(
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body_prefix: &[u8],
+    truncated: bool,
+) -> aurora_policy::push::PushUpdates {
+    if is_push_discovery(method, path) {
+        return aurora_policy::push::PushUpdates::Read { commands: vec![] };
+    }
+    read_push(method, headers, body_prefix, truncated)
+}
+
+/// (P6-GL2-3) Some route of the app with `push_updates` may take the request: a push (a `POST`
+/// to a path git calls receive-pack, or its discovery) the app serves. The gateway then buffers
+/// the start of the body, enough to read the update list.
+pub fn needs_push_body(
+    m: &AppMatch<'_>,
+    host: &str,
+    port: u16,
+    path: &str,
+    query: Option<&str>,
+    method: &str,
+) -> bool {
+    aurora_policy::git::classify(path, query) == Some(aurora_policy::GitOp::Push)
+        && method.eq_ignore_ascii_case("POST")
+        && routes(m.app).any(|r| {
+            r.push_updates().is_some()
+                && serves_route(m.app, m.instance, &r, host, port, path, method)
+        })
+}
+
 /// A GraphQL-tagged tool, a tool with a `form` parameter condition (Q8, D-124), or a tool with
 /// a declared body shape (the gateway checks the whole body) may match: the body prefix is
 /// needed to classify or to check. Other requests are unaffected.
@@ -709,6 +781,12 @@ fn route_conditions_hold(r: &RouteRef<'_>, q: &RequestInput<'_>) -> bool {
     let git = aurora_policy::git::classify(q.path, q.query);
     route_conditions_hold_but_body(r, q)
         && r.git().is_none_or(|k| git_is(k, git))
+        && r.push_updates().is_none_or(|k| {
+            k.takes(
+                is_push_discovery(q.method, q.path),
+                &read_push(q.method, q.headers, q.body_prefix, q.truncated),
+            )
+        })
         && r.when_body()
             .is_none_or(|w| w.holds(q.body_prefix, q.truncated))
 }

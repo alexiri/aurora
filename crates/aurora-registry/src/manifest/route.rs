@@ -81,6 +81,36 @@ pub struct ToolRoute {
     /// every caller (after `answer_shape`, when both are declared).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_drop: Option<Vec<String>>,
+    /// (P6-GL2-3, SEC-199) With `git: push`: the route takes the pushes whose update list is of
+    /// this kind (see [`PushUpdatesKind`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_updates: Option<PushUpdatesKind>,
+}
+
+/// (P6-GL2-3, SEC-199) Which pushes a `git: push` route takes, by the list of ref updates the
+/// push asks for. Two routes of an app and host, one of each kind, share all pushes between
+/// two tools, so no push is without a tool and none has two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PushUpdatesKind {
+    /// A list read for certain with no delete and no update of a tag, and the discovery request.
+    Plain,
+    /// A `POST` whose list has a delete or an update of a tag, or is not read for certain.
+    DestructiveOrUnreadable,
+}
+
+impl PushUpdatesKind {
+    /// Whether a request of this kind is the route's. `discovery`: a `GET` of `info/refs`
+    /// (carries no update). Every other request, and any doubt, belongs to the stricter kind:
+    /// the two kinds exclude each other, so the order the routes are declared in decides nothing.
+    #[must_use]
+    pub fn takes(self, discovery: bool, updates: &aurora_policy::push::PushUpdates) -> bool {
+        let plain = discovery || updates.is_plain();
+        match self {
+            Self::Plain => plain,
+            Self::DestructiveOrUnreadable => !plain,
+        }
+    }
 }
 
 /// Entries of the list `list` of an answer hold named requests to make next, under `actions`,
@@ -286,6 +316,12 @@ impl<'a> RouteRef<'a> {
             Some(r) => r.git,
             None => self.tool.git,
         }
+    }
+
+    /// (P6-GL2-3) The kind of push the route takes; only a route of `routes` declares one.
+    #[must_use]
+    pub fn push_updates(&self) -> Option<PushUpdatesKind> {
+        self.route.and_then(|r| r.push_updates)
     }
 
     #[must_use]

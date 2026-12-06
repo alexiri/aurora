@@ -195,8 +195,19 @@ fn reach_covers(wide: &RouteRef<'_>, narrow: &RouteRef<'_>) -> bool {
         (Some(w), Some(n)) => n.iter().all(|f| w.contains(f)),
         (Some(_), None) => false,
     };
+    // (P6-GL2-3, SEC-199) A route with no `push_updates` takes every push; one with it, the
+    // pushes of that kind only. Dropped, or from the stricter to the milder kind, is wider.
+    let pushes = match (
+        wide.route.and_then(|r| r.push_updates),
+        narrow.route.and_then(|r| r.push_updates),
+    ) {
+        (None, _) => true,
+        (Some(w), Some(n)) => w == n,
+        (Some(_), None) => false,
+    };
     let (wm, nm) = (wide.methods(), narrow.methods());
     fields
+        && pushes
         && wide.host().eq_ignore_ascii_case(narrow.host())
         && path(wide).covers(&path(narrow))
         && we.as_deref().is_none_or(|w| {
@@ -556,6 +567,8 @@ const _: fn(&ToolRoute, &WhenBody, &AnswerShape) = |route, when, shape| {
         answer_drop: _,
         // What it takes of a GraphQL document: `reach_covers`.
         graphql_fields: _,
+        // What it takes of a push: `reach_covers`.
+        push_updates: _,
     } = route;
     let WhenBody {
         member: _,

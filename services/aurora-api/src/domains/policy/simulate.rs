@@ -579,13 +579,21 @@ pub async fn run(
     });
 
     let body = req.body.unwrap_or_default().into_bytes();
-    let limit = aurora_core::limits::CONDITION_BODY_BUFFER;
+    // (P6-GL2-3) A push to a receive-pack path: the body is a push's update list, read as the
+    // gateway reads it (same limit, same media type a git client sends).
+    let is_push = path.ends_with("/git-receive-pack");
+    let mut limit = aurora_core::limits::CONDITION_BODY_BUFFER;
+    if is_push {
+        limit = limit.max(aurora_core::limits::PUSH_UPDATES_PREFIX_MAX);
+    }
     let truncated = body.len() > limit;
     let body_prefix: Vec<u8> = body.into_iter().take(limit).collect();
     // The simulation carries no headers; a body is assumed to be what a client sends with it: JSON
     // when it looks like JSON, a form otherwise (a `params` form condition reads the content type).
     let content_type = if body_prefix.is_empty() {
         None
+    } else if is_push {
+        Some(aurora_policy::push::RECEIVE_PACK_REQUEST)
     } else if matches!(body_prefix.first(), Some(b'{' | b'[')) {
         Some("application/json")
     } else {

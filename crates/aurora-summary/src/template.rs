@@ -8,6 +8,7 @@ use crate::block::{self, BlockText, Budget, unseen};
 use crate::{ApprovalSummary, SummaryField, SummarySource, TOO_LONG, TextBlock};
 use aurora_core::limits::{CARD_FIND_VALUES_MAX, SUMMARY_TEXT_MAX, SUMMARY_VALUE_MAX};
 use aurora_policy::json::{self, Lookup, Node};
+use aurora_policy::push::{PushUpdates, RefKind};
 use aurora_registry::manifest::lookup::{HINT_PREFIX, HeadingPart, Piece, parse_heading};
 use aurora_registry::manifest::{
     Approval, Decoder, FilePath, FileWarnings, Find, GraphqlSelect, Inject, LookupVar, Source,
@@ -64,6 +65,56 @@ pub struct Input<'a> {
     /// `get` uses a value only when it matches the hint's declared pattern, and no card shows
     /// one.
     pub hints: &'a Hints,
+    /// (P6-GL2-3, SEC-199) The update list of a `git push`, as the gateway read it for the
+    /// matching (`aurora_registry::identify::read_push`); `None` for a request that is not one.
+    /// The `push_updates` source shows it; the engine never reads the body for it.
+    pub push: Option<&'a PushUpdates>,
+}
+
+/// The fixed last line of a push card.
+pub const PUSH_FIXED_LINE: &str = "A forced update looks like any update; no file is shown.";
+
+/// (P6-GL2-3, SEC-199) The lines a push card lists: one per command in the list's order, then
+/// the fixed line. A list not read for certain (or none given) says so instead of the
+/// commands. Names are as pushed: they hold no character that could mislead (the reader
+/// refuses a name that does).
+#[must_use]
+pub fn push_lines(push: Option<&PushUpdates>) -> Vec<String> {
+    let mut lines: Vec<String> = match push {
+        Some(PushUpdates::Read { commands }) if commands.is_empty() => {
+            vec!["No branch or tag is changed.".to_owned()]
+        }
+        Some(PushUpdates::Read { commands }) => commands
+            .iter()
+            .map(|c| match c.kind {
+                RefKind::Create => format!("created {}", c.name),
+                RefKind::Delete => format!("deleted {}", c.name),
+                RefKind::Update if c.is_tag() => format!("moved {} to another commit", c.name),
+                RefKind::Update => format!("updated {}", c.name),
+            })
+            .collect(),
+        Some(PushUpdates::Unreadable) | None => {
+            vec!["The branches and tags this push changes could not be read.".to_owned()]
+        }
+    };
+    lines.push(PUSH_FIXED_LINE.to_owned());
+    lines
+}
+
+/// (P6-GL2-3) How many refs the card of `a` would list, when it has a `push_updates` field and
+/// the list was read for certain: a list that could not be read is not counted.
+fn push_refs(a: &Approval, inp: &Input<'_>) -> Option<usize> {
+    if !a
+        .fields
+        .iter()
+        .any(|f| matches!(f.source, Source::PushUpdates) && on_card(f, inp))
+    {
+        return None;
+    }
+    match inp.push {
+        Some(PushUpdates::Read { commands }) => Some(commands.len()),
+        _ => None,
+    }
 }
 
 /// (P6-CARD-3) The context hints of a request.
@@ -916,6 +967,8 @@ pub enum Unshown {
     /// (P6-GL2-2) A raw card's request has a body the card cannot show whole (a form, a
     /// multipart or compressed body, a repeated member name, one too long): why.
     BodyRefused(&'static str),
+    /// (P6-GL2-3, SEC-199) A push's card would list more refs than a card lists: how many.
+    TooManyRefs(usize),
 }
 
 /// (FIX-331 review) Whether one of the entry's `whole` body values is read the way the receiver
@@ -952,6 +1005,11 @@ pub fn reads_whole_body(a: &Approval) -> bool {
 pub fn unshown(a: &Approval, inp: &Input<'_>) -> Option<Unshown> {
     if a.raw {
         return raw_card(a, inp).1;
+    }
+    if let Some(n) = push_refs(a, inp)
+        && n > aurora_core::limits::CARD_PUSH_REFS_MAX as usize
+    {
+        return Some(Unshown::TooManyRefs(n));
     }
     if !a.fields.iter().any(|f| f.whole) {
         return None;
@@ -1026,6 +1084,19 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
                         SummaryField::line(row.label, format!("not verified: {}", why.text()))
                     }
                 });
+            }
+            continue;
+        }
+        // (P6-GL2-3, SEC-199) The branches and tags of a push, one line each and the fixed
+        // line, shown as one block: all of them, or the card is refused (`unshown`).
+        if matches!(f.source, Source::PushUpdates) {
+            let text = block::block_text(&push_lines(inp.push).join("\n"));
+            if room.take(&text.text) {
+                hidden |= text.hidden;
+                fields.push(block_field(f.label.clone(), text, None));
+            } else {
+                unshown.get_or_insert_with(|| Unshown::TooLong(f.label.clone()));
+                fields.push(SummaryField::line(f.label.clone(), TOO_LONG));
             }
             continue;
         }
@@ -2066,6 +2137,8 @@ fn source_value(s: &Source, inp: &Input<'_>) -> Option<String> {
         // The repository and object names are no secrets, however long: the approver reads
         // them as they are sent.
         Source::Repository => repository(inp.raw_path),
+        // Built by `summarize` from the update list the gateway read.
+        Source::PushUpdates => None,
         Source::TailSegment {
             tail,
             name_or_number,
@@ -2526,6 +2599,7 @@ mod tests {
                 raw_path: path,
                 lookups: no_lookups(),
                 hints: no_hints(),
+                push: None,
             },
         )
     }
@@ -3017,6 +3091,7 @@ mod tests {
                 raw_path: "/x/KEY-7",
                 lookups: no_lookups(),
                 hints: no_hints(),
+                push: None,
             },
         )
         .link
@@ -3111,6 +3186,7 @@ mod tests {
                 raw_path: "/api/v4/projects/42/merge_requests/3/notes",
                 lookups: no_lookups(),
                 hints: no_hints(),
+                push: None,
             },
         )
     }
@@ -3318,6 +3394,7 @@ mod tests {
             raw_path: path,
             lookups: no_lookups(),
             hints: no_hints(),
+            push: None,
         };
         (summarize(&a, &inp), unshown(&a, &inp))
     }
@@ -3450,6 +3527,103 @@ mod tests {
         );
     }
 
+    fn push_card(push: Option<&PushUpdates>) -> (ApprovalSummary, Option<Unshown>) {
+        let a: Approval = serde_json::from_value(json!({"title":"Push","fields":[
+            {"label":"Repository","source":"repository"},
+            {"label":"Branches and tags","source":"push_updates"}]}))
+        .unwrap();
+        let hdr = |_: &str| None;
+        let inp = Input {
+            method: "POST",
+            host: "git.example.org",
+            base_path: None,
+            path: "/o/r.git/git-receive-pack",
+            query: None,
+            header: &hdr,
+            body_prefix: b"",
+            truncated: false,
+            declared_hosts: &["git.example.org"],
+            web_hosts: &[],
+            injected_headers: &[],
+            raw_path: "/o/r.git/git-receive-pack",
+            lookups: no_lookups(),
+            hints: no_hints(),
+            push,
+        };
+        (summarize(&a, &inp), unshown(&a, &inp))
+    }
+
+    fn rc(kind: RefKind, name: &str) -> aurora_policy::push::RefCommand {
+        let z = "0".repeat(40);
+        let a = "1".repeat(40);
+        let b = "2".repeat(40);
+        let (old, new) = match kind {
+            RefKind::Create => (z, a),
+            RefKind::Delete => (a, z),
+            RefKind::Update => (a, b),
+        };
+        aurora_policy::push::RefCommand {
+            kind,
+            name: name.to_owned(),
+            old,
+            new,
+        }
+    }
+
+    /// (P6-GL2-3, SEC-199) The push card: one line per command in order, a moved tag said so,
+    /// the fixed line last; an unreadable list says so; the probe changes nothing; more refs
+    /// than a card lists are refused (never cut), an unreadable list is not counted.
+    #[test]
+    fn a_push_card_lists_every_ref_and_the_fixed_line() {
+        let list = PushUpdates::Read {
+            commands: vec![
+                rc(RefKind::Create, "refs/heads/new"),
+                rc(RefKind::Update, "refs/heads/main"),
+                rc(RefKind::Delete, "refs/heads/old"),
+                rc(RefKind::Create, "refs/tags/v1"),
+                rc(RefKind::Update, "refs/tags/v1"),
+            ],
+        };
+        let (s, un) = push_card(Some(&list));
+        assert!(un.is_none());
+        assert_eq!(
+            val(&s, "Branches and tags").unwrap(),
+            "created refs/heads/new\nupdated refs/heads/main\ndeleted refs/heads/old\n\
+             created refs/tags/v1\nmoved refs/tags/v1 to another commit\n\
+             A forced update looks like any update; no file is shown."
+        );
+        assert!(val(&s, "Repository").is_some());
+        let (s, _) = push_card(Some(&PushUpdates::Unreadable));
+        assert_eq!(
+            val(&s, "Branches and tags").unwrap(),
+            "The branches and tags this push changes could not be read.\n\
+             A forced update looks like any update; no file is shown."
+        );
+        let (s, _) = push_card(Some(&PushUpdates::Read { commands: vec![] }));
+        assert!(
+            val(&s, "Branches and tags")
+                .unwrap()
+                .starts_with("No branch or tag is changed.\n")
+        );
+        let max = aurora_core::limits::CARD_PUSH_REFS_MAX as usize;
+        let many = |n: usize| PushUpdates::Read {
+            commands: (0..n)
+                .map(|i| rc(RefKind::Create, &format!("refs/heads/b{i}")))
+                .collect(),
+        };
+        let (s, un) = push_card(Some(&many(max)));
+        assert!(un.is_none(), "{un:?}");
+        assert_eq!(
+            val(&s, "Branches and tags").unwrap().lines().count(),
+            max + 1
+        );
+        assert_eq!(
+            push_card(Some(&many(max + 1))).1,
+            Some(Unshown::TooManyRefs(max + 1))
+        );
+        assert_eq!(push_card(Some(&PushUpdates::Unreadable)).1, None);
+    }
+
     #[test]
     fn sanitized_and_clamped() {
         let s = run(
@@ -3492,6 +3666,7 @@ mod tests {
                 raw_path: "/x",
                 lookups: no_lookups(),
                 hints: no_hints(),
+                push: None,
             };
             (summarize(&a, &inp), unshown(&a, &inp))
         };
@@ -3556,6 +3731,7 @@ mod tests {
                 raw_path: "/x",
                 lookups: no_lookups(),
                 hints: no_hints(),
+                push: None,
             };
             (summarize(&a, &inp), unshown(&a, &inp))
         };
@@ -3597,6 +3773,7 @@ mod tests {
             raw_path: "/x",
             lookups: no_lookups(),
             hints: no_hints(),
+            push: None,
         };
         assert_eq!(unshown(&a, &inp), Some(Unshown::TooLong("Message".into())));
         assert!(val(&summarize(&a, &inp), "Message").is_none());

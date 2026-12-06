@@ -23,6 +23,7 @@ mod manifests;
 mod own_server;
 mod package_text;
 mod packages;
+mod push_routes;
 mod route_ids;
 mod routes;
 mod secret_link;

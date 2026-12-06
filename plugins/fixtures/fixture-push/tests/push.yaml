@@ -1,0 +1,157 @@
+- name: the discovery of a push is Change code and changes nothing
+  connection: { credentials: { token: "tk" } }
+  request: { method: GET, url: "https://git.forge.example.test/o/r.git/info/refs?service=git-receive-pack" }
+  expect:
+    app: forge-demo
+    tool: change_code
+    upstream: { headers: { authorization: "Bearer tk" } }
+    summary:
+      fields:
+        Branches and tags: "No branch or tag is changed.\nA forced update looks like any update; no file is shown."
+- name: the probe of a large push is Change code and says nothing is changed
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "0000"
+  expect:
+    app: forge-demo
+    tool: change_code
+    summary:
+      title: Change code
+      fields:
+        Branches and tags: "No branch or tag is changed.\nA forced update looks like any update; no file is shown."
+- name: a create is Change code
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00720000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/new\0report-status0000"
+  expect:
+    app: forge-demo
+    tool: change_code
+    summary:
+      title: Change code
+      fields:
+        Branches and tags: "created refs/heads/new\nA forced update looks like any update; no file is shown."
+- name: an update is Change code
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00731111111111111111111111111111111111111111 2222222222222222222222222222222222222222 refs/heads/main\0report-status0000"
+  expect:
+    app: forge-demo
+    tool: change_code
+    summary:
+      fields:
+        Branches and tags: "updated refs/heads/main\nA forced update looks like any update; no file is shown."
+- name: a delete is Delete or overwrite
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00731111111111111111111111111111111111111111 0000000000000000000000000000000000000000 refs/heads/gone\0report-status0000"
+  expect:
+    app: forge-demo
+    tool: delete_or_overwrite
+    summary:
+      title: Delete or overwrite
+      fields:
+        Branches and tags: "deleted refs/heads/gone\nA forced update looks like any update; no file is shown."
+- name: a tag created is Change code
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00700000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/tags/v1\0report-status0000"
+  expect:
+    app: forge-demo
+    tool: change_code
+    summary:
+      fields:
+        Branches and tags: "created refs/tags/v1\nA forced update looks like any update; no file is shown."
+- name: a tag moved is Delete or overwrite
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00701111111111111111111111111111111111111111 2222222222222222222222222222222222222222 refs/tags/v1\0report-status0000"
+  expect:
+    app: forge-demo
+    tool: delete_or_overwrite
+    summary:
+      fields:
+        Branches and tags: "moved refs/tags/v1 to another commit\nA forced update looks like any update; no file is shown."
+- name: a name that only looks like a tag is a branch
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00750000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/tags/x\0report-status0000"
+  expect: { app: forge-demo, tool: change_code }
+- name: a mixed push with one delete is Delete or overwrite
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00700000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/a\0report-status00621111111111111111111111111111111111111111 0000000000000000000000000000000000000000 refs/heads/b0000"
+  expect:
+    app: forge-demo
+    tool: delete_or_overwrite
+    summary:
+      fields:
+        Branches and tags: "created refs/heads/a\ndeleted refs/heads/b\nA forced update looks like any update; no file is shown."
+- name: a signed push is never read and takes the stricter tool though it only creates a branch
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "001bpush-cert\0report-status001bcertificate version 0.100620000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/a0011push-cert-end0000"
+  expect:
+    app: forge-demo
+    tool: delete_or_overwrite
+    summary:
+      fields:
+        Branches and tags: "The branches and tags this push changes could not be read.\nA forced update looks like any update; no file is shown."
+- name: a list that does not end in the buffered bytes is the stricter tool
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+    body: "00720000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/new\0report-status"
+    body_truncated: true
+  expect: { app: forge-demo, tool: delete_or_overwrite }
+- name: an encoding the gateway does not read is the stricter tool
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request, content-encoding: br }
+    body: "00720000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/new\0report-status0000"
+  expect: { app: forge-demo, tool: delete_or_overwrite }
+- name: another media type is the stricter tool
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/octet-stream }
+    body: "00720000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/new\0report-status0000"
+  expect: { app: forge-demo, tool: delete_or_overwrite }
+- name: a push with no body is the stricter tool
+  connection: { credentials: { token: "tk" } }
+  request:
+    method: POST
+    url: "https://git.forge.example.test/o/r.git/git-receive-pack"
+    headers: { content-type: application/x-git-receive-pack-request }
+  expect: { app: forge-demo, tool: delete_or_overwrite }

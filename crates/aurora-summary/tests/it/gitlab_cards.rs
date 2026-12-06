@@ -61,6 +61,7 @@ fn card_logged_as(
         raw_path,
         lookups: aurora_summary::template::no_lookups(),
         hints: aurora_summary::template::no_hints(),
+        push: None,
     };
     (summarize(approval, &inp), unshown(approval, &inp))
 }
@@ -577,6 +578,7 @@ fn card_of_lfs(
         raw_path: path,
         lookups: aurora_summary::template::no_lookups(),
         hints: aurora_summary::template::no_hints(),
+        push: None,
     };
     (summarize(approval, &inp), unshown(approval, &inp))
 }
