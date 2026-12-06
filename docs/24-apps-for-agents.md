@@ -338,6 +338,16 @@ routes, and a vendor description of 1,300 to 2,000 operations each. The index is
   `AGENT_OPERATIONS_FILE_MAX` (512 KiB): the import **fails with the counts** when it would exceed them
   (never a silent cut), and the author narrows what the families cover or shortens the overlay. GitLab's
   is about 176 reads, the typed writes and the overlay; GitHub's about 131 reads.
+- **As built (P6-GL2-5).** `aurora plugin import-openapi <file> --app <id> --manifest <plugin.yaml>
+  [--overlay <file>] [--dir <package dir>]` writes `agent/<id>/operations.json` and prints only
+  `operations: operations.json` (no skeleton). `(-/)` is expanded in every import. Overlay entries match a
+  generated operation by method and path template (parameter names ignored); the overlay's path, id, summary,
+  parameters and the rest win; an overlay-only entry must be a named route (a fallback or refused path fails the
+  import, as does an entry no route takes that names no `route`). The generated file has `route` and no `tool`.
+  Over the limits the import fails with the counts and writes nothing. The operations-file linter applies the
+  same matcher: `agent_operations_route` (unknown route, or not of the stated `tool`), `agent_operations_fallback`
+  (stated or computed route of a fallback tool) and `agent_operations_refused` (a `refuse.paths` entry covers the
+  method and path); `api.json` carries `route` and `fallbacks` only for an app whose tools have route ids.
 - **Not in the index, by design:** a request that lands on a fallback tool still works for a person who allows
   it, through `aurora-agent call … --path` (§10a), but no operation names it.
 
