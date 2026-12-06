@@ -21,6 +21,8 @@ percent-encoding = { workspace = true }
 # park fingerprint (C-821): SHA-256, the OS CSPRNG for the salt, constant-time compare
 sha2 = { workspace = true }
 aws-lc-rs = { workspace = true }
+# A gzip push body is inflated as far as the update list needs (P6-GL2-3).
+flate2 = { workspace = true }
 
 [dev-dependencies]
 # The gateway is built with `raw_value` (through sqlx and axum), which changes how `Value`

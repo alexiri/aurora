@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 68c22051f59866fa24ef99ce02ca0187dcd2e212a1d8153121d59c6295e9a7ce # shrinks to raw = [("aa0a0a0000aaaaa0a000aaaaa00aa000a00aaa0a", "0000000000000000000000000000000000000000", "refs/tags/v.")], pack = []

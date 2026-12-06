@@ -927,6 +927,7 @@ version = "0.2.0"
 dependencies = [
  "aurora-core",
  "aws-lc-rs",
+ "flate2",
  "graphql-parser",
  "percent-encoding",
  "proptest",
