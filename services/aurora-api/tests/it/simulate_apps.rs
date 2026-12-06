@@ -297,6 +297,8 @@ async fn simulate_connection_custom_grant_matches_gateway() {
         .await;
     assert_eq!(v["verdict"], "needs_approval", "{v}");
     assert_eq!(v["app"]["tool_id"], "s3_delete_object", "{v}");
+    // (P6-GL2-1) The dry run names the route too: the tool's own id for a tool without routes.
+    assert_eq!(v["app"]["route_id"], "s3_delete_object", "{v}");
     let v = w.sim("GET", &format!("https://{S3}/"), None).await;
     assert_eq!(v["verdict"], "allow", "{v}");
 

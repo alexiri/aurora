@@ -598,6 +598,9 @@ pub struct SimApp {
     pub app_id: String,
     /// The catalogue tool the request matched; null when none did.
     pub tool_id: Option<String>,
+    /// (P6-GL2-1) The route of that tool the request took (the tool's id for a tool without
+    /// routes). Evidence only: rules and grants name the tool.
+    pub route_id: Option<String>,
 }
 
 // ---- row conversions ----

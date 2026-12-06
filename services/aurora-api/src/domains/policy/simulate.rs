@@ -592,8 +592,8 @@ pub async fn run(
         .unwrap_or_default();
     // The tool follows the winner: a tool restricted to other connect methods is not this
     // connection's (FIX-123).
-    let tool = req_app.as_ref().and_then(|r| {
-        identify::identify_tool(
+    let identified = req_app.as_ref().and_then(|r| {
+        identify::identify_route(
             &r.matched,
             &host,
             port,
@@ -606,16 +606,18 @@ pub async fn run(
             winner.and_then(|c| c.connect_method.as_deref()),
         )
     });
+    let tool = identified.map(|i| i.tool);
     let app_dto = req_app.as_ref().map(|r| SimApp {
         app_id: r.matched.entry.app_id.clone(),
         tool_id: tool.map(|t| t.id.clone()),
+        route_id: identified.map(|i| i.route_id.to_owned()),
     });
     let tool_tags = req_app
         .as_ref()
-        .map(|r| match tool {
-            Some(t) => identify::tool_tags(
+        .map(|r| match &identified {
+            Some(i) => identify::route_tags(
                 r.matched.app,
-                t,
+                i,
                 winner.filter(|c| c.app).map(|c| c.scopes.as_slice()),
             ),
             None => identify::unmatched_tags(
@@ -638,6 +640,7 @@ pub async fn run(
         truncated,
         app_id: app_dto.as_ref().map(|a| a.app_id.clone()),
         tool_id: tool.map(|t| t.id.clone()),
+        route_id: identified.map(|i| i.route_id.to_owned()),
         tool_tags,
         winning_credential: winner.map(Cand::credential),
         is_llm_host,
@@ -796,6 +799,7 @@ async fn open_lane(state: &AppState, i: OpenInput<'_>) -> Result<Simulation, Api
         truncated: false,
         app_id: None,
         tool_id: None,
+        route_id: None,
         tool_tags: Default::default(),
         winning_credential: None,
         is_llm_host: i.is_llm_host,

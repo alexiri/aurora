@@ -333,6 +333,20 @@ fn widening(w: &Widening) -> PluginWidening {
         Widening::ToolReach { app, tool, what } => {
             ("tool_reach", format!("{app}: `{tool}` {what}"))
         }
+        Widening::RouteAdded {
+            app,
+            tool,
+            route,
+            from,
+        } => (
+            "route_added",
+            match from {
+                Some(old) => format!(
+                    "{app}: `{tool}` now takes the requests of `{old}` as its route `{route}`"
+                ),
+                None => format!("{app}: `{tool}` takes a new kind of request, route `{route}`"),
+            },
+        ),
         Widening::ToolEscape { app, tool, removed } => (
             "tool_escape",
             if *removed {

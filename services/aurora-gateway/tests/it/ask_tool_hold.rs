@@ -105,14 +105,17 @@ impl PolicySource for Src {
     }
 }
 
-struct Null;
+/// Keeps the rows the gateway writes (the request log), as the real writer would receive them.
+#[derive(Default)]
+struct Null(Arc<std::sync::Mutex<Vec<aurora_db::repo::gateway::RequestLogRow>>>);
 
 #[async_trait]
 impl LogWriter for Null {
     async fn write(
         &self,
-        _rows: &[aurora_db::repo::gateway::RequestLogRow],
+        rows: &[aurora_db::repo::gateway::RequestLogRow],
     ) -> Result<(), aurora_gateway::reqlog::WriteError> {
+        self.0.lock().unwrap().extend_from_slice(rows);
         Ok(())
     }
 }
@@ -163,6 +166,8 @@ struct Env {
     proxy: SocketAddr,
     up: SocketAddr,
     pool: sqlx::PgPool,
+    log: Arc<RequestLog>,
+    logged: Arc<std::sync::Mutex<Vec<aurora_db::repo::gateway::RequestLogRow>>>,
 }
 
 /// The policy rows a test world serves: the workspace's rules, its connections and the registered instances.
@@ -277,11 +282,13 @@ async fn start_with(pool: sqlx::PgPool, snap: Value, mk: impl FnOnce(&World) -> 
         Duration::from_secs(30),
         Some(rx),
     ));
+    let logged = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = RequestLog::new(Arc::new(Null(logged.clone())));
     let handler = Arc::new(
         PolicyHandler::new(PolicyHandlerParts {
             resolver,
             plaintext,
-            log: RequestLog::new(Arc::new(Null)),
+            log: log.clone(),
             external_url: "https://aurora.test/".into(),
             holds: Some(holds),
             touch_pool: None,
@@ -290,7 +297,14 @@ async fn start_with(pool: sqlx::PgPool, snap: Value, mk: impl FnOnce(&World) -> 
     );
     let gw = ca::generate("gw").unwrap();
     let (proxy, _) = crate::common::spawn_proxy(&gw, Arc::new(Static(w)), handler, None).await;
-    Env { w, proxy, up, pool }
+    Env {
+        w,
+        proxy,
+        up,
+        pool,
+        log,
+        logged,
+    }
 }
 
 struct Reply {
@@ -376,14 +390,18 @@ async fn ask_tool_holds_then_approval_proceeds_and_denial_refuses() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!t.is_finished(), "request must stay held while pending");
     // (P5-UX-16, C-982) The held row records the app, the tool and the account it would use.
-    let (app, tool, conn): (Option<String>, Option<String>, Option<Uuid>) =
-        sqlx::query_as("SELECT app_id, tool_id, connection_id FROM approvals WHERE id=$1")
-            .bind(id)
-            .fetch_one(&env.pool)
-            .await
-            .unwrap();
+    let (app, tool, conn, route): (Option<String>, Option<String>, Option<Uuid>, Option<String>) =
+        sqlx::query_as(
+            "SELECT app_id, tool_id, connection_id, route_id FROM approvals WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
     assert_eq!(app.as_deref(), Some("demo"));
     assert_eq!(tool.as_deref(), Some("write_item"));
+    // (P6-GL2-1) The row also records the route; a tool without routes is its own route.
+    assert_eq!(route.as_deref(), Some("write_item"));
     assert!(conn.is_some());
     decide(&env.pool, id, "approved", env.w.ws).await;
     let r = t.await.unwrap();
@@ -583,6 +601,84 @@ fn package_default_rows(w: &World) -> Rows {
                "targets":[{"type":"connection","id":cid,"tools":["read_item"]}]}),
     )];
     r
+}
+
+/// (P6-GL2-1) A write tool with two routes: `plain` carries a query refusal, a body check and a
+/// card of its own; `scoped` needs a scope the connection lacks. The package asks for approval.
+fn snapshot_two_routes() -> Value {
+    let mut s = snapshot();
+    s["apps"][0]["tools"]["write"]["items"] = json!([{
+        "id": "multi", "name": "Multi", "description": "Two kinds of request",
+        "host": "127.0.0.1", "path": "/m/**", "methods": ["POST"], "approval": "ask",
+        "routes": [
+            {"id": "plain", "path": "/m/plain", "refuse_query": true,
+             "body_check": {"refuse_keys": ["evil"]}},
+            {"id": "scoped", "path": "/m/scoped", "scopes": ["read:b"]}
+        ]
+    }]);
+    s["apps"][0]["approvals"] = json!({"plain": {"title": "Plain card", "fields": []}});
+    s
+}
+
+fn two_route_rows(w: &World) -> Rows {
+    let mut r = package_default_rows(w);
+    r.conns[0].scopes = vec!["read:a".to_owned()];
+    r
+}
+
+/// (P6-GL2-1) Real requests through the pipeline on a tool with two routes: the request log and
+/// the approval row carry the tool and the route taken, the held request shows the route's own
+/// card, the route's own refusals hold as a tool's would, and a route that needs no scope is not
+/// refused because its sibling route needs one.
+#[tokio::test]
+async fn a_tool_with_two_routes_logs_and_holds_the_route_it_took() {
+    let db = TestDb::new().await;
+    let env = Arc::new(start_with(db.pool().clone(), snapshot_two_routes(), two_route_rows).await);
+    // (b) The route's own query refusal and body check refuse before any approval.
+    let r = send(&env, "POST", "/m/plain?x=1", "{\"a\":1}").await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains("tool_query_refused"), "{}", r.body);
+    let r = send(&env, "POST", "/m/plain", "{\"evil\":1}").await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains("tool_body_refused"), "{}", r.body);
+    assert_eq!(approvals(&env.pool).await, 0);
+    // (c) The scoped route is refused for the scope the connection lacks.
+    let r = send(&env, "POST", "/m/scoped", "{\"a\":1}").await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains("tool_scope_missing"), "{}", r.body);
+    // (a) The route without scopes is not refused for its sibling's scope: it is held, with the
+    // route's own card, and proceeds once approved.
+    let e2 = env.clone();
+    let t = tokio::spawn(async move { send(&e2, "POST", "/m/plain", "{\"a\":1}").await });
+    let id = pending(&env.pool, env.w.ws).await;
+    let (tool, route, title): (Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT tool_id, route_id, summary->>'title' FROM approvals WHERE id=$1")
+            .bind(id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(tool.as_deref(), Some("multi"));
+    assert_eq!(route.as_deref(), Some("plain"));
+    assert_eq!(title.as_deref(), Some("Plain card"), "the route's card");
+    decide(&env.pool, id, "approved", env.w.ws).await;
+    let r = t.await.unwrap();
+    assert_eq!(r.status, 200, "{}", r.body);
+    // The request log names the tool and, beside it, the route of every request.
+    env.log.flush().await;
+    let rows = env.logged.lock().unwrap().clone();
+    let of = |decision: &str| {
+        rows.iter()
+            .find(|r| r.decision == decision)
+            .map(|r| (r.tool_id.clone(), r.route_id.clone()))
+    };
+    let pair = |t: &str, r: &str| Some((Some(t.to_owned()), Some(r.to_owned())));
+    assert_eq!(
+        of("tool_scope_missing"),
+        pair("multi", "scoped"),
+        "{rows:?}"
+    );
+    assert_eq!(of("tool_query_refused"), pair("multi", "plain"), "{rows:?}");
+    assert_eq!(of("approved"), pair("multi", "plain"), "{rows:?}");
 }
 
 async fn approvals(pool: &sqlx::PgPool) -> i64 {

@@ -4,20 +4,58 @@
 //!
 //! Everything here fails closed: a body that is not read with certainty picks no route, and an
 //! answer that is not of the declared shape is withheld.
-use super::{BodyCheck, ToolItem};
+use super::{BodyCheck, GitKind, GraphqlKind, ParamCondition, ToolItem};
 use aurora_policy::json::{fold, read_unrepeated};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// One request a tool with `routes` is.
+/// One request shape a tool with `routes` is. A route is evidence (which request matched) and
+/// the home of technical checks; it is never something a rule, grant or limit names (docs/09
+/// §3.4): only the tool is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolRoute {
-    /// How the path ends, in segments ([`tail_match`]).
-    pub tail: String,
-    /// The route's HTTP methods (among the tool's).
+    /// The route's id, unique in the app. Absent only on a FIX-343 `tail` route of a package
+    /// that uses none of the newer keys (its effective id is its tool's id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// A path pattern inside the tool's outer bound (instead of `tail`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// How the path ends, in segments ([`tail_match`]) (instead of `path`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<String>,
+    /// The host of the route; absent = the tool's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The route's HTTP methods (among the tool's); absent = the tool's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub methods: Vec<String>,
+    /// A path pattern this route never matches, inside its `path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub except_path: Option<String>,
+    /// As [`ToolItem::number_segments`], for this route.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub number_segments: Vec<u8>,
+    /// As [`ToolItem::git`], for this route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<GitKind>,
+    /// As [`ToolItem::graphql`], for this route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql: Option<GraphqlKind>,
+    /// As [`ToolItem::params`], for this route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Vec<ParamCondition>>,
+    /// As [`ToolItem::project`], for this route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Vec<String>>,
+    /// As [`ToolItem::scopes`], for this route.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    /// As [`ToolItem::connect_methods`], for this route.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connect_methods: Vec<String>,
     /// The member of the JSON body that picks this route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when_body: Option<WhenBody>,
@@ -143,37 +181,169 @@ impl Reduction {
 }
 
 impl ToolRoute {
-    /// The route's tail and method cover the request.
+    /// The route's own tail and methods cover the request (its `path`, `host` and the tool's
+    /// outer bound are checked by the identification).
     #[must_use]
     pub fn reaches(&self, path: &str, method: &str) -> bool {
-        tail_match(&self.tail, path).is_some()
-            && self.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+        self.tail
+            .as_deref()
+            .is_none_or(|t| tail_match(t, path).is_some())
+            && (self.methods.is_empty()
+                || self.methods.iter().any(|m| m.eq_ignore_ascii_case(method)))
+    }
+}
+
+/// One route of a tool as a consumer reads it (docs/09 §3.4 Back-compatible): a tool with no
+/// `routes` is one route whose id is the tool's id and whose matching keys are the tool's own.
+/// Every consumer reads routes through this view, never a tool's matching keys.
+#[derive(Debug, Clone, Copy)]
+pub struct RouteRef<'a> {
+    pub tool: &'a ToolItem,
+    /// `None` for the one implicit route of a tool without `routes`.
+    pub route: Option<&'a ToolRoute>,
+}
+
+impl<'a> RouteRef<'a> {
+    /// The route's id (the tool's id for an implicit route and for a grandfathered `tail`
+    /// route without one). Evidence for logs and display only: no decision reads it.
+    #[must_use]
+    pub fn id(&self) -> &'a str {
+        self.route
+            .and_then(|r| r.id.as_deref())
+            .unwrap_or(&self.tool.id)
+    }
+
+    /// The host the route serves: its own, else the tool's.
+    #[must_use]
+    pub fn host(&self) -> &'a str {
+        self.route
+            .and_then(|r| r.host.as_deref())
+            .unwrap_or(&self.tool.host)
+    }
+
+    /// The route's own HTTP methods, else the tool's (empty = any).
+    #[must_use]
+    pub fn methods(&self) -> &'a [String] {
+        match self.route {
+            Some(r) if !r.methods.is_empty() => &r.methods,
+            _ => &self.tool.methods,
+        }
+    }
+
+    #[must_use]
+    pub fn git(&self) -> Option<GitKind> {
+        match self.route {
+            Some(r) => r.git,
+            None => self.tool.git,
+        }
+    }
+
+    #[must_use]
+    pub fn graphql(&self) -> Option<GraphqlKind> {
+        match self.route {
+            Some(r) => r.graphql,
+            None => self.tool.graphql,
+        }
+    }
+
+    #[must_use]
+    pub fn params(&self) -> Option<&'a [ParamCondition]> {
+        match self.route {
+            Some(r) => r.params.as_deref(),
+            None => self.tool.params.as_deref(),
+        }
+    }
+
+    #[must_use]
+    pub fn when_body(&self) -> Option<&'a WhenBody> {
+        self.route.and_then(|r| r.when_body.as_ref())
+    }
+
+    #[must_use]
+    pub fn body_checked(&self) -> bool {
+        self.tool.body_check.is_some() || self.route.is_some_and(|r| r.body_check.is_some())
+    }
+
+    /// Whether the route's own `number_segments` (or the tool's, for an implicit route and a
+    /// route without a `path`) are declared.
+    #[must_use]
+    pub fn has_number_segments(&self) -> bool {
+        match self.route {
+            Some(r) if r.path.is_some() => !r.number_segments.is_empty(),
+            _ => !self.tool.number_segments.is_empty(),
+        }
+    }
+
+    /// (FIX-123) The route works with the connection's method; the tool's own limit holds too.
+    #[must_use]
+    pub fn applies_to(&self, method: Option<&str>) -> bool {
+        self.tool.applies_to(method)
+            && self.route.is_none_or(|r| {
+                r.connect_methods.is_empty()
+                    || method.is_none_or(|m| r.connect_methods.iter().any(|x| x == m))
+            })
+    }
+
+    /// The path patterns hold: the tool's outer bound, then the route's own `path`; `numbers`
+    /// applies each one's `number_segments`. The tail is not read here ([`Self::reaches_apart`]).
+    #[must_use]
+    pub fn path_holds(&self, path: &str, numbers: bool) -> bool {
+        let pat = |p: &str, n: &[u8]| {
+            let pat = aurora_policy::PathPattern::lenient(p);
+            if numbers { pat.with_numbers(n) } else { pat }.matches(path)
+        };
+        pat(&self.tool.path, &self.tool.number_segments)
+            && self
+                .route
+                .and_then(|r| r.path.as_deref().map(|p| pat(p, &r.number_segments)))
+                .unwrap_or(true)
+    }
+
+    /// An `except_path` of the tool (the outer bound) or of the route covers the path.
+    #[must_use]
+    pub fn excepted(&self, path: &str) -> bool {
+        let hit = |p: &str| aurora_policy::PathPattern::lenient(p).matches(path);
+        self.tool.except_path.as_deref().is_some_and(hit)
+            || self
+                .route
+                .and_then(|r| r.except_path.as_deref())
+                .is_some_and(hit)
+    }
+
+    /// The route's own tail and methods, and the tool's methods, cover the request.
+    #[must_use]
+    pub fn reaches_methods_and_tail(&self, path: &str, method: &str) -> bool {
+        let any =
+            |ms: &[String]| ms.is_empty() || ms.iter().any(|m| m.eq_ignore_ascii_case(method));
+        any(&self.tool.methods) && self.route.is_none_or(|r| r.reaches(path, method))
     }
 }
 
 impl ToolItem {
+    /// The tool's routes as consumers read them: its `routes` in declaration order, or the one
+    /// implicit route of a tool without any.
+    pub fn routes_effective(&self) -> impl Iterator<Item = RouteRef<'_>> {
+        let implicit = self.routes.is_empty().then_some(RouteRef {
+            tool: self,
+            route: None,
+        });
+        implicit
+            .into_iter()
+            .chain(self.routes.iter().map(move |r| RouteRef {
+                tool: self,
+                route: Some(r),
+            }))
+    }
+
     /// The tool promises that some of its answer never reaches a caller (`project`, or a
     /// route's `answer_shape`): a lane that cannot reduce an answer refuses it.
     #[must_use]
     pub fn filters_answer(&self) -> bool {
-        self.project.is_some() || self.routes.iter().any(|r| r.answer_shape.is_some())
-    }
-
-    /// The route of the tool the request takes: its tail, method and body.
-    #[must_use]
-    pub fn route(
-        &self,
-        path: &str,
-        method: &str,
-        body: &[u8],
-        truncated: bool,
-    ) -> Option<&ToolRoute> {
-        self.routes.iter().find(|r| {
-            r.reaches(path, method)
-                && r.when_body
-                    .as_ref()
-                    .is_none_or(|w| w.holds(body, truncated))
-        })
+        self.project.is_some()
+            || self
+                .routes
+                .iter()
+                .any(|r| r.answer_shape.is_some() || r.project.is_some())
     }
 }
 

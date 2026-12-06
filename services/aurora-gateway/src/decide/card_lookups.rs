@@ -103,14 +103,14 @@ pub(crate) fn served_alike(
 /// (P6-CARD-1 review) What the read tool would refuse from an agent before anything else is
 /// refused for the lookup too: a query string on a tool that sends none, a body its shape
 /// check does not accept (a lookup has none).
-pub(crate) fn read_tool_accepts(
-    t: &aurora_registry::manifest::ToolItem,
-    query: Option<&str>,
-) -> bool {
-    !(t.refuse_query && query.is_some_and(|q| !q.is_empty()))
-        && t.body_check
-            .as_ref()
-            .is_none_or(|bc| bc.violation(b"", false).is_none())
+pub(crate) fn read_tool_accepts(i: &apps::Identified<'_>, query: Option<&str>) -> bool {
+    let (t, r) = (i.tool, i.route);
+    // The route's checks hold beside the tool's, as on the request path.
+    !((t.refuse_query || r.is_some_and(|r| r.refuse_query)) && query.is_some_and(|q| !q.is_empty()))
+        && [t.body_check.as_ref(), r.and_then(|r| r.body_check.as_ref())]
+            .into_iter()
+            .flatten()
+            .all(|bc| bc.violation(b"", false).is_none())
 }
 
 fn slug(why: NotVerified) -> &'static str {
@@ -306,7 +306,7 @@ impl PolicyHandler {
         {
             return Err(fail(NotVerified::Unreadable));
         }
-        let allowed = apps::identify_tool(
+        let allowed = apps::identify_route(
             m,
             c.host,
             c.port,
@@ -318,10 +318,10 @@ impl PolicyHandler {
             &[],
             conn0.connect_method.as_deref(),
         )
-        .is_some_and(|t| {
-            !apps::tool_tags(m.app, t, Some(conn0)).write
-                && !conn0.lacks_scopes_for(t)
-                && read_tool_accepts(t, query)
+        .is_some_and(|i| {
+            !apps::route_tags(m.app, &i, Some(conn0)).write
+                && !aurora_registry::identify::scope_missing(i.scopes(), &conn0.scopes)
+                && read_tool_accepts(&i, query)
         });
         if !allowed || conn0.reauth_required {
             return Err(fail(NotVerified::Unreadable));
@@ -551,6 +551,7 @@ impl PolicyHandler {
             injected: i16::from(sent),
             app_id: Some(c.app.entry.app_id.clone()),
             tool_id: Some(format!("lookup:{name}")),
+            route_id: None,
             llm_model: None,
             connection_id: Some(c.conn.id),
             counter_fallback: false,
@@ -559,5 +560,36 @@ impl PolicyHandler {
         };
         self.log
             .record(ctx.row(status, (status == 200).then_some(200), code));
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use aurora_registry::manifest::ToolItem;
+
+    /// The route's own query refusal and body check hold for a lookup beside the tool's.
+    #[test]
+    fn a_lookup_obeys_the_checks_of_the_route_it_would_take() {
+        let tool: ToolItem = serde_json::from_value(serde_json::json!({
+            "id": "t", "name": "t", "host": "h", "path": "/**", "methods": ["GET"],
+            "graphql": null, "git": null,
+            "routes": [
+                {"id": "open", "path": "/open"},
+                {"id": "noquery", "path": "/noquery", "refuse_query": true},
+                {"id": "shaped", "path": "/shaped", "body_check": {"refuse_keys": ["x"]}}
+            ]
+        }))
+        .unwrap();
+        let at = |n: usize| apps::Identified {
+            tool: &tool,
+            route: tool.routes.get(n),
+            route_id: tool.routes[n].id.as_deref().unwrap(),
+        };
+        assert!(read_tool_accepts(&at(0), Some("q=1")));
+        assert!(read_tool_accepts(&at(1), None));
+        assert!(!read_tool_accepts(&at(1), Some("q=1")));
+        assert!(!read_tool_accepts(&at(2), None));
     }
 }

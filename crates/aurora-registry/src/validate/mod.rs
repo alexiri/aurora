@@ -182,6 +182,50 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// (P6-GL2-1 review) A route's own `host` is held to the rules of a tool's: a valid pattern,
+    /// `{instance}` and `{connection}` only where the app declares them, and covered by the
+    /// app's `hosts[].match` (or the database / secret-link tool hosts).
+    fn route_host_rules(&mut self, host: &str, at: &str) {
+        let app = self.app;
+        if !host_braces_ok(host) || (host == INSTANCE_HOST && app.instances.is_none()) {
+            self.v(
+                "instance_placeholder_misuse",
+                at,
+                "`{instance}` is only valid as a whole host in an app that declares `instances`",
+            );
+        }
+        if host == CONNECTION_HOST {
+            if app.own_server.is_none() {
+                self.v(
+                    "connection_placeholder_misuse",
+                    at,
+                    "`{connection}` is only valid in an app that declares `own_server`",
+                );
+            }
+            return;
+        }
+        match HostPattern::parse(host) {
+            Err(e) => self.v("host_pattern_invalid", at, e.to_string()),
+            Ok(hp) => {
+                let covered = (app.database.is_some() && hp.as_str() == DATABASE_TOOL_HOST)
+                    || (app.secret_link.is_some() && hp.as_str() == SECRET_LINK_TOOL_HOST)
+                    || app.hosts.iter().any(|h| {
+                        HostPattern::parse(&h.matcher.host).is_ok_and(|c| {
+                            c.as_str() == hp.as_str()
+                                || (!hp.as_str().contains('*') && c.matches(hp.as_str(), 443))
+                        })
+                    });
+                if !covered {
+                    self.v(
+                        "tool_host_uncovered",
+                        at,
+                        format!("host `{host}` is not covered by hosts[].match"),
+                    );
+                }
+            }
+        }
+    }
+
     fn v(&mut self, code: &'static str, path: &str, msg: impl Into<String>) {
         self.out
             .push(Violation::new(code, format!("{}{path}", self.base), msg));
@@ -829,6 +873,11 @@ fn app_rules(cx: &mut Ctx<'_>, clients: &BTreeSet<&str>, used: &mut BTreeSet<Hoo
                                 );
                             }
                         }
+                    }
+                }
+                for (n, r) in it.routes.iter().enumerate() {
+                    if let Some(h) = &r.host {
+                        cx.route_host_rules(h, &format!("{p}/routes/{n}/host"));
                     }
                 }
                 if it.path.contains(['{', '}']) {

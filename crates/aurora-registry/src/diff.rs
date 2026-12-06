@@ -4,7 +4,7 @@
 //!
 //! Comparison is by exact (lowercased for hosts) string: a different egress
 //! pattern, even if narrower, counts as new (conservative).
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod tools;
 
@@ -113,6 +113,14 @@ pub enum Widening {
         app: String,
         tool: String,
         what: String,
+    },
+    /// (P6-GL2-1) A tool takes a request shape it did not: a route with an id the tool's old
+    /// version had none of. `from` is the old tool whose id the route took, if any.
+    RouteAdded {
+        app: String,
+        tool: String,
+        route: String,
+        from: Option<String>,
     },
     /// (FIX-344) A tool covers fewer requests (or is gone) while what it left can still be sent,
     /// so rules and checks that named it no longer meet those requests.
@@ -277,6 +285,35 @@ fn host_rules(old: &Manifest, new: &Manifest, out: &mut Vec<Widening>) {
             }
         }
     }
+}
+
+/// (docs/09 §10 The mapping) For each tool of `new`, the tools of `old` whose id equals one of
+/// its route ids: what a conversion of rules and grants that named the old tools maps to the new
+/// tool. Pure; a tool keeps itself (an old-style tool's route id is its id). `replaces` extends
+/// it in P6-GL2-2.
+#[must_use]
+pub fn old_tools_of(new: &Manifest, old: &Manifest) -> BTreeMap<String, BTreeSet<String>> {
+    let tools = |m: &Manifest| -> Vec<crate::manifest::ToolItem> {
+        m.apps
+            .iter()
+            .filter_map(|a| a.tools.as_ref())
+            .flat_map(|t| [&t.read, &t.write])
+            .flatten()
+            .flat_map(|g| g.items.iter().cloned())
+            .collect()
+    };
+    let before: BTreeSet<String> = tools(old).into_iter().map(|t| t.id).collect();
+    tools(new)
+        .into_iter()
+        .map(|t| {
+            let from = t
+                .routes_effective()
+                .map(|r| r.id().to_owned())
+                .filter(|id| before.contains(id))
+                .collect();
+            (t.id.clone(), from)
+        })
+        .collect()
 }
 
 pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {

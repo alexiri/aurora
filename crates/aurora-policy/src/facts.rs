@@ -122,6 +122,10 @@ pub struct RequestFacts {
     pub app_id: Option<String>,
     #[serde(default)]
     pub tool_id: Option<String>,
+    /// (P6-GL2-1) The route of the tool the request took: evidence for the log, the trace and
+    /// the approval. **No rule, grant or limit reads it**; only the tool is decided about.
+    #[serde(default)]
+    pub route_id: Option<String>,
     #[serde(default)]
     pub tool_tags: ToolTags,
     #[serde(default)]

@@ -1436,6 +1436,7 @@ fn log_row(w: &World, n: usize) -> RequestLogRow {
         path: format!("/r{n:04}"),
         app_id: None,
         tool_id: None,
+        route_id: None,
         connection_id: None,
         secret_id: None,
         decision: aurora_db::repo::gateway::RequestDecision::Allow,

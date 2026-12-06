@@ -273,7 +273,10 @@ fn classifier(t: &ToolItem) -> Option<String> {
                     });
                     format!(
                         "`{}` ({}){when}",
-                        inline(&r.tail, FIELD_MAX),
+                        inline(
+                            r.tail.as_deref().or(r.path.as_deref()).unwrap_or_default(),
+                            FIELD_MAX
+                        ),
                         inline(&r.methods.join(", "), FIELD_MAX)
                     )
                 })

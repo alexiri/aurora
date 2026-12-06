@@ -220,6 +220,7 @@ async fn the_role_parks_and_consumes_grants_and_reads_no_card() {
         connection_id: None,
         app_id: Some("gitlab".into()),
         tool_id: Some("apply_suggestion".into()),
+        route_id: Some("apply_suggestion".into()),
         rule_logical_id: None,
         rule_name: None,
         summary: serde_json::json!({"title": "t", "fields": []}),

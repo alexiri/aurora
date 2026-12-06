@@ -62,11 +62,13 @@ pub async fn enrich(s: &AppState, chooser: Option<Uuid>, items: &mut [Approval])
                 name: c.label.clone(),
             });
         }
-        if a.summary.source == "generic"
-            && let (Some(e), Some(tool)) = (entry, a.tool_id.as_deref())
+        if let (Some(e), Some(tool)) = (entry, a.tool_id.as_deref())
             && let Some(t) = apps::tools(e).into_iter().find(|t| t.id == tool)
         {
-            a.sentence.action = as_action(&t.name);
+            a.tool_description.clone_from(&t.description);
+            if a.summary.source == "generic" {
+                a.sentence.action = as_action(&t.name);
+            }
         }
         let Some(logical) = a.rule_logical_id else {
             // (P5-TOOLASK, C-1043) Held by the package's `approval: ask` default.

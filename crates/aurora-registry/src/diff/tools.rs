@@ -9,7 +9,7 @@ use aurora_policy::PathPattern;
 use super::Widening;
 use crate::manifest::{
     AnswerLeaf, AnswerShape, App, Approval, BodyCheck, Decoder, FileWarnings, Grants,
-    INSTANCE_HOST, MarkedFiles, Source, SummaryField, ToolItem, ToolRoute, WhenBody,
+    INSTANCE_HOST, MarkedFiles, RouteRef, Source, SummaryField, ToolItem, ToolRoute, WhenBody,
     file_pattern_covers, tail_covers, tails_may_meet,
 };
 
@@ -116,8 +116,17 @@ fn grew(from: &ToolItem, to: &ToolItem, connect: &[&str]) -> Vec<String> {
     {
         out.push("now works with other ways of connecting".to_owned());
     }
-    // A tool with routes takes only their requests.
-    if !from.routes.is_empty() {
+    // A tool with routes takes only their requests. Routes with ids are compared by id; a route
+    // with a new id is `RouteAdded`, not a widening of a route.
+    if !legacy(from) || !legacy(to) {
+        for n in to.routes_effective() {
+            if let Some(o) = from.routes_effective().find(|o| o.id() == n.id())
+                && !reach_covers(&o, &n)
+            {
+                out.push(format!("its route `{}` now takes more requests", n.id()));
+            }
+        }
+    } else if !from.routes.is_empty() {
         if to.routes.is_empty() {
             out.push("no longer matches only the requests of its routes".to_owned());
         }
@@ -125,7 +134,7 @@ fn grew(from: &ToolItem, to: &ToolItem, connect: &[&str]) -> Vec<String> {
             if from.routes.iter().any(|w| route_covers(w, r)) {
                 continue;
             }
-            let (tail, methods) = (&r.tail, r.methods.join(", "));
+            let (tail, methods) = (r.tail.as_deref().unwrap_or_default(), r.methods.join(", "));
             out.push(
                 if from.routes.iter().any(|w| same_requests_but_body(w, r)) {
                     format!(
@@ -140,13 +149,78 @@ fn grew(from: &ToolItem, to: &ToolItem, connect: &[&str]) -> Vec<String> {
     out
 }
 
+/// Every route of the tool is a FIX-343 route: a `tail`, methods, no id and no newer key.
+fn legacy(t: &ToolItem) -> bool {
+    t.routes.iter().all(|r| r.id.is_none() && r.tail.is_some())
+}
+
+/// `wide` takes every request `narrow` does, as far as the route's own keys and the tool's
+/// matching keys they read say (hosts equal, paths covered, methods, exclusions, kinds,
+/// parameters, body member, tail).
+fn reach_covers(wide: &RouteRef<'_>, narrow: &RouteRef<'_>) -> bool {
+    let path = |r: &RouteRef<'_>| match r
+        .route
+        .and_then(|x| x.path.as_deref().map(|p| (p, &x.number_segments)))
+    {
+        Some((p, n)) => PathPattern::lenient(p).with_numbers(n),
+        None => r.tool.path_pattern(),
+    };
+    let except = |r: &RouteRef<'_>| match r.route {
+        Some(x) => x.except_path.clone().or_else(|| r.tool.except_path.clone()),
+        None => r.tool.except_path.clone(),
+    };
+    let (we, ne) = (except(wide), except(narrow));
+    let tail = match (
+        wide.route.and_then(|r| r.tail.as_deref()),
+        narrow.route.and_then(|r| r.tail.as_deref()),
+    ) {
+        (None, _) => true,
+        (Some(w), Some(n)) => tail_covers(w, n),
+        (Some(_), None) => false,
+    };
+    let when = match (wide.when_body(), narrow.when_body()) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(w), Some(n)) => {
+            w.member == n.member && w.value == n.value && (w.or_absent || !n.or_absent)
+        }
+    };
+    let (wm, nm) = (wide.methods(), narrow.methods());
+    wide.host().eq_ignore_ascii_case(narrow.host())
+        && path(wide).covers(&path(narrow))
+        && we.as_deref().is_none_or(|w| {
+            ne.as_deref()
+                .is_some_and(|n| PathPattern::lenient(n).covers(&PathPattern::lenient(w)))
+        })
+        && (wm.is_empty()
+            || (!nm.is_empty()
+                && nm
+                    .iter()
+                    .all(|m| wm.iter().any(|w| w.eq_ignore_ascii_case(m)))))
+        && (wide.git().is_none() || wide.git() == narrow.git())
+        && (wide.graphql().is_none() || wide.graphql() == narrow.graphql())
+        && wide.params().iter().flat_map(|p| p.iter()).all(|c| {
+            narrow
+                .params()
+                .iter()
+                .flat_map(|p| p.iter())
+                .any(|n| n == c)
+        })
+        && tail
+        && when
+}
+
 /// `wide` takes every path and method `narrow` does, whatever the body.
 fn same_requests_but_body(wide: &ToolRoute, narrow: &ToolRoute) -> bool {
-    tail_covers(&wide.tail, &narrow.tail)
-        && narrow
-            .methods
-            .iter()
-            .all(|m| wide.methods.iter().any(|w| w.eq_ignore_ascii_case(m)))
+    let tail = match (&wide.tail, &narrow.tail) {
+        (Some(w), Some(n)) => tail_covers(w, n),
+        (None, _) => true,
+        (Some(_), None) => false,
+    };
+    tail && narrow
+        .methods
+        .iter()
+        .all(|m| wide.methods.iter().any(|w| w.eq_ignore_ascii_case(m)))
 }
 
 /// `wide` takes every request `narrow` does.
@@ -166,7 +240,10 @@ fn routes_may_meet(a: &ToolRoute, b: &ToolRoute) -> bool {
     let apart = matches!((&a.when_body, &b.when_body), (Some(a), Some(b))
         if a.member == b.member && a.value != b.value && !(a.or_absent && b.or_absent));
     !apart
-        && tails_may_meet(&a.tail, &b.tail)
+        && match (&a.tail, &b.tail) {
+            (Some(a), Some(b)) => tails_may_meet(a, b),
+            _ => true,
+        }
         && a.methods
             .iter()
             .any(|m| b.methods.iter().any(|n| n.eq_ignore_ascii_case(m)))
@@ -425,13 +502,26 @@ const _: fn(&FileWarnings, &MarkedFiles) = |warnings, mark| {
 /// The same for a tool's routes.
 const _: fn(&ToolRoute, &WhenBody, &AnswerShape) = |route, when, shape| {
     let ToolRoute {
-        // What the route matches: `route_covers`, in `grew`.
+        // The id: `RouteAdded`, and the pairing of routes in `grew`.
+        id: _,
+        // What the route matches: `route_covers` and `reach_covers`, in `grew`.
         tail: _,
+        path: _,
+        host: _,
         methods: _,
+        except_path: _,
+        number_segments: _,
+        git: _,
+        graphql: _,
+        params: _,
         when_body: _,
+        // What it holds a request to, as the tool's: `routes_loosened`.
+        scopes: _,
+        connect_methods: _,
         // What it holds a request and its answer to: `routes_loosened`.
         refuse_query: _,
         body_check: _,
+        project: _,
         answer_shape: _,
         // `routes_loosened`.
         own_server_actions: _,
@@ -550,7 +640,7 @@ fn never_sent(source: &Source, at: Option<&str>, now: Option<&ToolItem>) -> bool
     let routes: Vec<&ToolRoute> = t
         .routes
         .iter()
-        .filter(|r| at.is_none_or(|at| tails_may_meet(at, &r.tail)))
+        .filter(|r| at.is_none_or(|at| r.tail.as_deref().is_none_or(|t| tails_may_meet(at, t))))
         .collect();
     let every =
         |holds: fn(&ToolRoute) -> bool| !routes.is_empty() && routes.iter().all(|r| holds(r));
@@ -705,6 +795,35 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
                 write: now.write,
             }),
         }
+        // A route with an id the tool's old version had none of; `from` is the old tool whose
+        // id the route took (by equality: `replaces` is P6-GL2-2).
+        for r in now.item.routes_effective() {
+            let known = before
+                .get(t)
+                .is_some_and(|w| w.item.routes_effective().any(|o| o.id() == r.id()));
+            // A grandfathered route without an id is its tool: nothing of its own.
+            if known
+                || (r.route.is_none() && before.contains_key(t))
+                || r.route.is_some_and(|x| x.id.is_none())
+            {
+                continue;
+            }
+            let from = before.get(r.id()).map(|_| r.id().to_owned());
+            // A brand-new tool is `NewTool`; only a route that took an old tool's id is more.
+            if !before.contains_key(t) && from.is_none() {
+                continue;
+            }
+            // A tool's own implicit route is the tool: nothing new unless it took an old id.
+            if r.route.is_none() && from.is_none() {
+                continue;
+            }
+            out.push(Widening::RouteAdded {
+                app: id.clone(),
+                tool: (*t).to_owned(),
+                route: r.id().to_owned(),
+                from: from.filter(|f| f != t),
+            });
+        }
     }
     // A tool listed ahead of one it used to follow takes the requests both match.
     for (a, a_now) in &after {
@@ -724,10 +843,32 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
     // one, and what named this tool no longer meets them.
     for (t, was) in &before {
         let now = after.get(t);
-        if now.is_some_and(|n| {
-            grew(&still_serving(new, n.item, was.item), was.item, &connect).is_empty()
-        }) {
+        let with_ids = !legacy(was.item) || now.is_none_or(|n| !legacy(n.item));
+        if !with_ids
+            && now.is_some_and(|n| {
+                grew(&still_serving(new, n.item, was.item), was.item, &connect).is_empty()
+            })
+        {
             continue;
+        }
+        // With route ids: every request a route of the old tool took is taken by a route of the
+        // new tool (or, when the tool is gone, by a route that took its id).
+        if with_ids {
+            let takers: Vec<RouteRef<'_>> = match now {
+                Some(n) => n.item.routes_effective().collect(),
+                None => after
+                    .values()
+                    .flat_map(|p| p.item.routes_effective())
+                    .filter(|r| r.id() == *t)
+                    .collect(),
+            };
+            if was
+                .item
+                .routes_effective()
+                .all(|o| takers.iter().any(|n| reach_covers(n, &o)))
+            {
+                continue;
+            }
         }
         if !new.grants.block_untooled || caught(t, was.item, now, &after, &connect) {
             out.push(Widening::ToolEscape {
