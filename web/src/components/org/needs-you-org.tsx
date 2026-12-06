@@ -8,7 +8,7 @@ import { AttentionHistory, askedNoun } from "@/components/attention/needs-you-fe
 import { AttentionChip } from "@/components/ui/attention-chip";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { ArrowRightIcon, MailIcon, MessageIcon, PlugIcon, SparkIcon, UsersIcon } from "@/components/ui/icons";
+import { ArrowRightIcon, MailIcon, MessageIcon, PlugIcon, SparkIcon, UsersIcon, WrenchIcon } from "@/components/ui/icons";
 import { ItemList } from "@/components/ui/section";
 import { useDeclineSetup } from "@/lib/api/app-setup-requests";
 import { useAttentionFeed, type AttentionItem } from "@/lib/api/attention";
@@ -28,6 +28,8 @@ const TOPICS: Record<string, { label: string; icon: Icon }> = {
   "ai-models": { label: TOPIC_LABEL["ai-models"], icon: SparkIcon },
   skills: { label: TOPIC_LABEL.skills, icon: SparkIcon },
   people: { label: TOPIC_LABEL.people, icon: UsersIcon },
+  // (FIX-357, C-1271) One row per unresolved tool problem; the title is plain text, the row's link its issue page.
+  "tool-problems": { label: TOPIC_LABEL["tool-problems"], icon: WrenchIcon },
 };
 
 /** Something that stopped working reads as danger; everything else waits for an answer. */

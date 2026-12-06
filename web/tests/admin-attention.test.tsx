@@ -93,6 +93,14 @@ describe("Administration attention badge", () => {
     expect(screen.queryByTestId("admin-attention-badge-people")).toBeNull();
   });
 
+  it("the Tool problems entry's badge is the Unresolved count (FIX-357)", async () => {
+    mockFetch({ "GET /v1/attention/counts": () => counts(5, { "tool-problems": 3, apps: 2 }) });
+    wrap(<AttentionBadge topic="tool-problems" />);
+    const badge = await screen.findByTestId("admin-attention-badge-tool-problems");
+    expect(badge).toHaveTextContent("3");
+    expect(badge).toHaveTextContent("3 need your attention");
+  });
+
   it("shows nothing at zero", async () => {
     const f = mockFetch({ "GET /v1/attention/counts": () => counts(0) });
     wrap(<AttentionBadge />);
@@ -169,6 +177,29 @@ describe("Administration › Overview: Needs you", () => {
     expect(open).toHaveAttribute("href", "/admin/people?tab=organizations");
     // Facts are not requests: no Decline.
     expect(screen.queryByRole("button", { name: /^Decline/ })).toBeNull();
+  });
+
+  it("a tool problem is one row with Review to its issue page; its title is plain text (FIX-357)", async () => {
+    const problem = {
+      ...base,
+      id: "tool_problem:tp1",
+      kind: "tool_problem",
+      topic: "tool-problems",
+      subject_id: "tp1",
+      title: "**x** and <b>y</b> fail",
+      detail: "3 agents · last seen 2026-12-05",
+      since: T,
+      href: "/admin/tool-problems/tp1",
+      decision: false,
+      action: { label: "Review", href: "/admin/tool-problems/tp1" },
+    };
+    mockFetch({ "GET /v1/admin/attention": () => json(200, { items: [problem], count: 1 }) });
+    wrap(<AttentionSection />);
+    const row = await screen.findByTestId("attention-item-tool_problem:tp1");
+    expect(row).toHaveTextContent("**x** and <b>y</b> fail");
+    expect(row.querySelector("b, strong")).toBeNull();
+    expect(row).toHaveTextContent("3 agents · last seen 2026-12-05");
+    expect(within(row).getByRole("link", { name: `Review: ${problem.title}` })).toHaveAttribute("href", "/admin/tool-problems/tp1");
   });
 
   it("a request shows the asker, the reason and Decline, which asks for an optional message and declines it (setup-8)", async () => {

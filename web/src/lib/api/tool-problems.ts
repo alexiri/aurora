@@ -2,6 +2,7 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { attentionKeys } from "./attention";
 import { api, ApiError } from "./client";
 import type { components } from "./schema";
 import { retryUnlessClientError } from "./errors";
@@ -105,10 +106,14 @@ export function undoAction(scope: ProblemScope, actionId: string): Promise<UndoR
       );
 }
 
-/** Reads every view of a dashboard again: an action moves issues between tabs, counts and histories. */
+/**
+ * Reads every view of a dashboard again: an action moves issues between tabs, counts and histories. The rail's badge is the
+ * Unresolved count (C-1271), so the attention counts and feeds are read again too: triage and Undo are plain calls, not
+ * mutations, so the app-wide refresh on a mutation never sees them.
+ */
 export function useRefreshProblems(scope: ProblemScope) {
   const qc = useQueryClient();
-  return () => qc.invalidateQueries({ queryKey: problemKeys.all(scope) });
+  return () => Promise.all([qc.invalidateQueries({ queryKey: problemKeys.all(scope) }), qc.invalidateQueries({ queryKey: attentionKeys.all })]);
 }
 
 // Administration only (C-1201). An organization's dashboard has none of these.

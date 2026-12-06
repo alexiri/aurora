@@ -333,7 +333,21 @@ pub async fn list(s: &AppState, done: bool) -> Result<AttentionList, ApiError> {
         open_items(s).await?
     };
     items.extend(crate::domains::attention::service::admin_request_items(s, done).await?);
-    Ok(crate::domains::attention::service::list_of(items, done))
+    let mut hidden = 0;
+    if !done {
+        // (FIX-357, C-1271) The instance's unresolved tool problems; a badge, never a notice.
+        let tp = crate::domains::attention::service::tool_problem_items(
+            s,
+            crate::domains::friction::visibility::Viewer::Instance,
+            None,
+        )
+        .await?;
+        hidden = tp.hidden;
+        items.extend(tp.items);
+    }
+    Ok(crate::domains::attention::service::list_with_hidden(
+        items, done, hidden,
+    ))
 }
 
 /// The six C-1022 kinds, computed on read from existing tables: decisions first (oldest first within a

@@ -140,6 +140,9 @@ pub enum AttentionKind {
     AccountExpiring,
     /// (C-1187) The same for an organization's account (organization level).
     OrgAccountExpiring,
+    /// (FIX-357, D-578, C-1271) An unresolved issue of a level's tool-problems dashboard (a badge
+    /// only: no notice, e-mail or push).
+    ToolProblem,
 }
 
 impl AttentionKind {
@@ -156,6 +159,7 @@ impl AttentionKind {
                 | Self::TemplateUpdate
                 | Self::AccountExpiring
                 | Self::OrgAccountExpiring
+                | Self::ToolProblem
         )
     }
 }

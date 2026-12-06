@@ -23,6 +23,7 @@ use crate::domains::app_setup_requests::level;
 use crate::domains::app_setup_requests::service::{
     self as requests, REQUEST_HISTORY_DAYS, needs_of, thing_in,
 };
+use crate::domains::friction::visibility::{self, Viewer};
 use crate::domains::hosted::answer::{self, AnswerReason};
 use crate::domains::skill_libraries::service as skill_libraries;
 use crate::http::auth::Caller;
@@ -54,6 +55,8 @@ pub const TOPIC_APPROVALS: &str = "approvals";
 pub const TOPIC_ACCOUNTS: &str = "accounts";
 pub const TOPIC_AGENTS: &str = "agents";
 pub const TOPIC_SKILLS: &str = "skills";
+/// (FIX-357, C-1271) The tool-problems dashboards.
+pub const TOPIC_TOOL_PROBLEMS: &str = "tool-problems";
 /// What agents may do (`/admin/internet-access`), the page that resolves a template version.
 pub const TOPIC_AGENT_POLICY: &str = "internet-access";
 
@@ -83,13 +86,119 @@ fn sort(items: &mut [AttentionItem], done: bool) {
     if done {
         items.sort_by(|a, b| b.closed_at.cmp(&a.closed_at).then(b.since.cmp(&a.since)));
     } else {
-        items.sort_by_key(|i| (!i.decision, i.since));
+        // Tool problems come last, in the order they were given (agents, then last seen).
+        items.sort_by_key(|i| {
+            let tool_problem = i.kind == AttentionKind::ToolProblem;
+            (
+                tool_problem,
+                !i.decision,
+                if tool_problem {
+                    chrono::DateTime::<chrono::Utc>::MIN_UTC
+                } else {
+                    i.since
+                },
+            )
+        });
     }
 }
 
-pub fn list_of(mut items: Vec<AttentionItem>, done: bool) -> AttentionList {
+/// (FIX-357, C-1271) Whether the dashboards' tool problems are on at all.
+fn tool_problems_on(s: &AppState) -> bool {
+    s.ops().tool_problems.enabled
+}
+
+/// The number of issues in the Unresolved tab of `viewer`'s dashboard, 0 while the feature is off.
+/// Count only: no title and no name is read (the counts endpoint is polled).
+async fn tool_problem_count(s: &AppState, viewer: Viewer) -> Result<i64, ApiError> {
+    if !tool_problems_on(s) {
+        return Ok(0);
+    }
+    visibility::unresolved_count(&s.pool, viewer).await
+}
+
+/// One item per issue of that same tab, as plain text: a title, the agents and the last report's
+/// date, a link to the level's issue page. Nothing of any report.
+///
+/// The items are the first [`FEED_LIMIT`]; `hidden` is how many more the tab holds, which the
+/// feed's `count` still counts (C-1082: a feed's count is the counts value).
+pub(crate) async fn tool_problem_items(
+    s: &AppState,
+    viewer: Viewer,
+    slug: Option<&str>,
+) -> Result<ToolProblemItems, ApiError> {
+    tool_problem_items_at(s, viewer, slug, FEED_LIMIT).await
+}
+
+/// The items of one level's tool problems, cut after `limit`, and how many the cut left out.
+#[derive(Debug)]
+pub struct ToolProblemItems {
+    pub items: Vec<AttentionItem>,
+    pub hidden: i64,
+}
+
+/// [`tool_problem_items`] with the cut given (so a test need not file hundreds of issues).
+pub async fn tool_problem_items_at(
+    s: &AppState,
+    viewer: Viewer,
+    slug: Option<&str>,
+    limit: i64,
+) -> Result<ToolProblemItems, ApiError> {
+    if !tool_problems_on(s) {
+        return Ok(ToolProblemItems {
+            items: Vec::new(),
+            hidden: 0,
+        });
+    }
+    let level = match viewer {
+        Viewer::Instance => AttentionLevel::Administration,
+        Viewer::Organization(_) => AttentionLevel::Organization,
+    };
+    let rows = visibility::unresolved_issues(&s.pool, viewer, limit).await?;
+    // Only when the cut may have left some out is the whole number asked for.
+    let hidden = if i64::try_from(rows.len()).unwrap_or(i64::MAX) >= limit {
+        let total = visibility::unresolved_count(&s.pool, viewer).await?;
+        (total - i64::try_from(rows.len()).unwrap_or(i64::MAX)).max(0)
+    } else {
+        0
+    };
+    let items = rows
+        .into_iter()
+        .map(|r| {
+            let id = r.id.to_string();
+            let href = match slug {
+                Some(slug) => dash_paths::org_tool_problem(slug, &id),
+                None => dash_paths::admin_tool_problem(&id),
+            };
+            let detail = format!(
+                "{} {} · last seen {}",
+                r.agents,
+                if r.agents == 1 { "agent" } else { "agents" },
+                r.last_seen_at.format("%Y-%m-%d")
+            );
+            AttentionItem::new(
+                AttentionKind::ToolProblem,
+                level,
+                TOPIC_TOOL_PROBLEMS,
+                id,
+                (text::title(&r.title), detail),
+                r.first_seen_at,
+                href.clone(),
+            )
+            .action("Review", href)
+        })
+        .collect();
+    Ok(ToolProblemItems { items, hidden })
+}
+
+pub fn list_of(items: Vec<AttentionItem>, done: bool) -> AttentionList {
+    list_with_hidden(items, done, 0)
+}
+
+/// [`list_of`] for a feed whose items were cut: `count` still counts the `hidden` ones, so it
+/// is the counts endpoint's number whatever the cut (C-1082, C-1271).
+pub fn list_with_hidden(mut items: Vec<AttentionItem>, done: bool, hidden: i64) -> AttentionList {
     sort(&mut items, done);
-    let count = count_of(&items);
+    let count = count_of(&items) + hidden;
     AttentionList { items, count }
 }
 
@@ -464,7 +573,18 @@ pub async fn org_feed(
             )
         }));
     }
-    Ok(list_of(items, done))
+    // The tool-problems list takes the same check (an owner or admin of the organization in
+    // their own right), made above; it shows the organization's own issues only.
+    let slug = contacts::slugs(&s.pool, org, None)
+        .await?
+        .map(|(slug, _)| slug);
+    let mut hidden = 0;
+    if let Some(slug) = slug.as_deref() {
+        let tp = tool_problem_items(s, Viewer::Organization(org), Some(slug)).await?;
+        hidden = tp.hidden;
+        items.extend(tp.items);
+    }
+    Ok(list_with_hidden(items, done, hidden))
 }
 
 /// The Administration level's request items (the rest of `GET /admin/attention` is C-1022's).
@@ -1050,11 +1170,26 @@ fn topics_of<'a>(it: impl Iterator<Item = &'a str>) -> (i64, BTreeMap<String, i6
 pub async fn admin_topics(s: &AppState) -> Result<(i64, BTreeMap<String, i64>), ApiError> {
     let six = crate::domains::admin::attention::open_items(s).await?;
     let reqs = open_requests_at(s, None, RequestLevel::Administration).await?;
-    Ok(topics_of(
+    let (n, topics) = topics_of(
         six.iter()
             .map(|i| i.topic.as_str())
             .chain(reqs.iter().map(|r| subject_topic(&r.subject))),
-    ))
+    );
+    let tp = tool_problem_count(s, Viewer::Instance).await?;
+    Ok(with_tool_problems(n, topics, tp))
+}
+
+/// The tool problems added to a level's count and topics (nothing added for 0).
+fn with_tool_problems(
+    mut count: i64,
+    mut topics: BTreeMap<String, i64>,
+    tool_problems: i64,
+) -> (i64, BTreeMap<String, i64>) {
+    if tool_problems > 0 {
+        topics.insert(TOPIC_TOOL_PROBLEMS.to_owned(), tool_problems);
+        count += tool_problems;
+    }
+    (count, topics)
 }
 
 pub async fn counts(
@@ -1063,7 +1198,10 @@ pub async fn counts(
     org: Option<Uuid>,
     ws: Option<Uuid>,
 ) -> Result<AttentionCounts, ApiError> {
-    let administration = if c.is_session() && c.is_instance_admin {
+    // A rail that asks for a workspace alone never reads Administration (the web's polls: the
+    // workspace's, 30 s), so it is not computed for it.
+    let workspace_only = ws.is_some() && org.is_none();
+    let administration = if c.is_session() && c.is_instance_admin && !workspace_only {
         let (count, topics) = admin_topics(s).await?;
         Some(LevelCount { count, topics })
     } else {
@@ -1080,6 +1218,8 @@ pub async fn counts(
                     .chain(open.accounts.iter().map(|_| TOPIC_APPS))
                     .chain(open.expiring.iter().map(|_| TOPIC_APPS)),
             );
+            let tp = tool_problem_count(s, Viewer::Organization(o)).await?;
+            let (count, topics) = with_tool_problems(count, topics, tp);
             Some(OrgCount {
                 org_id: o,
                 count,
