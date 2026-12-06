@@ -1102,6 +1102,7 @@ apps:
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Tag, source: body, steps: [ { json: /tag_name } ], whole: true }
+          - { label: Also, source: words, text: "a missing tag is created at the From ref" }
           - { label: Name, source: body, steps: [ { json: /name } ], whole: true }
           - { label: Description, source: body, steps: [ { json: /description } ], whole: true }
           - { label: From (when the tag is new), source: body, steps: [ { json: /ref } ], whole: true }
@@ -1117,6 +1118,7 @@ apps:
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Tag, source: path, segment: 7 }
+          - { label: Also, source: words, text: "GitLab also deletes the release of this tag" }
       create_commit:
         title: commit changes
         file_warnings:
