@@ -1,10 +1,68 @@
 //! (FIX-343) The rules of a tool's `routes` (docs/09 §3.4 tools) and of the card fields that
 //! go with them.
 use crate::Violation;
-use crate::manifest::{AnswerShape, App, Source, ToolItem, tail_ok};
+use crate::manifest::{AnswerShape, App, Source, ToolItem, ToolRoute, tail_ok};
+use aurora_core::limits::TOOL_ROUTES_MAX;
+use aurora_policy::PathPattern;
+use std::collections::BTreeMap;
 
-/// Most routes of one tool.
-const ROUTES_MAX: usize = 16;
+/// Longest tool description, and route ids as `[a-z][a-z0-9_]*`.
+const DESCRIPTION_MAX: usize = 200;
+const ROUTE_ID_MAX: usize = 64;
+
+fn route_id_ok(id: &str) -> bool {
+    id.len() <= ROUTE_ID_MAX
+        && id.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// A route that declares any key newer than FIX-343's `tail`, `methods`, `when_body`,
+/// `refuse_query`, `body_check`, `answer_shape` and `own_server_actions`.
+fn newer_keys(r: &ToolRoute) -> bool {
+    r.id.is_some()
+        || r.path.is_some()
+        || r.host.is_some()
+        || r.except_path.is_some()
+        || !r.number_segments.is_empty()
+        || r.git.is_some()
+        || r.graphql.is_some()
+        || r.params.is_some()
+        || r.project.is_some()
+        || !r.scopes.is_empty()
+        || !r.connect_methods.is_empty()
+}
+
+fn tools_of(app: &App) -> impl Iterator<Item = (&'static str, usize, &ToolItem)> {
+    app.tools.iter().flat_map(|t| {
+        [("read", &t.read), ("write", &t.write)]
+            .into_iter()
+            .flat_map(|(g, grp)| {
+                grp.iter()
+                    .flat_map(move |g2| g2.items.iter().enumerate().map(move |(j, it)| (g, j, it)))
+            })
+    })
+}
+
+/// (P6-GL2-1) A route without an `id` is grandfathered only when it is a FIX-343 `tail` route
+/// and no tool or route of the package uses a newer key: its effective id is its tool's id.
+fn newer_in_use(app: &App) -> bool {
+    tools_of(app).any(|(_, _, t)| t.routes.iter().any(newer_keys))
+}
+
+/// Route ids of the app: how often each is declared.
+fn route_ids(app: &App) -> BTreeMap<&str, usize> {
+    let mut ids = BTreeMap::new();
+    for (_, _, t) in tools_of(app) {
+        for r in &t.routes {
+            if let Some(id) = r.id.as_deref() {
+                *ids.entry(id).or_insert(0) += 1;
+            }
+        }
+    }
+    ids
+}
 /// Deepest nesting of an answer shape, and most members of one of its objects.
 const SHAPE_DEPTH_MAX: usize = 8;
 const SHAPE_MEMBERS_MAX: usize = 32;
@@ -38,6 +96,8 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
     if t.routes.is_empty() {
         return;
     }
+    let newer = newer_in_use(app);
+    let ids = route_ids(app);
     let mut v = |code: &'static str, at: String, what: &str| {
         out.push(Violation::new(code, at, format!("tool `{}`: {what}", t.id)));
     };
@@ -60,15 +120,87 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
             "a tool with `routes` has no `git`, `graphql`, `params`, `body_check` or `project` of its own",
         );
     }
-    if t.methods.is_empty() || t.routes.len() > ROUTES_MAX {
+    if t.methods.is_empty() || t.routes.len() > TOOL_ROUTES_MAX {
         v(
             "tool_routes",
             format!("{p}/routes"),
-            "a tool with `routes` names its methods and holds at most 16 routes",
+            "a tool with `routes` names its methods and holds at most 64 routes",
         );
     }
+    if newer
+        && t.routes.len() > 1
+        && t.description
+            .as_deref()
+            .is_none_or(|d| d.trim().is_empty() || d.chars().count() > DESCRIPTION_MAX || d.contains('\n'))
+    {
+        v(
+            "tool_description_required",
+            format!("{p}/description"),
+            "a tool with more than one route has a one-line `description` of at most 200 characters",
+        );
+    }
+    let other_tool_ids: Vec<&str> = tools_of(app)
+        .map(|(_, _, o)| o.id.as_str())
+        .filter(|id| *id != t.id)
+        .collect();
     for (i, r) in t.routes.iter().enumerate() {
         let rp = format!("{p}/routes/{i}");
+        match r.id.as_deref() {
+            None if newer || r.tail.is_none() => v(
+                "route_id_missing",
+                format!("{rp}/id"),
+                "a route has an `id` (only a package that uses none of the newer route keys may leave a `tail` route without one)",
+            ),
+            None => {}
+            Some(id) => {
+                if !route_id_ok(id) {
+                    v(
+                        "route_id_invalid",
+                        format!("{rp}/id"),
+                        "a route id is `[a-z][a-z0-9_]*`, at most 64 characters",
+                    );
+                }
+                if ids.get(id).is_some_and(|n| *n > 1) {
+                    v(
+                        "route_id_duplicate",
+                        format!("{rp}/id"),
+                        "a route id is declared once in the app",
+                    );
+                }
+                if other_tool_ids.contains(&id) {
+                    v(
+                        "route_id_clash",
+                        format!("{rp}/id"),
+                        "a route id may not equal the id of another tool",
+                    );
+                }
+            }
+        }
+        if r.id.is_some() && r.path.is_some() == r.tail.is_some() {
+            v(
+                "route_path_or_tail",
+                rp.clone(),
+                "a route has a `path` or a `tail`, not both and not neither",
+            );
+        }
+        if r.path.as_deref().is_some_and(|rpath| {
+            !PathPattern::lenient(&t.path).covers(&PathPattern::lenient(rpath))
+        }) {
+            v(
+                "route_outside_tool",
+                format!("{rp}/path"),
+                "a route's `path` lies inside the tool's `path`",
+            );
+        }
+        for m in &r.connect_methods {
+            if !app.connect.iter().any(|c| c.id() == m) {
+                v(
+                    "tool_method_unknown",
+                    format!("{rp}/connect_methods"),
+                    "a route names connect methods of the app",
+                );
+            }
+        }
         if r
             .tail
             .as_deref()
@@ -80,7 +212,7 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
                 "a tail is 1 to 8 segments, each a name, `*` or `*suffix`",
             );
         }
-        if r.methods.is_empty()
+        if (r.methods.is_empty() && r.id.is_none())
             || !r
                 .methods
                 .iter()
@@ -137,6 +269,23 @@ pub fn app_rules(app: &App, base: &str, out: &mut Vec<Violation>) {
         for (gname, g) in [("read", &t.read), ("write", &t.write)] {
             for (j, it) in g.iter().flat_map(|g| g.items.iter().enumerate()) {
                 tool_rules(app, it, &format!("{base}/tools/{gname}/items/{j}"), out);
+            }
+        }
+    }
+    // (P6-GL2-1) A card is a route's: its key is a route id, and an old-style tool's id is its
+    // route id. Checked for packages that use route ids (older ones never had the check).
+    if newer_in_use(app) {
+        for k in app.approvals.keys() {
+            let known = tools_of(app).any(|(_, _, t)| {
+                t.routes_effective().any(|r| r.id() == k)
+                    || (t.routes.iter().all(|r| r.id.is_none()) && t.id == *k)
+            });
+            if !known {
+                out.push(Violation::new(
+                    "approval_route_unknown",
+                    format!("{base}/approvals/{k}"),
+                    "an approval card is named by a route id (or the id of a tool without routes)",
+                ));
             }
         }
     }
