@@ -494,7 +494,7 @@ request_decisions! {
     ToolScopeMissing => "tool_scope_missing",
     AppUntooledBlocked => "app_untooled_blocked",
     ReadOnlyConnection => "read_only_connection",
-    // (P6-GL2-1) Added with the whole P6-GITLAB2 batch so that the later briefs need no migration.
+    // (P6-GL2-1) Added with the whole route batch so that the later briefs need no migration.
     AppPathRefused => "app_path_refused",
     ToolDefaultOff => "tool_default_off",
     PushTooManyRefs => "push_too_many_refs",

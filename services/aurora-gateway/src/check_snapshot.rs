@@ -4,7 +4,7 @@
 //! (`decide::inject_and_route`, `decide::finalize_request`) and generic summarizer the
 //! live pipeline uses; only credentials, connection data and the upstream are recorded.
 
-use crate::apps::{identify_app, identify_tool};
+use crate::apps::identify_app;
 use crate::decide::{finalize_request, inject_and_route};
 use crate::hold::{SummaryRequest, build_summary};
 use crate::mechanisms::route::{GuardError, instance_guard, tenant_guard};

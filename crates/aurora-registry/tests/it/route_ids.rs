@@ -284,8 +284,7 @@ fn routes_added_moved_widened_and_narrowed_are_compared_per_route() {
     let new = with(
         "              - { id: search,",
         "              - { id: moved_in, path: \"/api/moved\", methods: [GET] }\n              - { id: search,",
-    )
-    .replacen("          - id: later", "          - id: later", 1);
+    );
     let moved = route_added(&widen(&old, &new));
     assert_eq!(
         moved,
