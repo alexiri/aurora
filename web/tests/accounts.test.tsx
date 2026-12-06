@@ -447,8 +447,8 @@ describe("the actions table", () => {
     wrap(<AccessControl account={app()} entry={entry({ level: "ask" })} workspaceId="w1" canChange />);
     expect(await screen.findByTestId("lowered-by-limit")).toHaveTextContent("Lowered by Acme's limit.");
     cleanup();
-    for (const over of [{ lowered_by_limit: null }, {}]) {
-      routes["GET /v1/agents/a1/grants"] = () => json(200, { secrets: [], connections: [grant(over)], converted_by_app: [] });
+    for (const over of [{ lowered_by_limit: null }, {}, "no connections"] as const) {
+      routes["GET /v1/agents/a1/grants"] = () => json(200, over === "no connections" ? {} : { secrets: [], connections: [grant(over)], converted_by_app: [] });
       wrap(<AccessControl account={app()} entry={entry({ level: "ask" })} workspaceId="w1" canChange />);
       await screen.findByRole("combobox", { name: "Daneel's access to AWS prod" });
       expect(screen.queryByTestId("lowered-by-limit")).toBeNull();

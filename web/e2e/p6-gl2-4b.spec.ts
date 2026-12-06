@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 
 import { mockAccess } from "./support/access";
-import { agent, id, mockApi, ws } from "./support/mock-api";
+import { agent, id, mockApi, org, ws } from "./support/mock-api";
 import { serious } from "./support/axe";
 import { overflow } from "./support/open";
 
@@ -56,7 +56,7 @@ async function mockGitLab(page: Page) {
         accounts: [{ ref: { type: "connection", id: C_GL }, name: "gitlab-prod", tools: glTools.map((t) => ({ tool_id: t.id, name: t.name, description: t.description, access: t.group, decision: t.default === "off" ? "block" : t.approval ? "ask" : "allow", own: t.default === "off" ? "block" : t.approval ? "ask" : "allow", approval: t.approval, default: t.default, routes: t.routes.map((x) => ({ route_id: x.id, summary: x.summary, methods: x.methods, path: x.path })) })) }],
       });
     if (p === `/v1/agents/${agent.id}/grants`)
-      return json({ secrets: [], converted_by_app: [], connections: [{ id: id(990), agent_id: agent.id, connection_id: C_GL, created_at: "2026-01-01T00:00:00Z", mode: "role", role_id: "contributor", ask_changes: true, allow_tools: ["comment"], ask_tools: [], ask_timeout_secs: null, compiled: { allow_tools: ["get_mr"], ask_tools: ["comment", "merge"] } }] });
+      return json({ secrets: [], converted_by_app: [], connections: [{ id: id(990), agent_id: agent.id, connection_id: C_GL, created_at: "2026-01-01T00:00:00Z", mode: "role", role_id: "contributor", ask_changes: true, allow_tools: ["comment"], ask_tools: [], ask_timeout_secs: null, compiled: { allow_tools: ["get_mr"], ask_tools: ["comment", "merge"] }, lowered_by_limit: { org_name: "Acme", at: "2026-12-01T10:00:00Z" } }] });
     return r.fallback();
   });
 }
@@ -79,6 +79,8 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(row.getByRole("combobox", { name: /'s access to gitlab-prod$/ })).toHaveValue("role:contributor");
       await expect(row.getByRole("combobox", { name: /when it changes something/ })).toHaveValue("ask");
       await expect(row).toContainText("Always allowed: Comment");
+      // (P6-GL2-4C) A grant an organization's limit lowered says so.
+      await expect(row.getByTestId("lowered-by-limit")).toContainText("Lowered by Acme's limit.");
       await check(page, "role-controls", scheme);
       await row.getByRole("combobox", { name: /'s access to gitlab-prod$/ }).selectOption("__exactly");
       const table = row.getByRole("region", { name: /^What Daneel can do in GitLab/ });
@@ -92,6 +94,42 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(table.getByLabel("Other changes: what happens").locator("option")).toHaveText(["Asks you", "Blocked"]);
       await expect(table.getByLabel("Other reads: what happens").locator("option")).toHaveText(["Off", "Allowed", "Asks you"]);
       await check(page, "opened-line", scheme);
+    });
+
+    test("(P6-GL2-4C) the organization's limit dialog lists every role and can raise the limit", async ({ page }) => {
+      const C_ORG = id(71);
+      const patches: Record<string, unknown>[] = [];
+      await mockApi(page);
+      await page.route("**/v1/**", async (r) => {
+        const p = new URL(r.request().url()).pathname;
+        const m = r.request().method();
+        const json = (b: unknown) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+        // The account lists only the roles up to its limit (Contributor); the app lists all three.
+        if (p === `/v1/orgs/${org.id}/accounts`)
+          return json({
+            items: [{ ref: { type: "connection", id: C_ORG }, kind: "app", name: "gitlab-org", scope: "organization", levels: ["read", "ask"], roles: ROLES.slice(0, 2), max_role_id: "contributor", app: { app_id: "gitlab", name: "GitLab", custom_only: false }, health: { state: "working" }, agents: [], can: { give_access: true, change_access: true, manage: true }, given: true }],
+            next_cursor: null,
+          });
+        if (p === "/v1/apps/gitlab") return json({ app_id: "gitlab", name: "GitLab", roles: ROLES, tools: glTools, connect: [], credentials: [], hosts: [], metadata: [], oauth_clients: [] });
+        if (p === `/v1/connections/${C_ORG}/limit-preview`) return json({ lowered: [] });
+        if (p === `/v1/connections/${C_ORG}` && m === "PATCH") {
+          patches.push(r.request().postDataJSON() as Record<string, unknown>);
+          return json({ id: C_ORG });
+        }
+        return r.fallback();
+      });
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto("/o/acme/apps?tab=accounts");
+      const row = page.getByRole("listitem", { name: "gitlab-org" });
+      await row.getByRole("button", { name: "Change the limit of gitlab-org" }).click();
+      const dlg = page.getByRole("dialog", { name: "Limit for gitlab-org" });
+      await expect(dlg.getByRole("radio", { name: /Maintainer/ })).toBeVisible();
+      await dlg.getByText("Maintainer", { exact: true }).click();
+      await expect(dlg.getByRole("radio", { name: /Maintainer/ })).toBeChecked();
+      await check(page, "limit-dialog-roles", scheme);
+      await dlg.getByRole("button", { name: /^(Save|Raise)/ }).click();
+      await expect(dlg).toBeHidden();
+      expect(patches).toEqual([{ max_role_id: "maintainer" }]);
     });
 
     test("the raw card and the push card", async ({ page }) => {
@@ -113,7 +151,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByTestId("push-rows")).toBeVisible();
       await expect(page.getByRole("button", { name: /Always allow|Answer later/ })).toHaveCount(0);
       // (P6-GL2-4C) The raw card's sentence is English and the app's "asks" line is said once.
-      await expect(page.getByText("send a request Aurora has no description for").first()).toBeVisible();
+      await expect(page.getByText(/Daneel wants to send a request Aurora has no description for in GitLab/).first()).toBeVisible();
       await expect(page.getByText(/This app (always )?asks before this action/)).toHaveCount(1);
       await expect(page.getByTestId("push-rows").locator('[data-tone="danger"]')).toHaveCount(2);
       await expect(page.getByRole("group", { name: "Body" })).toContainText("never cut");

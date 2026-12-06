@@ -282,6 +282,16 @@ export const extraClients: Record<string, unknown>[] = [];
 /** (P5-REFINE-13) An app's detail carries no `first_prompt` while `on` (the Done step then offers Open chat). The spec that sets it resets it. */
 export const noFirstPrompt = { on: false };
 
+/** (P6-GL2-4C, C-1259) An app's detail carries `roles` while `on` (a new account's journey then offers them). The spec that sets it resets it. */
+export const appRoles = {
+  on: false,
+  roles: [
+    { id: "reader", name: "Reader", description: "Read, change nothing.", tools: ["get_repo"] },
+    { id: "contributor", name: "Contributor", description: "Comment, and open and update pull requests.", tools: ["get_repo", "create_issue"] },
+    { id: "maintainer", name: "Maintainer", description: "Everything a contributor does, and merge.", tools: ["get_repo", "create_issue"] },
+  ],
+};
+
 export async function mockApi(
   page: Page,
   /** (FIX-029) Extra canned responses: a regex or exact path → JSON body, or `{status, body}`. */
@@ -736,6 +746,7 @@ export async function mockApi(
       return json({
         ...apps.find((x) => x.app_id === a.id), connect: full, credentials: [], hosts: [], metadata: [],
         first_prompt: noFirstPrompt.on ? null : "Which pull requests are waiting for my review?",
+        ...(appRoles.on ? { roles: appRoles.roles } : {}),
         // (P5-UX-9, C-946) The OAuth client definitions say which connect methods use them.
         oauth_clients: ["github", "linear", "gitlab"].includes(a.id)
           ? [{
