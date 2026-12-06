@@ -9684,6 +9684,11 @@ export interface components {
             /** @description `workspace` | `organization` */
             scope: string;
         } | {
+            /**
+             * @description (P6-GL2-2, SEC-201) The tool is `approval: always`: every request is asked about and
+             *     "Always allow" is never offered. Absent = false.
+             */
+            always?: boolean;
             app_id?: string | null;
             /** @enum {string} */
             kind: "package";
