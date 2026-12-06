@@ -174,7 +174,8 @@ async fn a_near_miss_is_refused_in_words_and_never_reaches_a_fallback() {
         d.iter()
             .all(|(dec, tool, route)| dec == "app_untooled_blocked"
                 && tool.is_none()
-                && route.as_deref() == Some("merge")),
+                // The log's route is the route the request took: a near miss took none.
+                && route.is_none()),
         "{d:?}"
     );
 }
