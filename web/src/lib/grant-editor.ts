@@ -70,9 +70,39 @@ export function initialDecisions(tools: Tool[], grant: Pick<ConnectionGrant, "mo
   return out;
 }
 
+/** (P6-GL2-4B, C-1259) A tool the app leaves off until someone turns it on ("Other reads"). Absent `default` = on. */
+export const isOffByDefault = (t: { default?: string | null }): boolean => t.default === "off";
+/** (C-1259) A tool the app always asks about: never Allowed (the server refuses it with `tool_always_asks`). */
+export const alwaysAsks = (t: { approval?: string | null }): boolean => t.approval === "always";
+
+/** The choices one tool offers: Off · Allowed · Asks you for a default-off tool, Asks you · Blocked for an always-asks one. */
+export function toolChoices(t: { default?: string | null; approval?: string | null }): { value: Decision; label: string }[] {
+  if (isOffByDefault(t))
+    return [
+      { value: "block", label: "Off" },
+      { value: "allow", label: "Allowed" },
+      { value: "ask", label: "Asks you" },
+    ];
+  if (alwaysAsks(t))
+    return [
+      { value: "ask", label: "Asks you" },
+      { value: "block", label: "Blocked" },
+    ];
+  return [
+    { value: "allow", label: "Allowed" },
+    { value: "ask", label: "Asks you" },
+    { value: "block", label: "Blocked" },
+  ];
+}
+
+/** Whether a tool's line says what a whole-group setter would do to it: never turns a default-off tool on, never allows an always-asks one. */
 export function setGroup(decisions: Record<string, Decision>, tools: Tool[], g: Group, d: Decision): Record<string, Decision> {
   const next = { ...decisions };
-  for (const t of tools) if (groupOf(t) === g) next[t.id] = d;
+  for (const t of tools) {
+    if (groupOf(t) !== g) continue;
+    if (isOffByDefault(t) && d !== "block") continue;
+    next[t.id] = alwaysAsks(t) && d === "allow" ? "ask" : d;
+  }
   return next;
 }
 
