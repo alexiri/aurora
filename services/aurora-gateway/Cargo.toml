@@ -79,6 +79,9 @@ aurora-gateway = { path = ".", features = ["test-hooks"] }
 aurora-config = { workspace = true, features = ["test-registry"] }
 aurora-secrets = { workspace = true, features = ["memory-store"] }
 aurora-testkit = { workspace = true }
+# FIX-362: tests/it/builtin_operations.rs builds every built-in operation's request with aurora-agent's
+# own builder and runs it through this crate's offline runner.
+aurora-supervisor = { path = "../aurora-supervisor" }
 # FIX-308: reqlog's unit test reads the rejected-rows counter.
 metrics-exporter-prometheus = { workspace = true }
 async-trait = { workspace = true }

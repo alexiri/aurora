@@ -159,26 +159,28 @@ GitLab. When a person is asked to approve the apply, Aurora reads that merge req
 your numbers in them and shows the merge request, the branch, each file, its lines and the proposed text. The
 header only says where to look: it changes nothing about what is applied.
 
-The body is exactly the JSON object shown below (sent as JSON, which `aurora-agent call` does), with no other keys
-and nothing in the address: anything else is refused before it reaches GitLab.
+The body is only a JSON object with the commit message, or `{}`: no other keys and nothing in the address, or it is
+refused before it reaches GitLab. `aurora-agent call` builds it from the fields you give and sends `{}` when you give
+none. The commit message is optional: without one GitLab writes "Apply 1 suggestion(s) to 1 file(s)".
 
-One suggestion (`apply.json` is `{"commit_message": "Apply review suggestion"}`, or `{}` to let GitLab write "Apply
-1 suggestion(s) to 1 file(s)"):
+One suggestion, with a commit message and without (`27` is the suggestion's number, the header names the merge
+request):
 
 ```sh
-aurora-agent call gitlab apply_suggestion id=<suggestion id> 'X-Aurora-Context=project=<project id>; merge_request=<iid>' --body @apply.json
+aurora-agent call gitlab apply_suggestion id=27 X-Aurora-Context='project=123; merge_request=45' commit_message='Apply review suggestion'
+aurora-agent call gitlab apply_suggestion id=27 X-Aurora-Context='project=123; merge_request=45'
 ```
 
 Several, all of the **same merge request**, in one commit (a JSON list of one to four numbers; more is refused, so
 apply a longer list in groups; two suggestions may not overlap):
 
 ```sh
-aurora-agent call gitlab apply_suggestions 'X-Aurora-Context=project=<project id>; merge_request=<iid>' --body @batch.json
+aurora-agent call gitlab apply_suggestions X-Aurora-Context='project=123; merge_request=45' ids:='[24,25,26]' commit_message='Apply review suggestions'
 ```
 
-with `batch.json` = `{"ids": [24, 25, 26], "commit_message": "Apply review suggestions"}`. With `curl`, send the
-same header and a JSON body: `-H 'X-Aurora-Context: project=123; merge_request=45' -H 'Content-Type: application/json'`
-(a form body is refused).
+`--body @file` with the same JSON object works too. With `curl`, send the same header and a JSON body:
+`-H 'X-Aurora-Context: project=123; merge_request=45' -H 'Content-Type: application/json'` (a form body is
+refused).
 
 **`403 card_lookup_unverified`** means the apply was not sent because Aurora could not show what it would commit.
 Check, in this order:

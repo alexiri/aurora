@@ -333,10 +333,13 @@ fn every_body_key_a_write_card_reads_is_a_field_of_its_operation() {
             .into_iter()
             .map(|o| o.id)
             .collect();
+    // A DELETE of a file shares its route's card with the POST and the PUT, which read `content`
+    // and `encoding`: members a delete never sends and so does not declare.
     for o in ops
         .operations
         .iter()
         .filter(|o| o.method != "GET" && overlay.contains(&o.id))
+        .filter(|o| o.method != "DELETE" || o.route.as_deref() != Some("write_repository_file"))
     {
         let id = o.route.as_deref().unwrap();
         let Some(card) = m.apps[0].approvals.get(id) else {

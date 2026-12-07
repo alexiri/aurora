@@ -1122,11 +1122,6 @@
             "name": "inputs",
             "type": "string",
             "description": "Input keys and values configured in the workflow file. The maximum number of properties is 25. Any default properties configured in the workflow file will be us"
-          },
-          {
-            "name": "return_run_details",
-            "type": "boolean",
-            "description": "Whether the response should include the workflow run ID and URLs."
           }
         ]
       },
@@ -1895,7 +1890,7 @@
       "id": "update_ref",
       "method": "PATCH",
       "path": "/repos/{owner}/{repo}/git/refs/heads/{branch}",
-      "summary": "Move a branch to another commit; force asks a person first. A tag or a branch with a slash: call with --method PATCH --path .../git/refs/tags/<tag>",
+      "summary": "Move a branch to another commit, no force (update_ref_force forces, and asks first). A tag or a branch with a slash: --method PATCH --path .../git/refs/tags/<tag>",
       "tags": [
         "git"
       ],
@@ -1930,12 +1925,6 @@
             "required": true,
             "type": "string",
             "description": "The commit the ref points to afterwards."
-          },
-          {
-            "name": "force",
-            "required": false,
-            "type": "boolean",
-            "description": "Move to a commit that is not a descendant of the current one. Needs a person's approval."
           }
         ]
       },
@@ -2404,18 +2393,9 @@
             "description": "The contents of the issue."
           },
           {
-            "name": "status",
-            "type": "string",
-            "description": "The initial status of the issue. Can be 'Backlog', 'Todo', 'In progress', or 'In review'. If omitted, the issue starts in 'Backlog'. If you do not have permissi"
-          },
-          {
-            "name": "assignee",
-            "type": "string",
-            "description": "Login for the user that this issue should be assigned to. _NOTE: Only users with push access can set the assignee for new issues. The assignee is silently dropp"
-          },
-          {
             "name": "milestone",
-            "type": "string"
+            "type": "integer",
+            "description": "The number of the milestone to associate this issue with."
           },
           {
             "name": "labels",
@@ -2428,19 +2408,9 @@
             "description": "Logins for Users to assign to this issue. _NOTE: Only users with push access can set assignees for new issues. Assignees are silently dropped otherwise._"
           },
           {
-            "name": "issue_field_values",
-            "type": "array",
-            "description": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields must be enabled for the repos"
-          },
-          {
             "name": "type",
             "type": "string",
             "description": "The name of the issue type to associate with this issue. _NOTE: Only users with push access can set the type for new issues. The type is silently dropped otherw"
-          },
-          {
-            "name": "parent_issue_id",
-            "type": "integer",
-            "description": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository c"
           }
         ]
       },
@@ -2713,11 +2683,6 @@
             "description": "The contents of the issue."
           },
           {
-            "name": "assignee",
-            "type": "string",
-            "description": "Username to assign to this issue. **This field is closing down.**"
-          },
-          {
             "name": "state",
             "type": "string",
             "description": "The open or closed state of the issue.",
@@ -2725,11 +2690,6 @@
               "open",
               "closed"
             ]
-          },
-          {
-            "name": "status",
-            "type": "string",
-            "description": "The status to give the issue. Can be 'Backlog', 'Todo', 'In progress', 'In review', 'Done', 'Not planned', or 'Duplicate'. If omitted, the current status is pre"
           },
           {
             "name": "state_reason",
@@ -2743,13 +2703,9 @@
             ]
           },
           {
-            "name": "duplicate_issue_id",
-            "type": "integer",
-            "description": "The ID of the issue that this issue duplicates, used when marking this issue as a duplicate with 'status: Duplicate' or 'state_reason: duplicate'. The issue mus"
-          },
-          {
             "name": "milestone",
-            "type": "string"
+            "type": "integer",
+            "description": "The number of the milestone to associate this issue with."
           },
           {
             "name": "labels",
@@ -2760,11 +2716,6 @@
             "name": "assignees",
             "type": "array",
             "description": "Usernames to assign to this issue. Pass one or more user logins to _replace_ the set of assignees on this issue. Send an empty array ('[]') to clear all assigne"
-          },
-          {
-            "name": "issue_field_values",
-            "type": "array",
-            "description": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Only users with push access can set field "
           },
           {
             "name": "type",
@@ -3337,7 +3288,13 @@
       ],
       "body": {
         "content_type": "application/json",
-        "fields": []
+        "fields": [
+          {
+            "name": "labels",
+            "type": "array",
+            "description": "The names of the labels to add; repeat labels=<name> for each."
+          }
+        ]
       },
       "pagination": null,
       "items": "$",
@@ -4212,19 +4169,15 @@
         "fields": [
           {
             "name": "title",
+            "required": true,
             "type": "string",
-            "description": "The title of the new pull request. Required unless 'issue' is specified."
+            "description": "The title of the new pull request."
           },
           {
             "name": "head",
             "required": true,
             "type": "string",
             "description": "The name of the branch where your changes are implemented. For cross-repository pull requests in the same network, namespace 'head' with a user like this: 'user"
-          },
-          {
-            "name": "head_repo",
-            "type": "string",
-            "description": "The name of the repository where the changes in the pull request were made. This field is required for cross-repository pull requests if both repositories are o"
           },
           {
             "name": "base",
@@ -4246,11 +4199,6 @@
             "name": "draft",
             "type": "boolean",
             "description": "Indicates whether the pull request is a draft. See \"[Draft Pull Requests](https://docs.github.com/articles/about-pull-requests#draft-pull-requests)\" in the GitH"
-          },
-          {
-            "name": "issue",
-            "type": "integer",
-            "description": "An issue in the repository to convert to a pull request. The issue title, body, and comments will become the title, body, and comments on the new pull request. "
           }
         ]
       },
@@ -5141,11 +5089,6 @@
               "REQUEST_CHANGES",
               "COMMENT"
             ]
-          },
-          {
-            "name": "comments",
-            "type": "array",
-            "description": "Use the following table to specify the location, destination, and contents of the draft review comment."
           }
         ]
       },

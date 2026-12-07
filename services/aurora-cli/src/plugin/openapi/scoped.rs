@@ -74,6 +74,13 @@ fn overlay_onto(mut op: OOperation, ov: &OOperation) -> OOperation {
     let names = template_names(&ov.path);
     op.params
         .retain(|p| p.location != operations::ParamIn::Path || names.contains(&p.name.as_str()));
+    // A field the overlay moves into the body is no longer a query parameter: a route that takes
+    // a JSON body refuses the same member in the address.
+    if let Some(b) = &ov.body {
+        op.params.retain(|p| {
+            p.location != operations::ParamIn::Query || !b.fields.iter().any(|f| f.name == p.name)
+        });
+    }
     for p in &ov.params {
         match op
             .params
@@ -100,6 +107,36 @@ fn overlay_onto(mut op: OOperation, ov: &OOperation) -> OOperation {
         op.route.clone_from(&ov.route);
     }
     op
+}
+
+/// An operation whose route takes no body (`refuse_body`) documents none: the spec's body of that
+/// endpoint would make `aurora-agent` send one, and the route would refuse it.
+fn drop_unsent_body(app: &AppEntry, op: &mut OOperation, route: &str) {
+    let takes_none = aurora_registry::identify::routes(app)
+        .find(|r| r.id() == route)
+        .and_then(|r| r.route)
+        .and_then(|r| r.body_check.as_ref())
+        .is_some_and(|b| b.refuse_body);
+    if takes_none {
+        op.body = None;
+    }
+}
+
+/// A query parameter, header or body field the app's `refuse` names is never documented: the
+/// gateway refuses every request that carries it, so an operation that listed it would fail.
+fn drop_refused(app: &AppEntry, op: &mut OOperation) {
+    let Some(r) = &app.refuse else {
+        return;
+    };
+    let named = |list: &[String], n: &str| list.iter().any(|x| x.eq_ignore_ascii_case(n));
+    op.params.retain(|p| match p.location {
+        operations::ParamIn::Query => !named(&r.request_params, &p.name),
+        operations::ParamIn::Header => !named(&r.request_headers, &p.name),
+        operations::ParamIn::Path => true,
+    });
+    if let Some(b) = &mut op.body {
+        b.fields.retain(|f| !named(&r.request_params, &f.name));
+    }
 }
 
 fn sort_key(o: &OOperation) -> (String, String, String) {
@@ -134,6 +171,7 @@ pub(super) fn generate(m: &Model, app: &AppEntry, overlay: Vec<OOperation>) -> R
         op.tool = None;
         match operation_scope(app, &op) {
             OperationScope::Named { route, .. } => {
+                drop_unsent_body(app, &mut op, &route);
                 op.route = Some(route);
                 notes.extend(own_notes);
             }
@@ -150,6 +188,7 @@ pub(super) fn generate(m: &Model, app: &AppEntry, overlay: Vec<OOperation>) -> R
                 continue;
             }
         }
+        drop_refused(app, &mut op);
         if let Some((ov, hit)) = overlay.iter_mut().find(|(ov, _)| key(ov) == key(&op)) {
             *hit = true;
             out.push(overlay_onto(op, ov));

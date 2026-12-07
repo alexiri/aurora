@@ -236,6 +236,55 @@ fn coerce_one(name: &str, ty: &str, raw: &str) -> Result<Value, String> {
     }
 }
 
+/// A `name:=<json>` value must be the JSON kind the field declares (`null` is left to the
+/// gateway and the API; `json` and any type not listed take anything). The message is one line
+/// and shows the right form.
+fn kind_matches(p: &Param, v: &Value) -> Result<(), String> {
+    let (ok, article) = match p.ty.as_str() {
+        // The operations file has no object type, so a field that holds an object (a dashboard, a
+        // set of labels) is declared `string` and given as `name:=<json>`: an object passes.
+        "string" => (v.is_string() || v.is_object(), "a string"),
+        "integer" => (v.is_i64() || v.is_u64(), "an integer"),
+        "number" => (v.is_number(), "a number"),
+        "boolean" => (v.is_boolean(), "a boolean"),
+        "array" => (v.is_array(), "an array"),
+        "object" => (v.is_object(), "an object"),
+        _ => return Ok(()),
+    };
+    if ok || v.is_null() {
+        return Ok(());
+    }
+    let name = &p.name;
+    let about = p
+        .description
+        .as_deref()
+        .map(|d| oneline(d, 80))
+        .filter(|d| !d.is_empty())
+        .map_or_else(String::new, |d| format!(" ({d})"));
+    let form = match p.ty.as_str() {
+        "string" => {
+            let text = match v {
+                Value::Array(a)
+                    if !a.is_empty() && a.iter().all(|x| !x.is_array() && !x.is_object()) =>
+                {
+                    a.iter().map(scalar_string).collect::<Vec<_>>().join(",")
+                }
+                Value::Number(_) | Value::Bool(_) => scalar_string(v),
+                _ => "<text>".to_owned(),
+            };
+            format!("pass {name}={text}, not {name}:=[...]")
+        }
+        "integer" | "number" | "boolean" => {
+            format!(
+                "pass {name}=<{}> or {name}:=<{}>, not another kind",
+                p.ty, p.ty
+            )
+        }
+        _ => format!("pass {name}:=<{}>", p.ty),
+    };
+    Err(format!("{name} is {article} here{about}: {form}"))
+}
+
 /// The value of one declared parameter or body field from the arguments: `None` when absent and
 /// without a default. Arrays take repeated names; every other type takes exactly one.
 fn value_for(p: &Param, args: &[Arg], allow_raw: bool) -> Result<Option<Value>, String> {
@@ -268,6 +317,7 @@ fn value_for(p: &Param, args: &[Arg], allow_raw: bool) -> Result<Option<Value>, 
         return Err(format!("{} given twice", p.name));
     }
     let value = if let Some(v) = raw {
+        kind_matches(p, v)?;
         Some(v.clone())
     } else if p.ty == "array" {
         if plain.is_empty() {
@@ -375,10 +425,13 @@ fn encode_body(b: &Body, args: &[Arg]) -> Result<Option<BuiltBody>, String> {
             fields.insert(f.name.clone(), v);
         }
     }
-    if fields.is_empty() {
+    let ct = b.content_type.as_str();
+    // A JSON body with no field given is `{}`, not no body: a route that takes only that JSON
+    // object (and reads no body as "not that object") accepts it, and the API reads it as all
+    // defaults. A form body with no field stays empty.
+    if fields.is_empty() && ct != "application/json" {
         return Ok(None);
     }
-    let ct = b.content_type.as_str();
     match ct {
         "application/json" => Ok(Some(BuiltBody {
             content_type: ct.to_owned(),
@@ -694,7 +747,7 @@ mod tests {
             "body":{"content_type":"application/json","fields":[
               {"name":"name","type":"string","required":true},
               {"name":"size","type":"integer"},
-              {"name":"meta","type":"string"}]}}"#,
+              {"name":"meta","type":"json"}]}}"#,
         );
         let b =
             build_operation(&o, &args(&["name=n", "size=3", "meta:={\"a\":[1]}"]), None).unwrap();
@@ -870,6 +923,137 @@ mod tests {
         for second in ["b=12345", "b=@5", "b:=12345"] {
             let e = parse(&["a=@1020", second]).unwrap_err();
             assert!(e.contains("arguments together are over"), "{second}: {e}");
+        }
+    }
+
+    /// `apply_suggestion` as the shipped file declares it: a header, a path id, and one optional
+    /// JSON body field.
+    const APPLY: &str = r#"{"id":"apply_suggestion","method":"PUT","path":"/api/v4/suggestions/{id}/apply",
+      "summary":"s","params":[
+        {"name":"id","in":"path","required":true,"type":"integer"},
+        {"name":"X-Aurora-Context","in":"header","required":true,"type":"string"}],
+      "body":{"content_type":"application/json","fields":[
+        {"name":"commit_message","type":"string","description":"Commit message"}]}}"#;
+
+    const CREATE_ISSUE: &str = r#"{"id":"create_issue","method":"POST","path":"/api/v4/projects/{id}/issues",
+      "summary":"s","params":[{"name":"id","in":"path","required":true,"type":"string"}],
+      "body":{"content_type":"application/json","fields":[
+        {"name":"title","type":"string","required":true},
+        {"name":"labels","type":"string","description":"Comma-separated label names"},
+        {"name":"weight","type":"integer"}]}}"#;
+
+    #[test]
+    fn a_json_body_with_no_fields_is_an_empty_object_and_the_header_stays_a_header() {
+        let ctx = "X-Aurora-Context=project=123; merge_request=45";
+        let b = build_operation(&op(APPLY), &args(&["id=27", ctx]), None).unwrap();
+        assert_eq!(
+            (b.method.as_str(), b.path.as_str()),
+            ("PUT", "/api/v4/suggestions/27/apply")
+        );
+        assert_eq!(
+            b.headers,
+            [(
+                "X-Aurora-Context".to_owned(),
+                "project=123; merge_request=45".to_owned()
+            )]
+        );
+        let body = b.body.expect("a JSON body, not no body");
+        assert_eq!(body.content_type, "application/json");
+        let v: Value = serde_json::from_slice(&body.bytes).unwrap();
+        assert_eq!(v, serde_json::json!({}));
+        // With the field, the body holds only it.
+        let b = build_operation(
+            &op(APPLY),
+            &args(&["id=27", ctx, "commit_message=Apply it"]),
+            None,
+        )
+        .unwrap();
+        let v: Value = serde_json::from_slice(&b.body.unwrap().bytes).unwrap();
+        assert_eq!(v, serde_json::json!({"commit_message":"Apply it"}));
+        // `--body` is unchanged: no body, no fields.
+        let w = build_operation(
+            &op(APPLY),
+            &args(&["id=27", ctx]),
+            Some(b"{\"commit_message\":\"x\"}".to_vec()),
+        )
+        .unwrap();
+        assert_eq!(w.body.unwrap().bytes, b"{\"commit_message\":\"x\"}");
+    }
+
+    #[test]
+    fn a_form_body_with_no_fields_sends_no_body() {
+        let f = op(r#"{"id":"f","method":"POST","path":"/f","summary":"s",
+            "body":{"content_type":"application/x-www-form-urlencoded","fields":[
+              {"name":"a","type":"string"}]}}"#);
+        assert_eq!(build_operation(&f, &[], None).unwrap().body, None);
+    }
+
+    #[test]
+    fn a_field_of_the_wrong_json_type_is_refused_before_sending() {
+        let o = op(CREATE_ISSUE);
+        // An object passes for a `string` field: the operations file has no object type, so a
+        // field that holds one is declared `string` and given as `name:=<json>`.
+        assert!(
+            build_operation(&o, &args(&["id=1", "title=t", "labels:={\"a\":1}"]), None).is_ok()
+        );
+        for given in ["labels:=[]", "labels:=[\"bug\",\"ui\"]", "labels:=7"] {
+            let e = build_operation(&o, &args(&["id=1", "title=t", given]), None).unwrap_err();
+            assert!(
+                e.starts_with(
+                    "labels is a string here (Comma-separated label names): pass labels="
+                ),
+                "{given}: {e}"
+            );
+            assert!(!e.contains('\n'), "one line: {e}");
+        }
+        let e = build_operation(
+            &o,
+            &args(&["id=1", "title=t", "labels:=[\"bug\",\"ui\"]"]),
+            None,
+        )
+        .unwrap_err();
+        assert!(e.contains("pass labels=bug,ui, not labels:=[...]"), "{e}");
+        let e =
+            build_operation(&o, &args(&["id=1", "title=t", "weight:=\"5\""]), None).unwrap_err();
+        assert!(e.starts_with("weight is an integer here"), "{e}");
+        let e = build_operation(&o, &args(&["id=1", "title=t", "weight:=1.5"]), None).unwrap_err();
+        assert!(e.starts_with("weight is an integer here"), "{e}");
+        // The right forms build.
+        let b = build_operation(&o, &args(&["id=1", "title=t", "labels=bug,ui"]), None).unwrap();
+        let v: Value = serde_json::from_slice(&b.body.unwrap().bytes).unwrap();
+        assert_eq!(v, serde_json::json!({"title":"t","labels":"bug,ui"}));
+        let b = build_operation(&o, &args(&["id=1", "title:=\"t\"", "weight:=5"]), None).unwrap();
+        let v: Value = serde_json::from_slice(&b.body.unwrap().bytes).unwrap();
+        assert_eq!(v, serde_json::json!({"title":"t","weight":5}));
+        let b = build_operation(&o, &args(&["id=1", "title=t", "weight=5"]), None).unwrap();
+        let v: Value = serde_json::from_slice(&b.body.unwrap().bytes).unwrap();
+        assert_eq!(v, serde_json::json!({"title":"t","weight":5}));
+    }
+
+    #[test]
+    fn every_declared_type_checks_the_json_kind_it_is_given() {
+        let kinds = [
+            ("string", "\"a\"", "1"),
+            ("integer", "3", "\"3\""),
+            ("number", "3.5", "\"3.5\""),
+            ("boolean", "true", "\"true\""),
+            ("array", "[1]", "{}"),
+            ("object", "{}", "[]"),
+            ("json", "[1]", "[1]"),
+        ];
+        for (ty, good, bad) in kinds {
+            let o = op(&format!(
+                r#"{{"id":"x","method":"POST","path":"/x","summary":"s","body":{{"content_type":"application/json",
+                "fields":[{{"name":"f","type":"{ty}"}}]}}}}"#
+            ));
+            assert!(
+                build_operation(&o, &args(&[&format!("f:={good}")]), None).is_ok(),
+                "{ty}"
+            );
+            if ty != "json" {
+                let e = build_operation(&o, &args(&[&format!("f:={bad}")]), None).unwrap_err();
+                assert!(e.starts_with("f is "), "{ty}: {e}");
+            }
         }
     }
 
