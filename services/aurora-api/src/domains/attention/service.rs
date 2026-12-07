@@ -107,29 +107,26 @@ fn tool_problems_on(s: &AppState) -> bool {
     s.ops().tool_problems.enabled
 }
 
-/// The number of issues in the Unresolved tab of `viewer`'s dashboard, 0 while the feature is off.
-/// Count only: no title and no name is read (the counts endpoint is polled).
-async fn tool_problem_count(s: &AppState, viewer: Viewer) -> Result<i64, ApiError> {
+/// The number of issues in the Unresolved tab of Administration's dashboard, 0 while the feature
+/// is off. Count only: no title and no name is read (the counts endpoint is polled). Only the
+/// instance can clear them, so an organization has none (C-1274).
+async fn tool_problem_count(s: &AppState) -> Result<i64, ApiError> {
     if !tool_problems_on(s) {
         return Ok(0);
     }
-    visibility::unresolved_count(&s.pool, viewer).await
+    visibility::unresolved_count(&s.pool, Viewer::Instance).await
 }
 
 /// One item per issue of that same tab, as plain text: a title, the agents and the last report's
-/// date, a link to the level's issue page. Nothing of any report.
+/// date, a link to the issue page. Nothing of any report.
 ///
 /// The items are the first [`FEED_LIMIT`]; `hidden` is how many more the tab holds, which the
 /// feed's `count` still counts (C-1082: a feed's count is the counts value).
-pub(crate) async fn tool_problem_items(
-    s: &AppState,
-    viewer: Viewer,
-    slug: Option<&str>,
-) -> Result<ToolProblemItems, ApiError> {
-    tool_problem_items_at(s, viewer, slug, FEED_LIMIT).await
+pub(crate) async fn tool_problem_items(s: &AppState) -> Result<ToolProblemItems, ApiError> {
+    tool_problem_items_at(s, FEED_LIMIT).await
 }
 
-/// The items of one level's tool problems, cut after `limit`, and how many the cut left out.
+/// The items of the tool problems, cut after `limit`, and how many the cut left out.
 #[derive(Debug)]
 pub struct ToolProblemItems {
     pub items: Vec<AttentionItem>,
@@ -137,22 +134,14 @@ pub struct ToolProblemItems {
 }
 
 /// [`tool_problem_items`] with the cut given (so a test need not file hundreds of issues).
-pub async fn tool_problem_items_at(
-    s: &AppState,
-    viewer: Viewer,
-    slug: Option<&str>,
-    limit: i64,
-) -> Result<ToolProblemItems, ApiError> {
+pub async fn tool_problem_items_at(s: &AppState, limit: i64) -> Result<ToolProblemItems, ApiError> {
     if !tool_problems_on(s) {
         return Ok(ToolProblemItems {
             items: Vec::new(),
             hidden: 0,
         });
     }
-    let level = match viewer {
-        Viewer::Instance => AttentionLevel::Administration,
-        Viewer::Organization(_) => AttentionLevel::Organization,
-    };
+    let viewer = Viewer::Instance;
     let rows = visibility::unresolved_issues(&s.pool, viewer, limit).await?;
     // Only when the cut may have left some out is the whole number asked for.
     let hidden = if i64::try_from(rows.len()).unwrap_or(i64::MAX) >= limit {
@@ -165,10 +154,7 @@ pub async fn tool_problem_items_at(
         .into_iter()
         .map(|r| {
             let id = r.id.to_string();
-            let href = match slug {
-                Some(slug) => dash_paths::org_tool_problem(slug, &id),
-                None => dash_paths::admin_tool_problem(&id),
-            };
+            let href = dash_paths::admin_tool_problem(&id);
             let detail = format!(
                 "{} {} · last seen {}",
                 r.agents,
@@ -177,7 +163,7 @@ pub async fn tool_problem_items_at(
             );
             AttentionItem::new(
                 AttentionKind::ToolProblem,
-                level,
+                AttentionLevel::Administration,
                 TOPIC_TOOL_PROBLEMS,
                 id,
                 (text::title(&r.title), detail),
@@ -573,18 +559,7 @@ pub async fn org_feed(
             )
         }));
     }
-    // The tool-problems list takes the same check (an owner or admin of the organization in
-    // their own right), made above; it shows the organization's own issues only.
-    let slug = contacts::slugs(&s.pool, org, None)
-        .await?
-        .map(|(slug, _)| slug);
-    let mut hidden = 0;
-    if let Some(slug) = slug.as_deref() {
-        let tp = tool_problem_items(s, Viewer::Organization(org), Some(slug)).await?;
-        hidden = tp.hidden;
-        items.extend(tp.items);
-    }
-    Ok(list_with_hidden(items, done, hidden))
+    Ok(list_of(items, done))
 }
 
 /// The Administration level's request items (the rest of `GET /admin/attention` is C-1022's).
@@ -1175,7 +1150,7 @@ pub async fn admin_topics(s: &AppState) -> Result<(i64, BTreeMap<String, i64>), 
             .map(|i| i.topic.as_str())
             .chain(reqs.iter().map(|r| subject_topic(&r.subject))),
     );
-    let tp = tool_problem_count(s, Viewer::Instance).await?;
+    let tp = tool_problem_count(s).await?;
     Ok(with_tool_problems(n, topics, tp))
 }
 
@@ -1218,8 +1193,6 @@ pub async fn counts(
                     .chain(open.accounts.iter().map(|_| TOPIC_APPS))
                     .chain(open.expiring.iter().map(|_| TOPIC_APPS)),
             );
-            let tp = tool_problem_count(s, Viewer::Organization(o)).await?;
-            let (count, topics) = with_tool_problems(count, topics, tp);
             Some(OrgCount {
                 org_id: o,
                 count,

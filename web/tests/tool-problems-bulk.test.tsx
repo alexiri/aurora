@@ -290,21 +290,16 @@ describe("Tool problems, bulk actions (P6-FRIC-3)", () => {
     expect(posts(calls, "/v1/admin/tool-problems/delete")[0]!.body).toEqual({ ids: [id(1)], confirm_count: 1 });
   });
 
-  it("an organization's bar has no Merge and no Delete, and posts to its own routes", async () => {
-    const user = setupUser();
-    const calls = stubApi({
-      "GET /v1/orgs/org-1/tool-problems": () => listOf([row(1)]),
-      "POST /v1/orgs/org-1/tool-problems/triage": () => ok(1),
-      "POST /v1/orgs/org-1/tool-problems/actions/00000000-0000-4000-8000-000000000900/undo": () => json(200, { results: [{ id: id(1), ok: true }] }),
-    });
+  it("an organization has no bulk bar and posts nothing", async () => {
+    const calls = stubApi({ "GET /v1/orgs/org-1/tool-problems": () => listOf([row(1, { status: "resolved" })]) });
     show(ORG);
-    await user.click(await screen.findByRole("checkbox", { name: "Select TP-1" }));
-    expect(within(bar()).queryByRole("button", { name: "Merge…" })).toBeNull();
-    expect(within(bar()).queryByRole("button", { name: "Delete…" })).toBeNull();
-    await user.click(within(bar()).getByRole("button", { name: "Unresolve" }));
-    await user.click(within(await screen.findByTestId("undo-toast")).getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(posts(calls, `/v1/orgs/org-1/tool-problems/actions/${id(900)}/undo`)).toHaveLength(1));
-    expect(calls.every((c) => !c.path.startsWith("/v1/admin/"))).toBe(true);
+    await screen.findByRole("link", { name: /jira-dc\/search_issues/ });
+    expect(screen.queryByRole("checkbox", { name: "Select TP-1" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+    for (const name of ["Resolve", "Ignore", "Unresolve", "Mark reviewed", "Merge…", "Delete…"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(calls.every((c) => c.method === "GET" && !c.path.startsWith("/v1/admin/"))).toBe(true);
   });
 
   it("resolves one row from its menu with a version, validated by the target's kind, and a one-line note", async () => {

@@ -390,6 +390,7 @@ pub async fn load(state: &AppState, viewer: Viewer, id: Uuid) -> Result<Input, A
     };
     let affected = affected(state, viewer, id, &shown).await?;
     Ok(Input {
+        reference: row.reference.clone(),
         title: row.title.clone(),
         // An organization is shown no administrator's text (its description is null).
         description: shown.description.clone(),

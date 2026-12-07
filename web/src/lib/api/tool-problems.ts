@@ -90,20 +90,14 @@ export function useProblemReports(scope: ProblemScope, id: string) {
   });
 }
 
-export function triageProblems(scope: ProblemScope, body: TriageRequest): Promise<TriageResult> {
-  return scope.kind === "instance"
-    ? unwrap(api.POST("/v1/admin/tool-problems/triage", { body }))
-    : unwrap(api.POST("/v1/orgs/{org}/tool-problems/triage", { params: { path: { org: scope.orgId } }, body }));
+// Triage and Undo are instance admins' only (C-1274): an organization reads the status they set.
+
+export function triageProblems(body: TriageRequest): Promise<TriageResult> {
+  return unwrap(api.POST("/v1/admin/tool-problems/triage", { body }));
 }
 
-export function undoAction(scope: ProblemScope, actionId: string): Promise<UndoResult> {
-  return scope.kind === "instance"
-    ? unwrap(api.POST("/v1/admin/tool-problems/actions/{action_id}/undo", { params: { path: { action_id: actionId } } }))
-    : unwrap(
-        api.POST("/v1/orgs/{org}/tool-problems/actions/{action_id}/undo", {
-          params: { path: { org: scope.orgId, action_id: actionId } },
-        }),
-      );
+export function undoAction(actionId: string): Promise<UndoResult> {
+  return unwrap(api.POST("/v1/admin/tool-problems/actions/{action_id}/undo", { params: { path: { action_id: actionId } } }));
 }
 
 /**

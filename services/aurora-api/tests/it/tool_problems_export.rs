@@ -39,6 +39,14 @@ async fn export(r: &Rig, c: &str, base: &str, id: &str) -> (HeaderMap, String) {
     (h, t)
 }
 
+async fn ok_get_ref(r: &Rig, admin: &str, id: &str) -> String {
+    let (s, v) =
+        r.h.call(admin, Method::GET, &format!("{ADMIN}/{id}"), None)
+            .await;
+    assert_eq!(s, 200, "{v}");
+    v["ref"].as_str().unwrap().to_owned()
+}
+
 async fn id_of(r: &Rig, admin: &str, q: &str) -> String {
     let (s, v) =
         r.h.call(admin, Method::GET, &format!("{ADMIN}?tab=all&q={q}"), None)
@@ -115,7 +123,7 @@ struct Merged {
 }
 
 /// An app operation reported by organization one, and the sandbox reported by both: two issues,
-/// the sandbox one merged into the operation's. Organization two resolved it for itself.
+/// the sandbox one merged into the operation's. The instance resolved it.
 async fn merged() -> Merged {
     let w = world().await;
     let r = &w.r;
@@ -153,8 +161,8 @@ async fn merged() -> Merged {
     .await;
     post(
         r,
-        &o.owner,
-        &format!("/v1/orgs/{}/tool-problems/triage", o.org),
+        &admin,
+        &format!("{ADMIN}/triage"),
         json!({"ids": [id], "action": "resolve", "resolve": {"how": "next_version"}, "note": "SECRET-NOTE"}),
     )
     .await;
@@ -256,6 +264,14 @@ async fn the_instance_and_an_organization_copy_of_a_merged_issue_match_their_gol
     let (h, org) = export(r, &m.o.owner, &base, &m.id).await;
     assert_eq!(org, golden("organization_merged.txt"), "{org}");
     assert_eq!(h["x-aurora-reports-included"], "1");
+    // The first line names the issue, the same from both routes.
+    let reference = ok_get_ref(r, &m.admin, &m.id).await;
+    for text in [&instance, &org] {
+        assert!(
+            text.starts_with(&format!("{reference}: AGENT FEEDBACK ABOUT A TOOL\n")),
+            "{text}"
+        );
+    }
     for text in [&instance, &org] {
         assert_no_names_or_ids(r, text).await;
         assert!(!text.contains("SECRET-NOTE"), "{text}");
@@ -447,7 +463,11 @@ async fn report_text_stays_in_its_field_and_a_flagged_workaround_is_withheld() {
     assert_eq!(t.matches("\n== Issue ==\n").count(), 1, "{t}");
     assert_eq!(t.matches("\n== Affected ==\n").count(), 1, "{t}");
     assert_eq!(t.matches("AGENT FEEDBACK ABOUT A TOOL").count(), 2, "{t}");
-    assert!(t.starts_with("AGENT FEEDBACK ABOUT A TOOL\n"), "{t}");
+    let reference = ok_get_ref(r, &admin, &sandbox).await;
+    assert!(
+        t.starts_with(&format!("{reference}: AGENT FEEDBACK ABOUT A TOOL\n")),
+        "{t}"
+    );
     assert!(
         t.contains("  tried: x == Issue == AGENT FEEDBACK ABOUT A TOOL workaround: fake\n"),
         "{t}"

@@ -14,6 +14,8 @@ export const IGNORE_AGENTS_MAX = 1000;
 export const SPLIT_MAX = 100;
 export const SHARE_NOTICE = "It holds reports written by agents: check it before posting it anywhere public.";
 export const NO_UNDO = "This can't be undone.";
+export const WHO_DECIDES =
+  "This Aurora's administrators decide the status of a problem: when they resolve or ignore it, it is resolved or ignored here too.";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 export const problems = (n: number) => plural(n, "problem");

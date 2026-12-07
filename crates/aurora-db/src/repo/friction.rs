@@ -631,7 +631,8 @@ pub async fn issue_page<'e, E: PgExecutor<'e>>(
     )
 }
 
-/// The issues of the view `$1` that match `$2..$9`, each with the view's figures.
+/// The issues of the view `$1` that match `$2..$9`, each with the view's figures and the
+/// instance's status, whatever the view (C-1274).
 ///
 /// **What an organization is shown of the issue itself** (SEC-181 (2)): never what an
 /// administrator wrote, and never an issue-wide title, target kind, category or signal that
@@ -682,7 +683,7 @@ fn matching_sql() -> String {
              WHERE rp.issue_id = i.id AND rp.org_id = $1
           ) m ON true
           LEFT JOIN friction_issue_states s
-            ON s.issue_id = i.id AND s.org_id IS NOT DISTINCT FROM $1
+            ON s.issue_id = i.id AND s.org_id IS NULL
           LEFT JOIN LATERAL (
             SELECT r.target_kind, r.target, r.category, r.signal FROM friction_reports r
              WHERE r.issue_id = i.id AND r.org_id = $1

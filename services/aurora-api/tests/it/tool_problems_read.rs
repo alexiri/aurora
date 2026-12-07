@@ -737,20 +737,20 @@ async fn reports_go_with_their_conversation_agent_and_organization_and_the_globa
         scalar_i64(r, "SELECT reports::bigint FROM friction_issues").await,
         2
     );
-    // An issue-state row of the other org, then the org goes.
+    // The instance's status, set through its own route, stays when an organization goes.
     let issue: Uuid = sqlx::query_scalar("SELECT id FROM friction_issues")
         .fetch_one(r.h.pool())
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO friction_issue_states (id, issue_id, org_id, new, regressed, back_from_ignore) VALUES ($1,$2,$3,false,false,false)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(issue)
-    .bind(s.o.org)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let (st, v) =
+        r.h.call(
+            &s.admin,
+            Method::POST,
+            "/v1/admin/tool-problems/triage",
+            Some(json!({"ids": [issue], "action": "resolve"})),
+        )
+        .await;
+    assert_eq!(st, 200, "{v}");
     sqlx::query("DELETE FROM agents WHERE id = $1")
         .bind(s.o.b.agent)
         .execute(r.h.pool())
@@ -781,7 +781,7 @@ async fn reports_go_with_their_conversation_agent_and_organization_and_the_globa
     );
     assert_eq!(
         scalar_i64(r, "SELECT count(*) FROM friction_issue_states").await,
-        0
+        1
     );
     assert_eq!(
         scalar_i64(

@@ -738,18 +738,6 @@ const ROWS: &[Row] = &[
         G::Admin,
         false,
     ),
-    r(
-        "POST",
-        "/v1/orgs/{org}/tool-problems/triage",
-        G::Admin,
-        false,
-    ),
-    r(
-        "POST",
-        "/v1/orgs/{org}/tool-problems/actions/{action_id}/undo",
-        G::Admin,
-        false,
-    ),
     r("GET", "/v1/admin/agent-templates", G::Inst, true),
     r(
         "GET",
@@ -2217,7 +2205,7 @@ fn body_for_inner(method: &str, path: &str, fx: &Fx) -> Value {
             | "/v1/admin/orgs/{org}/freeze",
         ) => json!({"reason": "matrix"}),
         ("PATCH", "/v1/followups/{id}") => json!({"text": "matrix"}),
-        ("POST", "/v1/admin/tool-problems/triage" | "/v1/orgs/{org}/tool-problems/triage") => {
+        ("POST", "/v1/admin/tool-problems/triage") => {
             json!({"ids": [Uuid::now_v7()], "action": "review"})
         }
         // These two name no issue in their path, so a 404 would read as a refusal: an authorized

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-//! (FIX-357, D-578, C-1271) Unresolved tool problems are attention items: one per issue of a
-//! level's default Unresolved view, counted in `GET /v1/attention/counts`, listed in the level's
+//! (FIX-357, D-578, C-1271, C-1274) Unresolved tool problems are attention items at
+//! Administration only: one per issue of its default Unresolved view, counted in `GET /v1/attention/counts`, listed in the level's
 //! attention feed, never an admin notice. Every issue is filed through the real report tool.
 
 use crate::common::*;
@@ -196,9 +196,10 @@ async fn the_administration_badge_is_the_unresolved_tab() {
     assert_eq!(notices, notices_before);
 }
 
-/// An organization is shown only its own issues and its own status, for its owners and admins.
+/// An organization gets no tool-problem items and no topic: only the instance can clear them. Its
+/// own dashboard still lists its issues, with the instance's status.
 #[tokio::test]
-async fn an_organizations_badge_is_its_own_unresolved_tab() {
+async fn an_organization_gets_no_tool_problem_items_and_follows_the_instances_status() {
     let w = world().await;
     let r = &w.r;
     let admin = instance_admin(&r.h, "ia@x.io").await;
@@ -217,33 +218,16 @@ async fn an_organizations_badge_is_its_own_unresolved_tab() {
     let (b1, b2) = (org_base(org1), org_base(org2));
     assert_eq!(unresolved(r, &owner1, &b1).await, 1);
     assert_eq!(unresolved(r, &owner2, &b2).await, 1);
-    assert_eq!(organization(&ok_get(r, &owner1, &uri(org1)).await), (1, 1));
-    assert_eq!(organization(&ok_get(r, &admin1, &uri(org1)).await), (1, 1));
-    assert_eq!(organization(&ok_get(r, &owner2, &uri(org2)).await), (1, 1));
+    for (who, org) in [(&owner1, org1), (&admin1, org1), (&owner2, org2)] {
+        let c = ok_get(r, who, &uri(org)).await;
+        assert_eq!(organization(&c), (0, 0), "{c}");
+        assert!(c["organization"]["topics"].get("tool-problems").is_none());
+        let feed = ok_get(r, who, &format!("/v1/orgs/{org}/attention")).await;
+        assert!(items(&feed).is_empty(), "{feed}");
+        assert_eq!(feed["count"], 0, "{feed}");
+    }
 
-    // The feed lists org 1's issue only, at org 1's own page.
-    let feed = ok_get(r, &owner1, &format!("/v1/orgs/{org1}/attention")).await;
-    let its = items(&feed);
-    assert_eq!(its.len(), 1, "{feed}");
-    assert_eq!(feed["count"], 1, "{feed}");
-    let i = its[0];
-    let list = ok_get(r, &owner1, &b1).await;
-    assert_eq!(i["subject_id"], list["items"][0]["id"], "{i}");
-    assert_eq!(i["title"], list["items"][0]["title"], "{i}");
-    assert_eq!(i["level"], "organization");
-    assert_eq!(i["topic"], "tool-problems");
-    let id = i["subject_id"].as_str().unwrap().to_owned();
-    let slug: String = sqlx::query_scalar("SELECT slug FROM organizations WHERE id = $1")
-        .bind(org1)
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
-    assert_eq!(i["href"], format!("/o/{slug}/tool-problems/{id}"), "{i}");
-    let done = ok_get(r, &owner1, &format!("/v1/orgs/{org1}/attention?state=done")).await;
-    assert!(items(&done).is_empty(), "{done}");
-
-    // Who the list refuses gets neither items nor topic: a member, and an instance admin with no
-    // role in the organization. The administration level shows the instance's own status.
+    // Who the list refuses: a member, and an instance admin with no role in the organization.
     let (s, _) = get(r, &member1, &b1).await;
     assert_eq!(s, 403);
     let (s, v) = get(r, &member1, &format!("/v1/orgs/{org1}/attention")).await;
@@ -256,18 +240,28 @@ async fn an_organizations_badge_is_its_own_unresolved_tab() {
     assert!(s == 403 || s == 404, "{s}");
     assert_eq!(administration(&ok_get(r, &admin, &uri(org1)).await).0, 2);
 
-    // Resolving on Administration leaves each organization's own status alone.
+    // Resolving on Administration resolves it for each organization too.
     let inst = ok_get(r, &admin, ADMIN).await;
     for it in inst["items"].as_array().unwrap() {
         triage(r, &admin, ADMIN, it["id"].as_str().unwrap(), "resolve").await;
     }
     assert_eq!(administration(&ok_get(r, &admin, &uri(org1)).await).0, 0);
-    assert_eq!(organization(&ok_get(r, &owner1, &uri(org1)).await), (1, 1));
-    assert_eq!(organization(&ok_get(r, &owner2, &uri(org2)).await), (1, 1));
-    // Resolving in org 1 drops org 1 only.
-    triage(r, &owner1, &b1, &id, "resolve").await;
-    assert_eq!(organization(&ok_get(r, &owner1, &uri(org1)).await), (0, 0));
-    assert_eq!(organization(&ok_get(r, &owner2, &uri(org2)).await), (1, 1));
+    assert_eq!(unresolved(r, &owner1, &b1).await, 0);
+    assert_eq!(unresolved(r, &owner2, &b2).await, 0);
+    // Each organization's tabs hold its own issue alone, though both statuses are the instance's:
+    // the other organization's resolved issue is in none of them.
+    for (who, base, target) in [(&owner1, &b1, "sandbox"), (&owner2, &b2, "aurora-agent")] {
+        for tab in ["resolved", "all"] {
+            let list = ok_get(r, who, &format!("{base}?tab={tab}")).await;
+            assert_eq!(
+                list["counts"],
+                json!({"unresolved": 0, "resolved": 1, "ignored": 0, "all": 1}),
+                "{list}"
+            );
+            assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+            assert_eq!(list["items"][0]["targets"], json!([target]), "{list}");
+        }
+    }
     // Another organization's id in the query gives the caller nothing of it.
     let c = ok_get(r, &owner1, &uri(org2)).await;
     assert_eq!(c["organization"], Value::Null, "{c}");
@@ -283,7 +277,7 @@ async fn nothing_is_shown_while_tool_problems_are_switched_off() {
     filed(r, &w.b, "sandbox").await;
     let uri = format!("/v1/attention/counts?org={}", r.org);
     assert_eq!(administration(&ok_get(r, &admin, &uri).await).0, 1);
-    assert_eq!(organization(&ok_get(r, &owner, &uri).await).0, 1);
+    assert_eq!(organization(&ok_get(r, &owner, &uri).await).0, 0);
 
     let gen_ = ok_get(r, &admin, "/v1/admin/settings/tool_problems").await["generation"]
         .as_i64()
@@ -311,9 +305,8 @@ async fn nothing_is_shown_while_tool_problems_are_switched_off() {
     assert!(items(&feed).is_empty(), "{feed}");
 }
 
-/// The same target reported from both organizations is one issue with three different faces:
-/// each organization's item is built from its own figures and its own list row, Administration's
-/// from the instance's.
+/// The same target reported from both organizations is one issue with different faces: each
+/// organization's list has its own figures, Administration's item the instance's.
 #[tokio::test]
 async fn the_same_target_from_two_organizations_shows_each_its_own_figures() {
     let w = world().await;
@@ -327,43 +320,18 @@ async fn the_same_target_from_two_organizations_shows_each_its_own_figures() {
     filed(r, &w.b, "sandbox").await;
     filed(r, &zed, "sandbox").await;
 
-    let one = |feed: &Value| {
-        let its = items(feed);
-        assert_eq!(its.len(), 1, "{feed}");
-        its[0].clone()
-    };
-    for (who, base, feed_uri, agents) in [
-        (
-            &admin,
-            ADMIN.to_owned(),
-            "/v1/admin/attention".to_owned(),
-            2,
-        ),
-        (
-            &owner1,
-            org_base(org1),
-            format!("/v1/orgs/{org1}/attention"),
-            1,
-        ),
-        (
-            &owner2,
-            org_base(org2),
-            format!("/v1/orgs/{org2}/attention"),
-            1,
-        ),
-    ] {
-        let list = ok_get(r, who, &base).await;
+    let list = ok_get(r, &admin, ADMIN).await;
+    let feed = ok_get(r, &admin, "/v1/admin/attention").await;
+    let its = items(&feed);
+    assert_eq!(its.len(), 1, "{feed}");
+    assert_eq!(its[0]["title"], list["items"][0]["title"], "{feed}");
+    assert_eq!(list["items"][0]["counts"]["agents"], 2, "{list}");
+    let detail = its[0]["detail"].as_str().unwrap();
+    assert!(detail.starts_with("2 agents · last seen "), "{detail}");
+    for (who, org) in [(&owner1, org1), (&owner2, org2)] {
+        let list = ok_get(r, who, &org_base(org)).await;
         assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
-        let item = one(&ok_get(r, who, &feed_uri).await);
-        assert_eq!(item["title"], list["items"][0]["title"], "{base}: {item}");
-        assert_eq!(item["subject_id"], list["items"][0]["id"], "{base}");
-        assert_eq!(list["items"][0]["counts"]["agents"], agents, "{list}");
-        let detail = item["detail"].as_str().unwrap();
-        let word = if agents == 1 { "agent" } else { "agents" };
-        assert!(
-            detail.starts_with(&format!("{agents} {word} · last seen ")),
-            "{base}: {detail}"
-        );
+        assert_eq!(list["items"][0]["counts"]["agents"], 1, "{list}");
     }
 }
 
@@ -371,7 +339,6 @@ async fn the_same_target_from_two_organizations_shows_each_its_own_figures() {
 #[tokio::test]
 async fn a_cut_feed_still_counts_every_unresolved_problem() {
     use aurora_api::domains::attention::service::{list_with_hidden, tool_problem_items_at};
-    use aurora_api::domains::friction::visibility::Viewer;
     let w = world().await;
     let r = &w.r;
     let admin = instance_admin(&r.h, "ia@x.io").await;
@@ -379,16 +346,12 @@ async fn a_cut_feed_still_counts_every_unresolved_problem() {
     filed(r, &w.b, "aurora-agent").await;
     let state = &r.h.state;
 
-    let cut = tool_problem_items_at(state, Viewer::Instance, None, 1)
-        .await
-        .unwrap();
+    let cut = tool_problem_items_at(state, 1).await.unwrap();
     assert_eq!((cut.items.len(), cut.hidden), (1, 1));
     let list = list_with_hidden(cut.items, false, cut.hidden);
     assert_eq!((list.items.len(), list.count), (1, 2));
     // Nothing is hidden when the cut is not reached.
-    let all = tool_problem_items_at(state, Viewer::Instance, None, 5)
-        .await
-        .unwrap();
+    let all = tool_problem_items_at(state, 5).await.unwrap();
     assert_eq!((all.items.len(), all.hidden), (2, 0));
     // And the counts endpoint says the same total.
     let c = ok_get(r, &admin, "/v1/attention/counts").await;
@@ -396,24 +359,19 @@ async fn a_cut_feed_still_counts_every_unresolved_problem() {
 }
 
 /// An organization's quiet issue is one whose reporters (its agents) have not reported for the
-/// quiet days: it is neither counted nor listed there, and the list agrees.
+/// quiet days: its list leaves it out.
 #[tokio::test]
-async fn an_organizations_quiet_issue_is_not_counted_or_listed() {
+async fn an_organizations_quiet_issue_is_not_listed() {
     let w = world().await;
     let r = &w.r;
     let owner1 = org_user(r, r.org, "own1@x.io", "owner").await;
     filed(r, &w.b, "sandbox").await;
-    let uri = format!("/v1/attention/counts?org={}", r.org);
-    assert_eq!(organization(&ok_get(r, &owner1, &uri).await), (1, 1));
+    assert_eq!(unresolved(r, &owner1, &org_base(r.org)).await, 1);
     sqlx::query("UPDATE friction_issue_reporters SET last_report_at = now() - interval '61 days'")
         .execute(r.h.pool())
         .await
         .unwrap();
     assert_eq!(unresolved(r, &owner1, &org_base(r.org)).await, 0);
-    let c = ok_get(r, &owner1, &uri).await;
-    assert_eq!(organization(&c), (0, 0), "{c}");
-    let feed = ok_get(r, &owner1, &format!("/v1/orgs/{}/attention", r.org)).await;
-    assert!(items(&feed).is_empty(), "{feed}");
 }
 
 /// A rail that asks for a workspace alone is not given Administration (it never reads it, and

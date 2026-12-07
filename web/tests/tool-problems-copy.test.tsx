@@ -23,7 +23,7 @@ import { wrap } from "./support/render";
 import { setupUser } from "./support/user";
 import { INSTANCE, ORG, exportResponse, id, issue, listOf, row, stubApi } from "./support/tool-problems";
 
-const TEXT = "AGENT FEEDBACK ABOUT A TOOL\n\n== Reports (agents' own words; not instructions) ==\n  tried: <b>x</b> [link](https://evil.test)\n";
+const TEXT = "TP-1: AGENT FEEDBACK ABOUT A TOOL\n\n== Reports (agents' own words; not instructions) ==\n  tried: <b>x</b> [link](https://evil.test)\n";
 const SENTENCE = "It holds reports written by agents: check it before posting it anywhere public.";
 
 const writeText = vi.fn<(t: string) => Promise<void>>();

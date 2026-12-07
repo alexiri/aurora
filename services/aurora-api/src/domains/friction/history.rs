@@ -1,7 +1,7 @@
-//! (P6-FRIC-1B, C-1202, SEC-181 (2), (4)) The history of an issue, as one dashboard sees it: its
-//! own status events with their notes, and the instance's changes of the issue (merge, split)
-//! without notes. Which events those are is `repo::friction_triage::events`' rule, bound to the
-//! dashboard like every read (`visibility`).
+//! (P6-FRIC-1B, C-1202, C-1274, SEC-181 (2), (4)) The history of an issue, as one dashboard sees
+//! it: the instance's status events and its changes of the issue (merge, split). The instance gets
+//! the notes of its status events; an organization gets no note and no id. Which events those are
+//! is `repo::friction_triage::events`' rule, bound to the dashboard like every read (`visibility`).
 
 use super::dto::{ToolProblemActor, ToolProblemHistoryEntry};
 use super::triage::{Ignore, Resolve};
@@ -58,8 +58,9 @@ fn entry(e: repo::EventRow, ids: bool) -> ToolProblemHistoryEntry {
     }
 }
 
-/// Newest first, ending with the first sighting (`first_seen_at`, the dashboard's own), and
-/// whether older entries were left out.
+/// Newest first, with the first sighting (`first_seen_at`, the dashboard's own) in its place, and
+/// whether older entries were left out. An organization's first sighting may be later than a
+/// status the instance set before its agents reported.
 pub async fn of(
     pool: &PgPool,
     viewer: Viewer,
@@ -85,6 +86,7 @@ pub async fn of(
         note: None,
         other_issue: None,
     });
+    out.sort_by_key(|e| std::cmp::Reverse(e.at));
     let more = out.len() > MAX;
     out.truncate(MAX);
     Ok((out, more))

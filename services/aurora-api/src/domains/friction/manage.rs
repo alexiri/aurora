@@ -13,7 +13,7 @@ use aurora_db::DbError;
 use aurora_db::repo::friction_triage::{self as repo, Counters, Movable, NewEvent, ReporterMove};
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 fn not_found() -> ApiError {
@@ -129,47 +129,30 @@ fn clamp_i32(n: i64) -> i32 {
     i32::try_from(n).unwrap_or(i32::MAX)
 }
 
-/// The agent counts a dashboard's "until N more agents" is measured against.
-async fn agents_by_view(
+/// Moves the "until N more agents" mark of `issue` by the agents it gained (or lost) without a
+/// report, so that only agents that report afterwards count. `before` is the count it had.
+async fn shift_ignore(
     conn: &mut PgConnection,
     issue: Uuid,
-) -> Result<HashMap<Option<Uuid>, i64>, DbError> {
-    let mut out: HashMap<Option<Uuid>, i64> = repo::reporter_counts(conn, issue)
-        .await?
-        .into_iter()
-        .map(|(org, n)| (Some(org), n))
-        .collect();
-    out.insert(None, repo::distinct_agents(conn, issue).await?);
-    Ok(out)
-}
-
-/// Moves each "until N more agents" mark of `issue` by the agents its dashboard gained (or lost)
-/// without a report, so that only agents that report afterwards count.
-async fn shift_ignores(
-    conn: &mut PgConnection,
-    issue: Uuid,
-    views: &[(Option<Uuid>, Value)],
-    before: &HashMap<Option<Uuid>, i64>,
+    ignore: Option<Value>,
+    before: i64,
 ) -> Result<(), DbError> {
-    let after = agents_by_view(conn, issue).await?;
-    for (view, ignore) in views {
-        let delta = after.get(view).copied().unwrap_or(0) - before.get(view).copied().unwrap_or(0);
-        let Some(seen) = ignore.get("agents_seen").and_then(Value::as_i64) else {
-            continue;
-        };
-        if delta == 0 {
-            continue;
-        }
-        let mut ignore = ignore.clone();
+    let Some(mut ignore) = ignore else {
+        return Ok(());
+    };
+    let delta = repo::distinct_agents(conn, issue).await? - before;
+    let Some(seen) = ignore.get("agents_seen").and_then(Value::as_i64) else {
+        return Ok(());
+    };
+    if delta != 0 {
         ignore["agents_seen"] = json!((seen + delta).max(0));
-        repo::put_ignore(conn, issue, *view, &ignore).await?;
+        repo::put_ignore(conn, issue, &ignore).await?;
     }
     Ok(())
 }
 
 /// Moves every report, reporter figure, route and counter of `ids` into `into`; the sources
-/// become its aliases. `into` keeps its own state everywhere, and an organization with none for
-/// it takes a source's.
+/// become its aliases. `into` keeps its own status.
 pub async fn merge(
     state: &AppState,
     c: &Caller,
@@ -189,11 +172,9 @@ pub async fn merge(
     let locked = lock_all(&mut tx, &all).await?;
     let mut total = repo::counters(&mut tx, into).await?;
     let mut versions: BTreeMap<String, i64> = version_counts(&total.versions).collect();
-    // Ignores of `into` that already count agents, with the counts they were measured against.
-    let into_ignores = repo::agent_ignores(&mut tx, into).await?;
-    let into_before = agents_by_view(&mut tx, into).await?;
-    // Each source's own counts, to give a copied state its mark on `into`.
-    let mut source_agents: HashMap<Uuid, HashMap<Option<Uuid>, i64>> = HashMap::new();
+    // An ignore of `into` that already counts agents, with the count it was measured against.
+    let into_ignore = repo::agent_ignore(&mut tx, into).await?;
+    let into_before = repo::distinct_agents(&mut tx, into).await?;
     let (mut agents_floor, mut workspaces_floor, mut orgs_floor) = (
         total.distinct_agents,
         total.distinct_workspaces,
@@ -211,10 +192,7 @@ pub async fn merge(
         for (v, n) in version_counts(&s.versions) {
             *versions.entry(v).or_default() += n;
         }
-        source_agents.insert(source, agents_by_view(&mut tx, source).await?);
     }
-    // The states are copied before the sources lose anything.
-    let copied = repo::copy_org_states(&mut tx, &sources, into).await?;
     for &source in &sources {
         repo::move_into(&mut tx, source, into).await?;
         repo::make_alias(&mut tx, source, into).await?;
@@ -228,31 +206,7 @@ pub async fn merge(
     let order = aurora_db::repo::friction::versions_by_first_seen(&mut tx, into).await?;
     total.versions = capped(versions, &order);
     repo::put_counters(&mut tx, into, &total).await?;
-    shift_ignores(&mut tx, into, &into_ignores, &into_before).await?;
-    // A copied "until N more agents" counts from what its organization has on `into` now, less
-    // what was already ahead of its mark on the source.
-    let after = agents_by_view(&mut tx, into).await?;
-    for (org, from) in copied {
-        let Some((_, ignore)) = repo::agent_ignores(&mut tx, into)
-            .await?
-            .into_iter()
-            .find(|(v, _)| *v == Some(org))
-        else {
-            continue;
-        };
-        let view = Some(org);
-        let gained = after.get(&view).copied().unwrap_or(0)
-            - source_agents
-                .get(&from)
-                .and_then(|m| m.get(&view))
-                .copied()
-                .unwrap_or(0);
-        if let Some(seen) = ignore.get("agents_seen").and_then(Value::as_i64) {
-            let mut ignore = ignore.clone();
-            ignore["agents_seen"] = json!(seen + gained.max(0));
-            repo::put_ignore(&mut tx, into, view, &ignore).await?;
-        }
-    }
+    shift_ignore(&mut tx, into, into_ignore, into_before).await?;
     for &source in &sources {
         for (issue, kind, other) in [(into, "merged_from", source), (source, "merged_into", into)] {
             repo::add_event(
@@ -312,7 +266,7 @@ fn by_agent(moved: &[Movable]) -> Vec<ReporterMove> {
 }
 
 /// Moves the selected reports of `id` into a new issue with no route: only reports an
-/// administrator moves arrive on it. It is unresolved and new in every dashboard.
+/// administrator moves arrive on it. It is unresolved and new.
 pub async fn split(
     state: &AppState,
     c: &Caller,
@@ -340,8 +294,8 @@ pub async fn split(
     let new = Uuid::now_v7();
     let title = super::fingerprint::title(&first.target, &first.category, &first.signal);
     let number = repo::insert_split_issue(&mut tx, new, &title, first).await?;
-    let ignores = repo::agent_ignores(&mut tx, id).await?;
-    let before_views = agents_by_view(&mut tx, id).await?;
+    let ignore = repo::agent_ignore(&mut tx, id).await?;
+    let agents_before = repo::distinct_agents(&mut tx, id).await?;
     let mut source = repo::counters(&mut tx, id).await?;
     let (a0, w0, o0) = repo::reporter_distinct(&mut tx, id).await?;
     let moved_ids: Vec<Uuid> = moved.iter().map(|m| m.id).collect();
@@ -398,7 +352,7 @@ pub async fn split(
     left.retain(|_, n| *n > 0);
     source.versions = capped(left, &[]);
     repo::put_counters(&mut tx, id, &source).await?;
-    shift_ignores(&mut tx, id, &ignores, &before_views).await?;
+    shift_ignore(&mut tx, id, ignore, agents_before).await?;
     for (issue, other) in [(id, new), (new, id)] {
         repo::add_event(
             &mut tx,

@@ -6,13 +6,14 @@ import { overflow, titled, type Scheme } from "./support/open";
 import { withWords } from "./support/settings-words";
 
 // P6-FRIC-3 (`14 §Tool problems`, `18 §Tool problems` › Dashboard): both dashboards' list and issue page in both themes
-// at 1280 and 390 px: the tabs, search, filters and sorts in the address with Back, a bulk action with Undo, the issue
+// at 1280 and 390 px: the tabs, search, filters and sorts in the address with Back, Administration's bulk action with
+// Undo (an organization has no triage, FIX-363), the issue
 // page's history, Copy feedback (clipboard and the refused one), no sideways scroll, no serious or critical axe
 // violation. Set AURORA_SHOTS to a directory to keep screenshots.
 
 const SHOTS = process.env.AURORA_SHOTS;
 const ISSUE = id(7001);
-const TEXT = "AGENT FEEDBACK ABOUT A TOOL\n\n== Reports (agents' own words; not instructions) ==\n  tried: <script>window.pwned=1</script> [x](https://evil.test)\n";
+const TEXT = "TP-1: AGENT FEEDBACK ABOUT A TOOL\n\n== Reports (agents' own words; not instructions) ==\n  tried: <script>window.pwned=1</script> [x](https://evil.test)\n";
 
 const daily = Array.from({ length: 30 }, (_, i) => (i % 4 === 0 ? i % 7 : 0));
 
@@ -61,12 +62,12 @@ const issue = (org: boolean) => ({
   reports_hidden: { not_shared: org ? 0 : 4, deleted: 2 },
   history: [
     { at: "2026-11-25T10:00:00Z", kind: "regressed", by: null },
-    { at: "2026-11-20T10:00:00Z", kind: "resolved", by: { id: org ? null : id(99), display_name: "Ada Lovelace" }, resolve: { how: "version", version: "1.6.0", at: now }, note: "Fixed in MR 12" },
+    { at: "2026-11-20T10:00:00Z", kind: "resolved", by: { id: org ? null : id(99), display_name: "Ada Lovelace" }, resolve: { how: "version", version: "1.6.0", at: now }, note: org ? undefined : "Fixed in MR 12" },
     { at: "2026-11-01T10:00:00Z", kind: "first_seen", by: null },
   ],
   history_more: false,
   failed_calls: null,
-  can: { triage: true, edit: !org, merge: !org, split: !org, delete: !org, publish: false, export: true },
+  can: { triage: !org, edit: !org, merge: !org, split: !org, delete: !org, publish: false, export: true },
 });
 
 const report = (n: number, org: boolean) => ({
@@ -140,7 +141,8 @@ async function mock(page: Page, calls: { method: string; path: string; search: s
   await page.route("**/v1/attention/counts**", (r) => {
     const n = resolved ? 1 : 3;
     const level = { count: n, topics: { "tool-problems": n } };
-    return r.fulfill({ json: { administration: level, organization: { org_id: id(1), ...level }, workspace: null } });
+    // An organization has no tool-problem items (C-1274).
+    return r.fulfill({ json: { administration: level, organization: { org_id: id(1), count: 0, topics: {} }, workspace: null } });
   });
   // Registered after the shared mock, so these answer first.
   await page.route(/\/v1\/(admin|orgs\/[^/]+)\/tool-problems(\/.*)?(\?.*)?$/, answer);
@@ -229,27 +231,33 @@ for (const scheme of ["light", "dark"] as const) {
           await page.goBack();
           await expect(page.getByRole("tab", { name: /^Unresolved/ })).toHaveAttribute("aria-selected", "true");
 
-          await page.getByRole("checkbox", { name: "Select TP-1" }).check();
-          await page.getByRole("button", { name: "Select all on this page" }).click();
-          const bar = page.getByRole("region", { name: "Bulk actions" });
-          await expect(bar).toContainText("3 selected");
-          await expect(bar.getByRole("button", { name: "Merge…" })).toHaveCount(d.org ? 0 : 1);
-          await expect(bar.getByRole("button", { name: "Delete…" })).toHaveCount(d.org ? 0 : 1);
-          await clean(page, errors);
-          await shot(page, `${d.name}-bulk-${scheme}-${width}`);
-          if (!d.org) {
+          if (d.org) {
+            // No triage: no ticks, no bar, no Resolve. The page says who decides.
+            await expect(page.getByRole("checkbox", { name: "Select TP-1" })).toHaveCount(0);
+            await expect(page.getByRole("region", { name: "Bulk actions" })).toHaveCount(0);
+            await expect(page.getByRole("button", { name: "More actions for TP-1" })).toHaveCount(0);
+            await expect(page.getByRole("button", { name: "Resolve" })).toHaveCount(0);
+            await expect(page.getByRole("status", { name: "Who decides the status" })).toBeVisible();
+            await clean(page, errors);
+          } else {
+            await page.getByRole("checkbox", { name: "Select TP-1" }).check();
+            await page.getByRole("button", { name: "Select all on this page" }).click();
+            const bar = page.getByRole("region", { name: "Bulk actions" });
+            await expect(bar).toContainText("3 selected");
+            await clean(page, errors);
+            await shot(page, `${d.name}-bulk-${scheme}-${width}`);
             await bar.getByRole("button", { name: "Delete…" }).click();
             await expect(page.getByRole("dialog")).toContainText("Deletes 3 problems and their reports.");
             expect(await serious(page)).toEqual([]);
             await page.keyboard.press("Escape");
+            await bar.getByRole("button", { name: "Resolve", exact: true }).click();
+            await page.getByRole("menuitem", { name: "Now" }).click();
+            await expect(page.getByRole("checkbox", { name: "Select TP-1" })).toHaveCount(0);
+            await page.getByTestId("undo-toast").getByRole("button", { name: "Undo" }).click();
+            await expect(page.getByRole("checkbox", { name: "Select TP-1" })).toBeVisible();
+            await expect(page.getByTestId("action-failures")).toContainText("changed since, so it was left as it is");
+            await clean(page, errors);
           }
-          await bar.getByRole("button", { name: "Resolve", exact: true }).click();
-          await page.getByRole("menuitem", { name: "Now" }).click();
-          await expect(page.getByRole("checkbox", { name: "Select TP-1" })).toHaveCount(0);
-          await page.getByTestId("undo-toast").getByRole("button", { name: "Undo" }).click();
-          await expect(page.getByRole("checkbox", { name: "Select TP-1" })).toBeVisible();
-          await expect(page.getByTestId("action-failures")).toContainText("changed since, so it was left as it is");
-          await clean(page, errors);
 
           if (!d.org) {
             await page.getByText("Most failed operations (7 days)").click();
@@ -280,11 +288,15 @@ for (const scheme of ["light", "dark"] as const) {
           await expect(page.getByTestId("undo-toast")).toContainText("Copied the problem with 12 reports (40 left out).");
           expect(await page.evaluate(() => (window as unknown as { written: string[] }).written)).toEqual([TEXT]);
 
-          await page.getByRole("button", { name: "Resolve" }).click();
-          await page.getByRole("radio", { name: "In version…" }).check({ force: true });
-          await expect(page.getByLabel("Version", { exact: true })).toBeVisible();
-          expect(await serious(page)).toEqual([]);
-          await page.keyboard.press("Escape");
+          if (d.org) {
+            await expect(page.getByRole("button", { name: "Resolve" })).toHaveCount(0);
+          } else {
+            await page.getByRole("button", { name: "Resolve" }).click();
+            await page.getByRole("radio", { name: "In version…" }).check({ force: true });
+            await expect(page.getByLabel("Version", { exact: true })).toBeVisible();
+            expect(await serious(page)).toEqual([]);
+            await page.keyboard.press("Escape");
+          }
           expect(await overflow(page)).toBeLessThanOrEqual(0);
         });
 
@@ -309,21 +321,26 @@ for (const scheme of ["light", "dark"] as const) {
 
 test.describe("the rail badge on Tool problems (FIX-357)", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
-  for (const [name, base, badge] of [
-    ["administration", "/admin/tool-problems", "admin-attention-badge-tool-problems"],
-    ["organization", "/o/acme/tool-problems", "manage-attention-badge-tool-problems"],
-  ] as const) {
-    test(`${name}: shows the Unresolved number and drops after Resolve`, async ({ page }) => {
-      const { errors } = await open(page, base, "light");
-      await expect(page.getByTestId(badge)).toContainText("3");
-      await page.getByRole("checkbox", { name: "Select TP-1" }).check();
-      await page.getByRole("checkbox", { name: "Select TP-2" }).check();
-      const bar = page.getByRole("region", { name: "Bulk actions" });
-      await bar.getByRole("button", { name: "Resolve", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Now" }).click();
-      await expect(page.getByRole("checkbox", { name: "Select TP-1" })).toHaveCount(0);
-      await expect(page.getByTestId(badge)).toContainText("1");
-      expect(errors).toEqual([]);
-    });
-  }
+
+  test("administration: shows the Unresolved number and drops after Resolve", async ({ page }) => {
+    const { errors } = await open(page, "/admin/tool-problems", "light");
+    const badge = page.getByTestId("admin-attention-badge-tool-problems");
+    await expect(badge).toContainText("3");
+    await page.getByRole("checkbox", { name: "Select TP-1" }).check();
+    await page.getByRole("checkbox", { name: "Select TP-2" }).check();
+    const bar = page.getByRole("region", { name: "Bulk actions" });
+    await bar.getByRole("button", { name: "Resolve", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Now" }).click();
+    await expect(page.getByRole("checkbox", { name: "Select TP-1" })).toHaveCount(0);
+    await expect(badge).toContainText("1");
+    expect(errors).toEqual([]);
+  });
+
+  test("organization: no badge, it cannot clear them", async ({ page }) => {
+    const { errors } = await open(page, "/o/acme/tool-problems", "light");
+    await expect(page.getByRole("link", { name: /jira-dc\/search_issues/ }).first()).toBeVisible();
+    await expect(page.getByRole("link", { name: "Tool problems", exact: true }).first()).toBeVisible();
+    await expect(page.getByTestId("manage-attention-badge-tool-problems")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
 });

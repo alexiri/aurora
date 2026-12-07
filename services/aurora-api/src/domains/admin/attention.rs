@@ -336,12 +336,7 @@ pub async fn list(s: &AppState, done: bool) -> Result<AttentionList, ApiError> {
     let mut hidden = 0;
     if !done {
         // (FIX-357, C-1271) The instance's unresolved tool problems; a badge, never a notice.
-        let tp = crate::domains::attention::service::tool_problem_items(
-            s,
-            crate::domains::friction::visibility::Viewer::Instance,
-            None,
-        )
-        .await?;
+        let tp = crate::domains::attention::service::tool_problem_items(s).await?;
         hidden = tp.hidden;
         items.extend(tp.items);
     }

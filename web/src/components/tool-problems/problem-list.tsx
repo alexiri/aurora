@@ -19,6 +19,7 @@ import { ProblemRows } from "./problem-rows";
 import { SharingSwitch, ToolProblemSettings } from "./settings";
 import { useCopyFeedback } from "./use-copy-feedback";
 import { useTriage } from "./use-triage";
+import { WhoDecides } from "./who-decides";
 import { BULK_MAX, statusWords } from "./words";
 
 const LEAD = "Problems agents reported with their tools, grouped and ranked by how many agents hit them.";
@@ -57,7 +58,7 @@ export function ProblemList({ scope }: { scope: ProblemScope }) {
   const picked = rows.filter((r) => selection.selected.has(r.id));
   const pickedIds = picked.map((r) => r.id);
   const names = new Map(rows.map((r) => [r.id, r.ref]));
-  const triage = useTriage(scope);
+  const triage = useTriage();
   const feedback = useCopyFeedback(scope);
   const merge = useMergeProblems(scope);
   const remove = useDeleteProblems(scope);
@@ -100,46 +101,45 @@ export function ProblemList({ scope }: { scope: ProblemScope }) {
           ),
         }))}
       />
+      {instance ? null : <WhoDecides />}
       <ListToolbar view={view} set={set} />
       {triage.ui}
       {feedback.ui}
-      <BulkBar
-        alwaysOn
-        sticky
-        count={pickedIds.length}
-        onClear={selection.clear}
-        onSelectAll={selectPage}
-      >
-        <BulkMenu label="Resolve" disabled={triage.busy}>
-          <MenuItem onSelect={() => void act(pickedIds, { action: "resolve", resolve: { how: "now" } })}>Now</MenuItem>
-          <MenuItem onSelect={() => void act(pickedIds, { action: "resolve", resolve: { how: "next_version" } })}>In the next version</MenuItem>
-        </BulkMenu>
-        <BulkMenu label="Ignore" disabled={triage.busy}>
-          <MenuItem onSelect={() => void act(pickedIds, { action: "ignore", ignore: { until: "forever" } })}>Forever</MenuItem>
-          {[7, 30, 90].map((days) => (
-            <MenuItem key={days} onSelect={() => void act(pickedIds, { action: "ignore", ignore: { until: "date", days } })}>
-              For {days} days
-            </MenuItem>
-          ))}
-          <MenuItem onSelect={() => setOpen({ kind: "agents" })}>Until N more agents…</MenuItem>
-        </BulkMenu>
-        <Button type="button" size="sm" variant="outline" disabled={triage.busy} onClick={() => void act(pickedIds, { action: "unresolve" })}>
-          Unresolve
-        </Button>
-        <Button type="button" size="sm" variant="outline" disabled={triage.busy} onClick={() => void act(pickedIds, { action: "review" })}>
-          Mark reviewed
-        </Button>
-        {instance ? (
-          <>
-            <Button type="button" size="sm" variant="outline" disabled={triage.busy} onClick={() => setOpen({ kind: "merge" })}>
-              Merge…
-            </Button>
-            <Button type="button" size="sm" variant="danger" disabled={triage.busy} onClick={() => setOpen({ kind: "delete" })}>
-              Delete…
-            </Button>
-          </>
-        ) : null}
-      </BulkBar>
+      {instance ? (
+        <BulkBar
+          alwaysOn
+          sticky
+          count={pickedIds.length}
+          onClear={selection.clear}
+          onSelectAll={selectPage}
+        >
+          <BulkMenu label="Resolve" disabled={triage.busy}>
+            <MenuItem onSelect={() => void act(pickedIds, { action: "resolve", resolve: { how: "now" } })}>Now</MenuItem>
+            <MenuItem onSelect={() => void act(pickedIds, { action: "resolve", resolve: { how: "next_version" } })}>In the next version</MenuItem>
+          </BulkMenu>
+          <BulkMenu label="Ignore" disabled={triage.busy}>
+            <MenuItem onSelect={() => void act(pickedIds, { action: "ignore", ignore: { until: "forever" } })}>Forever</MenuItem>
+            {[7, 30, 90].map((days) => (
+              <MenuItem key={days} onSelect={() => void act(pickedIds, { action: "ignore", ignore: { until: "date", days } })}>
+                For {days} days
+              </MenuItem>
+            ))}
+            <MenuItem onSelect={() => setOpen({ kind: "agents" })}>Until N more agents…</MenuItem>
+          </BulkMenu>
+          <Button type="button" size="sm" variant="outline" disabled={triage.busy} onClick={() => void act(pickedIds, { action: "unresolve" })}>
+            Unresolve
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={triage.busy} onClick={() => void act(pickedIds, { action: "review" })}>
+            Mark reviewed
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={triage.busy} onClick={() => setOpen({ kind: "merge" })}>
+            Merge…
+          </Button>
+          <Button type="button" size="sm" variant="danger" disabled={triage.busy} onClick={() => setOpen({ kind: "delete" })}>
+            Delete…
+          </Button>
+        </BulkBar>
+      ) : null}
       <div role="tabpanel" id={tabPanelId(TAB_BASE, view.tab)} aria-labelledby={tabId(TAB_BASE, view.tab)} className="space-y-3">
         {q.isPending ? (
           <Loading variant="rows" label="Loading problems…" />

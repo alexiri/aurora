@@ -71,15 +71,9 @@ fn bump_version(kept: &Value, version: &str, oldest_first: &[String]) -> Value {
 /// issue it had routed to, before it gives up.
 const ATTEMPTS: u32 = 5;
 
-/// What a filing tells the dashboards' automatic returns.
-fn facts<'a>(
-    ctx: &ToolCallContext,
-    target: &'a ResolvedTarget,
-    added: &Added<'_>,
-    new_reporter: bool,
-) -> ReportFacts<'a> {
+/// What a filing tells the automatic returns.
+fn facts<'a>(target: &'a ResolvedTarget, added: &Added<'_>, new_reporter: bool) -> ReportFacts<'a> {
     ReportFacts {
-        org: ctx.agent.org_id,
         library: target.library_id,
         version: &target.version,
         version_at: target.version_at,
@@ -150,7 +144,7 @@ async fn attempt(
         )
         .await?;
         if counted {
-            triage::on_report(&mut tx, issue, &facts(ctx, target, added, false)).await?;
+            triage::on_report(&mut tx, issue, &facts(target, added, false)).await?;
         }
         tx.commit().await?;
         return Ok(Some(Filed::AlreadyReported { number, agents }));
@@ -224,7 +218,7 @@ async fn attempt(
         &versions,
     )
     .await?;
-    triage::on_report(&mut tx, issue, &facts(ctx, target, added, new_reporter)).await?;
+    triage::on_report(&mut tx, issue, &facts(target, added, new_reporter)).await?;
     tx.commit().await?;
     Ok(Some(Filed::Recorded { number, agents }))
 }

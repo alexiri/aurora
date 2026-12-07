@@ -1,5 +1,5 @@
-//! (P6-FRIC-1B, C-1199..C-1203) What writes an issue: its state in each dashboard and the events
-//! of its history, the instance's merge, split, edit and delete, and the loads of Copy feedback.
+//! (P6-FRIC-1B, C-1199..C-1203, C-1274) What writes an issue: its one state (the instance's) and
+//! the events of its history, the instance's merge, split, edit and delete, and the loads of Copy feedback.
 //!
 //! **Lock order**: whoever changes an issue (a filing, triage, Undo, the expiry job, merge,
 //! split, delete) first locks its `friction_issues` row, and several rows in id order; state and
@@ -31,7 +31,7 @@ pub async fn lock_issues(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Lo
     .await?)
 }
 
-/// The stored triage state of one issue in one dashboard.
+/// The stored triage state of one issue.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct State {
     pub status: String,
@@ -44,39 +44,28 @@ pub struct State {
     pub version: i32,
 }
 
-pub async fn state<'e, E: PgExecutor<'e>>(
-    exec: E,
-    issue: Uuid,
-    view: Option<Uuid>,
-) -> Result<Option<State>, DbError> {
+pub async fn state<'e, E: PgExecutor<'e>>(exec: E, issue: Uuid) -> Result<Option<State>, DbError> {
     Ok(sqlx::query_as(
         "SELECT status, new, regressed, back_from_ignore, resolve, ignore, ignore_ends_at, version
-           FROM friction_issue_states WHERE issue_id = $1 AND org_id IS NOT DISTINCT FROM $2",
+           FROM friction_issue_states WHERE issue_id = $1 AND org_id IS NULL",
     )
     .bind(issue)
-    .bind(view)
     .fetch_optional(exec)
     .await?)
 }
 
-/// Writes `s` (its `version` included) as the dashboard's state.
-pub async fn put_state(
-    conn: &mut PgConnection,
-    issue: Uuid,
-    view: Option<Uuid>,
-    s: &State,
-) -> Result<(), DbError> {
+/// Writes `s` (its `version` included) as the issue's state.
+pub async fn put_state(conn: &mut PgConnection, issue: Uuid, s: &State) -> Result<(), DbError> {
     sqlx::query(
-        "INSERT INTO friction_issue_states (id, issue_id, org_id, status, new, regressed,
+        "INSERT INTO friction_issue_states (id, issue_id, status, new, regressed,
             back_from_ignore, resolve, ignore, ignore_ends_at, version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (issue_id, coalesce(org_id, '00000000-0000-0000-0000-000000000000'::uuid))
-         DO UPDATE SET status = $4, new = $5, regressed = $6, back_from_ignore = $7,
-            resolve = $8, ignore = $9, ignore_ends_at = $10, version = $11, updated_at = now()",
+         DO UPDATE SET status = $3, new = $4, regressed = $5, back_from_ignore = $6,
+            resolve = $7, ignore = $8, ignore_ends_at = $9, version = $10, updated_at = now()",
     )
     .bind(Uuid::now_v7())
     .bind(issue)
-    .bind(view)
     .bind(&s.status)
     .bind(s.new)
     .bind(s.regressed)
@@ -94,7 +83,6 @@ pub async fn put_state(
 #[derive(Debug, Clone, Default)]
 pub struct NewEvent<'a> {
     pub issue: Uuid,
-    pub view: Option<Uuid>,
     pub kind: &'a str,
     pub action: Option<Uuid>,
     pub by: Option<Uuid>,
@@ -107,13 +95,12 @@ pub struct NewEvent<'a> {
 pub async fn add_event(conn: &mut PgConnection, e: &NewEvent<'_>) -> Result<(), DbError> {
     // `clock_timestamp()`: the events of one transaction keep the order they were written in.
     sqlx::query(
-        "INSERT INTO friction_issue_events (id, issue_id, org_id, kind, action_id, by_user_id,
+        "INSERT INTO friction_issue_events (id, issue_id, kind, action_id, by_user_id,
             before, after, note, other_issue_id, at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp())",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp())",
     )
     .bind(Uuid::now_v7())
     .bind(e.issue)
-    .bind(e.view)
     .bind(e.kind)
     .bind(e.action)
     .bind(e.by)
@@ -126,20 +113,18 @@ pub async fn add_event(conn: &mut PgConnection, e: &NewEvent<'_>) -> Result<(), 
     Ok(())
 }
 
-/// The kinds that are the instance's own changes of the issue itself: every dashboard sees them,
-/// without a note. As an SQL list.
-macro_rules! instance_kinds {
+/// The kinds that change the issue itself. No dashboard gets a note with them. As an SQL list.
+macro_rules! issue_kinds {
     () => {
         "('merged_from', 'merged_into', 'split', 'known_issue_published', 'known_issue_removed')"
     };
 }
 
-/// An event `e` the view `$1` sees: its own dashboard's, and the instance's changes of the issue.
-const EVENT_IN_VIEW: &str = concat!(
-    "(e.org_id IS NOT DISTINCT FROM $1 OR (e.org_id IS NULL AND e.kind IN ",
-    instance_kinds!(),
-    "))"
-);
+/// An event `e` an organization sees: a change of the issue, or of its status (C-1274). A list of
+/// kinds, so that a kind added later is the instance's alone until it is named here.
+const ORG_KINDS: &str = "('merged_from', 'merged_into', 'split', 'known_issue_published', \
+ 'known_issue_removed', 'resolved', 'ignored', 'unresolved', 'reviewed', 'regressed', \
+ 'back_from_ignore', 'undone')";
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct EventRow {
@@ -152,8 +137,8 @@ pub struct EventRow {
     pub other_number: Option<i64>,
 }
 
-/// The newest `limit` events of the issue the view sees. A note comes only with the view's own
-/// dashboard's status events, and an organization is given another issue's number only when its
+/// The newest `limit` events of the issue the view sees. A note is the instance's alone, never an
+/// organization's to read, and an organization is given another issue's number only when its
 /// dashboard has that issue (live, with a reporter row of its own): a merged source or the other
 /// side of a split may hold only other organizations' reports.
 pub async fn events<'e, E: PgExecutor<'e>>(
@@ -162,11 +147,10 @@ pub async fn events<'e, E: PgExecutor<'e>>(
     issue: Uuid,
     limit: i64,
 ) -> Result<Vec<EventRow>, DbError> {
-    let kinds = instance_kinds!();
+    let kinds = issue_kinds!();
     let sql = format!(
         "SELECT e.at, e.kind, e.by_user_id, u.display_name AS by_name, e.after,
-                CASE WHEN e.org_id IS NOT DISTINCT FROM $1 AND e.kind NOT IN {kinds}
-                     THEN e.note END AS note,
+                CASE WHEN $1::uuid IS NULL AND e.kind NOT IN {kinds} THEN e.note END AS note,
                 CASE WHEN $1::uuid IS NULL
                        OR (o.merged_into IS NULL AND EXISTS (SELECT 1
                              FROM friction_issue_reporters orp
@@ -175,7 +159,8 @@ pub async fn events<'e, E: PgExecutor<'e>>(
            FROM friction_issue_events e
            LEFT JOIN users u ON u.id = e.by_user_id
            LEFT JOIN friction_issues o ON o.id = e.other_issue_id
-          WHERE e.issue_id = $2 AND {EVENT_IN_VIEW}
+          WHERE e.issue_id = $2 AND e.org_id IS NULL
+            AND ($1::uuid IS NULL OR e.kind IN {ORG_KINDS})
           ORDER BY e.at DESC, e.id DESC LIMIT $3"
     );
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -186,7 +171,7 @@ pub async fn events<'e, E: PgExecutor<'e>>(
         .await?)
 }
 
-/// What an action did to one issue of one dashboard.
+/// What an action did to one issue.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ActionEvent {
     pub issue_id: Uuid,
@@ -195,21 +180,18 @@ pub struct ActionEvent {
     pub expired: bool,
 }
 
-/// The changes of the action `action` on the dashboard `view`, `expired` once older than
-/// `window_secs`.
+/// The changes of the action `action`, `expired` once older than `window_secs`.
 pub async fn action_events<'e, E: PgExecutor<'e>>(
     exec: E,
-    view: Option<Uuid>,
     action: Uuid,
     window_secs: f64,
 ) -> Result<Vec<ActionEvent>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT issue_id, before, after, at < now() - make_interval(secs => $3) AS expired
+        "SELECT issue_id, before, after, at < now() - make_interval(secs => $2) AS expired
            FROM friction_issue_events
-          WHERE action_id = $2 AND org_id IS NOT DISTINCT FROM $1 AND kind <> 'undone'
+          WHERE action_id = $1 AND org_id IS NULL AND kind <> 'undone'
           ORDER BY at, id",
     )
-    .bind(view)
     .bind(action)
     .bind(window_secs)
     .fetch_all(exec)
@@ -217,21 +199,6 @@ pub async fn action_events<'e, E: PgExecutor<'e>>(
 }
 
 // ---- what the automatic returns read ----
-
-/// How many of the organization's agents have reported the issue.
-pub async fn org_reporters(
-    conn: &mut PgConnection,
-    issue: Uuid,
-    org: Uuid,
-) -> Result<i64, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM friction_issue_reporters WHERE issue_id = $1 AND org_id = $2",
-    )
-    .bind(issue)
-    .bind(org)
-    .fetch_one(conn)
-    .await?)
-}
 
 pub async fn distinct_agents(conn: &mut PgConnection, issue: Uuid) -> Result<i64, DbError> {
     Ok(
@@ -242,21 +209,14 @@ pub async fn distinct_agents(conn: &mut PgConnection, issue: Uuid) -> Result<i64
     )
 }
 
-/// The versions reported on the issue in the dashboard: the instance's are those it keeps on the
-/// issue (they outlive the reports), an organization's those of its stored reports.
-pub async fn seen_versions(
-    conn: &mut PgConnection,
-    issue: Uuid,
-    view: Option<Uuid>,
-) -> Result<Vec<String>, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT jsonb_object_keys(versions) FROM friction_issues WHERE id = $1 AND $2::uuid IS NULL
-         UNION SELECT version FROM friction_reports WHERE issue_id = $1 AND org_id = $2",
+/// The versions reported on the issue: those it keeps itself (they outlive the reports).
+pub async fn seen_versions(conn: &mut PgConnection, issue: Uuid) -> Result<Vec<String>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT jsonb_object_keys(versions) FROM friction_issues WHERE id = $1")
+            .bind(issue)
+            .fetch_all(conn)
+            .await?,
     )
-    .bind(issue)
-    .bind(view)
-    .fetch_all(conn)
-    .await?)
 }
 
 /// When the instance first recorded a library's commit: as a head, or on a report.
@@ -279,14 +239,11 @@ pub async fn commit_first_record(
     .await?)
 }
 
-/// `(issue, org)` of ignores whose time has passed, oldest first.
-pub async fn ignores_due<'e, E: PgExecutor<'e>>(
-    exec: E,
-    limit: i64,
-) -> Result<Vec<(Uuid, Option<Uuid>)>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT issue_id, org_id FROM friction_issue_states
-          WHERE ignore_ends_at <= now() AND status = 'ignored'
+/// The issues whose ignore's time has passed, oldest first.
+pub async fn ignores_due<'e, E: PgExecutor<'e>>(exec: E, limit: i64) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT issue_id FROM friction_issue_states
+          WHERE ignore_ends_at <= now() AND status = 'ignored' AND org_id IS NULL
           ORDER BY ignore_ends_at LIMIT $1",
     )
     .bind(limit)
@@ -324,19 +281,6 @@ pub async fn edit(
     .execute(conn)
     .await?;
     Ok(())
-}
-
-/// How many agents, in all and of each organization, are on the issue's reporter rows.
-pub async fn reporter_counts(
-    conn: &mut PgConnection,
-    issue: Uuid,
-) -> Result<Vec<(Uuid, i64)>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT org_id, count(*) FROM friction_issue_reporters WHERE issue_id = $1 GROUP BY org_id",
-    )
-    .bind(issue)
-    .fetch_all(conn)
-    .await?)
 }
 
 /// `(agents, workspaces, organizations)` of the issue's reporter rows.
@@ -442,45 +386,15 @@ pub async fn make_alias(conn: &mut PgConnection, source: Uuid, into: Uuid) -> Re
     Ok(())
 }
 
-/// For each organization with a state on one of `sources` and none on `into`: copies the one it
-/// changed last. Returns the organizations given one.
-pub async fn copy_org_states(
-    conn: &mut PgConnection,
-    sources: &[Uuid],
-    into: Uuid,
-) -> Result<Vec<(Uuid, Uuid)>, DbError> {
-    Ok(sqlx::query_as(
-        "WITH picked AS (
-           SELECT DISTINCT ON (s.org_id) s.* FROM friction_issue_states s
-            WHERE s.issue_id = ANY($1) AND s.org_id IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM friction_issue_states t
-                               WHERE t.issue_id = $2 AND t.org_id = s.org_id)
-            ORDER BY s.org_id, s.updated_at DESC, s.issue_id
-         ), copied AS (
-           INSERT INTO friction_issue_states (id, issue_id, org_id, status, new, regressed,
-              back_from_ignore, resolve, ignore, ignore_ends_at, version)
-           SELECT gen_random_uuid(), $2, org_id, status, new, regressed, back_from_ignore,
-              resolve, ignore, ignore_ends_at, 1 FROM picked
-         )
-         SELECT org_id, issue_id FROM picked",
-    )
-    .bind(sources)
-    .bind(into)
-    .fetch_all(conn)
-    .await?)
-}
-
-/// `(dashboard, state)` of every state of the issue that ignores until more agents report it.
-pub async fn agent_ignores(
-    conn: &mut PgConnection,
-    issue: Uuid,
-) -> Result<Vec<(Option<Uuid>, Value)>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT org_id, ignore FROM friction_issue_states
-          WHERE issue_id = $1 AND status = 'ignored' AND ignore ->> 'until' = 'agents'",
+/// The condition of the issue's state while it ignores until more agents report it.
+pub async fn agent_ignore(conn: &mut PgConnection, issue: Uuid) -> Result<Option<Value>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT ignore FROM friction_issue_states
+          WHERE issue_id = $1 AND org_id IS NULL
+            AND status = 'ignored' AND ignore ->> 'until' = 'agents'",
     )
     .bind(issue)
-    .fetch_all(conn)
+    .fetch_optional(conn)
     .await?)
 }
 
@@ -488,15 +402,12 @@ pub async fn agent_ignores(
 pub async fn put_ignore(
     conn: &mut PgConnection,
     issue: Uuid,
-    view: Option<Uuid>,
     ignore: &Value,
 ) -> Result<(), DbError> {
     sqlx::query(
-        "UPDATE friction_issue_states SET ignore = $3
-          WHERE issue_id = $1 AND org_id IS NOT DISTINCT FROM $2",
+        "UPDATE friction_issue_states SET ignore = $2 WHERE issue_id = $1 AND org_id IS NULL",
     )
     .bind(issue)
-    .bind(view)
     .bind(ignore)
     .execute(conn)
     .await?;
