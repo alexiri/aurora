@@ -115,12 +115,18 @@ export function parseStreamEvent(raw: string): TranscriptEvent | null {
   return null;
 }
 
-/** Id of the turn currently in flight (queued/started without turn.finished), or the conversation's active turn. */
+/**
+ * Id of the turn currently in flight (queued/started without turn.finished), or the conversation's active turn.
+ * (FIX-364) A follow-up's `turn.queued` (it carries `followup_of`) is not a turn: it never gets a `turn.finished`
+ * (it is joined, cancelled, or promoted into a new turn whose own `turn.queued` has `promoted_from`), so it never
+ * opens one — otherwise the chat showed "Working…" forever after any message sent while the agent worked.
+ */
 export function activeTurnId(state: TranscriptState, conv?: Pick<Conversation, "active_turn"> | null): string | null {
   const open: string[] = [];
   for (const e of state.events) {
     const id = str(e.payload.turn_id);
     if (!id) continue;
+    if (e.type === "turn.queued" && str(e.payload.followup_of) !== "") continue;
     if (e.type === "turn.queued" || e.type === "turn.started") {
       if (!open.includes(id)) open.push(id);
     } else if (e.type === "turn.finished") {

@@ -51,6 +51,31 @@ describe("transcript reducer", () => {
     s = applyEvent(s, ev(2, "turn.finished", { turn_id: "t", status: "done" }));
     expect(activeTurnId(s)).toBeNull();
   });
+  it("a follow-up never leaves a turn open (FIX-364)", () => {
+    // Promoted: the follow-up `f` becomes the new turn `t2` (its own queued/finished); `f` itself never finishes.
+    let s = applyEvents(emptyTranscript, [
+      ev(1, "turn.queued", { turn_id: "t" }),
+      ev(2, "turn.started", { turn_id: "t" }),
+      ev(3, "turn.queued", { turn_id: "f", followup_of: "t" }),
+    ]);
+    expect(activeTurnId(s)).toBe("t");
+    s = applyEvent(s, ev(4, "turn.finished", { turn_id: "t", status: "done" }));
+    expect(activeTurnId(s)).toBeNull();
+    s = applyEvent(s, ev(5, "turn.queued", { turn_id: "t2", promoted_from: "f" }));
+    expect(activeTurnId(s)).toBe("t2");
+    s = applyEvent(s, ev(6, "turn.finished", { turn_id: "t2", status: "done" }));
+    expect(activeTurnId(s)).toBeNull();
+    // Joined into the running turn, or cancelled: no turn of its own either.
+    s = applyEvents(s, [
+      ev(7, "turn.queued", { turn_id: "t3" }),
+      ev(8, "turn.queued", { turn_id: "g", followup_of: "t3" }),
+      ev(9, "message.joined", { turn_id: "t3", followup_id: "g" }),
+      ev(10, "turn.queued", { turn_id: "h", followup_of: "t3" }),
+      ev(11, "followup.cancelled", { followup_id: "h" }),
+      ev(12, "turn.finished", { turn_id: "t3", status: "done" }),
+    ]);
+    expect(activeTurnId(s)).toBeNull();
+  });
 });
 
 describe("resume", () => {
