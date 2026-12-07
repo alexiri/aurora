@@ -125,7 +125,10 @@ folders of the archive (§3.2), as a skill library's skills are the folders of a
 - **`instructions`** keeps its key, limit (`AGENT_SNIPPET_MAX`) and sanitization. Its role
   narrows to the **essentials**: what the agent must know before the first request (which
   account rules apply, what never to retry, what the gateway adds for it). Endpoint lists,
-  parameter tables and procedures belong in skills.
+  parameter tables and procedures belong in skills. (Phase 6, FIX-366, D-586) An app with web
+  pages also says in one line where an item's web link comes from (a response field such as
+  `web_url`, or a pattern on the account's address such as `<address>/browse/<KEY>`), for the
+  instruction file's Links section.
 - **`operations`** (D-296): optional, the name of one `.json` file in `agent/<app_id>/`
   (`[a-z0-9][a-z0-9_-]{0,47}.json`, not `guide.md`, `app.md`, `tools.md` or `api.json`, which
   the core writes). It is the machine-readable operation list of §3.5. It is not projected as
