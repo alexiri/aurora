@@ -66,6 +66,9 @@ aurora-agent call jira-dc create_issue --body @issue.json --out /tmp/aurora-agen
   No label is added for you. The summary is one line, at most 255 characters.
 - In API v2 `description` and comments are Jira wiki markup (not Markdown, not ADF); that is why you write
   Markdown and convert. `md2jira < draft.md` alone prints the markup.
+- Write links as `[text](https://…)`. A Jira-style `[text|https://…]` is converted too (not inside a table);
+  anything else in square brackets (`[~name]`, `[text|ABC-123]`) is shown as text, so name people in words and
+  issues by their key.
 - Other optional fields go into `issue.json` under `fields`: `assignee: {"name": "<login>"}` (Data Center
   uses the user name), `parent: {"key": "ABC-1"}` for a subtask.
 - A `400` with "Field '...' cannot be set. It is not on the appropriate screen, or unknown." on `summary`,

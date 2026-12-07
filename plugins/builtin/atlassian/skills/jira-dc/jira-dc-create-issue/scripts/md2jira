@@ -6,8 +6,9 @@ wiki markup, not Markdown), and optionally wrap it in a create_issue or comment 
   md2jira --issue-json --project KEY (--type NAME | --type-id ID) --summary TEXT [--label L ...] [--priority NAME] < draft.md > issue.json
   md2jira --comment-json < comment.md > comment.json
 
-Handles headings, **bold**, *italic*, _italic_, ~~strike~~, `code`, fenced code, nested lists, links,
-tables with a separator row, quotes and rules. Text that Jira would read as markup (macros such as
+Handles headings, **bold**, *italic*, _italic_, ~~strike~~, `code`, fenced code, nested lists, links
+(Markdown [text](https://...), or Jira's [text|https://...] outside tables), tables with a separator row,
+quotes and rules. Text that Jira would read as markup (macros such as
 {html} or {code}, links, images, paired * _ - + ^ ~ ?? markers) is escaped, so the rendered text matches
 the Markdown and a draft cannot add macros: the only macros printed are {code}, {noformat}, {quote}
 and {{...}}. Nothing is sent anywhere; no network, no credentials.
@@ -37,7 +38,12 @@ CODE_LANGS = {
 LANG_ALIAS = {"js": "javascript", "py": "python", "yml": "yaml", "golang": "go", "rb": "ruby",
               "csharp": "c#", "cs": "c#", "c++": "cpp"}
 URL_OK = re.compile(r"^(https?://|ftp://|mailto:|/|#)", re.I)
-BARE_URL = re.compile(r"https?://[^\s<>\[\]\ue000-\ue0ff]+", re.I)
+# A Markdown link; its label may hold one level of brackets, such as [[~name]](https://...).
+MD_LINK = r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(([^)\s]*)(?:\s+\"[^\"]*\")?\)"
+# Jira's own [label|address], accepted for http, https and mailto only; not after "!".
+JIRA_LINK = r"(?<!!)\[([^\[\]|]+)\|([^\s\[\]|]+)\]"
+JIRA_URL = re.compile(r"^(https?|mailto):", re.I)
+BARE_URL =re.compile(r"https?://[^\s<>\[\]\ue000-\ue0ff]+", re.I)
 SEP_ROW = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 
 
@@ -153,20 +159,33 @@ def inline(s, store, in_table=False, in_label=False):
     s = re.sub(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)", keep_code, s)
     s = re.sub(r"\\([!-/:-@\[-`{-~])", md_escape, s)
 
+    def write_link(text, url, source):
+        u = encode_url(url)
+        label = inline(text, store, in_table, True) if text.strip() else ""
+        # Jira splits a link at "|", even an escaped one, and what follows would be its
+        # target (a mention, for "~name"), so a label never holds one.
+        label = label.replace("\\|", "¦").replace("|", "¦")
+        return store.put("[" + (label + "|" if label else "") + u + "]", source)
+
     def link(m):
+        if m.group(1) is None:
+            return jira_link(m)
         text, url = m.group(1), store.unconvert(m.group(2))
         if URL_OK.match(url):
-            u = encode_url(url)
-            label = inline(text, store, in_table, True) if text.strip() else ""
-            # Jira splits a link at "|", even an escaped one, and what follows would be its
-            # target (a mention, for "~name"), so a label never holds one.
-            label = label.replace("\\|", "¦").replace("|", "¦")
-            return store.put("[" + (label + "|" if label else "") + u + "]", m.group(0))
+            return write_link(text, url, m.group(0))
         return text + " (" + m.group(2) + ")"
 
+    def jira_link(m):
+        text, url = m.group(3), store.unconvert(m.group(4))
+        label = store.unconvert(text)
+        if (in_table or not label.strip() or label.lstrip().startswith("~") or re.search(r"[\[\]|]", label)
+                or not JIRA_URL.match(url) or re.search(r"[\s\[\]|]", url)):
+            return m.group(0)
+        return write_link(text, url, m.group(0))
+
     if not in_label:  # links do not nest
-        # the label may hold one level of brackets, such as [[~name]](https://...)
-        s = re.sub(r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(([^)\s]*)(?:\s+\"[^\"]*\")?\)", link, s)
+        # One pass, so that a Jira-style link is never read inside a Markdown link.
+        s = re.sub(MD_LINK + "|" + JIRA_LINK, link, s)
 
     def bare(m):
         u = m.group(0)
