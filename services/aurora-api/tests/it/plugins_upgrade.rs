@@ -534,6 +534,12 @@ async fn the_shipped_indico_version_is_held_only_for_its_card_lookups_then_repla
     };
     let previous = load("../../crates/aurora-registry/tests/fixtures/previous/indico-1.1.1.yaml");
     let shipped = load("../../plugins/builtin/indico/plugin.yaml");
+    // The shipped package, whatever its patch release; a new major needs a new look here.
+    let version = aurora_registry::Manifest::parse(&shipped, "9.9.9")
+        .unwrap()
+        .package
+        .version;
+    assert!(version.starts_with("1."), "{version}");
     let h = Harness::new().await;
     let a = setup(&h).await;
     let v1 = a.upload(&previous).await;
@@ -565,7 +571,7 @@ async fn the_shipped_indico_version_is_held_only_for_its_card_lookups_then_repla
         .collect();
     let v2 = a.upload_with(&shipped, &refs).await;
     assert_eq!(v2["package_id"], "indico", "{v2}");
-    assert_eq!(v2["version"], "1.7.1", "{v2}");
+    assert_eq!(v2["version"], version, "{v2}");
     assert_eq!(v2["status"], "pending_approval", "{v2}");
     let widened = a.status(&v2["id"]).await["widenings"].clone();
     let widened = widened.as_array().unwrap();

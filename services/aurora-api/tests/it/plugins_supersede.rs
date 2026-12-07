@@ -568,6 +568,9 @@ async fn one_sentry_app_takes_over_the_region_and_self_hosted_connections() {
     };
     let previous = load("../../crates/aurora-registry/tests/fixtures/previous/sentry-1.0.2.yaml");
     let shipped = load("../../plugins/builtin/sentry/plugin.yaml");
+    // The shipped package, whatever its patch release; a new major needs a new look here.
+    let version = Manifest::parse(&shipped, "9.9.9").unwrap().package.version;
+    assert!(version.starts_with("2."), "{version}");
     let h = Harness::new().await;
     let a: Admin<'_> = setup(&h).await;
     let v1 = a.upload(&previous).await;
@@ -642,7 +645,7 @@ async fn one_sentry_app_takes_over_the_region_and_self_hosted_connections() {
             &[("skills/sentry/sentry-api-notes/SKILL.md", notes.as_slice())],
         )
         .await;
-    assert_eq!(v2["version"], "2.5.1", "{v2}");
+    assert_eq!(v2["version"], version, "{v2}");
     if v2["status"] == "pending_approval" {
         let (st, b) = a.act(&v2["id"], "approve").await;
         assert_eq!(st, 200, "{b}");
@@ -685,7 +688,7 @@ async fn one_sentry_app_takes_over_the_region_and_self_hosted_connections() {
         (
             "sentry".to_owned(),
             "sentry".to_owned(),
-            "2.5.1".to_owned(),
+            version.clone(),
             Some("token".to_owned()),
             "active".to_owned(),
             inst,
@@ -749,14 +752,17 @@ async fn one_sentry_app_takes_over_the_region_and_self_hosted_connections() {
 
     // Rerunning the step is a no-op (the presets are refreshed, not duplicated).
     let stored: Value = sqlx::query_scalar(
-        "SELECT manifest FROM plugin_packages WHERE package_id = 'sentry' AND version = '2.5.1'",
+        "SELECT manifest FROM plugin_packages WHERE package_id = 'sentry' AND version = $1",
     )
+    .bind(&version)
     .fetch_one(p)
     .await
     .unwrap();
     let manifest: Manifest = serde_json::from_value(stored).unwrap();
     let mut tx = p.begin().await.unwrap();
-    let again = supersede::apply(&mut tx, &manifest, "2.5.1").await.unwrap();
+    let again = supersede::apply(&mut tx, &manifest, &version)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert!(again.is_empty(), "{again:?}");
     assert_eq!(again.presets, 2);
