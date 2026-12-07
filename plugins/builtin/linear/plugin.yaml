@@ -1,6 +1,6 @@
 package:
   id: linear
-  version: 1.4.0
+  version: 1.4.1
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -95,3 +95,4 @@ apps:
         approval. Send one operation per request and name it with operationName so approvals show
         what changes. Page with first/after and pageInfo.endCursor. Mutations fail with a permission
         error when the connection was made with the read scope only.
+        Web links: ask for `url` on the issues, projects and comments you query.

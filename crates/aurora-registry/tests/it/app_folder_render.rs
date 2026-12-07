@@ -43,6 +43,23 @@ fn both(r: &aurora_registry::app_folder::Rendered) -> String {
     )
 }
 
+/// (FIX-366, D-586) A built-in app's web-link line reaches `app.md` under its plugin notes.
+#[test]
+fn a_built_in_web_link_line_is_in_the_plugin_notes() {
+    let y = std::fs::read_to_string(format!(
+        "{}/../../plugins/builtin/gitlab/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let real = aurora_registry::Manifest::parse(&y, "9.9.9").unwrap();
+    let (mut a, _) = app(&yaml(TOOLS, AGENT, ""));
+    a.agent.as_mut().unwrap().instructions =
+        real.apps[0].agent.as_ref().unwrap().instructions.clone();
+    let r = render(&a, &[], &[], "1.2.3", &AppSkills::default());
+    let notes = r.app_md.split_once("## Notes from the").unwrap().1;
+    assert!(notes.contains("Web links: use `web_url`"), "{}", r.app_md);
+}
+
 #[test]
 fn one_account_full_access() {
     let (a, _) = app(&yaml(TOOLS, AGENT, ""));

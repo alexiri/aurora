@@ -90,6 +90,8 @@ These are separate permissions and are held for approval:
   the labels and annotations each under its name, and the receiver. See *Alert rules* below.
   (1.10.1: the operation index of `create_alert_rule` and `update_alert_rule` names the `condition` member, always
   `C`, that the routes require.)
+  (1.10.2: the notes agents get say how to link to a dashboard, a panel or an alert rule. No tool or
+  approval changes.)
   A **delete** card shows the rule's title and group, read from Grafana when the deletion is held
   (since 1.10.0): one `GET` of that rule with the connection's own token. The package that comes with
   an Aurora release takes effect with the release; a copy installed from elsewhere waits for an

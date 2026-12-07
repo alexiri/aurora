@@ -1,6 +1,6 @@
 package:
   id: grafana
-  version: 1.10.1
+  version: 1.10.2
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -560,4 +560,7 @@ apps:
         recording rule, a second query, or a label, annotation or receiver setting it does not
         set), and the approval card shows only the script's shape. No tool makes contact points,
         notification policies, mute timings or templates: a person does.
+        Web links: with the account's address as <address>, a dashboard is
+        `https://<address>/d/<uid>` (a panel adds `?viewPanel=<panel id>`), an alert rule
+        `https://<address>/alerting/grafana/<uid>/view`.
       operations: operations.json

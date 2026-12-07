@@ -330,6 +330,24 @@ you try again, so nothing is done twice.\n\n",
     );
 }
 
+/// (FIX-366, D-586) What the agent names is a link, built only from addresses it has seen.
+fn links(o: &mut String) {
+    o.push_str(
+        "## Links\n\n\
+When you name something a person may want to open (an issue, a merge request, a commit, a \
+pipeline, a dashboard, a page, an event), link it to its web page. In a reply, or anything else \
+you write in Markdown, that is a Markdown link: \
+[ABC-123](https://tracker.example.org/browse/ABC-123), \
+[!42](https://code.example.org/group/project/-/merge_requests/42). Where a field takes another \
+format (ADF, wiki markup, HTML or plain-text mail, a title or a commit subject), use that \
+format's link or the bare address. Use only an address you have seen in an answer, or one built \
+with the pattern the app's notes give, from the account's address in its `app.md` or from what an \
+answer returned, and only for an item you know is on that account. Do not build an address any \
+other way; without one, write the plain reference. Keep the reference itself as the link text, so \
+the text reads the same with or without the link.\n\n",
+    );
+}
+
 /// Platform voice, only with the index (`24 §6`, *Preamble paragraph*).
 fn result_discipline(o: &mut String, agent_cli: bool) {
     o.push_str(
@@ -479,6 +497,7 @@ it was approved, repeat exactly the same request once, byte for byte; if it was 
 again.\n\n",
         );
     }
+    links(&mut o);
 
     // 2. Operator's brief.
     if let Some(b) = i.brief.as_deref().filter(|b| !b.trim().is_empty()) {
@@ -808,6 +827,45 @@ For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or
         assert!(!without.contains("pixi") && !without.contains("Adding tools"));
     }
 
+    /// (FIX-366, D-586) The *Links* section, word for word, after Approvals (and the parking
+    /// paragraph) in every render: no app, inline, index, with and without `aurora-agent`.
+    #[test]
+    fn links_section_follows_approvals_in_every_render() {
+        const GOLDEN: &str = "## Links
+
+When you name something a person may want to open (an issue, a merge request, a commit, a pipeline, a dashboard, \
+a page, an event), link it to its web page. In a reply, or anything else you write in Markdown, that is a Markdown \
+link: [ABC-123](https://tracker.example.org/browse/ABC-123), \
+[!42](https://code.example.org/group/project/-/merge_requests/42). Where a field takes another format (ADF, wiki \
+markup, HTML or plain-text mail, a title or a commit subject), use that format's link or the bare address. Use only \
+an address you have seen in an answer, or one built with the pattern the app's notes give, from the account's \
+address in its `app.md` or from what an answer returned, and only for an item you know is on that account. Do not \
+build an address any other way; without one, write the plain reference. Keep the reference itself as the link text, \
+so the text reads the same with or without the link.
+
+";
+        let mut none = sample();
+        none.apps.clear();
+        let mut index = sample();
+        index.apps = vec![indexed("Indico", "indico", 1, None)];
+        for (mut i, agent_cli) in [
+            (none, false),
+            (sample(), false),
+            (index.clone(), false),
+            (index, true),
+        ] {
+            let r = render_with(&i, agent_cli, false, SKILLS);
+            assert!(
+                r.contains(&format!("so nothing is done twice.\n\n{GOLDEN}")),
+                "{r}"
+            );
+            assert_eq!(r.matches("## Links\n").count(), 1);
+            i.approval_parking = true;
+            let r = render_with(&i, agent_cli, false, SKILLS);
+            assert!(r.contains(&format!("do not try again.\n\n{GOLDEN}")), "{r}");
+        }
+    }
+
     // (P4-011B-2) The parking paragraph is rendered only while parking is enabled.
     #[test]
     fn parking_paragraph_only_when_enabled() {
@@ -1127,9 +1185,12 @@ For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or
     #[test]
     fn snippet_clamped_and_fenced() {
         let mut i = sample();
+        i.apps[0].snippet = Some("y".into());
+        // The platform's own text has some x's too: count only what the snippet adds.
+        let own = render(&i).matches('x').count();
         i.apps[0].snippet = Some("x".repeat(AGENT_SNIPPET_MAX * 2));
         let r = render(&i);
-        assert!(r.matches('x').count() <= AGENT_SNIPPET_MAX + 10);
+        assert!(r.matches('x').count() <= own + AGENT_SNIPPET_MAX);
         assert!(r.contains("Notes from the Acmeapp plugin (third-party):"));
     }
 

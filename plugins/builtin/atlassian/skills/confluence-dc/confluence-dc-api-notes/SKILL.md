@@ -41,7 +41,7 @@ curl -s -X POST "$C/rest/api/content" -H 'content-type: application/json' -d '{
 - Updating is `PUT $C/rest/api/content/<id>` with `type`, `title`, `body` and
   `version: {"number": <current + 1>}`. Read the page first (`expand=version`); a wrong number is refused with
   `409`. The update replaces the body, so send the whole body.
-- The page link is `$C/pages/viewpage.action?pageId=<id>`.
+- The page link is `$C` followed by the page's `_links.webui`.
 
 ## Errors
 

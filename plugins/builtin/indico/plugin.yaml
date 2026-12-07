@@ -1,6 +1,6 @@
 package:
   id: indico
-  version: 1.7.1
+  version: 1.7.2
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -313,4 +313,6 @@ apps:
         time and person before booking; never retry a booking. If a scope is missing, say which
         one; never guess availability. Endpoints under /rooms/api/ are internal to Indico and may
         change: on a 404 or an unexpected shape, say so.
+        Web links: an event links to its `url`; a search hit's `url` is only a path, so put the
+        account address's `https://<host>` before it.
       operations: operations.json

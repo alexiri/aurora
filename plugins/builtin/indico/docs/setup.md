@@ -129,6 +129,10 @@ no narrower write scope for its extended endpoints, so `full:everything` stays a
 > Indico through a **custom** grant (reads allowed, changes asked). Do not connect with an
 > administrator account for agent use.
 
+## What changed in 1.7.2
+
+The notes agents get say how to link to an event. No tool, scope or approval changes.
+
 ## What changed in 1.7.1
 
 The room booking skills now say how to book when your Indico login is not known (with

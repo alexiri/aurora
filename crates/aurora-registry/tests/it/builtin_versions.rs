@@ -440,16 +440,53 @@ fn atlassian_1_9_0_refuses_format_suffixes_and_widens_nothing_of_1_8_0() {
 /// (FIX-365, D-585) Atlassian 1.9.1 changes a skill script and its text only.
 #[test]
 fn atlassian_1_9_1_widens_nothing_of_1_9_0() {
-    assert_eq!(check_upgrade("atlassian", "1.9.0", "1.9.1"), []);
+    let w = check_upgrade_to(
+        "atlassian",
+        "1.9.0",
+        "1.9.1",
+        "tests/fixtures/previous/atlassian-1.9.1.yaml",
+    );
+    assert_eq!(w, []);
+}
+
+/// (FIX-366, D-586) Each app with web pages says in its notes where an item's link comes from.
+/// Notes and skill text only: every bumped package widens nothing.
+#[test]
+fn web_link_notes_bump_ten_packages_and_widen_nothing() {
+    for (id, previous, shipped) in [
+        ("atlassian", "1.9.1", "1.9.2"),
+        ("gitlab", "2.0.2", "2.0.3"),
+        ("github", "3.0.1", "3.0.2"),
+        ("grafana", "1.10.1", "1.10.2"),
+        ("sentry", "2.5.0", "2.5.1"),
+        ("linear", "1.4.0", "1.4.1"),
+        ("notion", "1.3.0", "1.3.1"),
+        ("indico", "1.7.1", "1.7.2"),
+        ("microsoft-365", "1.9.0", "1.9.1"),
+        ("google-workspace", "1.5.0", "1.5.1"),
+    ] {
+        check(id, previous, shipped);
+        let new = read(&format!("../../plugins/builtin/{id}/plugin.yaml"));
+        for app in &new.apps {
+            let notes = &app.agent.as_ref().expect("agent notes").instructions;
+            // Gmail has no stable web address for a message.
+            assert_eq!(
+                notes.contains("Web links:"),
+                app.about.id != "gmail",
+                "{id}: app {}",
+                app.about.id
+            );
+        }
+    }
 }
 
 #[test]
 fn gitlab_2_0_0_converts_from_1_20_0() {
     let old = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
-    // 2.0.1 (FIX-361) and 2.0.2 (FIX-362) change only skill files and the operations index: the
-    // same tools, routes and roles as 2.0.0.
-    assert_eq!(new.package.version, "2.0.2");
+    // 2.0.1 (FIX-361), 2.0.2 (FIX-362) and 2.0.3 (FIX-366) change only skill files, the
+    // operations index and the notes: the same tools, routes and roles as 2.0.0.
+    assert_eq!(new.package.version, "2.0.3");
     use aurora_registry::diff::Widening as W;
     let w = widens(&old, &new);
     // Every tool of 2.0.0 is new to a 1.20.0 install (the grants are converted by the upgrade,
@@ -699,7 +736,7 @@ fn sentry_2_0_0_replaces_1_0_2_widening_the_tool_hosts_and_a_card_lookup_and_tak
     let old = read("tests/fixtures/previous/sentry-1.0.2.yaml");
     let new = read("../../plugins/builtin/sentry/plugin.yaml");
     assert_eq!(old.package.version, "1.0.2");
-    assert_eq!(new.package.version, "2.5.0");
+    assert_eq!(new.package.version, "2.5.1");
     assert!(is_major_upgrade(&old.package.version, &new.package.version));
     // (P6-CARD-2) The issue card's lookup widens. (FIX-344) So does that every tool of `sentry`
     // went from the host `sentry.io` to the app's registered servers.
@@ -738,8 +775,8 @@ fn sentry_2_0_0_replaces_1_0_2_widening_the_tool_hosts_and_a_card_lookup_and_tak
 /// version replaces 1.7.0 by itself: the restriction does not wait for an administrator.
 #[test]
 fn microsoft_365_1_8_0_is_tools_only_and_replaces_1_7_0_without_widening() {
-    // 1.9.0 supersedes 1.8.0; an install still on 1.7.0 takes the shipped version the same way.
-    check("microsoft-365", "1.7.0", "1.9.0");
+    // Later versions supersede 1.8.0; an install still on 1.7.0 takes the shipped one the same way.
+    check("microsoft-365", "1.7.0", "1.9.1");
     let new = read("../../plugins/builtin/microsoft-365/plugin.yaml");
     assert!(new.apps.iter().all(|a| a.grants.block_untooled));
     // `full` stays a grant: it means every tool.
@@ -864,18 +901,18 @@ fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
 }
 
 /// (FIX-275) The event cards gained a preview of the invitation's body: more to read on a card
-/// widens nothing, so 1.9.0 replaces 1.8.0 by itself.
+/// widens nothing, so 1.9.0 (and the shipped version after it) replaces 1.8.0 by itself.
 #[test]
 fn microsoft_365_1_9_0_previews_the_invitation_and_replaces_1_8_0_without_widening() {
-    check("microsoft-365", "1.8.0", "1.9.0");
+    check("microsoft-365", "1.8.0", "1.9.1");
 }
 
 #[test]
-fn indico_1_7_1_replaces_1_1_1_widening_only_its_card_lookups() {
+fn indico_1_7_2_replaces_1_1_1_widening_only_its_card_lookups() {
     // (P6-CARD-2) The booking and room cards read the booking or the room by id: a manifest
     // widening (held for an administrator unless the release itself ships the package, D-381),
     // and the only one. Nothing else of the package widens.
-    let w = check_upgrade("indico", "1.1.1", "1.7.1");
+    let w = check_upgrade("indico", "1.1.1", "1.7.2");
     assert_eq!(
         lookup_tools("indico", &w),
         [
@@ -898,8 +935,8 @@ fn github_3_0_0_converts_from_2_9_0() {
     let old = read(GITHUB_2_9_0);
     let new = read("../../plugins/builtin/github/plugin.yaml");
     assert_eq!(old.package.version, "2.9.0");
-    // 3.0.1 (FIX-362) changes only the operations index.
-    assert_eq!(new.package.version, "3.0.1");
+    // 3.0.1 (FIX-362) changes only the operations index, 3.0.2 (FIX-366) only the notes.
+    assert_eq!(new.package.version, "3.0.2");
     let w = widens(&old, &new);
     for app in ["github", "github-ghes"] {
         let tools: Vec<&str> = w

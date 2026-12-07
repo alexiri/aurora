@@ -42,7 +42,7 @@ curl -s -X POST "$C/api/v2/pages" -H 'content-type: application/json' -d '{
   refused with `409`. The update replaces the body, so send the whole body, not only the change.
 - A comment is `POST $C/api/v2/footer-comments` with `{"pageId": "...", "body": {"representation":
   "storage", "value": "<p>...</p>"}}`.
-- Tell the person the page title and its link (`_links.webui`, prefixed with the site's address).
+- Tell the person the page title and its link (the answer's `_links.base` followed by the page's `_links.webui`).
 
 ## Errors
 
