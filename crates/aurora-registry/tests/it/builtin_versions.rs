@@ -453,19 +453,19 @@ fn atlassian_1_9_1_widens_nothing_of_1_9_0() {
 /// Notes and skill text only: every bumped package widens nothing.
 #[test]
 fn web_link_notes_bump_ten_packages_and_widen_nothing() {
-    for (id, previous, shipped) in [
-        ("atlassian", "1.9.1", "1.9.2"),
-        ("gitlab", "2.0.2", "2.0.3"),
-        ("github", "3.0.1", "3.0.2"),
-        ("grafana", "1.10.1", "1.10.2"),
-        ("sentry", "2.5.0", "2.5.1"),
-        ("linear", "1.4.0", "1.4.1"),
-        ("notion", "1.3.0", "1.3.1"),
-        ("indico", "1.7.1", "1.7.2"),
-        ("microsoft-365", "1.9.0", "1.9.1"),
-        ("google-workspace", "1.5.0", "1.5.1"),
+    for (id, previous) in [
+        ("atlassian", "1.9.1"),
+        ("gitlab", "2.0.2"),
+        ("github", "3.0.1"),
+        ("grafana", "1.10.1"),
+        ("sentry", "2.5.0"),
+        ("linear", "1.4.0"),
+        ("notion", "1.3.0"),
+        ("indico", "1.7.1"),
+        ("microsoft-365", "1.9.0"),
+        ("google-workspace", "1.5.0"),
     ] {
-        check(id, previous, shipped);
+        check(id, previous);
         let new = read(&format!("../../plugins/builtin/{id}/plugin.yaml"));
         for app in &new.apps {
             let notes = &app.agent.as_ref().expect("agent notes").instructions;
@@ -486,7 +486,12 @@ fn gitlab_2_0_0_converts_from_1_20_0() {
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
     // 2.0.1 (FIX-361), 2.0.2 (FIX-362) and 2.0.3 (FIX-366) change only skill files, the
     // operations index and the notes: the same tools, routes and roles as 2.0.0.
-    assert_eq!(new.package.version, "2.0.3");
+    // The shipped package, whatever its patch release; a new major needs a new look here.
+    assert!(
+        new.package.version.starts_with("2."),
+        "{}",
+        new.package.version
+    );
     use aurora_registry::diff::Widening as W;
     let w = widens(&old, &new);
     // Every tool of 2.0.0 is new to a 1.20.0 install (the grants are converted by the upgrade,
@@ -602,22 +607,20 @@ fn lost_warnings(w: &[aurora_registry::diff::Widening]) -> usize {
         .count()
 }
 
-fn check(id: &str, previous: &str, shipped: &str) {
-    let w = check_upgrade(id, previous, shipped);
+fn check(id: &str, previous: &str) {
+    let w = check_upgrade(id, previous);
     assert!(
         w.is_empty(),
-        "{id} {previous} -> {shipped} widens permissions, so it would be held for approval: {w:?}"
+        "{id} {previous} -> shipped widens permissions, so it would be held for approval: {w:?}"
     );
 }
 
-/// The shared checks of an upgrade; returns what it widens (the caller says what is allowed).
-fn check_upgrade(id: &str, previous: &str, shipped: &str) -> Vec<aurora_registry::diff::Widening> {
-    check_upgrade_to(
-        id,
-        previous,
-        shipped,
-        &format!("../../plugins/builtin/{id}/plugin.yaml"),
-    )
+/// The shared checks of an upgrade to the shipped version, whatever its number (it must be higher
+/// than `previous`, in the same major); returns what it widens (the caller says what is allowed).
+fn check_upgrade(id: &str, previous: &str) -> Vec<aurora_registry::diff::Widening> {
+    let path = format!("../../plugins/builtin/{id}/plugin.yaml");
+    let shipped = read(&path).package.version;
+    check_upgrade_to(id, previous, &shipped, &path)
 }
 
 /// The same, to the manifest at `new_path` (a kept fixture when a step is not the shipped one).
@@ -736,7 +739,12 @@ fn sentry_2_0_0_replaces_1_0_2_widening_the_tool_hosts_and_a_card_lookup_and_tak
     let old = read("tests/fixtures/previous/sentry-1.0.2.yaml");
     let new = read("../../plugins/builtin/sentry/plugin.yaml");
     assert_eq!(old.package.version, "1.0.2");
-    assert_eq!(new.package.version, "2.5.1");
+    // The shipped package, whatever its patch release; a new major needs a new look here.
+    assert!(
+        new.package.version.starts_with("2."),
+        "{}",
+        new.package.version
+    );
     assert!(is_major_upgrade(&old.package.version, &new.package.version));
     // (P6-CARD-2) The issue card's lookup widens. (FIX-344) So does that every tool of `sentry`
     // went from the host `sentry.io` to the app's registered servers.
@@ -776,7 +784,7 @@ fn sentry_2_0_0_replaces_1_0_2_widening_the_tool_hosts_and_a_card_lookup_and_tak
 #[test]
 fn microsoft_365_1_8_0_is_tools_only_and_replaces_1_7_0_without_widening() {
     // Later versions supersede 1.8.0; an install still on 1.7.0 takes the shipped one the same way.
-    check("microsoft-365", "1.7.0", "1.9.1");
+    check("microsoft-365", "1.7.0");
     let new = read("../../plugins/builtin/microsoft-365/plugin.yaml");
     assert!(new.apps.iter().all(|a| a.grants.block_untooled));
     // `full` stays a grant: it means every tool.
@@ -904,15 +912,15 @@ fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
 /// widens nothing, so 1.9.0 (and the shipped version after it) replaces 1.8.0 by itself.
 #[test]
 fn microsoft_365_1_9_0_previews_the_invitation_and_replaces_1_8_0_without_widening() {
-    check("microsoft-365", "1.8.0", "1.9.1");
+    check("microsoft-365", "1.8.0");
 }
 
 #[test]
-fn indico_1_7_2_replaces_1_1_1_widening_only_its_card_lookups() {
+fn the_shipped_indico_replaces_1_1_1_widening_only_its_card_lookups() {
     // (P6-CARD-2) The booking and room cards read the booking or the room by id: a manifest
     // widening (held for an administrator unless the release itself ships the package, D-381),
     // and the only one. Nothing else of the package widens.
-    let w = check_upgrade("indico", "1.1.1", "1.7.2");
+    let w = check_upgrade("indico", "1.1.1");
     assert_eq!(
         lookup_tools("indico", &w),
         [
@@ -936,7 +944,11 @@ fn github_3_0_0_converts_from_2_9_0() {
     let new = read("../../plugins/builtin/github/plugin.yaml");
     assert_eq!(old.package.version, "2.9.0");
     // 3.0.1 (FIX-362) changes only the operations index, 3.0.2 (FIX-366) only the notes.
-    assert_eq!(new.package.version, "3.0.2");
+    assert!(
+        new.package.version.starts_with("3."),
+        "{}",
+        new.package.version
+    );
     let w = widens(&old, &new);
     for app in ["github", "github-ghes"] {
         let tools: Vec<&str> = w
