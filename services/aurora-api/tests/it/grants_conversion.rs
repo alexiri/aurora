@@ -526,6 +526,12 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
     let new_yaml = load("../../plugins/builtin/gitlab/plugin.yaml");
     let old_m = Manifest::parse(&old_yaml, "9.9.9").unwrap();
     let new_m = Manifest::parse(&new_yaml, "9.9.9").unwrap();
+    // The shipped package, whatever its patch release; a new major needs a new look here.
+    assert!(
+        new_m.package.version.starts_with("2."),
+        "{}",
+        new_m.package.version
+    );
 
     let w = crate::grants_roles::world_without_package().await;
     let u = w.h.user("root3@x.io", true).await;
@@ -616,7 +622,7 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
         .collect();
     let exec: Vec<&str> = files.iter().filter(|f| f.2).map(|f| f.0.as_str()).collect();
     let v = a.upload_with_exec(&new_yaml, &refs, &exec).await;
-    assert_eq!(v["version"], "2.0.1", "{v}");
+    assert_eq!(v["version"], new_m.package.version, "{v}");
     assert_eq!(v["status"], "pending_approval", "{v}");
     assert_eq!(v["status_reason"], "converts_grants", "{v}");
     let st = a.status(&v["id"]).await;
@@ -869,7 +875,12 @@ async fn github_3_0_0_converts_from_2_9_0() {
     let wasm = crate::connect::hooks_wasm();
     let old_m = Manifest::parse(&old_yaml, "9.9.9").unwrap();
     let new_m = Manifest::parse(&new_yaml, "9.9.9").unwrap();
-    assert_eq!(new_m.package.version, "3.0.0");
+    // The shipped package, whatever its patch release; a new major needs a new look here.
+    assert!(
+        new_m.package.version.starts_with("3."),
+        "{}",
+        new_m.package.version
+    );
 
     let w = crate::grants_roles::world_without_package().await;
     let u = w.h.user("root4@x.io", true).await;
@@ -949,7 +960,7 @@ async fn github_3_0_0_converts_from_2_9_0() {
         .collect();
     let exec: Vec<&str> = files.iter().filter(|f| f.2).map(|f| f.0.as_str()).collect();
     let v = a.upload_with_exec(&new_yaml, &refs, &exec).await;
-    assert_eq!(v["version"], "3.0.0", "{v}");
+    assert_eq!(v["version"], new_m.package.version, "{v}");
     assert_eq!(v["status"], "pending_approval", "{v}");
     assert_eq!(v["status_reason"], "converts_grants", "{v}");
     let st = a.status(&v["id"]).await;
