@@ -20,7 +20,7 @@
       "id": "update_ref",
       "method": "PATCH",
       "path": "/repos/{owner}/{repo}/git/refs/heads/{branch}",
-      "summary": "Move a branch to another commit, without force. A forced move is the update_ref_force entry, which asks a person first. A tag or a branch with a slash: call with --method PATCH --path .../git/refs/tags/<tag>",
+      "summary": "Move a branch to another commit, no force (update_ref_force forces, and asks first). A tag or a branch with a slash: --method PATCH --path .../git/refs/tags/<tag>",
       "tags": ["git"],
       "params": [
         { "name": "owner", "in": "path", "required": true, "type": "string", "description": "The account owner of the repository." },

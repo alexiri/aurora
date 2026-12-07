@@ -17,14 +17,12 @@
 //! nested steps) takes the example its description gives, kept in [`documented`].
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use aurora_gateway::check_snapshot::run;
 use aurora_registry::app_folder::{AppAccount, AppSkills, GrantAccess, render_with_operations};
-use aurora_registry::snapshot::{
-    ActivePackage, AppEntry, Snapshot, agent_files, compile_with_agent_files,
-};
-use aurora_registry::{Manifest, Package, operations};
+use aurora_registry::snapshot::{ActivePackage, AppEntry, Snapshot, compile};
+use aurora_registry::{Manifest, operations};
 use aurora_supervisor::agent_cli::api::{Operation, Param};
 use aurora_supervisor::agent_cli::request::{Arg, build_operation};
 use serde_json::{Value, json};
@@ -239,33 +237,39 @@ struct Checked {
 }
 
 /// One package: every operation of every app that has an operations file.
-fn check_package(dir: &PathBuf, out: &mut Checked) {
+fn check_package(dir: &Path, out: &mut Checked) {
     let yaml = std::fs::read_to_string(dir.join("plugin.yaml")).unwrap();
     let manifest = Manifest::parse(&yaml, "9.9.9").unwrap();
-    let mut pkg = Package::default();
+    // The operations file of each app, by its path in the package.
+    let mut pkg_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for app in &manifest.apps {
         let id = &app.about.id;
         if let Some(f) = app.agent.as_ref().and_then(|a| a.operations.as_ref()) {
             let rel = format!("agent/{id}/{f}");
-            pkg.files
-                .insert(rel.clone(), std::fs::read(dir.join(&rel)).unwrap());
+            pkg_files.insert(rel.clone(), std::fs::read(dir.join(&rel)).unwrap());
         }
     }
-    if pkg.files.is_empty() {
+    if pkg_files.is_empty() {
         return;
+    }
+    // The gateway never reads the files: the snapshot is compiled without them.
+    let mut for_gateway = manifest.clone();
+    for app in &mut for_gateway.apps {
+        if let Some(g) = app.agent.as_mut() {
+            g.operations = None;
+        }
     }
     let active = ActivePackage {
         digest: "d".into(),
         publisher: "aurora".into(),
         hooks_digest: None,
-        manifest: manifest.clone(),
+        manifest: for_gateway,
     };
-    let files = BTreeMap::from([(manifest.package.id.clone(), agent_files(&manifest, &pkg))]);
-    let compiled = compile_with_agent_files(&[active], &[], &[], 1, &files).unwrap();
+    let compiled = compile(&[active], &[], &[], 1).unwrap();
     let snap = Snapshot::from_slice(&compiled.json).unwrap();
     for app in &snap.apps {
         let prefix = format!("agent/{}/", app.app_id);
-        let Some((_, file)) = pkg.files.iter().find(|(p, _)| p.starts_with(&prefix)) else {
+        let Some((_, file)) = pkg_files.iter().find(|(p, _)| p.starts_with(&prefix)) else {
             continue;
         };
         let ops = operations::parse(file).unwrap();

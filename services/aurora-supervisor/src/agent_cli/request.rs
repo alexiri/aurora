@@ -1052,7 +1052,7 @@ mod tests {
             );
             if ty != "json" {
                 let e = build_operation(&o, &args(&[&format!("f:={bad}")]), None).unwrap_err();
-                assert!(e.starts_with(&format!("f is ")), "{ty}: {e}");
+                assert!(e.starts_with("f is "), "{ty}: {e}");
             }
         }
     }

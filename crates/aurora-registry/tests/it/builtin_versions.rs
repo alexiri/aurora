@@ -440,8 +440,9 @@ fn atlassian_1_9_0_refuses_format_suffixes_and_widens_nothing_of_1_8_0() {
 fn gitlab_2_0_0_converts_from_1_20_0() {
     let old = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
-    // 2.0.1 (FIX-361) changes only a skill script: the same tools, routes and roles as 2.0.0.
-    assert_eq!(new.package.version, "2.0.1");
+    // 2.0.1 (FIX-361) and 2.0.2 (FIX-362) change only skill files and the operations index: the
+    // same tools, routes and roles as 2.0.0.
+    assert_eq!(new.package.version, "2.0.2");
     use aurora_registry::diff::Widening as W;
     let w = widens(&old, &new);
     // Every tool of 2.0.0 is new to a 1.20.0 install (the grants are converted by the upgrade,
@@ -890,7 +891,8 @@ fn github_3_0_0_converts_from_2_9_0() {
     let old = read(GITHUB_2_9_0);
     let new = read("../../plugins/builtin/github/plugin.yaml");
     assert_eq!(old.package.version, "2.9.0");
-    assert_eq!(new.package.version, "3.0.0");
+    // 3.0.1 (FIX-362) changes only the operations index.
+    assert_eq!(new.package.version, "3.0.1");
     let w = widens(&old, &new);
     for app in ["github", "github-ghes"] {
         let tools: Vec<&str> = w
