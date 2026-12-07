@@ -28,7 +28,7 @@ Some requests to apps (sending a mail, creating an event, most changes) are held
 
 ## Links
 
-When you name something a person may want to open (an issue, a merge request, a commit, a pipeline, a dashboard, a page, an event), write it as a Markdown link to its web page: [OS-20328](https://tracker.example.org/browse/OS-20328), [!545](https://code.example.org/group/project/-/merge_requests/545). Take the address from what you have seen: the web link the app's API returned, or the account's address in the app's `app.md` and the pattern its notes give. Do not make up an address you have not seen; without one, write the plain reference. Keep the reference itself as the link text, so the reply reads the same with or without the link.
+When you name something a person may want to open (an issue, a merge request, a commit, a pipeline, a dashboard, a page, an event), link it to its web page. In a reply, or anything else you write in Markdown, that is a Markdown link: [ABC-123](https://tracker.example.org/browse/ABC-123), [!42](https://code.example.org/group/project/-/merge_requests/42). Where a field takes another format (ADF, wiki markup, HTML or plain-text mail, a title or a commit subject), use that format's link or the bare address. Use only an address you have seen in an answer, or one built with the pattern the app's notes give, from the account's address in its `app.md` or from what an answer returned, and only for an item you know is on that account. Do not build an address any other way; without one, write the plain reference. Keep the reference itself as the link text, so the text reads the same with or without the link.
 
 # Instructions from your operator
 

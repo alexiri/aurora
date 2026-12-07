@@ -951,10 +951,12 @@ sync. Order:
  was denied, do not try again."*
  (Phase 6, FIX-366, D-586) A **Links** section after Approvals, in every render: whatever the agent
  names that a person may want to open (an issue, a merge request, a commit, a pipeline, a dashboard,
- a page, an event) is written as a Markdown link to its web page, with the reference as the link
- text; the address comes from what the agent has seen (a web link the API returned, or the account's
- address in `app.md` with the pattern the app's notes give), never made up; without one, the plain
- reference. D-557's sentence for turns posted to a platform (short references link only inside
+ a page, an event) is linked to its web page: a Markdown link, with the reference as the link text,
+ in replies and anything else written in Markdown; where a field takes another format (ADF, wiki
+ markup, HTML or plain-text mail, a title, a commit subject), that format's link or the bare address.
+ The address is one seen in an answer, or one built with the pattern the app's notes give (from the
+ account's address in `app.md` or from what an answer returned), and only for an item known to be on
+ that account; never built any other way; without one, the plain reference. D-557's sentence for turns posted to a platform (short references link only inside
  their own system) stays in the turn context.
 2. **Operator's brief**, labelled "Instructions from your operator".
 3. **Capability fragments**, each owned by a core module: connected apps (per
