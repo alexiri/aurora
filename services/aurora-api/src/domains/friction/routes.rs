@@ -36,8 +36,6 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_org))
         .routes(routes!(list_org_reports))
         .routes(routes!(export_org))
-        .routes(routes!(triage_org))
-        .routes(routes!(undo_org))
 }
 
 /// One issue as plain text, with how many reports it holds and leaves out. Audited, best effort.
@@ -127,25 +125,7 @@ async fn triage_admin(
     State(s): State<AppState>,
     Json(b): Json<ToolProblemTriageRequest>,
 ) -> Result<Json<ToolProblemTriageResult>, ApiError> {
-    Ok(Json(triage::run(&s, &c, Viewer::Instance, b).await?))
-}
-
-/// The same on the organization's own state, which no other dashboard sees (owner/admin).
-#[utoipa::path(post, path = "/orgs/{org}/tool-problems/triage",
-    operation_id = "triageOrgToolProblems", tag = "tool-problems",
-    params(("org" = Uuid, Path, description = "Organization id")),
-    request_body = ToolProblemTriageRequest,
-    responses((status = 200, body = ToolProblemTriageResult), (status = 400, body = ErrorEnvelope),
-        (status = 403, body = ErrorEnvelope), (status = 404, body = ErrorEnvelope)),
-    security(("session" = []), ("api_key" = [])))]
-async fn triage_org(
-    c: Caller,
-    State(s): State<AppState>,
-    Path(org): Path<Uuid>,
-    Json(b): Json<ToolProblemTriageRequest>,
-) -> Result<Json<ToolProblemTriageResult>, ApiError> {
-    let v = org_viewer(&c, &s, org).await?;
-    Ok(Json(triage::run(&s, &c, v, b).await?))
+    Ok(Json(triage::run(&s, &c, b).await?))
 }
 
 /// Undoes an instance dashboard action within 10 minutes, issue by issue, where nothing changed.
@@ -161,27 +141,7 @@ async fn undo_admin(
     State(s): State<AppState>,
     Path(action_id): Path<Uuid>,
 ) -> Result<Json<ToolProblemUndoResult>, ApiError> {
-    Ok(Json(
-        triage::undo(&s, &c, Viewer::Instance, action_id).await?,
-    ))
-}
-
-/// Undoes an action of the organization's dashboard (owner/admin).
-#[utoipa::path(post, path = "/orgs/{org}/tool-problems/actions/{action_id}/undo",
-    operation_id = "undoOrgToolProblemAction", tag = "tool-problems",
-    params(("org" = Uuid, Path, description = "Organization id"),
-        ("action_id" = Uuid, Path, description = "The triage's action id")),
-    responses((status = 200, body = ToolProblemUndoResult), (status = 403, body = ErrorEnvelope),
-        (status = 404, body = ErrorEnvelope),
-        (status = 409, description = "undo_expired", body = ErrorEnvelope)),
-    security(("session" = []), ("api_key" = [])))]
-async fn undo_org(
-    c: Caller,
-    State(s): State<AppState>,
-    Path((org, action_id)): Path<(Uuid, Uuid)>,
-) -> Result<Json<ToolProblemUndoResult>, ApiError> {
-    let v = org_viewer(&c, &s, org).await?;
-    Ok(Json(triage::undo(&s, &c, v, action_id).await?))
+    Ok(Json(triage::undo(&s, &c, action_id).await?))
 }
 
 /// Sets an issue's title and description (instance admins).

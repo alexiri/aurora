@@ -1,7 +1,7 @@
-//! (P6-FRIC-1B, C-1199, C-1200, D-526, SEC-181 (4)) **Triage, per dashboard.** One function,
-//! [`apply`], changes one issue's state in one dashboard, inside a transaction that holds the
-//! issue's row, and writes the history event with the state before and after (which is what
-//! [`undo`] restores). A dashboard writes only its own state row.
+//! (P6-FRIC-1B, C-1199, C-1200, C-1274, D-584, SEC-181 (4)) **Triage, the instance's.** One
+//! function, [`apply`], changes one issue's state, inside a transaction that holds the issue's
+//! row, and writes the history event with the state before and after (which is what [`undo`]
+//! restores). Organizations read that state and write none.
 //!
 //! The automatic returns: a **regression** and **ignore until N more agents** are decided in the
 //! filing's transaction ([`on_report`]); an ignore for a time by [`expire_ignores`].
@@ -29,7 +29,7 @@ pub struct Resolve {
     pub how: String,
     pub version: Option<String>,
     pub at: DateTime<Utc>,
-    /// `next_version`: the newest semver the dashboard had seen when it was resolved.
+    /// `next_version`: the newest semver seen when it was resolved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<String>,
 }
@@ -49,7 +49,7 @@ pub struct Ignore {
     pub agents_seen: Option<i64>,
 }
 
-/// A dashboard that never changed the issue: unresolved and new.
+/// An issue nothing was ever done to: unresolved and new.
 fn untouched() -> State {
     State {
         status: "unresolved".into(),
@@ -254,7 +254,7 @@ pub fn parse(r: &ToolProblemTriageRequest) -> Result<(Action, Option<String>), A
     Ok((action, note))
 }
 
-// ---- one issue, one dashboard ----
+// ---- one issue ----
 
 /// Why one issue of a bulk action did not change.
 enum Refused {
@@ -293,12 +293,10 @@ fn newest_semver(versions: &[String]) -> Option<String> {
 /// What `action` makes of `current`, or why it doesn't change anything.
 async fn next_state(
     conn: &mut PgConnection,
-    viewer: Viewer,
     row: &IssueRow,
     current: &State,
     action: &Action,
 ) -> Result<Result<State, Refused>, DbError> {
-    let view = viewer.org();
     let mut next = State {
         status: current.status.clone(),
         new: false,
@@ -342,7 +340,7 @@ async fn next_state(
                 return Ok(Err(Refused::NoChange));
             }
             let seen = if how == "next_version" {
-                newest_semver(&repo::seen_versions(conn, row.id, view).await?)
+                newest_semver(&repo::seen_versions(conn, row.id).await?)
             } else {
                 None
             };
@@ -374,10 +372,9 @@ async fn next_state(
                 Some(d) => Some(repo::now(conn).await? + Duration::days(*d)),
                 None => None,
             };
-            let agents_seen = match (agents, view) {
-                (None, _) => None,
-                (Some(_), None) => Some(repo::distinct_agents(conn, row.id).await?),
-                (Some(_), Some(org)) => Some(repo::org_reporters(conn, row.id, org).await?),
+            let agents_seen = match agents {
+                None => None,
+                Some(_) => Some(repo::distinct_agents(conn, row.id).await?),
             };
             next.status = "ignored".into();
             next.resolve = None;
@@ -394,11 +391,10 @@ async fn next_state(
     Ok(Ok(next))
 }
 
-/// Applies `action` to one issue in the viewer's dashboard, in one transaction. `Ok(Err(_))`
+/// Applies `action` to one issue, in one transaction. `Ok(Err(_))`
 /// leaves it as it was. Returns the issue's number with the new state.
 async fn apply(
     pool: &PgPool,
-    viewer: Viewer,
     id: Uuid,
     action: &Action,
     note: Option<&str>,
@@ -409,24 +405,20 @@ async fn apply(
     if repo::lock_issues(&mut tx, &[id]).await?.is_empty() {
         return Ok(Err(Refused::NotFound));
     }
-    // The dashboard's own rule of what it has, read under the lock.
-    let Some(row) = visibility::find_on(&mut tx, viewer, id).await? else {
+    // An alias or a deleted issue is not found, read under the lock.
+    let Some(row) = visibility::find_on(&mut tx, Viewer::Instance, id).await? else {
         return Ok(Err(Refused::NotFound));
     };
-    let view = viewer.org();
-    let current = repo::state(&mut *tx, id, view)
-        .await?
-        .unwrap_or_else(untouched);
-    let next = match next_state(&mut tx, viewer, &row, &current, action).await? {
+    let current = repo::state(&mut *tx, id).await?.unwrap_or_else(untouched);
+    let next = match next_state(&mut tx, &row, &current, action).await? {
         Ok(next) => next,
         Err(r) => return Ok(Err(r)),
     };
-    repo::put_state(&mut tx, id, view, &next).await?;
+    repo::put_state(&mut tx, id, &next).await?;
     repo::add_event(
         &mut tx,
         &NewEvent {
             issue: id,
-            view,
             kind: action.kind(),
             action: Some(action_id),
             by: Some(by),
@@ -441,36 +433,28 @@ async fn apply(
     Ok(Ok((row.number, next)))
 }
 
-/// The best-effort audit row of one issue of a dashboard's action: never the note.
+/// The best-effort audit row of one issue of an action: never the note.
 fn audit_one(
     state: &AppState,
     c: &Caller,
-    viewer: Viewer,
     action: &str,
     issue: (Uuid, i64),
     action_id: Uuid,
     how: Option<&str>,
 ) {
-    let scope = match viewer {
-        Viewer::Instance => "instance",
-        Viewer::Organization(_) => "organization",
-    };
     let mut meta = json!({
-        "issue": format!("TP-{}", issue.1), "action_id": action_id, "scope": scope,
+        "issue": format!("TP-{}", issue.1), "action_id": action_id, "scope": "instance",
     });
     if let Some(how) = how {
         meta["how"] = json!(how);
     }
-    let actor = match viewer {
-        Viewer::Instance => AuditActor::instance_admin(c),
-        Viewer::Organization(_) => AuditActor::from_caller(c),
-    };
-    let mut ev = AuditEvent::new(actor, format!("tool_problem.{action}"), Outcome::Success)
-        .target("tool_problem", issue.0)
-        .metadata(meta);
-    if let Viewer::Organization(org) = viewer {
-        ev = ev.org(org);
-    }
+    let ev = AuditEvent::new(
+        AuditActor::instance_admin(c),
+        format!("tool_problem.{action}"),
+        Outcome::Success,
+    )
+    .target("tool_problem", issue.0)
+    .metadata(meta);
     audit::record(state, ev);
 }
 
@@ -492,11 +476,10 @@ fn changed_to(id: Uuid, s: &State) -> ToolProblemActionResult {
     }
 }
 
-/// A triage request on the viewer's dashboard: each issue on its own, one `action_id` for all.
+/// A triage request of an instance administrator: each issue on its own, one `action_id` for all.
 pub async fn run(
     state: &AppState,
     c: &Caller,
-    viewer: Viewer,
     request: ToolProblemTriageRequest,
 ) -> Result<ToolProblemTriageResult, ApiError> {
     let ids = bulk_ids(&request.ids)?;
@@ -506,7 +489,6 @@ pub async fn run(
     for id in ids {
         match apply(
             &state.pool,
-            viewer,
             id,
             &action,
             note.as_deref(),
@@ -519,7 +501,6 @@ pub async fn run(
                 audit_one(
                     state,
                     c,
-                    viewer,
                     action.name(),
                     (id, number),
                     action_id,
@@ -533,18 +514,15 @@ pub async fn run(
     Ok(ToolProblemTriageResult { action_id, results })
 }
 
-/// Restores what the action `action_id` of the viewer's dashboard found, issue by issue, only
-/// where the state is still the one the action wrote.
+/// Restores what the action `action_id` found, issue by issue, only where the state is still the
+/// one the action wrote.
 pub async fn undo(
     state: &AppState,
     c: &Caller,
-    viewer: Viewer,
     action_id: Uuid,
 ) -> Result<ToolProblemUndoResult, ApiError> {
-    let view = viewer.org();
     let events = repo::action_events(
         &state.pool,
-        view,
         action_id,
         limits::FRICTION_UNDO_WINDOW.as_secs_f64(),
     )
@@ -565,11 +543,11 @@ pub async fn undo(
         let locked = repo::lock_issues(&mut tx, &[id]).await?;
         let live = locked.first().is_some_and(|l| l.merged_into.is_none());
         let row = if live {
-            visibility::find_on(&mut tx, viewer, id).await?
+            visibility::find_on(&mut tx, Viewer::Instance, id).await?
         } else {
             None
         };
-        let current = repo::state(&mut *tx, id, view).await?;
+        let current = repo::state(&mut *tx, id).await?;
         let written = e
             .after
             .as_ref()
@@ -586,12 +564,11 @@ pub async fn undo(
             continue;
         }
         back.version = current.version + 1;
-        repo::put_state(&mut tx, id, view, &back).await?;
+        repo::put_state(&mut tx, id, &back).await?;
         repo::add_event(
             &mut tx,
             &NewEvent {
                 issue: id,
-                view,
                 kind: "undone",
                 action: Some(action_id),
                 by: Some(c.user_id),
@@ -602,7 +579,7 @@ pub async fn undo(
         )
         .await?;
         tx.commit().await.map_err(DbError::from)?;
-        audit_one(state, c, viewer, "undo", (id, row.number), action_id, None);
+        audit_one(state, c, "undo", (id, row.number), action_id, None);
         results.push(changed_to(id, &back));
     }
     Ok(ToolProblemUndoResult { results })
@@ -612,7 +589,6 @@ pub async fn undo(
 
 /// What a filing tells the automatic returns about the report.
 pub struct ReportFacts<'a> {
-    pub org: Uuid,
     /// A library skill's library; `None` for a package or Aurora.
     pub library: Option<Uuid>,
     pub version: &'a str,
@@ -669,7 +645,6 @@ pub fn regresses(resolve: &Resolve, r: &ReportFacts<'_>, records: FirstRecords) 
 async fn come_back(
     conn: &mut PgConnection,
     issue: Uuid,
-    view: Option<Uuid>,
     current: &State,
     kind: &str,
 ) -> Result<(), DbError> {
@@ -683,12 +658,11 @@ async fn come_back(
         ignore_ends_at: None,
         version: current.version + 1,
     };
-    repo::put_state(conn, issue, view, &next).await?;
+    repo::put_state(conn, issue, &next).await?;
     repo::add_event(
         conn,
         &NewEvent {
             issue,
-            view,
             kind,
             before: Some(snapshot(current)),
             after: Some(snapshot(&next)),
@@ -698,51 +672,45 @@ async fn come_back(
     .await
 }
 
-/// In the filing's transaction, which holds the issue's row: the returns of the dashboards that
-/// count the report, the instance's and the reporting organization's.
+/// In the filing's transaction, which holds the issue's row: the automatic return a report makes,
+/// counting every organization's reports.
 pub async fn on_report(
     conn: &mut PgConnection,
     issue: Uuid,
     r: &ReportFacts<'_>,
 ) -> Result<(), DbError> {
-    for view in [None, Some(r.org)] {
-        let Some(current) = repo::state(&mut *conn, issue, view).await? else {
-            continue;
+    let Some(current) = repo::state(&mut *conn, issue).await? else {
+        return Ok(());
+    };
+    if current.status == "resolved" {
+        let Some(resolve) = current
+            .resolve
+            .clone()
+            .and_then(|v| serde_json::from_value::<Resolve>(v).ok())
+        else {
+            return Ok(());
         };
-        if current.status == "resolved" {
-            let Some(resolve) = current
-                .resolve
-                .clone()
-                .and_then(|v| serde_json::from_value::<Resolve>(v).ok())
-            else {
-                continue;
-            };
-            let mut records = FirstRecords::default();
-            if let (Some(library), Some(named)) = (r.library, resolve.version.as_deref()) {
-                records.named = repo::commit_first_record(conn, library, named).await?;
-                records.reported = repo::commit_first_record(conn, library, r.version).await?;
-            }
-            if regresses(&resolve, r, records) {
-                come_back(conn, issue, view, &current, "regressed").await?;
-            }
-        } else if current.status == "ignored" && r.new_reporter {
-            let Some(ignore) = current
-                .ignore
-                .clone()
-                .and_then(|v| serde_json::from_value::<Ignore>(v).ok())
-            else {
-                continue;
-            };
-            let (Some(more), Some(seen)) = (ignore.agents, ignore.agents_seen) else {
-                continue;
-            };
-            let now = match view {
-                None => repo::distinct_agents(conn, issue).await?,
-                Some(org) => repo::org_reporters(conn, issue, org).await?,
-            };
-            if now >= seen.saturating_add(more) {
-                come_back(conn, issue, view, &current, "back_from_ignore").await?;
-            }
+        let mut records = FirstRecords::default();
+        if let (Some(library), Some(named)) = (r.library, resolve.version.as_deref()) {
+            records.named = repo::commit_first_record(conn, library, named).await?;
+            records.reported = repo::commit_first_record(conn, library, r.version).await?;
+        }
+        if regresses(&resolve, r, records) {
+            come_back(conn, issue, &current, "regressed").await?;
+        }
+    } else if current.status == "ignored" && r.new_reporter {
+        let Some(ignore) = current
+            .ignore
+            .clone()
+            .and_then(|v| serde_json::from_value::<Ignore>(v).ok())
+        else {
+            return Ok(());
+        };
+        let (Some(more), Some(seen)) = (ignore.agents, ignore.agents_seen) else {
+            return Ok(());
+        };
+        if repo::distinct_agents(conn, issue).await? >= seen.saturating_add(more) {
+            come_back(conn, issue, &current, "back_from_ignore").await?;
         }
     }
     Ok(())
@@ -755,10 +723,10 @@ const EXPIRY_BATCH: i64 = 500;
 pub async fn expire_ignores(pool: &PgPool) -> Result<usize, ApiError> {
     let due = repo::ignores_due(pool, EXPIRY_BATCH).await?;
     let mut returned = 0;
-    for (issue, view) in due {
+    for issue in due {
         let mut tx = pool.begin().await.map_err(DbError::from)?;
         repo::lock_issues(&mut tx, &[issue]).await?;
-        let Some(current) = repo::state(&mut *tx, issue, view).await? else {
+        let Some(current) = repo::state(&mut *tx, issue).await? else {
             continue;
         };
         // Read again under the lock: someone may have changed it meanwhile.
@@ -766,7 +734,7 @@ pub async fn expire_ignores(pool: &PgPool) -> Result<usize, ApiError> {
         if current.status != "ignored" || current.ignore_ends_at.is_none_or(|at| at > now) {
             continue;
         }
-        come_back(&mut tx, issue, view, &current, "back_from_ignore").await?;
+        come_back(&mut tx, issue, &current, "back_from_ignore").await?;
         tx.commit().await.map_err(DbError::from)?;
         returned += 1;
     }
@@ -792,7 +760,6 @@ mod tests {
 
     fn facts<'a>(library: bool, version: &'a str, started: &str, pinned: &str) -> ReportFacts<'a> {
         ReportFacts {
-            org: Uuid::nil(),
             library: library.then(Uuid::nil),
             version,
             version_at: Some(at(pinned)),

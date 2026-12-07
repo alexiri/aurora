@@ -76,6 +76,8 @@ pub struct Report {
 /// an agent, or holds an id.
 #[derive(Debug, Clone, Default)]
 pub struct Input {
+    /// The issue's `ref` (`TP-<n>`): the first line names it.
+    pub reference: String,
     pub title: String,
     pub description: Option<String>,
     /// P6-FRIC-4 fills it.
@@ -414,7 +416,7 @@ fn not_included(over: i64, not_shared: i64, deleted: i64) -> Option<String> {
 /// there is room for them and for the closing line, and a group is never cut.
 #[must_use]
 pub fn build(input: &Input) -> Export {
-    let mut text = format!("{TITLE_LINE}\n{PREAMBLE}\n\n");
+    let mut text = format!("{}: {TITLE_LINE}\n{PREAMBLE}\n\n", input.reference);
     issue_section(&mut text, input);
     text.push('\n');
     affected_section(&mut text, &input.affected);

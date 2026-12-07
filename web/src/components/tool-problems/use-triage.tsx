@@ -6,9 +6,11 @@ import { Button } from "@/components/ui/button";
 import { ErrorNotice, Notice } from "@/components/ui/notice";
 import { showUndoToast } from "@/components/ui/undo-toast";
 import { ApiError } from "@/lib/api/client";
-import { triageProblems, undoAction, useRefreshProblems, type ProblemScope, type TriageRequest } from "@/lib/api/tool-problems";
+import { triageProblems, undoAction, useRefreshProblems, type TriageRequest } from "@/lib/api/tool-problems";
 
 import { failureLines, problems } from "./words";
+
+const INSTANCE = { kind: "instance" } as const;
 
 export const UNDO_TOO_LATE = "Too late to undo: change it back by hand.";
 
@@ -27,11 +29,11 @@ export interface TriageInput {
 }
 
 /**
- * (C-1200) One triage action on one issue or many: the request, the toast with **Undo**, and in words the issues the
+ * (C-1200, C-1274) One triage action of an instance admin on one issue or many: the request, the toast with **Undo**, and in words the issues the
  * action or its Undo left alone. Render `ui` once above the list or the issue.
  */
-export function useTriage(scope: ProblemScope): { run: (input: TriageInput) => Promise<boolean>; busy: boolean; ui: ReactNode } {
-  const refresh = useRefreshProblems(scope);
+export function useTriage(): { run: (input: TriageInput) => Promise<boolean>; busy: boolean; ui: ReactNode } {
+  const refresh = useRefreshProblems(INSTANCE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [lines, setLines] = useState<string[]>([]);
@@ -47,7 +49,7 @@ export function useTriage(scope: ProblemScope): { run: (input: TriageInput) => P
     async (actionId: string, names: ReadonlyMap<string, string>) => {
       reset();
       try {
-        const out = await undoAction(scope, actionId);
+        const out = await undoAction(actionId);
         setLines(failureLines(out.results, names));
       } catch (e) {
         if (e instanceof ApiError && e.code === "undo_expired") setTooLate(true);
@@ -55,7 +57,7 @@ export function useTriage(scope: ProblemScope): { run: (input: TriageInput) => P
       }
       await refresh();
     },
-    [scope, refresh],
+    [refresh],
   );
 
   const run = useCallback(
@@ -63,7 +65,7 @@ export function useTriage(scope: ProblemScope): { run: (input: TriageInput) => P
       reset();
       setBusy(true);
       try {
-        const out = await triageProblems(scope, body);
+        const out = await triageProblems(body);
         setLines(failureLines(out.results, names));
         const changed = out.results.filter((r) => r.ok).map((r) => r.id);
         if (changed.length > 0) {
@@ -78,7 +80,7 @@ export function useTriage(scope: ProblemScope): { run: (input: TriageInput) => P
         setBusy(false);
       }
     },
-    [scope, refresh, undo],
+    [refresh, undo],
   );
 
   const ui = (

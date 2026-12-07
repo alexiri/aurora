@@ -177,6 +177,14 @@ describe("Tool problems, the list (P6-FRIC-3)", () => {
     expect(screen.queryByRole("columnheader", { name: "Organizations" })).toBeNull();
     expect(screen.queryByText("Most failed operations (7 days)")).toBeNull();
     expect(screen.queryByText("Settings", { selector: "summary" })).toBeNull();
+    // No triage: no ticks, no bar, no row menu. Copy feedback stays, and the page says who decides.
+    expect(screen.queryByRole("checkbox", { name: "Select TP-1" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More actions for TP-1" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy feedback for TP-1" })).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Who decides the status" })).toHaveTextContent(
+      "This Aurora's administrators decide the status of a problem: when they resolve or ignore it, it is resolved or ignored here too.",
+    );
     expect(calls.every((c) => !c.path.startsWith("/v1/admin/"))).toBe(true);
   });
 

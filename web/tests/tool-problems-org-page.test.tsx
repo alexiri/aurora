@@ -19,7 +19,7 @@ vi.mock("next/navigation", async () => {
 import OrgIssuePage from "@/app/o/[org]/tool-problems/[id]/page";
 
 import { json } from "./support/api";
-import { id, issue, stubApi, type Call } from "./support/tool-problems";
+import { exportResponse, id, issue, stubApi, type Call } from "./support/tool-problems";
 import { setupUser } from "./support/user";
 
 const ORGS = { acme: { id: "org-1", name: "Acme" }, globex: { id: "org-2", name: "Globex" } } as const;
@@ -36,6 +36,7 @@ function routes() {
     out[base] = () => json(200, { ...o, slug, my_role: "owner", contacts: [], settings: { share_tool_problems: true } });
     out[`${base}/tool-problems/${id(1)}`] = () => json(200, issue(1, { title: `The problem as ${o.name} sees it` }));
     out[`${base}/tool-problems/${id(1)}/reports`] = () => json(200, { items: [], hidden: { not_shared: 0, deleted: 0 } });
+    out[`${base}/tool-problems/${id(1)}/export`] = () => exportResponse(`${o.name}'s copy`, 1, 0);
   }
   return out;
 }
@@ -58,15 +59,17 @@ describe("the organization's issue page (P6-FRIC-3)", () => {
     view.rerender(tree());
     await screen.findByRole("heading", { level: 1, name: "The problem as Acme sees it" });
 
-    await user.click(screen.getByRole("button", { name: "Resolve" }));
+    // The one dialog an organization's page has: the copy, when the browser has no clipboard to give.
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    await user.click(screen.getByRole("button", { name: "Copy feedback" }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("The commit or merge request with the fix (optional)"), "Acme's fix");
+    expect(within(dialog).getByRole("textbox")).toHaveValue("Acme's copy");
 
     route.params = { org: "globex", id: id(1) };
     view.rerender(tree());
     // By its text: an open dialog would hide the page behind it from the role queries.
     await screen.findByText("The problem as Globex sees it", { selector: "h1 *" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByDisplayValue("Acme's fix")).toBeNull();
+    expect(screen.queryByDisplayValue("Acme's copy")).toBeNull();
   });
 });

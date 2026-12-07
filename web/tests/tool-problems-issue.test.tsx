@@ -24,6 +24,7 @@ import { wrap } from "./support/render";
 import { setupUser } from "./support/user";
 import { INSTANCE, ORG, id, issue, report, stubApi, type Call } from "./support/tool-problems";
 
+const DECIDES = "This Aurora's administrators decide the status of a problem: when they resolve or ignore it, it is resolved or ignored here too.";
 const ONE = `/v1/admin/tool-problems/${id(1)}`;
 const ORG_ONE = `/v1/orgs/org-1/tool-problems/${id(1)}`;
 
@@ -341,12 +342,12 @@ describe("Tool problems, the issue page (P6-FRIC-3)", () => {
     expect(calls.find((c) => c.method === "POST")!.body).toEqual({ ids: [id(1)], into: id(5) });
   });
 
-  it("an organization's page shows its own figures beside all organizations', without instance-only actions or names", async () => {
-    const user = setupUser();
+  it("an organization's page shows its own figures beside all organizations', without triage, instance-only actions or names", async () => {
     const calls = api(
       {
         global: { reports: 100, agents: 40, organizations: 6 },
-        can: { triage: true, edit: false, merge: false, split: false, delete: false, publish: false, export: true },
+        badges: ["back_from_ignore"],
+        can: { triage: false, edit: false, merge: false, split: false, delete: false, publish: false, export: true },
       },
       { [`GET ${ORG_ONE}/reports`]: () => page([report(1, { organization_label: null })]) },
       ORG_ONE,
@@ -358,9 +359,14 @@ describe("Tool problems, the issue page (P6-FRIC-3)", () => {
     expect(within(n).queryByText("Organizations", { exact: true })).toBeNull();
     expect(n).not.toHaveTextContent("Calls in the last 7 days");
     await screen.findByText("tried 1");
-    expect(screen.queryByRole("button", { name: "Split…" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "More actions" }));
-    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["Mark reviewed"]);
+    for (const name of ["Split…", "Resolve", "Ignore", "Unresolve", "More actions"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.getByRole("button", { name: "Copy feedback" })).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Who decides the status" })).toHaveTextContent(DECIDES);
+    // The badge shows as it comes, without the amber that would ask for an action.
+    const meta = screen.getByTestId("issue-meta");
+    expect(within(meta).getByText("Back from ignore")).not.toHaveAttribute("data-attention-for");
     expect(calls.every((c) => !c.path.startsWith("/v1/admin/"))).toBe(true);
   });
 

@@ -20,6 +20,7 @@ import { Reports } from "./issue-reports";
 import { Affected, Breakdowns, Graph, History, Numbers, Signals } from "./issue-sections";
 import { useCopyFeedback } from "./use-copy-feedback";
 import { useTriage } from "./use-triage";
+import { WhoDecides } from "./who-decides";
 import { ignoreWords, issueHref, listHref, resolveWords, statusWords } from "./words";
 
 type Open = "resolve" | "ignore" | "edit" | "merge" | "delete" | null;
@@ -28,7 +29,7 @@ type Open = "resolve" | "ignore" | "edit" | "merge" | "delete" | null;
 export function ProblemIssue({ scope, id }: { scope: ProblemScope; id: string }) {
   const router = useRouter();
   const q = useProblem(scope, id);
-  const triage = useTriage(scope);
+  const triage = useTriage();
   const feedback = useCopyFeedback(scope);
   const merge = useMergeProblems(scope);
   const remove = useDeleteProblem(scope, id);
@@ -40,9 +41,9 @@ export function ProblemIssue({ scope, id }: { scope: ProblemScope; id: string })
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const issue = q.data;
   const instance = scope.kind === "instance";
-  // The server says what this viewer may do; an organization's page never offers the instance's actions.
+  // The server says what this viewer may do; an organization's page never offers triage or the instance's actions.
   const can = {
-    triage: issue.can.triage,
+    triage: instance && issue.can.triage,
     export: issue.can.export,
     edit: instance && issue.can.edit,
     merge: instance && issue.can.merge,
@@ -91,34 +92,37 @@ export function ProblemIssue({ scope, id }: { scope: ProblemScope; id: string })
                   Unresolve
                 </Button>
               ) : null}
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button id={menu} type="button" variant="outline" aria-label="More actions">
-                    <MoreIcon aria-hidden="true" className="size-4" />
-                  </Button>
-                </MenuTrigger>
-                <MenuContent align="end">
-                  {can.triage ? <MenuItem onSelect={() => act({ action: "review" })}>Mark reviewed</MenuItem> : null}
-                  {can.edit ? <MenuItem onSelect={() => setOpen("edit")}>Edit title and description</MenuItem> : null}
-                  {can.merge ? <MenuItem onSelect={() => setOpen("merge")}>Merge into…</MenuItem> : null}
-                  {can.split ? <MenuItem onSelect={() => setSplitting(true)}>Split…</MenuItem> : null}
-                  {can.delete ? (
-                    <MenuItem className="text-danger-ink" onSelect={() => setOpen("delete")}>
-                      Delete…
-                    </MenuItem>
-                  ) : null}
-                </MenuContent>
-              </Menu>
+              {instance ? (
+                <Menu>
+                  <MenuTrigger asChild>
+                    <Button id={menu} type="button" variant="outline" aria-label="More actions">
+                      <MoreIcon aria-hidden="true" className="size-4" />
+                    </Button>
+                  </MenuTrigger>
+                  <MenuContent align="end">
+                    {can.triage ? <MenuItem onSelect={() => act({ action: "review" })}>Mark reviewed</MenuItem> : null}
+                    {can.edit ? <MenuItem onSelect={() => setOpen("edit")}>Edit title and description</MenuItem> : null}
+                    {can.merge ? <MenuItem onSelect={() => setOpen("merge")}>Merge into…</MenuItem> : null}
+                    {can.split ? <MenuItem onSelect={() => setSplitting(true)}>Split…</MenuItem> : null}
+                    {can.delete ? (
+                      <MenuItem className="text-danger-ink" onSelect={() => setOpen("delete")}>
+                        Delete…
+                      </MenuItem>
+                    ) : null}
+                  </MenuContent>
+                </Menu>
+              ) : null}
             </>
           }
         />
         <div data-testid="issue-meta" className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
           <span className="font-mono text-xs">{issue.ref}</span>
-          <ProblemBadges badges={issue.badges} actionId={menu} />
+          <ProblemBadges badges={issue.badges} actionId={instance ? menu : undefined} />
           <Badge tone="neutral">{statusWords(issue.status)}</Badge>
           {detail && detail !== statusWords(issue.status) ? <span>{detail}</span> : null}
           {issue.merged_from.length > 0 ? <span>Includes {issue.merged_from.join(", ")}</span> : null}
         </div>
+        {instance ? null : <WhoDecides />}
         {issue.description ? <p className="max-w-prose whitespace-pre-wrap text-sm text-ink [overflow-wrap:anywhere]">{issue.description}</p> : null}
       </div>
       {triage.ui}

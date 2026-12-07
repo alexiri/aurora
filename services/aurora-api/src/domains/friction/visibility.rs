@@ -6,7 +6,9 @@
 //! reports. Nothing of another organization's name, label or text is in an organization's view,
 //! nor a target only another organization reported, nor an administrator's title or
 //! description: its title is built from its own reports (`repo::friction::matching_sql`). The
-//! history (`history`) and Copy feedback (`export_load`) read through this module too.
+//! history (`history`) and Copy feedback (`export_load`) read through this module too. The one
+//! thing an organization reads of the instance's is an issue's status, with its badges, resolve
+//! choice, ignore condition and status events (C-1274).
 
 use super::dto::*;
 use super::public_url;
@@ -557,9 +559,9 @@ pub async fn issue(pool: &PgPool, viewer: Viewer, id: Uuid) -> Result<ToolProble
         reports_hidden,
         history,
         history_more,
-        // Each dashboard triages and copies; the rest is the instance's.
+        // Each dashboard copies; the rest, triage included, is the instance's.
         can: ToolProblemCan {
-            triage: true,
+            triage: instance,
             edit: instance,
             merge: instance,
             split: instance,

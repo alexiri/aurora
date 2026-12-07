@@ -397,7 +397,7 @@ async fn a_regression_of_aurora_and_of_a_library_goes_by_their_own_order() {
 }
 
 #[tokio::test]
-async fn each_ignore_condition_returns_counted_per_dashboard() {
+async fn each_ignore_condition_returns_counting_agents_of_every_organization() {
     let f = fx().await;
     let (r, b) = (&f.w.r, &f.w.b);
     let s = second_org(r).await;
@@ -407,7 +407,7 @@ async fn each_ignore_condition_returns_counted_per_dashboard() {
     let id = id_of(r, &f.admin, "sandbox").await;
     let o1 = org_base(r.org);
     let o2 = org_base(s.org);
-    // The instance waits for 2 more agents, organization one for 1, two ignores for ever.
+    // The instance waits for 2 more agents; both organizations read that same condition.
     triage(
         r,
         &f.admin,
@@ -415,37 +415,30 @@ async fn each_ignore_condition_returns_counted_per_dashboard() {
         json!({"ids": [id], "action": "ignore", "ignore": {"until": "agents", "agents": 2}}),
     )
     .await;
-    triage(
-        r,
-        &f.owner,
-        &o1,
-        json!({"ids": [id], "action": "ignore", "ignore": {"until": "agents", "agents": 1}}),
-    )
-    .await;
-    triage(r, &s.owner, &o2, json!({"ids": [id], "action": "ignore"})).await;
-    assert_eq!(
-        page(r, &f.admin, ADMIN, &id).await["ignore"],
-        json!({"until": "agents", "agents": 2, "agents_seen": 2})
-    );
-    // A new agent of organization two: the instance has 1 more, organization one none.
+    for (cookie, base) in [(&f.admin, ADMIN), (&f.owner, &o1), (&s.owner, &o2)] {
+        assert_eq!(
+            page(r, cookie, base, &id).await["ignore"],
+            json!({"until": "agents", "agents": 2, "agents_seen": 2}),
+            "{base}"
+        );
+    }
+    // A new agent of organization two: one more.
     let two_b = agent_in(r, &s, "two-b").await;
     filed(r, &two_b, args("sandbox")).await;
-    assert_eq!(state_of(r, &f.admin, ADMIN, &id).await.0, "ignored");
     assert_eq!(state_of(r, &f.owner, &o1, &id).await.0, "ignored");
-    // A repeat by a known agent counts for nothing here.
+    // A repeat by a known agent counts for nothing.
     filed(r, b, args("sandbox")).await;
-    assert_eq!(state_of(r, &f.owner, &o1, &id).await.0, "ignored");
+    assert_eq!(state_of(r, &f.admin, ADMIN, &id).await.0, "ignored");
+    // A new agent of organization one: two more in all, so it is back everywhere.
     let one_b = r.booted("one-b").await;
     filed(r, &one_b, args("sandbox")).await;
-    assert_eq!(
-        state_of(r, &f.admin, ADMIN, &id).await,
-        ("unresolved".into(), json!(["back_from_ignore"]))
-    );
-    assert_eq!(
-        state_of(r, &f.owner, &o1, &id).await,
-        ("unresolved".into(), json!(["back_from_ignore"]))
-    );
-    assert_eq!(state_of(r, &s.owner, &o2, &id).await.0, "ignored");
+    for (cookie, base) in [(&f.admin, ADMIN), (&f.owner, &o1), (&s.owner, &o2)] {
+        assert_eq!(
+            state_of(r, cookie, base, &id).await,
+            ("unresolved".into(), json!(["back_from_ignore"])),
+            "{base}"
+        );
+    }
     // A date condition: the job returns it once the time has passed, not before.
     triage(
         r,
@@ -483,13 +476,96 @@ async fn each_ignore_condition_returns_counted_per_dashboard() {
             .unwrap(),
         Some(0)
     );
-    // Forever is never returned: organization two is still ignored.
+    // Forever is never returned.
+    triage(r, &f.admin, ADMIN, json!({"ids": [id], "action": "ignore"})).await;
+    let three = agent_in(r, &s, "three").await;
+    filed(r, &three, args("sandbox")).await;
     assert_eq!(state_of(r, &s.owner, &o2, &id).await.0, "ignored");
 }
 
+/// The instance's status is the organizations' status: their list, tab counts and issue page.
 #[tokio::test]
-async fn an_organizations_triage_changes_no_other_dashboard_and_has_none_of_the_instances_actions()
-{
+async fn an_instance_resolve_is_the_organizations_status_and_a_regression_reopens_it() {
+    let f = fx().await;
+    let (r, b) = (&f.w.r, &f.w.b);
+    let s = second_org(r).await;
+    filed(r, b, args("sandbox")).await;
+    let id = id_of(r, &f.admin, "sandbox").await;
+    let o1 = org_base(r.org);
+    triage(
+        r,
+        &f.admin,
+        ADMIN,
+        json!({"ids": [id], "action": "resolve"}),
+    )
+    .await;
+    let tab = ok_get(r, &f.owner, &o1).await;
+    assert_eq!(tab["items"], json!([]), "{tab}");
+    assert_eq!(
+        tab["counts"],
+        json!({"unresolved": 0, "resolved": 1, "ignored": 0, "all": 1})
+    );
+    let resolved = ok_get(r, &f.owner, &format!("{o1}?tab=resolved")).await;
+    assert_eq!(resolved["items"][0]["id"], id.as_str(), "{resolved}");
+    assert_eq!(resolved["items"][0]["status"], "resolved");
+    assert_eq!(resolved["items"][0]["badges"], json!([]));
+    assert_eq!(resolved["items"][0]["resolved"]["how"], "now");
+    let one = page(r, &f.owner, &o1, &id).await;
+    assert_eq!(one["status"], "resolved");
+    assert_eq!(one["resolved"]["how"], "now");
+    // Another organization's report, from a turn after the resolve, brings it back for this one too.
+    let b2 = agent_in(r, &s, "two").await;
+    filed(r, &b2, args("sandbox")).await;
+    assert_eq!(
+        state_of(r, &f.owner, &o1, &id).await,
+        ("unresolved".into(), json!(["regressed"]))
+    );
+}
+
+/// The organization routes are gone, and nothing can write an organization's state or history.
+#[tokio::test]
+async fn no_organization_state_can_be_written() {
+    let f = fx().await;
+    let (r, b) = (&f.w.r, &f.w.b);
+    filed(r, b, args("sandbox")).await;
+    let id = id_of(r, &f.admin, "sandbox").await;
+    let o1 = org_base(r.org);
+    for (uri, body) in [
+        (
+            format!("{o1}/triage"),
+            json!({"ids": [id], "action": "resolve"}),
+        ),
+        (format!("{o1}/actions/{}/undo", Uuid::now_v7()), json!({})),
+    ] {
+        let (st, v) = post(r, &f.owner, &uri, body).await;
+        assert!(st == 404 || st == 405, "{uri}: {st} {v}");
+    }
+    let state = sqlx::query(
+        "INSERT INTO friction_issue_states (id, issue_id, org_id, status, new, regressed, back_from_ignore)
+         VALUES ($1,$2::uuid,$3,'resolved',false,false,false)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(&id)
+    .bind(r.org)
+    .execute(r.h.pool())
+    .await;
+    let event = sqlx::query(
+        "INSERT INTO friction_issue_events (id, issue_id, org_id, kind) VALUES ($1,$2::uuid,$3,'resolved')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(&id)
+    .bind(r.org)
+    .execute(r.h.pool())
+    .await;
+    for refused in [state, event] {
+        let e = refused.expect_err("an organization row is refused");
+        let code = e.as_database_error().and_then(|d| d.code());
+        assert_eq!(code.as_deref(), Some("23514"), "{e}");
+    }
+}
+
+#[tokio::test]
+async fn an_organization_has_no_triage_and_none_of_the_instances_actions() {
     let f = fx().await;
     let (r, b) = (&f.w.r, &f.w.b);
     let s = second_org(r).await;
@@ -500,51 +576,41 @@ async fn an_organizations_triage_changes_no_other_dashboard_and_has_none_of_the_
     let id = id_of(r, &f.admin, "sandbox").await;
     let only_two = id_of(r, &f.admin, "aurora-agent").await;
     let o1 = org_base(r.org);
-    // An issue its agents never reported, and an unknown one, are not found.
     let ghost = Uuid::now_v7();
-    let v = triage(
-        r,
-        &f.owner,
-        &o1,
-        json!({"ids": [id, only_two, ghost], "action": "resolve", "note": "fixed it"}),
-    )
-    .await;
-    let codes: Vec<_> = v["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|x| (x["ok"].clone(), x["code"].clone()))
-        .collect();
-    assert_eq!(
-        codes,
-        vec![
-            (json!(true), Value::Null),
-            (json!(false), json!("not_found")),
-            (json!(false), json!("not_found"))
-        ],
-        "{v}"
-    );
-    assert_eq!(state_of(r, &f.owner, &o1, &id).await.0, "resolved");
+    // An organization writes nothing: no route, whatever the action or the caller's role there.
+    for action in [
+        "resolve",
+        "ignore",
+        "unresolve",
+        "review",
+        "merge",
+        "split",
+        "delete",
+        "edit",
+        "publish",
+    ] {
+        let (st, v) = post(
+            r,
+            &f.owner,
+            &format!("{o1}/triage"),
+            json!({"ids": [id], "action": action}),
+        )
+        .await;
+        assert!(st == 404 || st == 405, "{action}: {st} {v}");
+    }
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM friction_issue_states")
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(rows, 0, "nothing was written");
     assert_eq!(
         state_of(r, &f.admin, ADMIN, &id).await,
         ("unresolved".into(), json!(["new"]))
     );
-    assert_eq!(
-        state_of(r, &s.owner, &org_base(s.org), &id).await,
-        ("unresolved".into(), json!(["new"]))
-    );
-    let rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM friction_issue_states WHERE org_id IS DISTINCT FROM $1",
-    )
-    .bind(r.org)
-    .fetch_one(r.h.pool())
-    .await
-    .unwrap();
-    assert_eq!(rows, 0, "an organization writes only its own state row");
     // The organization's dashboard says what it can do.
     assert_eq!(
         page(r, &f.owner, &o1, &id).await["can"],
-        json!({"triage": true, "edit": false, "merge": false, "split": false, "delete": false, "publish": false, "export": true})
+        json!({"triage": false, "edit": false, "merge": false, "split": false, "delete": false, "publish": false, "export": true})
     );
     assert_eq!(
         page(r, &f.admin, ADMIN, &id).await["can"],
@@ -578,18 +644,7 @@ async fn an_organizations_triage_changes_no_other_dashboard_and_has_none_of_the_
         let (st, v) = r.h.call(&f.owner, m.clone(), &uri, Some(body)).await;
         assert!(st == 404 || st == 405, "{m} {uri}: {st} {v}");
     }
-    for action in ["merge", "split", "delete", "edit", "publish"] {
-        let (st, v) = post(
-            r,
-            &f.owner,
-            &format!("{o1}/triage"),
-            json!({"ids": [id], "action": action}),
-        )
-        .await;
-        assert_eq!(st, 400, "{action}: {v}");
-    }
-    // Nor on the instance's routes for an organization owner, and an organization's routes are
-    // not for an instance admin without a role there.
+    // Nor on the instance's routes for an organization owner.
     for (m, uri, body) in [
         (
             Method::PATCH,
@@ -621,24 +676,10 @@ async fn an_organizations_triage_changes_no_other_dashboard_and_has_none_of_the_
         let (st, v) = r.h.call(&f.owner, m.clone(), &uri, Some(body)).await;
         assert_eq!(st, 403, "{m} {uri}: {v}");
     }
-    let (st, _) = post(
-        r,
-        &f.admin,
-        &format!("{o1}/triage"),
-        json!({"ids": [id], "action": "resolve"}),
-    )
-    .await;
-    assert_eq!(st, 404);
-    // A plain member of the organization is 403.
+    // A plain member of the organization gets nothing of the dashboard.
     let member = org_user(r, r.org, "plain@x.io", "member").await;
-    let (st, _) = post(
-        r,
-        &member,
-        &format!("{o1}/triage"),
-        json!({"ids": [id], "action": "resolve"}),
-    )
-    .await;
-    assert_eq!(st, 403);
+    let (st, v) = r.h.call(&member, Method::GET, &o1, None).await;
+    assert_eq!(st, 403, "{v}");
 }
 
 #[tokio::test]
@@ -718,18 +759,14 @@ async fn undo_restores_what_the_action_found_only_where_nothing_changed_since() 
     )
     .await;
     let action = v["action_id"].as_str().unwrap().to_owned();
-    let o1 = org_base(r.org);
-    // Another dashboard's action is not found.
-    for (cookie, uri) in [
-        (&f.owner, format!("{o1}/actions/{action}/undo")),
-        (
-            &s.owner,
-            format!("{}/actions/{action}/undo", org_base(s.org)),
-        ),
-        (&f.admin, format!("{ADMIN}/actions/{}/undo", Uuid::now_v7())),
-    ] {
-        assert_eq!(post(r, cookie, &uri, json!({})).await.0, 404, "{uri}");
+    // An organization has no Undo, not even of an action that exists.
+    for (cookie, org) in [(&f.owner, r.org), (&s.owner, s.org)] {
+        let uri = format!("{}/actions/{action}/undo", org_base(org));
+        let st = post(r, cookie, &uri, json!({})).await.0;
+        assert!(st == 404 || st == 405, "{uri}: {st}");
     }
+    let unknown = format!("{ADMIN}/actions/{}/undo", Uuid::now_v7());
+    assert_eq!(post(r, &f.admin, &unknown, json!({})).await.0, 404);
     // `c` changes after the action: its Undo is refused, `a`'s is not.
     triage(
         r,
@@ -781,22 +818,30 @@ async fn undo_restores_what_the_action_found_only_where_nothing_changed_since() 
         "{u}"
     );
     // The first action on an untouched issue restores the New badge.
-    let o2 = org_base(s.org);
-    let v = triage(r, &s.owner, &o2, json!({"ids": [a], "action": "resolve"})).await;
+    filed(r, &b2, about("sandbox", "limits")).await;
+    let fresh = id_of(r, &f.admin, "limits").await;
+    let v = triage(
+        r,
+        &f.admin,
+        ADMIN,
+        json!({"ids": [fresh], "action": "resolve"}),
+    )
+    .await;
     let action = v["action_id"].as_str().unwrap().to_owned();
     let (st, u) = post(
         r,
-        &s.owner,
-        &format!("{o2}/actions/{action}/undo"),
+        &f.admin,
+        &format!("{ADMIN}/actions/{action}/undo"),
         json!({}),
     )
     .await;
     assert_eq!(st, 200, "{u}");
+    let o2 = org_base(s.org);
     assert_eq!(
-        state_of(r, &s.owner, &o2, &a).await,
+        state_of(r, &s.owner, &o2, &fresh).await,
         ("unresolved".into(), json!(["new"]))
     );
-    assert_eq!(state_of(r, &f.admin, ADMIN, &a).await.0, "ignored");
+    assert_eq!(state_of(r, &s.owner, &o2, &a).await.0, "ignored");
     // After the window: 409.
     let v = triage(r, &f.admin, ADMIN, json!({"ids": [c], "action": "resolve"})).await;
     let action = v["action_id"].as_str().unwrap().to_owned();
@@ -839,11 +884,8 @@ async fn undo_restores_what_the_action_found_only_where_nothing_changed_since() 
     .await
     .unwrap();
     assert!(
-        orgs.iter().all(|(o, scope)| if scope == "instance" {
-            o.is_none()
-        } else {
-            *o == Some(s.org)
-        }),
+        orgs.iter()
+            .all(|(o, scope)| scope == "instance" && o.is_none()),
         "{orgs:?}"
     );
 }
@@ -877,7 +919,7 @@ async fn merge_moves_everything_into_one_issue_and_aliases_route_later_reports()
         .as_str()
         .unwrap()
         .to_owned();
-    // `into` keeps its own states; organization two has none for `into` and takes the source's.
+    // `into` keeps its own status, whatever the source's.
     triage(
         r,
         &f.admin,
@@ -887,23 +929,9 @@ async fn merge_moves_everything_into_one_issue_and_aliases_route_later_reports()
     .await;
     triage(
         r,
-        &s.owner,
-        &org_base(s.org),
-        json!({"ids": [src], "action": "ignore", "note": "ours"}),
-    )
-    .await;
-    triage(
-        r,
-        &f.owner,
-        &org_base(r.org),
-        json!({"ids": [into], "action": "resolve"}),
-    )
-    .await;
-    triage(
-        r,
-        &f.owner,
-        &org_base(r.org),
-        json!({"ids": [src], "action": "ignore"}),
+        &f.admin,
+        ADMIN,
+        json!({"ids": [into], "action": "ignore"}),
     )
     .await;
     // A first merge of `third` into `src`, then `src` into `into`: no alias is two deep.
@@ -943,10 +971,10 @@ async fn merge_moves_everything_into_one_issue_and_aliases_route_later_reports()
     .await;
     assert_eq!(st, 200, "{v}");
     assert_eq!(v["id"], into.as_str());
-    assert_eq!(v["status"], "unresolved");
+    assert_eq!(v["status"], "ignored");
     assert_eq!(
         v["counts"],
-        json!({"reports": 4, "repeats": 0, "agents": 2, "workspaces": 2, "organizations": 2}),
+        json!({"reports": 4,"repeats": 0, "agents": 2, "workspaces": 2, "organizations": 2}),
         "{v}"
     );
     let mut merged = v["merged_from"].as_array().unwrap().clone();
@@ -970,16 +998,13 @@ async fn merge_moves_everything_into_one_issue_and_aliases_route_later_reports()
             .0,
         404
     );
-    // Organization two had no state for `into`: it took the source's. Organization one keeps
-    // its own.
-    assert_eq!(
-        state_of(r, &s.owner, &org_base(s.org), &into).await.0,
-        "ignored"
-    );
-    assert_eq!(
-        state_of(r, &f.owner, &org_base(r.org), &into).await.0,
-        "resolved"
-    );
+    // Both organizations read the destination's status.
+    for (cookie, org) in [(&s.owner, s.org), (&f.owner, r.org)] {
+        assert_eq!(
+            state_of(r, cookie, &org_base(org), &into).await.0,
+            "ignored"
+        );
+    }
     // Both sides have the event.
     let kinds: Vec<String> = v["history"]
         .as_array()
@@ -1040,8 +1065,8 @@ async fn an_organization_is_never_shown_another_organizations_target_or_admin_te
     let o1 = org_base(r.org);
     triage(
         r,
-        &f.owner,
-        &o1,
+        &f.admin,
+        ADMIN,
         json!({"ids": [theirs], "action": "resolve"}),
     )
     .await;
@@ -1283,7 +1308,7 @@ async fn delete_removes_everything_and_a_later_report_opens_a_new_issue() {
 }
 
 #[tokio::test]
-async fn each_dashboards_history_holds_its_own_status_events_and_notes() {
+async fn an_organizations_history_holds_the_instances_status_events_without_notes_or_ids() {
     let f = fx().await;
     let (r, b) = (&f.w.r, &f.w.b);
     let s = second_org(r).await;
@@ -1302,20 +1327,6 @@ async fn each_dashboards_history_holds_its_own_status_events_and_notes() {
     .await;
     let o1 = org_base(r.org);
     let o2 = org_base(s.org);
-    triage(
-        r,
-        &f.owner,
-        &o1,
-        json!({"ids": [id], "action": "resolve", "note": "NOTE-ONE"}),
-    )
-    .await;
-    triage(
-        r,
-        &s.owner,
-        &o2,
-        json!({"ids": [id], "action": "resolve", "note": "NOTE-TWO"}),
-    )
-    .await;
     let (st, v) = post(
         r,
         &f.admin,
@@ -1324,28 +1335,23 @@ async fn each_dashboards_history_holds_its_own_status_events_and_notes() {
     )
     .await;
     assert_eq!(st, 200, "{v}");
-    for (cookie, base, mine, others) in [
-        (
-            &f.admin,
-            ADMIN.to_owned(),
-            "NOTE-INSTANCE",
-            ["NOTE-ONE", "NOTE-TWO"],
-        ),
-        (&f.owner, o1, "NOTE-ONE", ["NOTE-INSTANCE", "NOTE-TWO"]),
-        (&s.owner, o2, "NOTE-TWO", ["NOTE-INSTANCE", "NOTE-ONE"]),
+    for (cookie, base, noted) in [
+        (&f.admin, ADMIN.to_owned(), true),
+        (&f.owner, o1.clone(), false),
+        (&s.owner, o2, false),
     ] {
         let v = page(r, cookie, &base, &id).await;
         let h = v["history"].as_array().unwrap().clone();
         let text = v["history"].to_string();
-        assert!(text.contains(mine), "{base}: {text}");
-        for o in others {
-            assert!(!text.contains(o), "{base}: {text}");
-        }
-        // Newest first: the merge, its own status change, then the first sighting.
+        assert_eq!(text.contains("NOTE-INSTANCE"), noted, "{base}: {text}");
+        // Newest first: the merge, the instance's status change, then the first sighting.
         let kinds: Vec<&str> = h.iter().map(|e| e["kind"].as_str().unwrap()).collect();
-        assert_eq!(kinds.first(), Some(&"merged_from"), "{base}: {kinds:?}");
-        assert_eq!(kinds.last(), Some(&"first_seen"), "{base}: {kinds:?}");
-        assert_eq!(kinds.len(), 3, "{base}: {kinds:?}");
+        assert_eq!(
+            kinds,
+            ["merged_from", "ignored", "first_seen"],
+            "{base}: {v}"
+        );
+        assert_eq!(h[1]["ignore"]["until"], "forever", "{base}: {v}");
         assert_eq!(v["history_more"], false);
         // Who did it: the instance is given the person's id; an organization the name only,
         // the instance administrator's on the merge included.

@@ -44,12 +44,14 @@ function Versions({ versions }: { versions: IssueRow["versions"] }) {
   );
 }
 
-function TitleCell({ scope, row, showStatus, selected, onSelect, canSelect, menu }: { scope: ProblemScope; row: IssueRow; showStatus: boolean; selected: boolean; onSelect: (on: boolean) => void; canSelect: boolean; menu: string }) {
+function TitleCell({ scope, row, showStatus, selected, onSelect, canSelect, menu }: { scope: ProblemScope; row: IssueRow; showStatus: boolean; selected: boolean; onSelect: (on: boolean) => void; canSelect: boolean; menu?: string }) {
   return (
     <span className="flex min-w-0 items-start gap-2 stack:min-w-48">
-      <span className="mt-0.5">
-        <BulkCheckbox alwaysOn name={row.ref} checked={selected} disabled={!selected && !canSelect} onChange={onSelect} />
-      </span>
+      {scope.kind === "instance" ? (
+        <span className="mt-0.5">
+          <BulkCheckbox alwaysOn name={row.ref} checked={selected} disabled={!selected && !canSelect} onChange={onSelect} />
+        </span>
+      ) : null}
       <span className="block min-w-0 space-y-1 [overflow-wrap:anywhere]">
         <Link href={issueHref(scope, row.id)} className="block font-semibold text-ink underline-offset-2 hover:underline">
           {row.title}
@@ -66,7 +68,7 @@ function TitleCell({ scope, row, showStatus, selected, onSelect, canSelect, menu
   );
 }
 
-/** The list: a table on a desktop, a card per issue on a phone. */
+/** The list: a table on a desktop, a card per issue on a phone. Triage (ticks, the row menu) is Administration's only. */
 export function ProblemRows({
   scope,
   rows,
@@ -124,7 +126,7 @@ export function ProblemRows({
             selected={selected.has(r.id)}
             canSelect={canSelectMore}
             onSelect={(on) => onSelect(r.id, on)}
-            menu={menuId(base, r)}
+            menu={scope.kind === "instance" ? menuId(base, r) : undefined}
           />
         ),
       }}
@@ -134,22 +136,24 @@ export function ProblemRows({
           <Button type="button" size="sm" variant="ghost" aria-label={`Copy feedback for ${r.ref}`} title="Copy feedback" disabled={copying === r.id} onClick={() => actions.onCopy(r)}>
             <CopyIcon aria-hidden="true" className="size-4" />
           </Button>
-          <Menu>
-            <MenuTrigger asChild>
-              <Button id={menuId(base, r)} type="button" size="sm" variant="outline" aria-label={`More actions for ${r.ref}`}>
-                <MoreIcon aria-hidden="true" className="size-4" />
-              </Button>
-            </MenuTrigger>
-            <MenuContent align="end">
-              <MenuItem onSelect={() => actions.onResolve(r)}>Resolve…</MenuItem>
-              {r.status === "unresolved" ? (
-                <MenuItem onSelect={() => actions.onIgnore(r)}>Ignore…</MenuItem>
-              ) : (
-                <MenuItem onSelect={() => actions.onUnresolve(r)}>Unresolve</MenuItem>
-              )}
-              <MenuItem onSelect={() => actions.onCopy(r)}>Copy feedback</MenuItem>
-            </MenuContent>
-          </Menu>
+          {scope.kind === "instance" ? (
+            <Menu>
+              <MenuTrigger asChild>
+                <Button id={menuId(base, r)} type="button" size="sm" variant="outline" aria-label={`More actions for ${r.ref}`}>
+                  <MoreIcon aria-hidden="true" className="size-4" />
+                </Button>
+              </MenuTrigger>
+              <MenuContent align="end">
+                <MenuItem onSelect={() => actions.onResolve(r)}>Resolve…</MenuItem>
+                {r.status === "unresolved" ? (
+                  <MenuItem onSelect={() => actions.onIgnore(r)}>Ignore…</MenuItem>
+                ) : (
+                  <MenuItem onSelect={() => actions.onUnresolve(r)}>Unresolve</MenuItem>
+                )}
+                <MenuItem onSelect={() => actions.onCopy(r)}>Copy feedback</MenuItem>
+              </MenuContent>
+            </Menu>
+          ) : null}
         </span>
       )}
     />
