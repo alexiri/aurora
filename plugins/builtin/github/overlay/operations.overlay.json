@@ -20,7 +20,7 @@
       "id": "update_ref",
       "method": "PATCH",
       "path": "/repos/{owner}/{repo}/git/refs/heads/{branch}",
-      "summary": "Move a branch to another commit; force asks a person first. A tag or a branch with a slash: call with --method PATCH --path .../git/refs/tags/<tag>",
+      "summary": "Move a branch to another commit, without force. A forced move is the update_ref_force entry, which asks a person first. A tag or a branch with a slash: call with --method PATCH --path .../git/refs/tags/<tag>",
       "tags": ["git"],
       "params": [
         { "name": "owner", "in": "path", "required": true, "type": "string", "description": "The account owner of the repository." },
@@ -30,12 +30,109 @@
       "body": {
         "content_type": "application/json",
         "fields": [
-          { "name": "sha", "required": true, "type": "string", "description": "The commit the ref points to afterwards." },
-          { "name": "force", "required": false, "type": "boolean", "description": "Move to a commit that is not a descendant of the current one. Needs a person's approval." }
+          { "name": "sha", "required": true, "type": "string", "description": "The commit the ref points to afterwards." }
         ]
       },
       "pagination": null,
       "route": "update_ref"
+    },
+    {
+      "id": "actions_create_workflow_dispatch",
+      "method": "POST",
+      "path": "/repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches",
+      "summary": "Create a workflow dispatch event",
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "ref", "required": true, "type": "string", "description": "The git reference for the workflow. The reference can be a branch or tag name." },
+          { "name": "inputs", "type": "string", "description": "Input keys and values configured in the workflow file. The maximum number of properties is 25. Any default properties configured in the workflow file will be us" }
+        ]
+      },
+      "route": "dispatch_workflow"
+    },
+    {
+      "id": "issues_create",
+      "method": "POST",
+      "path": "/repos/{owner}/{repo}/issues",
+      "summary": "Create an issue",
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "title", "required": true, "type": "string", "description": "The title of the issue." },
+          { "name": "body", "type": "string", "description": "The contents of the issue." },
+          { "name": "milestone", "type": "integer", "description": "The number of the milestone to associate this issue with." },
+          { "name": "labels", "type": "array", "description": "Labels to associate with this issue. _NOTE: Only users with push access can set labels for new issues. Labels are silently dropped otherwise._" },
+          { "name": "assignees", "type": "array", "description": "Logins for Users to assign to this issue. _NOTE: Only users with push access can set assignees for new issues. Assignees are silently dropped otherwise._" },
+          { "name": "type", "type": "string", "description": "The name of the issue type to associate with this issue. _NOTE: Only users with push access can set the type for new issues. The type is silently dropped otherw" }
+        ]
+      },
+      "route": "create_issue"
+    },
+    {
+      "id": "issues_update",
+      "method": "PATCH",
+      "path": "/repos/{owner}/{repo}/issues/{issue_number}",
+      "summary": "Update an issue",
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "title", "type": "string", "description": "The title of the issue." },
+          { "name": "body", "type": "string", "description": "The contents of the issue." },
+          { "name": "state", "type": "string", "description": "The open or closed state of the issue.", "enum": ["open", "closed"] },
+          { "name": "state_reason", "type": "string", "description": "The reason for the state change. Ignored unless 'state' is changed.", "enum": ["completed", "not_planned", "duplicate", "reopened"] },
+          { "name": "milestone", "type": "integer", "description": "The number of the milestone to associate this issue with." },
+          { "name": "labels", "type": "array", "description": "Labels to associate with this issue. Pass one or more labels to _replace_ the set of labels on this issue. Send an empty array ('[]') to clear all labels from t" },
+          { "name": "assignees", "type": "array", "description": "Usernames to assign to this issue. Pass one or more user logins to _replace_ the set of assignees on this issue. Send an empty array ('[]') to clear all assigne" },
+          { "name": "type", "type": "string", "description": "The issue type to associate with this issue. Only users with push access can set the type for issues. Without push access to the repository, type changes are si" }
+        ]
+      },
+      "route": "update_issue"
+    },
+    {
+      "id": "issues_add_labels",
+      "method": "POST",
+      "path": "/repos/{owner}/{repo}/issues/{issue_number}/labels",
+      "summary": "Add labels to an issue",
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "labels", "type": "array", "description": "The names of the labels to add; repeat labels=<name> for each." }
+        ]
+      },
+      "route": "add_issue_labels"
+    },
+    {
+      "id": "pulls_create",
+      "method": "POST",
+      "path": "/repos/{owner}/{repo}/pulls",
+      "summary": "Create a pull request",
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "title", "required": true, "type": "string", "description": "The title of the new pull request." },
+          { "name": "head", "required": true, "type": "string", "description": "The name of the branch where your changes are implemented. For cross-repository pull requests in the same network, namespace 'head' with a user like this: 'user" },
+          { "name": "base", "required": true, "type": "string", "description": "The name of the branch you want the changes pulled into. This should be an existing branch on the current repository. You cannot submit a pull request to one re" },
+          { "name": "body", "type": "string", "description": "The contents of the pull request." },
+          { "name": "maintainer_can_modify", "type": "boolean", "description": "Indicates whether [maintainers can modify](https://docs.github.com/articles/allowing-changes-to-a-pull-request-branch-created-from-a-fork/) the pull request." },
+          { "name": "draft", "type": "boolean", "description": "Indicates whether the pull request is a draft. See \"[Draft Pull Requests](https://docs.github.com/articles/about-pull-requests#draft-pull-requests)\" in the GitH" }
+        ]
+      },
+      "route": "create_pull"
+    },
+    {
+      "id": "pulls_create_review",
+      "method": "POST",
+      "path": "/repos/{owner}/{repo}/pulls/{pull_number}/reviews",
+      "summary": "Create a review for a pull request",
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "commit_id", "type": "string", "description": "The SHA of the commit that needs a review. Not using the latest commit SHA may render your review comment outdated if a subsequent commit modifies the line you " },
+          { "name": "body", "type": "string", "description": "**Required** when using 'REQUEST_CHANGES' or 'COMMENT' for the 'event' parameter. The body text of the pull request review." },
+          { "name": "event", "type": "string", "description": "The review action you want to perform. The review actions include: 'APPROVE', 'REQUEST_CHANGES', or 'COMMENT'. By leaving this blank, you set the review action ", "enum": ["APPROVE", "REQUEST_CHANGES", "COMMENT"] }
+        ]
+      },
+      "route": "create_pull_review"
     }
   ]
 }

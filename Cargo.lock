@@ -807,6 +807,7 @@ dependencies = [
  "aurora-secrets",
  "aurora-sqlclass",
  "aurora-summary",
+ "aurora-supervisor",
  "aurora-testkit",
  "aurora-webhook",
  "axum",

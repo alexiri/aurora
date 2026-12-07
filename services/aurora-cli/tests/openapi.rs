@@ -375,6 +375,55 @@ fn a_scoped_import_keeps_named_routes_expands_the_optional_segment_and_merges_th
     );
 }
 
+/// (FIX-362) An operation never documents what its own route refuses: a parameter the app's
+/// `refuse` names, a body on a route that takes none, a query parameter the overlay moves into
+/// the body of a route that takes a JSON body.
+#[test]
+fn the_import_drops_what_the_apps_routes_refuse() {
+    let d = tmp();
+    let manifest = doc("drops-plugin.yaml");
+    let overlay = doc("drops-overlay.json");
+    let o = aurora(&[
+        "plugin",
+        "import-openapi",
+        s(&doc("drops.json")),
+        "--app",
+        "widgets",
+        "--dir",
+        s(&d),
+        "--manifest",
+        s(&manifest),
+        "--overlay",
+        s(&overlay),
+    ]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let text = std::fs::read_to_string(d.join("agent/widgets/operations.json")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let ops = v["operations"].as_array().unwrap();
+    let row = |id: &str| {
+        ops.iter()
+            .find(|o| o["id"] == id)
+            .unwrap_or_else(|| panic!("{id}: {text}"))
+    };
+    let names = |o: &serde_json::Value, key: &str| -> Vec<String> {
+        o[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| p["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // The refused query parameter is gone; the others stay.
+    let get = ops.iter().find(|o| o["method"] == "GET").unwrap();
+    assert_eq!(names(get, "params"), ["id", "verbose"], "{text}");
+    // A route that takes no body has no body.
+    assert!(row("stop_thing")["body"].is_null(), "{text}");
+    // The overlay moved `branch` into the body: it is no longer a query parameter.
+    let del = row("delete_file");
+    assert_eq!(names(del, "params"), ["id"], "{text}");
+    assert_eq!(names(&del["body"], "fields"), ["branch"], "{text}");
+}
+
 #[test]
 fn an_overlay_entry_on_a_fallback_or_refused_path_fails_the_import() {
     for (path, word) in [

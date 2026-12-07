@@ -2283,6 +2283,21 @@
         { "name": "released_at", "type": "string", "description": "Release date and time, ISO 8601" }
       ] },
       "route": "create_release"
+    },
+    {
+      "id": "delete_api_v4_projects_id_repository_files_f",
+      "method": "DELETE",
+      "path": "/api/v4/projects/{id}/repository/files/{file_path}",
+      "summary": "Delete a file in a repository",
+      "body": { "content_type": "application/json", "fields": [
+        { "name": "author_email", "type": "string", "description": "Email address of the commit author." },
+        { "name": "author_name", "type": "string", "description": "Name of the commit author." },
+        { "name": "branch", "required": true, "type": "string", "description": "Name of the branch to commit the deletion into. Combine with 'start_branch' to create a new branch." },
+        { "name": "commit_message", "required": true, "type": "string", "description": "Commit message." },
+        { "name": "last_commit_id", "type": "string", "description": "Last known file commit ID." },
+        { "name": "start_branch", "type": "string", "description": "Name of the base branch to create the branch from." }
+      ] },
+      "route": "write_repository_file"
     }
   ]
 }

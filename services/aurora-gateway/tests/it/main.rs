@@ -3,6 +3,7 @@ mod approval_grants;
 mod approval_park;
 mod apps;
 mod ask_tool_hold;
+mod builtin_operations;
 mod byo;
 mod card_fixtures;
 mod card_github_live;

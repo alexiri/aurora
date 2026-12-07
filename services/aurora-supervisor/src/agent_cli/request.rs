@@ -241,7 +241,9 @@ fn coerce_one(name: &str, ty: &str, raw: &str) -> Result<Value, String> {
 /// and shows the right form.
 fn kind_matches(p: &Param, v: &Value) -> Result<(), String> {
     let (ok, article) = match p.ty.as_str() {
-        "string" => (v.is_string(), "a string"),
+        // The operations file has no object type, so a field that holds an object (a dashboard, a
+        // set of labels) is declared `string` and given as `name:=<json>`: an object passes.
+        "string" => (v.is_string() || v.is_object(), "a string"),
         "integer" => (v.is_i64() || v.is_u64(), "an integer"),
         "number" => (v.is_number(), "a number"),
         "boolean" => (v.is_boolean(), "a boolean"),
@@ -989,12 +991,12 @@ mod tests {
     #[test]
     fn a_field_of_the_wrong_json_type_is_refused_before_sending() {
         let o = op(CREATE_ISSUE);
-        for given in [
-            "labels:=[]",
-            "labels:=[\"bug\",\"ui\"]",
-            "labels:=7",
-            "labels:={}",
-        ] {
+        // An object passes for a `string` field: the operations file has no object type, so a
+        // field that holds one is declared `string` and given as `name:=<json>`.
+        assert!(
+            build_operation(&o, &args(&["id=1", "title=t", "labels:={\"a\":1}"]), None).is_ok()
+        );
+        for given in ["labels:=[]", "labels:=[\"bug\",\"ui\"]", "labels:=7"] {
             let e = build_operation(&o, &args(&["id=1", "title=t", given]), None).unwrap_err();
             assert!(
                 e.starts_with(
