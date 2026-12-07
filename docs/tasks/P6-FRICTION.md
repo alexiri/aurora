@@ -17,6 +17,10 @@
 >
 > **Owner change, 2026-11-29 (D-526):** the dashboards work like Sentry's issue list: issues can be resolved,
 > ignored and reopened, one at a time or in bulk (§Triage, §Dashboard).
+>
+> **Owner change, 2026-12-07 (D-584, FIX-363):** only the instance triages. An organization's dashboard shows the
+> instance's status read-only, so an issue closed by the instance is closed everywhere. Copy feedback starts with
+> `TP-<n>: AGENT FEEDBACK ABOUT A TOOL`. This replaces "Each dashboard triages for itself" below.
 
 ## Goal
 
@@ -173,7 +177,8 @@ Every issue has one of three statuses. A new issue is `unresolved`.
   quiet" filter. Its status does not change: silence is not proof of a fix.
 - Filing is unaffected: the agent's reply is the same whatever the status, and does not name it.
 
-**Each dashboard triages for itself.** The status, ignore condition, badges, notes and history of the instance
+**Each dashboard triages for itself** *(replaced 2026-12-07 by D-584, FIX-363: only the instance triages, and
+organizations see its status)*. The status, ignore condition, badges, notes and history of the instance
 dashboard are separate from each organization's. An organization that ignores or resolves an issue changes
 only its own view: the instance and other organizations see no change, and an organization does not see the
 instance's status or notes. An organization's regressions and "until N more agents" count only its own
@@ -277,7 +282,7 @@ by hand. The server builds the text, so both dashboards and the routes give the 
 An example, shortened:
 
 ```text
-AGENT FEEDBACK ABOUT A TOOL
+TP-<n>: AGENT FEEDBACK ABOUT A TOOL
 <preamble>
 
 == Issue ==

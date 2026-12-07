@@ -2609,13 +2609,19 @@ table view; durations "3 h 20 min", "45 min", "under 1 min"; dates as the dashbo
 
 ### Tool problems (phase 6, P6-FRIC-3, P6-FRIC-4; D-472, D-525..D-527, C-1196..C-1206, SEC-181)
 The problems agents reported about their tools (`24 §10c`), laid out and used like Sentry's issues page, on two
-dashboards that triage separately: **Administration › Tool problems** (`/admin/tool-problems`; the rail's THIS
+dashboards: **Administration › Tool problems** (`/admin/tool-problems`; the rail's THIS
 INSTALLATION group, after Health & runners) and the organization's **Tool problems** (`/o/<org>/tool-problems`;
 Manage's **Oversight** group, after Data; org owners and admins). Both follow §Visual design: tokens and the shared
 primitives only, both themes, no horizontal scroll at 390 px. Every piece of report text is rendered as plain text
 (never Markdown, never HTML, never a link), and nothing on these pages turns a report into something an agent reads.
 
-- **The badge** (owner 2026-12-06, FIX-357, D-578, C-1271). Unresolved tool problems need the level's attention like
+- **Only Administration triages** (owner 2026-12-07, FIX-363, D-584, C-1274). An issue has one status, the
+  instance's. The organization's pages show that status and its badges read-only: they have no checkboxes, no bulk bar,
+  no Resolve, Ignore, Unresolve or Mark reviewed, and no Undo. They keep the tabs, search, filters, sort, Copy
+  feedback and the sharing switch. Under the issue page's status, a `Notice` `info` reads: "This Aurora's
+  administrators decide the status of a problem: when they resolve or ignore it, it is resolved or ignored here too."
+  Where the bullets below mention actions, they apply to Administration only.
+- **The badge** (owner 2026-12-06, FIX-357, D-578, C-1271; Administration only since FIX-363). Unresolved tool problems need the level's attention like
   app updates and requests do: each is an attention item of topic `tool-problems`, so the rail's **Tool problems**
   entry carries the amber `CountBadge` with the number of the dashboard's **Unresolved** tab as it opens (quiet ones
   left out; the two numbers are always equal), and the level's total (the **Administration** link, the account menu,
@@ -2684,8 +2690,8 @@ primitives only, both themes, no horizontal scroll at 390 px. Every piece of rep
     and a preview of the line as agents see it, `Known issue (from this instance's administrators): …`), **Edit** and
     **Remove**; it shows whether it currently applies ("Agents see it" / "Hidden: resolved in 1.7.0") and the 5-per-app
     count. There is no button that copies a report's workaround into it.
-- **Copy feedback** (C-1203, D-525), on every row and the issue page: one click fetches `…/export` and writes it to the
-  clipboard, then a toast: "Copied the problem with 12 reports (40 left out). It holds reports written by agents:
+- **Copy feedback** (C-1203, D-525), on every row and the issue page: one click fetches `…/export` (its first line is
+  `TP-<n>: AGENT FEEDBACK ABOUT A TOOL`, C-1274) and writes it to the clipboard, then a toast: "Copied the problem with 12 reports (40 left out). It holds reports written by agents:
   check it before posting it anywhere public." When the browser refuses the clipboard, a `Dialog` shows the text in a
   read-only, selected text area with **Copy** and the same sentence.
 - **Settings.** Administration's page has a **Settings** fold for the `tool_problems` section (`SettingField`s:

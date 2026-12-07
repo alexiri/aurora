@@ -1191,8 +1191,9 @@ Every database test takes its database from `aurora_testkit::TestDb`.)
 - **Triage** (P6-FRIC-1B, C-1199..C-1202, SEC-181 (4)): a report joins a resolved or ignored issue instead of opening
   another; a regression for each way of resolving (now, next version, in version — semver for a package and Aurora, pin
   order for a library) and none from an older version; each ignore condition (forever, 7/30/90 days through the expiry
-  job, N more agents not seen before), counted per dashboard; an organization's triage changes nothing in the instance's
-  or another organization's view and its body cannot ask for merge, split, delete or edit; bulk with 100 ids and 101
+  job, N more agents not seen before), counted for the instance (since FIX-363 an organization has no triage routes and
+  its list, issue page and export show the instance's status; an instance resolve or regression shows in every
+  organization that reported the issue); bulk with 100 ids and 101
   (400); Undo restores status, condition and badges, refuses an issue changed since and an action of another dashboard,
   and expires after 10 minutes; merge keeps the destination's status everywhere (an organization without a state takes
   the source's), aliases route later reports, no alias two deep; split makes an `unresolved` issue that new reports do

@@ -2035,6 +2035,10 @@ absent = `true` (C-1198); the instance settings section `tool_problems` is store
 | index | (org_id, issue_id) | an organization's list |
 
 ### `friction_issue_states` — one per issue and dashboard (D-526); written from P6-FRIC-1B.
+
+(phase 6, FIX-363, D-584, C-1274) The instance's only: migration `20261201000316_friction_instance_triage.sql` deletes
+every row with `org_id` set, in this table and in `friction_issue_events`, and adds `CHECK (org_id IS NULL)` to both.
+The column stays until a later cleanup.
 | Column | Type | Notes |
 |---|---|---|
 | id | uuid pk |  |
