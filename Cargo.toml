@@ -186,7 +186,7 @@ opentelemetry_sdk = { version = "0.33", default-features = false, features = ["t
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "trace", "reqwest-blocking-client", "reqwest-rustls"] }
 tracing-opentelemetry = { version = "0.34", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter", "fmt"] }
-metrics = "0.24"
+metrics = "0.25"
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
 thiserror = "2"
 anyhow = "1"
