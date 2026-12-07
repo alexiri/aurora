@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 2.0.2
+  version: 2.0.3
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -1251,4 +1251,5 @@ apps:
         push, and releasing another person's lock (git lfs unlock --force) only when the person asks. The
         batch answer carries no Authorization header: send object requests as given. A text too long to
         show on an approval is refused: send a shorter one.
+        Web links: use `web_url`; a note is its issue's or merge request's `web_url` + `#note_<id>`.
       operations: operations.json

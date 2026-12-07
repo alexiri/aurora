@@ -1,0 +1,119 @@
+package:
+  id: sentry
+  version: 2.5.0
+  contract: 1
+  min_core: 0.1.0
+  publisher: aurora
+  name: Sentry
+  description: Organizations, projects, issues, events and releases on Sentry SaaS (sentry.io and its US and DE regions) and on self-hosted Sentry servers, connected with an auth token; resolving and updating issues is a separate, approved permission
+  homepage: https://sentry.io
+apps:
+  - about:
+      id: sentry
+      name: Sentry
+      description: Read organizations, projects, issues, events and releases on Sentry, and update or resolve issues when you allow it
+      summary: Projects, issues, events and releases on Sentry.
+      first_prompt: "What are the newest unresolved errors in my projects?"
+      category: monitoring
+      api_docs: https://docs.sentry.io/api/
+      web_hosts: [sentry.io]
+      connect_note:
+        text: "Choose where your Sentry organization lives: sentry.io, the US region or the EU (DE) region (Organization settings, Data Storage Location shows which), or a self-hosted server an administrator registered."
+        url: https://docs.sentry.io/api/guides/create-auth-token/
+      label_hint: Sentry organization slug
+    instances:
+      label: Sentry server
+      default_host: sentry.io
+      presets:
+        - { host: us.sentry.io, label: US region }
+        - { host: de.sentry.io, label: EU region (DE) }
+      probe: { method: GET, path: /api/0/, expect_status: [200] }
+    credentials:
+      - { name: access_token, secret: true }
+    metadata:
+      - { name: org_slug }
+      - { name: project_slug }
+    connect:
+      - id: token
+        kind: fields
+        label: Auth token
+        description: "An internal integration token or a personal auth token from Sentry, with the organization it belongs to. Give it only the scopes agents need."
+        # The permissions to pick on Sentry's internal integration form (docs.sentry.io/api/guides/create-auth-token/, docs.sentry.io/api/permissions/).
+        access_levels:
+          - { id: read, label: Read only, permission_hints: ["Organization · Read", "Project · Read", "Issue & Event · Read", "Release · Read"] }
+          - { id: write, label: Read and write, permission_hints: ["Organization · Read", "Project · Read", "Issue & Event · Read & Write", "Release · Read"] }
+        fields:
+          - name: name
+            label: Name
+            type: text
+            store: label
+            required: false
+            placeholder: "Sentry EU, team X"
+          - name: access_token
+            label: Auth token
+            type: secret
+            store: credentials
+            required: true
+            placeholder: "Internal integration or personal auth token"
+            help_url: https://docs.sentry.io/api/guides/create-auth-token/
+          - name: org_slug
+            label: Organization slug
+            type: text
+            store: metadata
+            required: true
+            placeholder: "my-org"
+          - name: project_slug
+            label: Default project slug (optional)
+            type: text
+            store: metadata
+            required: false
+            placeholder: "my-project"
+        probe:
+          method: GET
+          url: "https://{instance}/api/0/organizations/{fields.org_slug}/projects/"
+          expect_status: [200]
+    hosts:
+      - match: { host: "{instance}", path_prefix: /api/0 }
+        inject:
+          - bearer: "{credentials.access_token}"
+    tools:
+      read:
+        items:
+          - { id: list_organizations, description: "Lists the Sentry organizations the token can see.", name: List the organizations the token can see, host: "{instance}", path: /api/0/organizations/, methods: [GET] }
+          - { id: get_organization, description: "Reads one Sentry organization.", name: Get an organization, host: "{instance}", path: "/api/0/organizations/*/", methods: [GET] }
+          - { id: list_projects, description: "Lists an organization's projects.", name: List an organization's projects, host: "{instance}", path: "/api/0/organizations/*/projects/", methods: [GET] }
+          - { id: get_project, description: "Reads one project.", name: Get a project, host: "{instance}", path: "/api/0/projects/*/*/", methods: [GET] }
+          - { id: list_issues, description: "Lists an organization's issues.", name: List an organization's issues, host: "{instance}", path: "/api/0/organizations/*/issues/", methods: [GET] }
+          - { id: get_issue, description: "Reads one issue.", name: Get an issue, host: "{instance}", path: "/api/0/organizations/*/issues/*/", methods: [GET] }
+          - { id: list_issue_events, description: "Lists the events of an issue.", name: List an issue's events, host: "{instance}", path: "/api/0/organizations/*/issues/*/events/", methods: [GET] }
+          - { id: get_issue_event, description: "Reads one event of an issue.", name: Get one event of an issue, host: "{instance}", path: "/api/0/organizations/*/issues/*/events/*/", methods: [GET] }
+          - { id: list_releases, description: "Lists an organization's releases.", name: List an organization's releases, host: "{instance}", path: "/api/0/organizations/*/releases/", methods: [GET] }
+          - { id: get_release, description: "Reads one release.", name: Get a release, host: "{instance}", path: "/api/0/organizations/*/releases/*/", methods: [GET] }
+      write:
+        items:
+          - { id: update_issue, description: "Changes an issue: resolve it, assign it, or bookmark it.", name: "Update or resolve an issue (status, assignee, bookmarks)", host: "{instance}", path: "/api/0/organizations/*/issues/*/", methods: [PUT] }
+    approvals:
+      update_issue:
+        title: update an issue
+        lookups:
+          issue:
+            vars:
+              org: { source: path, segment: 4, pattern: "^[a-zA-Z0-9_-]{1,64}$" }
+              id: { source: path, segment: 6, pattern: "^[0-9]{1,20}$" }
+            get: "/api/0/organizations/{org}/issues/{id}/"
+            take: { title: /title, short: /shortId }
+        fields:
+          - { label: Issue title, source: lookup, lookup: issue, take: title }
+          - { label: Short ID, source: lookup, lookup: issue, take: short }
+          - { label: Organization, source: path, segment: 4 }
+          - { label: Issue, source: path, segment: 6 }
+          - { label: Status, source: body, steps: [ { json: /status } ] }
+          - { label: Assigned to, source: body, steps: [ { json: /assignedTo } ] }
+        link: "https://{request.host}/organizations/{path.4}/issues/{path.6}/"
+    agent:
+      summary: "Sentry issues, events and projects: find unresolved issues, read a stack trace, resolve an issue."
+      instructions: |
+        Use the API at the address shown with the account (sentry.io, us.sentry.io, de.sentry.io
+        or a self-hosted server); paths end with a slash. Aurora adds the token; never ask for or
+        write one, and never send this connection's requests to another host: a token only works
+        on the host of its organization's region. Send JSON bodies for changes.

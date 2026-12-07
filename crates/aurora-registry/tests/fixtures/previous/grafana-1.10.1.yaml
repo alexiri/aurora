@@ -1,0 +1,563 @@
+package:
+  id: grafana
+  version: 1.10.1
+  contract: 1
+  min_core: 0.1.0
+  publisher: aurora
+  name: Grafana
+  description: Dashboards, folders, annotations and alerting on your own Grafana server, and queries on Prometheus, Mimir, Loki, OpenSearch, Elasticsearch and SQL data sources through Grafana's query API, connected with a service account token; saving dashboards, annotations, silences and alert rules in one folder are approved
+  homepage: https://grafana.com
+apps:
+  - about:
+      id: grafana
+      name: Grafana
+      description: Search dashboards, read panels and alerts, and query Prometheus, Mimir, Loki, OpenSearch, Elasticsearch and SQL data sources through your Grafana server; annotate, save dashboards, silence alerts and manage alert rules in one folder when you allow it
+      summary: Dashboards, metrics, logs and alerts on your Grafana server.
+      first_prompt: "Which Grafana alerts are firing right now, and since when?"
+      category: monitoring
+      # Legacy HTTP API (/api/…): deprecated from Grafana 13 but still served; the new /apis/… layer
+      # is not used. Routes checked against Grafana v13.3.1 (pkg/api/api.go, public/openapi3.json).
+      api_docs: https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/
+      api_spec: https://raw.githubusercontent.com/grafana/grafana/main/public/openapi3.json
+      connect_note:
+        text: "An administrator registers your Grafana server first (Self-hosted apps). Create a service account in Grafana (Administration, Users and access, Service accounts) and add a token. The service account's role and the folder and data source permissions decide what agents can see: Viewer is enough to read and query, and alert rules need Viewer plus Edit on the agent's one alert folder — Editors can edit every folder by default, so an Editor token is not the way to scope rules (the app's setup text has the steps). Saving dashboards, adding annotations and silencing alerts need Editor. A service account belongs to one Grafana organization. Queries run as the service account, and data sources should use read-only database users (Grafana's advice for SQL data sources): a query on a SQL or InfluxDB data source whose database user can write could change data."
+        url: https://grafana.com/docs/grafana/latest/administration/service-accounts/
+    instances:
+      label: Grafana server
+      probe: { method: GET, path: /api/health, expect_status: [200] }
+    credentials:
+      - { name: access_token, secret: true }
+    connect:
+      - id: token
+        kind: fields
+        label: Service account token
+        description: "A token of a Grafana service account. Its role (Viewer or Editor) and its folder and data source permissions decide what agents can read and change."
+        # The role to give the service account (grafana.com/docs/grafana/latest/administration/service-accounts/).
+        access_levels:
+          - { id: read, label: Viewer, permission_hints: ["Role · Viewer"] }
+          - { id: write, label: Editor, permission_hints: ["Role · Editor"] }
+        fields:
+          - name: name
+            label: Name
+            type: text
+            store: label
+            required: false
+            placeholder: "Grafana production"
+          - name: access_token
+            label: Service account token
+            type: secret
+            store: credentials
+            required: true
+            placeholder: "glsa_…"
+            help_url: https://grafana.com/docs/grafana/latest/administration/service-accounts/#add-a-token-to-a-service-account-in-grafana
+        probe:
+          method: GET
+          url: "https://{instance}/api/user"
+          expect_status: [200]
+    hosts:
+      # `/api/`: the paths below `/api`, never Grafana's newer `/apis/…` layer, which no tool here
+      # uses (a prefix matches whole path segments since FIX-215, so `/api` would not cover it
+      # either; the slash keeps that true on a core before FIX-215).
+      - match: { host: "{instance}", path_prefix: /api/ }
+        inject:
+          - bearer: "{credentials.access_token}"
+          # Grafana marks a rule written through its provisioning API as provisioned, which locks
+          # it in Grafana's UI; this header makes rules the agent writes editable by people. Only
+          # Grafana's alerting-provisioning endpoints read it, and the catalogue below offers the
+          # agent no provisioning writes except the three alert-rule tools, so a host-wide header
+          # is as scoped as a per-operation one would be. The manifest has no per-operation
+          # inject (docs/09 §5), and the linter forbids the agent from sending a header the
+          # manifest injects, so agents cannot switch it off.
+          - header: { name: X-Disable-Provenance, value: "true" }
+    # (Security review of P5-GRAFANA, 2026-11-21) Every request must match a tool below, under a
+    # `full` grant too: Grafana's data source proxy forwards any method and path to the backend
+    # with Grafana's own credentials, and the token's Grafana role does not limit that, so an
+    # untooled proxy request could reach a backend's admin API. Reads run, writes are held.
+    grants:
+      block_untooled: true
+    tools:
+      read:
+        items:
+          # Identity, search, folders and dashboards.
+          - { id: get_current_user, description: "Shows the Grafana service account Aurora is connected as.", name: Get the connected account, host: "{instance}", path: /api/user, methods: [GET] }
+          - { id: get_current_org, description: "Reads the Grafana organization the token belongs to.", name: Get the current organization, host: "{instance}", path: /api/org, methods: [GET] }
+          - { id: search, description: "Searches dashboards and folders by title, tag or folder.", name: Search dashboards and folders, host: "{instance}", path: /api/search, methods: [GET] }
+          - { id: list_folders, description: "Lists folders.", name: List folders, host: "{instance}", path: /api/folders, methods: [GET] }
+          - { id: get_folder, description: "Reads one folder.", name: Get a folder, host: "{instance}", path: "/api/folders/*", methods: [GET] }
+          - { id: list_dashboard_tags, description: "Lists the tags used on dashboards.", name: List dashboard tags, host: "{instance}", path: /api/dashboards/tags, methods: [GET] }
+          - { id: get_dashboard, description: "Reads a dashboard: its panels, their queries and variables.", name: Get a dashboard, host: "{instance}", path: "/api/dashboards/uid/*", methods: [GET] }
+          - { id: list_dashboard_versions, description: "Lists a dashboard's saved versions. Grafana requires edit permission on the dashboard for this.", name: List a dashboard's versions, host: "{instance}", path: "/api/dashboards/uid/*/versions", methods: [GET] }
+          # Data sources (no secrets: Grafana returns only which secure fields are set).
+          - { id: list_datasources, description: "Lists the data sources the token may read. Grafana's Viewer and Editor roles see none by default.", name: List data sources, host: "{instance}", path: /api/datasources, methods: [GET] }
+          - { id: get_datasource, description: "Reads one data source's settings. Stored passwords and keys are never returned.", name: Get a data source, host: "{instance}", path: "/api/datasources/uid/*", methods: [GET] }
+          - { id: check_datasource_health, description: "Checks whether Grafana can reach a data source.", name: Check a data source, host: "{instance}", path: "/api/datasources/uid/*/health", methods: [GET] }
+          # Prometheus and Mimir through the data source proxy: named backend paths only. Every
+          # other proxy path (the admin API, status, TSDB endpoints) selects no tool.
+          - { id: prometheus_query, description: "Runs a PromQL query at one instant on a Prometheus or Mimir data source.", name: Prometheus instant query, host: "{instance}", path: "/api/datasources/proxy/uid/*/api/v1/query", methods: [GET] }
+          - { id: prometheus_query_range, description: "Runs a PromQL query over a time range on a Prometheus or Mimir data source.", name: Prometheus range query, host: "{instance}", path: "/api/datasources/proxy/uid/*/api/v1/query_range", methods: [GET] }
+          - { id: prometheus_series, description: "Lists the series that match a selector on a Prometheus or Mimir data source.", name: Prometheus series, host: "{instance}", path: "/api/datasources/proxy/uid/*/api/v1/series", methods: [GET] }
+          - { id: prometheus_labels, description: "Lists label names on a Prometheus or Mimir data source.", name: Prometheus label names, host: "{instance}", path: "/api/datasources/proxy/uid/*/api/v1/labels", methods: [GET] }
+          - { id: prometheus_label_values, description: "Lists the values of one label on a Prometheus or Mimir data source.", name: Prometheus label values, host: "{instance}", path: "/api/datasources/proxy/uid/*/api/v1/label/*/values", methods: [GET] }
+          - { id: prometheus_metadata, description: "Reads metric types and help texts on a Prometheus or Mimir data source.", name: Prometheus metric metadata, host: "{instance}", path: "/api/datasources/proxy/uid/*/api/v1/metadata", methods: [GET] }
+          - { id: prometheus_rules, description: "Lists alerting and recording rules and their state on a Prometheus or Mimir data source.", name: Prometheus rules, host: "{instance}", path: "/api/datasources/proxy/uid/*/api/v1/rules", methods: [GET] }
+          - { id: prometheus_alerts, description: "Lists the active alerts of a Prometheus or Mimir data source.", name: Prometheus alerts, host: "{instance}", path: "/api/datasources/proxy/uid/*/api/v1/alerts", methods: [GET] }
+          - { id: prometheus_query_exemplars, description: "Reads exemplars (sample traces) for a PromQL query on a Prometheus or Mimir data source.", name: Prometheus exemplars, host: "{instance}", path: "/api/datasources/proxy/uid/*/api/v1/query_exemplars", methods: [GET] }
+          # Loki through the data source proxy: named backend paths only.
+          - { id: loki_query, description: "Runs a LogQL query at one instant on a Loki data source.", name: Loki instant query, host: "{instance}", path: "/api/datasources/proxy/uid/*/loki/api/v1/query", methods: [GET] }
+          - { id: loki_query_range, description: "Reads log lines or runs a LogQL metric query over a time range on a Loki data source.", name: Loki range query, host: "{instance}", path: "/api/datasources/proxy/uid/*/loki/api/v1/query_range", methods: [GET] }
+          - { id: loki_labels, description: "Lists label names on a Loki data source.", name: Loki label names, host: "{instance}", path: "/api/datasources/proxy/uid/*/loki/api/v1/labels", methods: [GET] }
+          - { id: loki_label_values, description: "Lists the values of one label on a Loki data source.", name: Loki label values, host: "{instance}", path: "/api/datasources/proxy/uid/*/loki/api/v1/label/*/values", methods: [GET] }
+          - { id: loki_series, description: "Lists the log streams that match a selector on a Loki data source.", name: Loki series, host: "{instance}", path: "/api/datasources/proxy/uid/*/loki/api/v1/series", methods: [GET] }
+          # Grafana alerting.
+          - { id: list_alert_rule_states, description: "Lists Grafana-managed alert rules with their current state.", name: Grafana alert rules and their state, host: "{instance}", path: /api/prometheus/grafana/api/v1/rules, methods: [GET] }
+          - { id: list_alert_rules, description: "Lists the definitions of Grafana-managed alert rules.", name: List alert rule definitions, host: "{instance}", path: /api/v1/provisioning/alert-rules, methods: [GET] }
+          - { id: get_alert_rule, description: "Reads one Grafana-managed alert rule's definition.", name: Get an alert rule definition, host: "{instance}", path: "/api/v1/provisioning/alert-rules/*", methods: [GET] }
+          - { id: list_alerts, description: "Lists the alerts in Grafana's Alertmanager: firing, silenced or inhibited.", name: List alerts, host: "{instance}", path: /api/alertmanager/grafana/api/v2/alerts, methods: [GET] }
+          - { id: list_silences, description: "Lists silences in Grafana's Alertmanager.", name: List silences, host: "{instance}", path: /api/alertmanager/grafana/api/v2/silences, methods: [GET] }
+          # `refuse_query`: the tool declares no query parameters, and the endpoint would answer
+          # a `decrypt=true` parameter with the contact points' settings and secrets.
+          # `project`: every answer item keeps only its name and type — the gateway reduces the
+          # answer on the response path for every caller (the agent CLI reduces what it saves
+          # and prints the same way), so the endpoint's settings (e-mail addresses, URLs) and
+          # secrets reach no caller, raw send or CLI call alike.
+          - { id: list_contact_points, description: "Lists the contact points (notification destinations) by name and type; only those two fields are returned, their settings and secrets never reach the agent.", name: List contact points, host: "{instance}", path: /api/v1/provisioning/contact-points, methods: [GET], refuse_query: true, project: ["$.name", "$.type"] }
+          # Annotations.
+          - { id: list_annotations, description: "Lists annotations (deployments, incidents, notes) in a time range.", name: List annotations, host: "{instance}", path: /api/annotations, methods: [GET] }
+          # Grafana's own UI reads Prometheus, Loki, OpenSearch and SQL data through this POST, and
+          # Grafana grants it to the Viewer role (D-462). It runs a read query; see the data source
+          # note in the connect text for the one case where a query could change data.
+          - { id: query_datasources, description: "Runs queries on any data source through Grafana (Prometheus, Mimir, Loki, OpenSearch, Elasticsearch, SQL); only reads.", name: Run a data source query, host: "{instance}", path: /api/ds/query, methods: [POST] }
+      write:
+        items:
+          - { id: create_annotation, description: "Adds an annotation to Grafana, on one dashboard or for the whole organization.", name: Add an annotation, host: "{instance}", path: /api/annotations, methods: [POST] }
+          - { id: update_dashboard, description: "Creates a dashboard or saves a new version of one.", name: Save a dashboard, host: "{instance}", path: /api/dashboards/db, methods: [POST] }
+          - { id: create_silence, description: "Silences matching alerts in Grafana's Alertmanager for a time, or changes a silence.", name: Silence alerts, host: "{instance}", path: /api/alertmanager/grafana/api/v2/silences, methods: [POST] }
+          - { id: delete_silence, description: "Ends a silence in Grafana's Alertmanager.", name: End a silence, host: "{instance}", path: "/api/alertmanager/grafana/api/v2/silence/*", methods: [DELETE] }
+          # (D-484) Alert rules the agent manages: built by the grafana-alerts skill's script with
+          # a managed_by label and an expiry. Nothing here touches contact points, notification
+          # policies, mute timings or templates: those routes select no tool and stay refused.
+          # The legacy provisioning API is the one every supported Grafana serves (checked against
+          # v13.3.1, where the /apis/… replacement is deprecating it; older servers have only it).
+          # `body_check` mirrors the grafana-alerts script's rule shape, so a body the script
+          # cannot build is refused before anything else sees it: a recording rule, a second
+          # data step (a query no approval card shows), a label a notification policy could
+          # route on, or notification settings beyond the receiver. `allow_keys` is the
+          # script's own top-level key list: the receiver's parser matches key names without
+          # case, so any other key (and any spelling that folds onto a known one) is refused
+          # even when the check would not read it; a body that repeats a key at any depth is
+          # refused too. Every `data` step
+          # is the `{refId, datasourceUid, queryType, relativeTimeRange, model}` object the
+          # script sends, its time range holds only `from` and `to` (the card shows the first
+          # step's, and `entry_greater` refuses an empty or inverted one), and the steps after
+          # the first are the server's own `__expr__` steps
+          # (its reduce and threshold): a step that queries a data source of its own — a
+          # second SQL query the approval card does not show — is refused. The reduce step's
+          # reducer is one the script picks, and the threshold step holds exactly one
+          # condition, the one the card shows.
+          # The first step's `model` is the raw query object that same parser reads without
+          # case, so it is the part that must have exactly one of three shapes (`one_of`), each
+          # a folded allow list for it like `allow_keys` for the body. That is what keeps a
+          # query the card does not show out of the one step that queries a data source: a SQL
+          # query lives in the model's `rawSql`, not in the `expr` or `query` the card shows.
+          # The three key lists share only `refId` between the two query languages, so a body
+          # cannot mix them.
+          #  1. Prometheus: exactly the keys the script's builder sends (editorMode, expr,
+          #     instant, legendFormat, refId), no other key and no other spelling of one; the
+          #     expression must be there, a string of 1 to 200 characters the card shows
+          #     whole and unchanged. A stored rule with a longer one can't be changed here.
+          #  2. and 3. OpenSearch: one Lucene query (`queryType: lucene`, so no PPL), exactly
+          #     one metric and exactly one bucket, a date histogram (`entry_len`). The metric
+          #     carries only id, type and field (no settings, so no script or pipeline), its
+          #     type is count or sum in shape 2 and avg, max or min in shape 3 (no
+          #     bucket_script, raw_data, logs or percentiles). The bucket carries only id,
+          #     type, field and settings (interval and min_doc_count: no terms, no other
+          #     setting). `min_doc_count` is bound to the metric: "0" with count and sum (a
+          #     quiet bucket is a zero), "1" with avg, max and min (a quiet bucket is left
+          #     out; as a zero-document bucket its value is null and the reduce step answers
+          #     nothing). The two ids are the script's. Every text the card shows of the
+          #     query (the query, the time field, the metric field, the bucket field and the
+          #     interval) is a string of 1 to 200 characters that the card's cleaning leaves
+          #     unchanged, so it is shown in full and as it runs; the optional ones may only
+          #     be absent. The step's own `queryType` is empty in a new rule and `lucene` in
+          #     a rule read back from the server.
+          # The first step's `datasourceUid` itself has no value to declare (it names the
+          # connection's data source, whichever instance the connection was made on), so the
+          # card shows it and nothing binds it here; the model keys are what keep a query type
+          # the card cannot show out of the rule.
+          - id: create_alert_rule
+            description: "Creates a Grafana-managed alert rule from the three-step query model the grafana-alerts script builds."
+            name: Create an alert rule
+            host: "{instance}"
+            path: /api/v1/provisioning/alert-rules
+            methods: [POST]
+            body_check:
+              refuse_keys: [record]
+              allow_keys: [orgID, title, ruleGroup, folderUID, condition, data, for, noDataState, execErrState, isPaused, labels, annotations, notification_settings]
+              only_keys:
+                labels: [managed_by, expires, service]
+                annotations: [summary, expires]
+                notification_settings: [receiver]
+              exact_len:
+                data: 3
+              entry_keys:
+                data: [refId, datasourceUid, queryType, relativeTimeRange, model]
+              entry_value:
+                data: { from: 1, key: datasourceUid, value: __expr__ }
+              # The steps carry exactly the script's refIds: the query step is `A`, the reduce
+              # step `B`, the threshold step `C`; the reduce step reads `A` and the threshold
+              # step reads `B`; and the top-level `condition` is `C`, the step the card reads
+              # its decision from. A body that swaps or renames them shows one decision on the
+              # card and runs another (a `condition` naming the raw query step fires on
+              # whatever the query returns, with the threshold step only shown).
+              value: { condition: C }
+              entry_at:
+                data:
+                  - { at: 0, key: refId, value: A }
+                  - { at: 1, key: refId, value: B }
+                  - { at: 2, key: refId, value: C }
+                  - { at: 1, member: model, key: expression, value: A }
+                  - { at: 2, member: model, key: expression, value: B }
+                  - { at: 1, member: model, key: reducer, values: [last, sum, max, min, mean] }
+              entry_member:
+                data:
+                  - { at: 0, member: relativeTimeRange, keys: [from, to] }
+                  # The two expression steps the receiver runs itself: each model is what the
+                  # script's builder sends, its `type` is the one the script builds, and the
+                  # conditions the card reads its comparison and threshold from carry no
+                  # second spelling for the receiver's parser to prefer.
+                  - { at: 1, member: model, keys: [conditions, datasource, expression, reducer, refId, type], value: { key: type, value: reduce } }
+                  - { at: 1, member: model/conditions/0, keys: [evaluator, operator, query, reducer, type] }
+                  - { at: 1, member: model/conditions/0/evaluator, keys: [params, type] }
+                  - { at: 2, member: model, keys: [conditions, datasource, expression, refId, type], value: { key: type, value: threshold } }
+                  - { at: 2, member: model/conditions/0, keys: [evaluator, operator, query, reducer, type] }
+                  - { at: 2, member: model/conditions/0/evaluator, keys: [params, type] }
+              entry_len:
+                data:
+                  - { at: 2, member: model/conditions, len: 1 }
+              # The query's time range, which the card shows: seconds before now, neither empty
+              # nor inverted.
+              entry_greater:
+                data:
+                  - { at: 0, member: relativeTimeRange, key: from, than: to }
+              one_of:
+                # 1. One Prometheus query.
+                - entry_member:
+                    data:
+                      - { at: 0, member: model, keys: [editorMode, expr, instant, legendFormat, refId] }
+                  entry_max_len:
+                    data:
+                      - { at: 0, member: model/expr, max: 200 }
+                # 2. One OpenSearch count or sum.
+                - entry_member:
+                    data:
+                      - { at: 0, member: model, keys: [refId, queryType, query, metrics, bucketAggs, timeField], value: { key: queryType, value: lucene } }
+                      - { at: 0, member: model/metrics/0, keys: [id, type, field], value: { key: type, values: [count, sum] } }
+                      - { at: 0, member: model/bucketAggs/0, keys: [id, type, field, settings], value: { key: type, value: date_histogram } }
+                      - { at: 0, member: model/bucketAggs/0/settings, keys: [interval, min_doc_count], value: { key: min_doc_count, value: "0" } }
+                  entry_len:
+                    data:
+                      - { at: 0, member: model/metrics, len: 1 }
+                      - { at: 0, member: model/bucketAggs, len: 1 }
+                  entry_at:
+                    data:
+                      - { at: 0, key: queryType, values: ["", lucene] }
+                      - { at: 0, member: model/metrics/0, key: id, value: "1" }
+                      - { at: 0, member: model/bucketAggs/0, key: id, value: "2" }
+                  entry_max_len:
+                    data:
+                      - { at: 0, member: model/query, max: 200 }
+                      - { at: 0, member: model/timeField, max: 200, optional: true }
+                      - { at: 0, member: model/metrics/0/field, max: 200, optional: true }
+                      - { at: 0, member: model/bucketAggs/0/field, max: 200, optional: true }
+                      - { at: 0, member: model/bucketAggs/0/settings/interval, max: 200 }
+                # 3. One OpenSearch average, maximum or minimum.
+                - entry_member:
+                    data:
+                      - { at: 0, member: model, keys: [refId, queryType, query, metrics, bucketAggs, timeField], value: { key: queryType, value: lucene } }
+                      - { at: 0, member: model/metrics/0, keys: [id, type, field], value: { key: type, values: [avg, max, min] } }
+                      - { at: 0, member: model/bucketAggs/0, keys: [id, type, field, settings], value: { key: type, value: date_histogram } }
+                      - { at: 0, member: model/bucketAggs/0/settings, keys: [interval, min_doc_count], value: { key: min_doc_count, value: "1" } }
+                  entry_len:
+                    data:
+                      - { at: 0, member: model/metrics, len: 1 }
+                      - { at: 0, member: model/bucketAggs, len: 1 }
+                  entry_at:
+                    data:
+                      - { at: 0, key: queryType, values: ["", lucene] }
+                      - { at: 0, member: model/metrics/0, key: id, value: "1" }
+                      - { at: 0, member: model/bucketAggs/0, key: id, value: "2" }
+                  entry_max_len:
+                    data:
+                      - { at: 0, member: model/query, max: 200 }
+                      - { at: 0, member: model/timeField, max: 200, optional: true }
+                      - { at: 0, member: model/metrics/0/field, max: 200, optional: true }
+                      - { at: 0, member: model/bucketAggs/0/field, max: 200, optional: true }
+                      - { at: 0, member: model/bucketAggs/0/settings/interval, max: 200 }
+          - id: update_alert_rule
+            description: "Changes one Grafana-managed alert rule the agent manages (sends the whole rule the grafana-alerts script read and changed)."
+            name: Change an alert rule
+            host: "{instance}"
+            path: "/api/v1/provisioning/alert-rules/*"
+            methods: [PUT]
+            body_check:
+              refuse_keys: [record]
+              # The rule is the one the script read back, so the keys it accepts are the
+              # script's own plus what a recent Grafana adds to a rule it answers: the change
+              # tool takes `keep_firing_for` (a duration the server answers with on every read,
+              # which the script resends unchanged — a person may have set it) and, when the
+              # server runs the feature, `missingSeriesEvalsToResolve` (a count). Neither
+              # routes anything, so both pass through as read: the create tool does not take
+              # them, because a rule the script builds carries neither. A `record` block and
+              # everything not listed stay refused.
+              allow_keys: [orgID, title, ruleGroup, folderUID, condition, data, for, noDataState, execErrState, isPaused, keep_firing_for, missingSeriesEvalsToResolve, labels, annotations, notification_settings, uid]
+              only_keys:
+                labels: [managed_by, expires, service]
+                annotations: [summary, expires]
+                notification_settings: [receiver]
+              exact_len:
+                data: 3
+              entry_keys:
+                data: [refId, datasourceUid, queryType, relativeTimeRange, model]
+              entry_value:
+                data: { from: 1, key: datasourceUid, value: __expr__ }
+              # The same base and the same three shapes of the first step's model as the create
+              # tool (the comment above it says what each part keeps out). A rule read back
+              # carries nothing more in its model: the server adds only intervalMs and
+              # maxDataPoints, which the script strips.
+              value: { condition: C }
+              entry_at:
+                data:
+                  - { at: 0, key: refId, value: A }
+                  - { at: 1, key: refId, value: B }
+                  - { at: 2, key: refId, value: C }
+                  - { at: 1, member: model, key: expression, value: A }
+                  - { at: 2, member: model, key: expression, value: B }
+                  - { at: 1, member: model, key: reducer, values: [last, sum, max, min, mean] }
+              entry_member:
+                data:
+                  - { at: 0, member: relativeTimeRange, keys: [from, to] }
+                  # The two expression steps the receiver runs itself: each model is what the
+                  # script's builder sends, its `type` is the one the script builds, and the
+                  # conditions the card reads its comparison and threshold from carry no
+                  # second spelling for the receiver's parser to prefer.
+                  - { at: 1, member: model, keys: [conditions, datasource, expression, reducer, refId, type], value: { key: type, value: reduce } }
+                  - { at: 1, member: model/conditions/0, keys: [evaluator, operator, query, reducer, type] }
+                  - { at: 1, member: model/conditions/0/evaluator, keys: [params, type] }
+                  - { at: 2, member: model, keys: [conditions, datasource, expression, refId, type], value: { key: type, value: threshold } }
+                  - { at: 2, member: model/conditions/0, keys: [evaluator, operator, query, reducer, type] }
+                  - { at: 2, member: model/conditions/0/evaluator, keys: [params, type] }
+              entry_len:
+                data:
+                  - { at: 2, member: model/conditions, len: 1 }
+              # The query's time range, which the card shows: seconds before now, neither empty
+              # nor inverted.
+              entry_greater:
+                data:
+                  - { at: 0, member: relativeTimeRange, key: from, than: to }
+              one_of:
+                # 1. One Prometheus query.
+                - entry_member:
+                    data:
+                      - { at: 0, member: model, keys: [editorMode, expr, instant, legendFormat, refId] }
+                  entry_max_len:
+                    data:
+                      - { at: 0, member: model/expr, max: 200 }
+                # 2. One OpenSearch count or sum.
+                - entry_member:
+                    data:
+                      - { at: 0, member: model, keys: [refId, queryType, query, metrics, bucketAggs, timeField], value: { key: queryType, value: lucene } }
+                      - { at: 0, member: model/metrics/0, keys: [id, type, field], value: { key: type, values: [count, sum] } }
+                      - { at: 0, member: model/bucketAggs/0, keys: [id, type, field, settings], value: { key: type, value: date_histogram } }
+                      - { at: 0, member: model/bucketAggs/0/settings, keys: [interval, min_doc_count], value: { key: min_doc_count, value: "0" } }
+                  entry_len:
+                    data:
+                      - { at: 0, member: model/metrics, len: 1 }
+                      - { at: 0, member: model/bucketAggs, len: 1 }
+                  entry_at:
+                    data:
+                      - { at: 0, key: queryType, values: ["", lucene] }
+                      - { at: 0, member: model/metrics/0, key: id, value: "1" }
+                      - { at: 0, member: model/bucketAggs/0, key: id, value: "2" }
+                  entry_max_len:
+                    data:
+                      - { at: 0, member: model/query, max: 200 }
+                      - { at: 0, member: model/timeField, max: 200, optional: true }
+                      - { at: 0, member: model/metrics/0/field, max: 200, optional: true }
+                      - { at: 0, member: model/bucketAggs/0/field, max: 200, optional: true }
+                      - { at: 0, member: model/bucketAggs/0/settings/interval, max: 200 }
+                # 3. One OpenSearch average, maximum or minimum.
+                - entry_member:
+                    data:
+                      - { at: 0, member: model, keys: [refId, queryType, query, metrics, bucketAggs, timeField], value: { key: queryType, value: lucene } }
+                      - { at: 0, member: model/metrics/0, keys: [id, type, field], value: { key: type, values: [avg, max, min] } }
+                      - { at: 0, member: model/bucketAggs/0, keys: [id, type, field, settings], value: { key: type, value: date_histogram } }
+                      - { at: 0, member: model/bucketAggs/0/settings, keys: [interval, min_doc_count], value: { key: min_doc_count, value: "1" } }
+                  entry_len:
+                    data:
+                      - { at: 0, member: model/metrics, len: 1 }
+                      - { at: 0, member: model/bucketAggs, len: 1 }
+                  entry_at:
+                    data:
+                      - { at: 0, key: queryType, values: ["", lucene] }
+                      - { at: 0, member: model/metrics/0, key: id, value: "1" }
+                      - { at: 0, member: model/bucketAggs/0, key: id, value: "2" }
+                  entry_max_len:
+                    data:
+                      - { at: 0, member: model/query, max: 200 }
+                      - { at: 0, member: model/timeField, max: 200, optional: true }
+                      - { at: 0, member: model/metrics/0/field, max: 200, optional: true }
+                      - { at: 0, member: model/bucketAggs/0/field, max: 200, optional: true }
+                      - { at: 0, member: model/bucketAggs/0/settings/interval, max: 200 }
+              # The two keys a newer server answers with are scalars when it adds them: the
+              # duration is a string (or a number for seconds) and the count is an integer.
+              # A body carrying either as an object is refused, whatever its keys say. The
+              # card shows both when the body carries them.
+              kinds: { keep_firing_for: [string, number], missingSeriesEvalsToResolve: [integer] }
+          - { id: delete_alert_rule, description: "Deletes one Grafana-managed alert rule the agent manages.", name: Delete an alert rule, host: "{instance}", path: "/api/v1/provisioning/alert-rules/*", methods: [DELETE] }
+    approvals:
+      create_annotation:
+        title: add an annotation
+        fields:
+          - { label: Text, source: body, steps: [ { json: /text } ] }
+          - { label: Tags, source: body, steps: [ { json: "/tags/*" } ] }
+          - { label: Dashboard UID, source: body, steps: [ { json: /dashboardUID } ] }
+          - { label: Panel, source: body, steps: [ { json: /panelId } ] }
+          - { label: Time, source: body, steps: [ { json: /time } ] }
+          - { label: End time, source: body, steps: [ { json: /timeEnd } ] }
+      update_dashboard:
+        title: save a dashboard
+        fields:
+          - { label: Dashboard, source: body, steps: [ { json: /dashboard/title } ] }
+          - { label: UID, source: body, steps: [ { json: /dashboard/uid } ] }
+          - { label: Folder UID, source: body, steps: [ { json: /folderUid } ] }
+          - { label: Overwrite, source: body, steps: [ { json: /overwrite } ] }
+          - { label: Message, source: body, steps: [ { json: /message } ] }
+      create_silence:
+        title: silence alerts
+        fields:
+          - { label: Matcher labels, source: body, steps: [ { json: "/matchers/*/name" } ] }
+          - { label: Matcher values, source: body, steps: [ { json: "/matchers/*/value" } ] }
+          - { label: Equal (false means not equal), source: body, steps: [ { json: "/matchers/*/isEqual" } ] }
+          - { label: Regular expression, source: body, steps: [ { json: "/matchers/*/isRegex" } ] }
+          - { label: Starts, source: body, steps: [ { json: /startsAt } ] }
+          - { label: Ends, source: body, steps: [ { json: /endsAt } ] }
+          - { label: Comment, source: body, steps: [ { json: /comment } ] }
+          - { label: Changes silence, source: body, steps: [ { json: /id } ] }
+      delete_silence:
+        title: end a silence
+        fields:
+          - { label: Silence, source: path, segment: 7 }
+      create_alert_rule:
+        title: create an alert rule
+        # The script's fixed shape, field by field: the card's template cannot print a map's keys
+        # (a `*` step lists an object's values only), so every key is shown as its own field and a
+        # body made by hand could carry fields no card field shows. The script is the only way to
+        # write a rule; the docs and the skill say so.
+        fields:
+          - { label: Title, source: body, steps: [ { json: /title } ] }
+          - { label: Folder, source: body, steps: [ { json: /folderUID } ] }
+          - { label: Group, source: body, steps: [ { json: /ruleGroup } ] }
+          - { label: Evaluate for, source: body, steps: [ { json: /for } ] }
+          - { label: Data source, source: body, steps: [ { json: /data/0/datasourceUid } ] }
+          - { label: Query, source: body, steps: [ { json: /data/0/model/expr } ] }
+          # An OpenSearch rule's query, in full: a row a body does not carry is left out.
+          - { label: Query language, source: body, steps: [ { json: /data/0/model/queryType } ] }
+          - { label: Log query, source: body, steps: [ { json: /data/0/model/query } ] }
+          - { label: Metric, source: body, steps: [ { json: /data/0/model/metrics/0/type } ] }
+          - { label: Metric field, source: body, steps: [ { json: /data/0/model/metrics/0/field } ] }
+          - { label: Buckets, source: body, steps: [ { json: /data/0/model/bucketAggs/0/settings/interval } ] }
+          - { label: Bucket field, source: body, steps: [ { json: /data/0/model/bucketAggs/0/field } ] }
+          - { label: Time field, source: body, steps: [ { json: /data/0/model/timeField } ] }
+          - { label: Looks back (seconds), source: body, steps: [ { json: /data/0/relativeTimeRange/from } ] }
+          - { label: Ends before now (seconds), source: body, steps: [ { json: /data/0/relativeTimeRange/to } ] }
+          - { label: Comparison, source: body, steps: [ { json: /data/2/model/conditions/0/evaluator/type } ] }
+          - { label: Threshold, source: body, steps: [ { json: /data/2/model/conditions/0/evaluator/params/0 } ] }
+          - { label: Reducer, source: body, steps: [ { json: /data/1/model/reducer } ] }
+          - { label: Second threshold, source: body, steps: [ { json: /data/2/model/conditions/0/evaluator/params/1 } ] }
+          - { label: Condition step, source: body, steps: [ { json: /condition } ] }
+          - { label: No data state, source: body, steps: [ { json: /noDataState } ] }
+          - { label: On query error, source: body, steps: [ { json: /execErrState } ] }
+          - { label: Paused, source: body, steps: [ { json: /isPaused } ] }
+          - { label: Managed by, source: body, steps: [ { json: /labels/managed_by } ] }
+          - { label: Service, source: body, steps: [ { json: /labels/service } ] }
+          - { label: Expires, source: body, steps: [ { json: /labels/expires } ] }
+          - { label: Summary, source: body, steps: [ { json: /annotations/summary } ] }
+          - { label: Expires annotation, source: body, steps: [ { json: /annotations/expires } ] }
+          - { label: Receiver, source: body, steps: [ { json: /notification_settings/receiver } ] }
+      update_alert_rule:
+        title: change an alert rule
+        # The create card's rows with the rule's uid before them, and after them the two keys
+        # a newer server answers with, which a change resends: 32 rows, the most a card may
+        # declare (a card holds one more, for a Warning).
+        fields:
+          - { label: Rule, source: path, segment: 5 }
+          - { label: Title, source: body, steps: [ { json: /title } ] }
+          - { label: Folder, source: body, steps: [ { json: /folderUID } ] }
+          - { label: Group, source: body, steps: [ { json: /ruleGroup } ] }
+          - { label: Evaluate for, source: body, steps: [ { json: /for } ] }
+          - { label: Data source, source: body, steps: [ { json: /data/0/datasourceUid } ] }
+          - { label: Query, source: body, steps: [ { json: /data/0/model/expr } ] }
+          - { label: Query language, source: body, steps: [ { json: /data/0/model/queryType } ] }
+          - { label: Log query, source: body, steps: [ { json: /data/0/model/query } ] }
+          - { label: Metric, source: body, steps: [ { json: /data/0/model/metrics/0/type } ] }
+          - { label: Metric field, source: body, steps: [ { json: /data/0/model/metrics/0/field } ] }
+          - { label: Buckets, source: body, steps: [ { json: /data/0/model/bucketAggs/0/settings/interval } ] }
+          - { label: Bucket field, source: body, steps: [ { json: /data/0/model/bucketAggs/0/field } ] }
+          - { label: Time field, source: body, steps: [ { json: /data/0/model/timeField } ] }
+          - { label: Looks back (seconds), source: body, steps: [ { json: /data/0/relativeTimeRange/from } ] }
+          - { label: Ends before now (seconds), source: body, steps: [ { json: /data/0/relativeTimeRange/to } ] }
+          - { label: Comparison, source: body, steps: [ { json: /data/2/model/conditions/0/evaluator/type } ] }
+          - { label: Threshold, source: body, steps: [ { json: /data/2/model/conditions/0/evaluator/params/0 } ] }
+          - { label: Reducer, source: body, steps: [ { json: /data/1/model/reducer } ] }
+          - { label: Second threshold, source: body, steps: [ { json: /data/2/model/conditions/0/evaluator/params/1 } ] }
+          - { label: Condition step, source: body, steps: [ { json: /condition } ] }
+          - { label: No data state, source: body, steps: [ { json: /noDataState } ] }
+          - { label: On query error, source: body, steps: [ { json: /execErrState } ] }
+          - { label: Paused, source: body, steps: [ { json: /isPaused } ] }
+          - { label: Managed by, source: body, steps: [ { json: /labels/managed_by } ] }
+          - { label: Service, source: body, steps: [ { json: /labels/service } ] }
+          - { label: Expires, source: body, steps: [ { json: /labels/expires } ] }
+          - { label: Summary, source: body, steps: [ { json: /annotations/summary } ] }
+          - { label: Expires annotation, source: body, steps: [ { json: /annotations/expires } ] }
+          - { label: Receiver, source: body, steps: [ { json: /notification_settings/receiver } ] }
+          - { label: Keep firing for, source: body, steps: [ { json: /keep_firing_for } ] }
+          - { label: Evaluations to resolve, source: body, steps: [ { json: /missingSeriesEvalsToResolve } ] }
+      delete_alert_rule:
+        title: delete an alert rule
+        lookups:
+          rule:
+            vars:
+              uid: { source: path, segment: 5, pattern: "^[a-zA-Z0-9_-]{1,64}$" }
+            get: "/api/v1/provisioning/alert-rules/{uid}"
+            take: { title: /title, group: /ruleGroup }
+        fields:
+          - { label: Rule title, source: lookup, lookup: rule, take: title }
+          - { label: Rule group, source: lookup, lookup: rule, take: group }
+          - { label: Rule, source: path, segment: 5 }
+      query_datasources:
+        title: run a data source query
+        fields:
+          - { label: Data source UIDs, source: body, steps: [ { json: "/queries/*/datasource/uid" } ] }
+          - { label: Expression, source: body, steps: [ { json: /queries/0/expr } ] }
+          - { label: SQL, source: body, steps: [ { json: /queries/0/rawSql } ] }
+          - { label: Query, source: body, steps: [ { json: /queries/0/query } ] }
+          - { label: From, source: body, steps: [ { json: /from } ] }
+          - { label: To, source: body, steps: [ { json: /to } ] }
+    agent:
+      summary: "Grafana dashboards, queries on Prometheus, Mimir, Loki, OpenSearch and SQL data sources, and alerts: find a dashboard, run a query, see what fires."
+      instructions: |
+        Aurora adds the token: send none, and never send this connection's requests to another
+        host. Query any data source with query_datasources (POST /api/ds/query); read the
+        grafana-query skill first and use its script. Find a data source UID with
+        list_datasources or in a dashboard's panels. The data source proxy GET tools (prometheus_*,
+        loki_*) are a fallback: a 3xx from them means use query_datasources. Keep time ranges and
+        steps small; send only read statements.
+        To leave a Grafana alert rule, read the grafana-alerts skill and use its script: never
+        create, change or delete a rule without the script's managed_by label and expiry, and
+        never name a contact point that list_contact_points does not show. A rule watches one
+        Prometheus query or one OpenSearch log count. The script is the only way to write a rule:
+        build no rule body by hand — the gateway refuses a body the script cannot build (a
+        recording rule, a second query, or a label, annotation or receiver setting it does not
+        set), and the approval card shows only the script's shape. No tool makes contact points,
+        notification policies, mute timings or templates: a person does.
+      operations: operations.json

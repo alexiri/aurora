@@ -1,6 +1,6 @@
 package:
   id: github
-  version: 3.0.1
+  version: 3.0.2
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -1093,6 +1093,7 @@ apps:
         downloads come with a normal clone. Uploading a file GitHub does not already have fails
         with a message saying so; tell the person instead of retrying. Releasing another person's
         lock (git lfs unlock --force) only when the person asks.
+        Web links: use the answer's `html_url`.
       operations: operations.json
   - about:
       id: github-ghes
@@ -2000,4 +2001,5 @@ apps:
         credential header. An upload the server takes only with one fails with a message saying so;
         tell the person instead of retrying. Releasing another person's lock (git lfs unlock
         --force) only when the person asks.
+        Web links: use the answer's `html_url`.
       operations: operations.json

@@ -1,6 +1,6 @@
 package:
   id: google-workspace
-  version: 1.5.0
+  version: 1.5.1
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -251,6 +251,7 @@ apps:
         user's main calendar. List events with timeMin and timeMax (RFC 3339) and singleEvents=true to
         expand recurring events. Send JSON bodies with content-type application/json so approvals can
         show what a change does. Free/busy queries and every change are held for approval.
+        Web links: an event carries `htmlLink`.
       env:
         - { name: GOOGLE_CALENDAR_API_URL, value: "https://www.googleapis.com/calendar/v3" }
 
@@ -395,5 +396,6 @@ apps:
         write a token. Sharing and every change are held for approval. Permanent deletion is not
         offered as a tool (trash a file with PATCH {"trashed": true}); a full grant can still send
         DELETE, which cannot be undone: do not unless the user asked.
+        Web links: a file carries `webViewLink` (include it in `fields`).
       env:
         - { name: GOOGLE_DRIVE_API_URL, value: "https://www.googleapis.com/drive/v3" }

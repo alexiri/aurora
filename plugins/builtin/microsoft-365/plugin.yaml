@@ -1,6 +1,6 @@
 package:
   id: microsoft-365
-  version: 1.9.0
+  version: 1.9.1
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -152,6 +152,7 @@ apps:
         approvals can show what a change does. Use $select, $top and $filter to keep responses
         small. Read the microsoft-365-graph-conventions skill before the first request, and
         microsoft-365-send-mail before sending.
+        Web links: a message or event carries `webLink` (include it in `$select`).
       operations: operations.json
       env:
         - { name: MICROSOFT_GRAPH_URL, value: "https://graph.microsoft.com/v1.0" }
