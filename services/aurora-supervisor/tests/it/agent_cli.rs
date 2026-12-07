@@ -1797,7 +1797,6 @@ async fn github_operations_list_the_ref_writes_and_no_graphql_and_send_what_they
                     "repo=r",
                     "branch=feat",
                     "sha=abc123",
-                    "force=true",
                 ],
             ),
         )
@@ -1817,7 +1816,7 @@ async fn github_operations_list_the_ref_writes_and_no_graphql_and_send_what_they
         );
         assert_eq!(
             serde_json::from_slice::<Value>(&seen[1].body).unwrap(),
-            json!({"sha": "abc123", "force": true})
+            json!({"sha": "abc123"})
         );
         // A name with a slash is one segment on the wire, never a longer path.
         let o = agent_cli::execute(
@@ -1847,6 +1846,15 @@ async fn github_operations_list_the_ref_writes_and_no_graphql_and_send_what_they
                 "branch=feat",
                 "sha=a",
                 "extra=1",
+            ],
+            // A forced move is another entry (it asks a person first), not a field of this one.
+            vec![
+                "update_ref",
+                "owner=o",
+                "repo=r",
+                "branch=feat",
+                "sha=a",
+                "force=true",
             ],
             vec!["delete_ref", "owner=o", "repo=r"],
         ] {

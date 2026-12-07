@@ -341,6 +341,12 @@ tags, source: push_updates }`, and the fixed line "A forced update looks like an
   reads on github.com) and the named writes, never "Other" and never a refused path; the overlay of today's
   `agent/github/operations.json` keeps its entries, naming the **route id** in the field `route` where it names a tool id
   (its `tool` follows from the route, `24 §3.5`). New entries: `delete_ref`, `update_ref`.
+- **3.0.1 (FIX-362).** The index lists only what the write routes take: the overlay narrows the bodies of
+  `actions_create_workflow_dispatch`, `issues_create`, `issues_update`, `pulls_create` and `pulls_create_review`
+  (it no longer lists `return_run_details`, `status`, `assignee`, `issue_field_values`, `parent_issue_id`,
+  `duplicate_issue_id`, `head_repo`, `issue` or `comments`, which the routes refuse), gives `issues_add_labels` its
+  `labels` field, types `milestone` as an integer, and `update_ref` has no `force` (a forced move is the
+  `update_ref_force` entry, which asks a person). Tools, routes and roles are those of 3.0.0.
 - GraphQL: no operations file entry for a mutation (GraphQL is not listed in an operation index); the agent
   instructions say that `gh` works and which commands ask.
 - The agent instructions drop "any other path or method is refused" for the API host (it now reaches the fallbacks)

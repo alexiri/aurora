@@ -346,6 +346,10 @@ routes, and a vendor description of 1,300 to 2,000 operations each. The index is
   generated operation by method and path template (parameter names ignored); the overlay's path, id, summary,
   parameters and the rest win; an overlay-only entry must be a named route (a fallback or refused path fails the
   import, as does an entry no route takes that names no `route`). The generated file has `route` and no `tool`.
+  (FIX-362) The import documents only what the route takes: it drops a query parameter or header the app's
+  `refuse` names (and a body field of that name), drops the body of a route whose `body_check` is `refuse_body`,
+  and drops a generated query parameter that the overlay's `body` declares as a field. A gateway test calls every
+  built-in operation, as documented, through the route's checks (`services/aurora-gateway/tests/it/builtin_operations.rs`).
   Over the limits the import fails with the counts and writes nothing. The operations-file linter applies the
   same matcher: `agent_operations_route` (unknown route, or not of the stated `tool`), `agent_operations_fallback`
   (stated or computed route of a fallback tool) and `agent_operations_refused` (a `refuse.paths` entry covers the
@@ -885,7 +889,13 @@ through the proxy environment it inherits, exactly like `curl`.
   - **Arguments**: `name=value` per parameter or top-level body field, coerced to its declared
     type (`integer`, `number`, `boolean`, repeated names for `array`); `name:=<json>` passes raw
     JSON for a body field; `--body @file` or `--body -` sends a whole body (then `name=value`
-    covers only parameters). Missing required parameters, unknown names and values outside
+    covers only parameters). An operation with an `application/json` body and no field given
+    sends `{}`, not no body (FIX-362, D-583: a route that takes only that object refuses an empty
+    body); a form body with no field sends none. A `name:=<json>` value must be the JSON kind the
+    field declares (`string` a string, or an object, which the operations file has no type for;
+    `integer`, `number`, `boolean`, `array`, `object`; `json` anything; `null` is left to the
+    gateway): `labels:=[]` for a string field is refused unsent with `labels is a string here
+    (Comma-separated label names): pass labels=bug,ui, not labels:=[...]`. Missing required parameters, unknown names and values outside
     `enum` are refused before anything is sent (exit 2). This is help, not enforcement: the
     gateway decides. A value that starts with `@` is never sent as written (FIX-330, D-553;
     both targets):

@@ -1835,47 +1835,45 @@
           "required": true,
           "type": "string",
           "description": "ID or URL-encoded path of the project."
-        },
-        {
-          "name": "author_email",
-          "in": "query",
-          "type": "string",
-          "description": "Email address of the commit author."
-        },
-        {
-          "name": "author_name",
-          "in": "query",
-          "type": "string",
-          "description": "Name of the commit author."
-        },
-        {
-          "name": "branch",
-          "in": "query",
-          "required": true,
-          "type": "string",
-          "description": "Name of the branch to commit the deletion into. Combine with 'start_branch' to create a new branch."
-        },
-        {
-          "name": "commit_message",
-          "in": "query",
-          "required": true,
-          "type": "string",
-          "description": "Commit message."
-        },
-        {
-          "name": "last_commit_id",
-          "in": "query",
-          "type": "string",
-          "description": "Last known file commit ID."
-        },
-        {
-          "name": "start_branch",
-          "in": "query",
-          "type": "string",
-          "description": "Name of the base branch to create the branch from."
         }
       ],
-      "body": null,
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          {
+            "name": "author_email",
+            "type": "string",
+            "description": "Email address of the commit author."
+          },
+          {
+            "name": "author_name",
+            "type": "string",
+            "description": "Name of the commit author."
+          },
+          {
+            "name": "branch",
+            "required": true,
+            "type": "string",
+            "description": "Name of the branch to commit the deletion into. Combine with 'start_branch' to create a new branch."
+          },
+          {
+            "name": "commit_message",
+            "required": true,
+            "type": "string",
+            "description": "Commit message."
+          },
+          {
+            "name": "last_commit_id",
+            "type": "string",
+            "description": "Last known file commit ID."
+          },
+          {
+            "name": "start_branch",
+            "type": "string",
+            "description": "Name of the base branch to create the branch from."
+          }
+        ]
+      },
       "pagination": null,
       "route": "write_repository_file"
     },
@@ -4359,12 +4357,6 @@
           "description": "Name of the job."
         },
         {
-          "name": "job_token",
-          "in": "query",
-          "type": "string",
-          "description": "CI/CD job token for multi-project pipelines. Premium and Ultimate only."
-        },
-        {
           "name": "search_recent_successful_pipelines",
           "in": "query",
           "type": "boolean",
@@ -4412,12 +4404,6 @@
           "required": true,
           "type": "string",
           "description": "Name of the job."
-        },
-        {
-          "name": "job_token",
-          "in": "query",
-          "type": "string",
-          "description": "CI/CD job token for multi-project pipelines. Premium and Ultimate only."
         },
         {
           "name": "search_recent_successful_pipelines",
@@ -4496,12 +4482,6 @@
             "sarif"
           ],
           "default": "archive"
-        },
-        {
-          "name": "job_token",
-          "in": "query",
-          "type": "string",
-          "description": "CI/CD job token for multi-project pipelines. Premium and Ultimate only."
         }
       ],
       "body": null,
@@ -4530,12 +4510,6 @@
           "required": true,
           "type": "integer",
           "description": "ID of the job."
-        },
-        {
-          "name": "job_token",
-          "in": "query",
-          "type": "string",
-          "description": "CI/CD job token for multi-project pipelines. Premium and Ultimate only."
         },
         {
           "name": "page",
@@ -4603,12 +4577,6 @@
           "required": true,
           "type": "integer",
           "description": "ID of the job."
-        },
-        {
-          "name": "job_token",
-          "in": "query",
-          "type": "string",
-          "description": "CI/CD job token for multi-project pipelines. Premium and Ultimate only."
         }
       ],
       "body": null,
@@ -8662,16 +8630,7 @@
           "description": "Job id"
         }
       ],
-      "body": {
-        "content_type": "application/json",
-        "fields": [
-          {
-            "name": "force",
-            "type": "boolean",
-            "description": "If 'true', [forces cancellation](https://docs.gitlab.com/ci/jobs/#force-cancel-a-job) of a job in 'canceling' state."
-          }
-        ]
-      },
+      "body": null,
       "pagination": null,
       "route": "cancel_job"
     },
@@ -8736,16 +8695,7 @@
           "description": "Job id"
         }
       ],
-      "body": {
-        "content_type": "application/json",
-        "fields": [
-          {
-            "name": "inputs",
-            "type": "string",
-            "description": "Input values for the job. [Introduced](https://gitlab.com/groups/gitlab-org/-/work_items/17833) in GitLab 18.10."
-          }
-        ]
-      },
+      "body": null,
       "pagination": null,
       "route": "retry_job"
     },

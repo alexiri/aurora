@@ -1,0 +1,14 @@
+{
+  "format": "aurora.operations/1",
+  "operations": [
+    {
+      "id": "delete_file",
+      "method": "DELETE",
+      "path": "/v1/things/{id}/files",
+      "summary": "Delete a file",
+      "body": { "content_type": "application/json", "fields": [
+        { "name": "branch", "required": true, "type": "string" }
+      ] }
+    }
+  ]
+}

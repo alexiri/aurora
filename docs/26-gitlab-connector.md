@@ -943,6 +943,12 @@ request on the `{instance}` host outside `/api/v4` (web pages, `/api/graphql`) i
 search takes none of its own), so `merged` lists merged merge requests only. Nothing else of the package changes:
 the same 14 tools, routes and roles.
 
+**2.0.2 (FIX-362).** The operations index says only what the routes take: the five artifact reads no longer list
+`job_token` (the app refuses it), `cancel_job` and `retry_job` list no body (their routes take none), and deleting a
+file takes its fields in the JSON body (as the route reads them), not in the address. The `gitlab-suggestions`
+skill shows the apply with the commit message optional and the header in the CLI form. Tools, routes and roles are
+those of 2.0.0.
+
 ### Where the lists come from
 
 - **GitLab's own description.** The manifest's `about.api_spec` pointed at `doc/api/openapi/openapi_v2.yaml`. That

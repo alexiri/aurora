@@ -1,0 +1,31 @@
+{
+  "openapi": "3.0.0",
+  "info": { "title": "Widgets", "version": "1" },
+  "servers": [ { "url": "https://api.example.com/v1" } ],
+  "paths": {
+    "/things/{id}": {
+      "get": { "operationId": "getThing", "summary": "One thing", "tags": ["things"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "name": "job_token", "in": "query", "schema": { "type": "string" } },
+          { "name": "verbose", "in": "query", "schema": { "type": "boolean" } }
+        ],
+        "responses": { "200": { "description": "ok" } } }
+    },
+    "/things/{id}/stop": {
+      "post": { "operationId": "stopThing", "summary": "Stop a thing", "tags": ["things"],
+        "parameters": [ { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } } ],
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object",
+          "properties": { "force": { "type": "boolean" } } } } } },
+        "responses": { "200": { "description": "ok" } } }
+    },
+    "/things/{id}/files": {
+      "delete": { "operationId": "deleteFile", "summary": "Delete a file", "tags": ["things"],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "name": "branch", "in": "query", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "ok" } } }
+    }
+  }
+}
