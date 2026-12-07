@@ -43,7 +43,7 @@ MD_LINK = r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(([^)\s]*)(?:\s+\"[^\"]*\")?\)"
 # Jira's own [label|address], accepted for http, https and mailto only; not after "!".
 JIRA_LINK = r"(?<!!)\[([^\[\]|]+)\|([^\s\[\]|]+)\]"
 JIRA_URL = re.compile(r"^(https?|mailto):", re.I)
-BARE_URL =re.compile(r"https?://[^\s<>\[\]\ue000-\ue0ff]+", re.I)
+BARE_URL = re.compile(r"https?://[^\s<>\[\]\ue000-\ue0ff]+", re.I)
 SEP_ROW = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 
 
@@ -179,7 +179,7 @@ def inline(s, store, in_table=False, in_label=False):
         text, url = m.group(3), store.unconvert(m.group(4))
         label = store.unconvert(text)
         if (in_table or not label.strip() or label.lstrip().startswith("~") or re.search(r"[\[\]|]", label)
-                or not JIRA_URL.match(url) or re.search(r"[\s\[\]|]", url)):
+                or not JIRA_URL.match(url) or not URL_OK.match(url) or re.search(r"[\s\[\]|]", url)):
             return m.group(0)
         return write_link(text, url, m.group(0))
 

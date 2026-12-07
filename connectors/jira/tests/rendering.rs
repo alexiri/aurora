@@ -267,6 +267,18 @@ fn a_jira_style_link_follows_the_link_rules() {
     }
 }
 
+/// An autolink in the label would make a link of a link, so the form stays text. A code span
+/// in the label does not; and an address without `//` is whatever its Markdown link is.
+#[test]
+fn a_jira_style_label_holds_no_link() {
+    assert_eq!(
+        text("[<https://f.org>|https://e.org]"),
+        text(r"\[<https://f.org>\|https://e.org\]")
+    );
+    assert_eq!(text("[`x`|https://e.org]"), "[{{x}}|https://e.org]");
+    assert_eq!(text("[a|https:evil.test]"), text("[a](https:evil.test)"));
+}
+
 /// Every other bracket form stays text: no link and no mention comes out of it.
 #[test]
 fn other_bracket_forms_are_not_links() {

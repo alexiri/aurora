@@ -985,10 +985,15 @@ fn escaped(bytes: &[u8], at: usize) -> bool {
         == 1
 }
 
-/// The bytes of `source` that are code, tables, links, images or raw HTML.
-fn not_ordinary_text(source: &str) -> Vec<bool> {
+/// The bytes of `source` that are code, tables, links, images or raw HTML; and those that are
+/// links or images alone.
+fn not_ordinary_text(source: &str) -> (Vec<bool>, Vec<bool>) {
     let mut mask = vec![false; source.len()];
+    let mut links = mask.clone();
     for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
+        if matches!(event, Event::Start(Tag::Link { .. } | Tag::Image { .. })) {
+            links[range.clone()].fill(true);
+        }
         if matches!(
             event,
             Event::Code(_)
@@ -1005,7 +1010,7 @@ fn not_ordinary_text(source: &str) -> Vec<bool> {
             mask[range].fill(true);
         }
     }
-    mask
+    (mask, links)
 }
 
 /// The label and address of a `[label|address]` starting at `open`, and where it ends.
@@ -1040,7 +1045,7 @@ fn jira_links(source: String) -> String {
     if !source.contains('|') {
         return source;
     }
-    let mask = not_ordinary_text(&source);
+    let (mask, links) = not_ordinary_text(&source);
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
     let mut at = 0;
@@ -1055,7 +1060,8 @@ fn jira_links(source: String) -> String {
         let Some((label, address, end)) = jira_link(&source, open) else {
             continue;
         };
-        if mask[open + 1 + label.len()] || mask[end - 1] {
+        // A link inside, such as an autolink in the label, would make a link of a link.
+        if mask[open + 1 + label.len()] || mask[end - 1] || links[open..end].contains(&true) {
             continue;
         }
         // The `<…>` destination takes parentheses; its own delimiters are encoded.
