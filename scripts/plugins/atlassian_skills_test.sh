@@ -198,6 +198,8 @@ done
 # shellcheck disable=SC2016  # the backticks are the Markdown under test
 case_md "a backslash before a code span" 'x \`{color:red}`' $'x \\​{{\\{color:red\\}}}'
 case_md "a Markdown escape in a link address leaves no backslash in it" '[a](https://e.org/x\_y)' '[a|https://e.org/x_y]'
+case_md "a Jira-style link needs the // a Markdown link needs" '[a|https:evil.test]' '\[a\|https:evil.test\]'
+case_md "a Jira-style link is not read in a table cell" $'| [a\\|https://e.org] |\n|---|' '||\[a\|https://e.org\]||'
 
 # --issue-json
 printf 'Body with *italic* and \x60x\x60.\n' > "$WORK/draft.md"

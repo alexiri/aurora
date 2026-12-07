@@ -972,9 +972,112 @@ fn visible(nodes: &[Node<'_>]) -> String {
         .collect()
 }
 
+// ------------------------------------------------------------ Jira-style links
+
+/// Whether an odd number of backslashes precedes `at`.
+fn escaped(bytes: &[u8], at: usize) -> bool {
+    bytes[..at]
+        .iter()
+        .rev()
+        .take_while(|b| **b == b'\\')
+        .count()
+        % 2
+        == 1
+}
+
+/// The bytes of `source` that are code, tables, links, images or raw HTML; and those that are
+/// links or images alone.
+fn not_ordinary_text(source: &str) -> (Vec<bool>, Vec<bool>) {
+    let mut mask = vec![false; source.len()];
+    let mut links = mask.clone();
+    for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
+        if matches!(event, Event::Start(Tag::Link { .. } | Tag::Image { .. })) {
+            links[range.clone()].fill(true);
+        }
+        if matches!(
+            event,
+            Event::Code(_)
+                | Event::Html(_)
+                | Event::InlineHtml(_)
+                | Event::Start(
+                    Tag::CodeBlock(_)
+                        | Tag::HtmlBlock
+                        | Tag::Table(_)
+                        | Tag::Link { .. }
+                        | Tag::Image { .. }
+                )
+        ) {
+            mask[range].fill(true);
+        }
+    }
+    (mask, links)
+}
+
+/// The label and address of a `[label|address]` starting at `open`, and where it ends.
+fn jira_link(source: &str, open: usize) -> Option<(&str, &str, usize)> {
+    let bytes = source.as_bytes();
+    let rest = &source[open + 1..];
+    let bar = rest.find(['[', ']', '|', '\n'])?;
+    let label = &rest[..bar];
+    let after = &rest[bar + 1..];
+    let end = after.find(|c: char| matches!(c, '[' | ']' | '|') || c.is_whitespace())?;
+    let address = &after[..end];
+    let (bar_at, end_at) = (open + 1 + bar, open + 2 + bar + end);
+    let scheme = address.split_once(':').map(|(s, _)| s);
+    let ok = bytes[bar_at] == b'|'
+        && bytes[end_at] == b']'
+        && !escaped(bytes, bar_at)
+        && !escaped(bytes, end_at)
+        && !label.trim().is_empty()
+        && !label.trim_start().trim_start_matches('\\').starts_with('~')
+        && scheme.is_some_and(|s| {
+            ["http", "https", "mailto"]
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(s))
+        });
+    ok.then_some((label, address, end_at + 1))
+}
+
+/// Writes each Jira-style `[label|address]` in ordinary text as the Markdown link
+/// `[label](address)`, so that it is checked and written as any other link. Not an image: one
+/// after `!` stays text.
+fn jira_links(source: String) -> String {
+    if !source.contains('|') {
+        return source;
+    }
+    let (mask, links) = not_ordinary_text(&source);
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut at = 0;
+    for (open, _) in source.match_indices('[') {
+        if open < at
+            || mask[open]
+            || escaped(bytes, open)
+            || (open > 0 && bytes[open - 1] == b'!' && !escaped(bytes, open - 1))
+        {
+            continue;
+        }
+        let Some((label, address, end)) = jira_link(&source, open) else {
+            continue;
+        };
+        // A link inside, such as an autolink in the label, would make a link of a link.
+        if mask[open + 1 + label.len()] || mask[end - 1] || links[open..end].contains(&true) {
+            continue;
+        }
+        // The `<…>` destination takes parentheses; its own delimiters are encoded.
+        let address = address.replace('<', "%3C").replace('>', "%3E");
+        out.push_str(&source[at..open]);
+        out.push_str(&format!("[{label}](<{address}>)"));
+        at = end;
+    }
+    out.push_str(&source[at..]);
+    out
+}
+
 /// Neutral Markdown → wiki markup, before the re-check.
 pub fn convert(neutral: &str, lk: &Lookups) -> String {
     let (source, tokens) = mark_tokens(neutral, lk);
+    let source = jira_links(source);
     let writer = Writer {
         source: &source,
         lk,

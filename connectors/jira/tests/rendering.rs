@@ -238,6 +238,95 @@ fn links_follow_the_rules() {
     assert!(safe(&got), "{got}");
 }
 
+/// A `[label|address]` is written as the Markdown link would be, host suffix included.
+#[test]
+fn a_jira_style_link_follows_the_link_rules() {
+    for (source, want) in [
+        (
+            "[example.org|https://evil.test]",
+            "[example.org|https://evil.test] (→ evil.test)",
+        ),
+        ("[mail|mailto:a@e.org]", "[mail|mailto:a@e.org]"),
+        (
+            "[a|https://e.org/__init__/*x*_(y)]",
+            "[a|https://e.org/__init__/*x*_(y)]",
+        ),
+        (
+            "[<@user:nobody>|https://e.org]",
+            r"[\[unknown user\]|https://e.org]",
+        ),
+        ("[@ann|https://e.org]", "[@ann|https://e.org]"),
+        (
+            "- [a|https://e.org]\n\n> [b|https://e.org]",
+            "* [a|https://e.org]\n\nbq. [b|https://e.org]",
+        ),
+    ] {
+        let got = text(source);
+        assert_eq!(got, want, "{source}");
+        assert!(safe(&got), "{got}");
+    }
+}
+
+/// An autolink in the label would make a link of a link, so the form stays text. A code span
+/// in the label does not; and an address without `//` is whatever its Markdown link is.
+#[test]
+fn a_jira_style_label_holds_no_link() {
+    assert_eq!(
+        text("[<https://f.org>|https://e.org]"),
+        text(r"\[<https://f.org>\|https://e.org\]")
+    );
+    assert_eq!(text("[`x`|https://e.org]"), "[{{x}}|https://e.org]");
+    assert_eq!(text("[a|https:evil.test]"), text("[a](https:evil.test)"));
+}
+
+/// Every other bracket form stays text: no link and no mention comes out of it.
+#[test]
+fn other_bracket_forms_are_not_links() {
+    const TEXT: &str = r"\[a\|https://e.org\]";
+    const CODE: &str = "{noformat}\n[a|https://e.org]\n{noformat}";
+    for (source, want) in [
+        ("[~stranger]", r"\[~stranger\]"),
+        ("[a|~stranger]", r"\[a\|~stranger\]"),
+        ("[~a|https://e.org]", r"\[~a\|https://e.org\]"),
+        (r"[\~a|https://e.org]", r"\[~a\|https://e.org\]"),
+        ("[ |https://e.org]", r"\[ \|https://e.org\]"),
+        ("[a|ABC-1]", r"\[a\|ABC-1\]"),
+        ("[a|ftp://e.org]", r"\[a\|ftp://e.org\]"),
+        ("[a|file:///etc/passwd]", r"\[a\|file:///etc/passwd\]"),
+        ("[a|https://e.org|b]", r"\[a\|https://e.org%7Cb\]"),
+        ("[a|b|https://e.org]", r"\[a\|b\|https://e.org\]"),
+        ("[a|https://e.org x]", r"\[a\|https://e.org x\]"),
+        (r"[a\|https://e.org]", TEXT),
+        (r"[a|https://e.org\]", TEXT),
+        ("&#91;a|https://e.org]", TEXT),
+        ("[a&#124;https://e.org]", TEXT),
+        ("[a|https://e.org&#93;", TEXT),
+        ("![a|https://e.org]", r"\!\[a\|https://e.org\]"),
+        ("    [a|https://e.org]", CODE),
+        ("```\n[a|https://e.org]\n```", CODE),
+        (
+            "| [a\\|https://e.org] |\n|---|",
+            r"||\[a\|https://e.org\]||",
+        ),
+        (
+            "<div>\n[a|https://e.org]\n</div>",
+            "<div>\n\\[a\\|https://e.org\\]\n</div>",
+        ),
+        (
+            "[[a|https://e.org]](https://f.org)",
+            r"[\[a¦https://e.org\]|https://f.org]",
+        ),
+        (
+            "[a|https://e.org](https://f.org)",
+            "[a¦https://e.org|https://f.org]",
+        ),
+    ] {
+        let got = text(source);
+        assert_eq!(got, want, "{source}");
+        assert!(safe(&got), "{got}");
+    }
+}
+
 /// Jira may split a link at an escaped `\|` too, and what follows would be its target: a
 /// label never holds a `|`, so `[a|~stranger](…)` cannot become a mention.
 #[test]

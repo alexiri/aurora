@@ -86,6 +86,8 @@ Changing things is a separate permission and is held for approval:
 
 - **Jira**: create an issue, edit an issue, comment, move an issue through a transition. The
   approval shows the project, type and summary, or the issue key and the comment or transition.
+  (1.9.1: on Data Center, the helper that turns an agent's Markdown into Jira markup also makes a link
+  from Jira's own `[text|https://…]` form.)
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,
   title and version, or the page and the comment.
   On **Confluence Data Center** the card of a page update also shows the page's **current title**,

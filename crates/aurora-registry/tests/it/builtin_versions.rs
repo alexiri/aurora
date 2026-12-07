@@ -385,7 +385,8 @@ fn atlassian_1_8_0_adds_two_jira_dc_permission_reads_and_widens_nothing_else_of_
 /// else; going back to 1.8.0 reports the dropped refusal.
 #[test]
 fn atlassian_1_9_0_refuses_format_suffixes_and_widens_nothing_of_1_8_0() {
-    let mut w = check_upgrade("atlassian", "1.8.0", "1.9.0");
+    const SHIPPED_1_9_0: &str = "tests/fixtures/previous/atlassian-1.9.0.yaml";
+    let mut w = check_upgrade_to("atlassian", "1.8.0", "1.9.0", SHIPPED_1_9_0);
     w.sort();
     assert_eq!(
         w,
@@ -402,7 +403,7 @@ fn atlassian_1_9_0_refuses_format_suffixes_and_widens_nothing_of_1_8_0() {
             },
         ]
     );
-    let new = read("../../plugins/builtin/atlassian/plugin.yaml");
+    let new = read(SHIPPED_1_9_0);
     let old = read("tests/fixtures/previous/atlassian-1.8.0.yaml");
     for app in ["jira", "confluence", "jira-dc", "confluence-dc"] {
         let flag = |m: &aurora_registry::Manifest| {
@@ -434,6 +435,12 @@ fn atlassian_1_9_0_refuses_format_suffixes_and_widens_nothing_of_1_8_0() {
         refusals, ["addresses of its tools with a format suffix"; 4],
         "{back:?}"
     );
+}
+
+/// (FIX-365, D-585) Atlassian 1.9.1 changes a skill script and its text only.
+#[test]
+fn atlassian_1_9_1_widens_nothing_of_1_9_0() {
+    assert_eq!(check_upgrade("atlassian", "1.9.0", "1.9.1"), []);
 }
 
 #[test]
