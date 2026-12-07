@@ -87321,7 +87321,7 @@
       },
       "ToolProblemState": {
         "type": "object",
-        "description": "An issue's state in this dashboard.",
+        "description": "An issue's state: the instance's, the one every dashboard shows.",
         "required": [
           "status",
           "badges"

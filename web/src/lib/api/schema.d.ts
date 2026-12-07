@@ -20159,7 +20159,7 @@ export interface components {
             /** @description Reports of the issue, 1..100. */
             report_ids: string[];
         };
-        /** @description An issue's state in this dashboard. */
+        /** @description An issue's state: the instance's, the one every dashboard shows. */
         ToolProblemState: {
             badges: string[];
             ignore?: components["schemas"]["ToolProblemIgnoreCondition"] | null;

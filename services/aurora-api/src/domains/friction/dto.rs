@@ -280,7 +280,7 @@ pub struct ToolProblemTriageRequest {
     pub note: Option<String>,
 }
 
-/// An issue's state in this dashboard.
+/// An issue's state: the instance's, the one every dashboard shows.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ToolProblemState {
     pub status: String,

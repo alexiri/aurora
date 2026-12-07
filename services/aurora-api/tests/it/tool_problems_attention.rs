@@ -248,6 +248,20 @@ async fn an_organization_gets_no_tool_problem_items_and_follows_the_instances_st
     assert_eq!(administration(&ok_get(r, &admin, &uri(org1)).await).0, 0);
     assert_eq!(unresolved(r, &owner1, &b1).await, 0);
     assert_eq!(unresolved(r, &owner2, &b2).await, 0);
+    // Each organization's tabs hold its own issue alone, though both statuses are the instance's:
+    // the other organization's resolved issue is in none of them.
+    for (who, base, target) in [(&owner1, &b1, "sandbox"), (&owner2, &b2, "aurora-agent")] {
+        for tab in ["resolved", "all"] {
+            let list = ok_get(r, who, &format!("{base}?tab={tab}")).await;
+            assert_eq!(
+                list["counts"],
+                json!({"unresolved": 0, "resolved": 1, "ignored": 0, "all": 1}),
+                "{list}"
+            );
+            assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+            assert_eq!(list["items"][0]["targets"], json!([target]), "{list}");
+        }
+    }
     // Another organization's id in the query gives the caller nothing of it.
     let c = ok_get(r, &owner1, &uri(org2)).await;
     assert_eq!(c["organization"], Value::Null, "{c}");

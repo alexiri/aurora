@@ -1,7 +1,7 @@
 //! (P6-FRIC-1B, C-1202, C-1274, SEC-181 (2), (4)) The history of an issue, as one dashboard sees
 //! it: the instance's status events and its changes of the issue (merge, split). The instance gets
-//! the notes of its status events; an organization gets no note and no id. Which events those are is `repo::friction_triage::events`' rule, bound to the
-//! dashboard like every read (`visibility`).
+//! the notes of its status events; an organization gets no note and no id. Which events those are
+//! is `repo::friction_triage::events`' rule, bound to the dashboard like every read (`visibility`).
 
 use super::dto::{ToolProblemActor, ToolProblemHistoryEntry};
 use super::triage::{Ignore, Resolve};
