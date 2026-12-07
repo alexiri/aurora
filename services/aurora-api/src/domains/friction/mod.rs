@@ -4,7 +4,7 @@
 //! * [`target`]: the one resolver of what a report is about (only what the agent can use).
 //! * [`evidence`], [`fingerprint`], [`issue`], [`text`]: filing.
 //! * [`visibility`]: every read; who sees what is decided there and nowhere else.
-//! * [`triage`] (each dashboard's states, the automatic returns, bulk and Undo), [`manage`] (the
+//! * [`triage`] (the instance's state, the automatic returns, bulk and Undo), [`manage`] (the
 //!   instance's edit, merge, split and delete), [`history`].
 //! * [`export`] (the pure Copy feedback text) and [`export_load`] (what it is made of).
 //! * [`signals`]: the daily counts of the calls that failed, reported or not (no text).

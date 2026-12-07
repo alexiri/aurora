@@ -1,6 +1,6 @@
 //! (P6-FRIC-1A, -1B, C-1197..C-1203, `05 §Tool problems`) The routes of the two tool-problem
-//! dashboards. Thin: who sees what is `visibility`'s, and the organization's router has triage,
-//! Undo and the export only (SEC-181). **No route here is an agent tool.**
+//! dashboards. Thin: who sees what is `visibility`'s, and the organization's router only reads, the
+//! export included (SEC-181, C-1274). **No route here is an agent tool.**
 
 use super::dto::*;
 use super::visibility::{self, ListQuery, Viewer};

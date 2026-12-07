@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-//! (P6-FRIC-1B, C-1199..C-1202, SEC-181 (2), (4)) Triage on each dashboard, the automatic returns,
+//! (P6-FRIC-1B, C-1199..C-1202, SEC-181 (2), (4), C-1274) The instance's triage, the automatic returns,
 //! bulk and Undo, the instance administrators' merge, split, delete and edits, the history, and
 //! what an organization is shown of an issue that was merged, split or edited.
 
