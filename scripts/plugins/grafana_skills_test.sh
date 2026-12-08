@@ -239,7 +239,7 @@ rc=0; out=$(G frames "$FIX/query_nodata.json") || rc=$?
 expect_eq "no data: is not a failure" 0 "$rc"
 expect_eq "no data: no frames, right after the status line, no field hint without a body" "$nodata_a" "$(sed -n 2p <<<"$out")"
 expect_eq "no data: a frame with no rows" "$nodata_b" "$(grep '^# B:' <<<"$out" || true)"
-hint="; a terms, filters or histogram on a field the index does not have (such as a .keyword subfield that does not exist) gives no buckets rather than an error: check the field names on one document (grafana-os --raw 1) or in a panel that queries this index"
+hint='; a terms or histogram on a field the index does not have (a .keyword subfield that does not exist) gives no buckets and no error, and so does a filters bucket listed last or without settings {"filters": [...]}: check the field names on one document (grafana-os --raw 1) or in a panel that queries this index'
 for type in grafana-opensearch-datasource opensearch elasticsearch prometheus; do
   printf '{"from":"now-1h","to":"now","queries":[{"refId":"A","datasource":{"uid":"nodata-ds","type":"%s"}},{"refId":"B","datasource":{"uid":"nodata-ds","type":"prometheus"}}]}\n' "$type" > "$WORK/nodata.json"
   rc=0; out=$(G run "$WORK/nodata.json") || rc=$?

@@ -42,9 +42,10 @@ COLUMNS_HELP = ("print only these fields (comma-separated) plus the time field; 
                 "of that name or one ending with .NAME")
 ACCOUNT = None
 LUCENE_TYPES = ("grafana-opensearch-datasource", "opensearch", "elasticsearch")
-NO_FIELD_HINT = ("; a terms, filters or histogram on a field the index does not have (such as a .keyword "
-                 "subfield that does not exist) gives no buckets rather than an error: check the field names "
-                 "on one document (grafana-os --raw 1) or in a panel that queries this index")
+NO_FIELD_HINT = ("; a terms or histogram on a field the index does not have (a .keyword subfield that "
+                 "does not exist) gives no buckets and no error, and so does a filters bucket listed last "
+                 "or without settings {\"filters\": [...]}: check the field names on one document "
+                 "(grafana-os --raw 1) or in a panel that queries this index")
 
 
 def clean(v):
