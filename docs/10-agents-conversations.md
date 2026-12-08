@@ -808,7 +808,8 @@ caps `ATTACH_OUT_*`; produces an `attachment` event and, for threads, a
   row of a conversation to the next turn it delivers there, so they arrive in
   that turn's inbox, and that turn's input carries one platform notice naming
   each file, its sending agent and task and saying it is untrusted (whoever or
-  whatever the turn is for). A turn that fails or is stopped before it started
+  whatever the turn is for). A turn that ends without having started
+  (refused, failed, stopped, or a schedule run its gate keeps quiet)
   gives them back (`pending`), for the next one. A message cannot name them in
   `attachment_ids`, and the turn's `attachment_ids` do not list them. The pending sweep keeps them; the
   organization's attachment retention purges them, pending or bound, and

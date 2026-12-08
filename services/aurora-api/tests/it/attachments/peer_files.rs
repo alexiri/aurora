@@ -479,6 +479,62 @@ async fn peer_task_files_of_a_turn_that_never_started_go_to_the_next_one() {
 }
 
 #[tokio::test]
+async fn peer_task_files_of_a_quiet_gated_run_go_to_the_next_turn() {
+    let t = setup().await;
+    // A one-time schedule made in the person's own chat runs there, behind its gate.
+    ok(&tool(
+        &t.r,
+        t.asker,
+        t.a.conv,
+        &t.a.turn,
+        "schedule_create",
+        json!({"name": "later", "prompt": "check", "run_at": "2027-06-01T09:00",
+            "timezone": "UTC", "gate_command": "./check.sh"}),
+    )
+    .await);
+    let src = send(&t.r, &t.b, "table.csv", CSV).await;
+    ok(&complete(&t, &[src]).await);
+    finish(&t.r, &t.a).await;
+    // Due now (no clock can be moved); the next poll fires it into the chat.
+    sqlx::query("UPDATE schedules SET next_fire_at = now() - interval '1 minute'")
+        .execute(t.r.h.pool())
+        .await
+        .unwrap();
+    t.r.work().await;
+    let run = deliver_syncing(&t.r, &t.a).await;
+    let copy = copies(&t.r, t.a.conv).await[0].id;
+    assert_eq!(run["gate"]["command"], "./check.sh");
+    assert_eq!(run["attachments"][0]["attachment_id"], json!(copy));
+    // Quiet: the turn ends `done` and the agent never ran.
+    t.r.report(
+        &t.a,
+        json!({"kind": "gate.result", "turn_id": run["turn_id"], "outcome": "quiet",
+            "output": ""}),
+    )
+    .await;
+    let status: String = sqlx::query_scalar("SELECT status FROM turns WHERE id = $1::uuid")
+        .bind(run["turn_id"].as_str().unwrap())
+        .fetch_one(t.r.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(status, "done");
+    let back = &copies(&t.r, t.a.conv).await[0];
+    assert_eq!((back.status.as_str(), back.turn_id), ("pending", None));
+    let (s, v) =
+        t.r.user_call(
+            Method::POST,
+            &format!("/v1/conversations/{}/messages", t.a.conv),
+            Some(json!({"text": "anything new?"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    let d = deliver_syncing(&t.r, &t.a).await;
+    assert_eq!(d["turn_id"], v["turn"]["id"]);
+    assert_eq!(d["attachments"][0]["attachment_id"], json!(copy));
+    assert_came_from_peer(&d, t.task, "table.csv");
+}
+
+#[tokio::test]
 async fn peer_task_file_deleted_while_the_report_is_being_sent_is_refused() {
     let t = setup().await;
     let src = send(&t.r, &t.b, "table.csv", CSV).await;

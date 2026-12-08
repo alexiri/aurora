@@ -1010,8 +1010,9 @@ pub async fn finish_turn(
     else {
         return Ok(None);
     };
-    // (FIX-368) Refused or failed before it started: the next turn gets its peer files.
-    if status != "done" && row.started_at.is_none() {
+    // (FIX-368) Ended without ever starting (refused, failed, stopped, or `done` by a quiet
+    // schedule gate): the next turn gets its peer files.
+    if row.started_at.is_none() {
         turns::release_peer_files(&mut *conn, turn_id).await?;
     }
     // (P5-USAGE-1, C-1001) The ledger grows in the transaction of the fenced transition; a replay returned

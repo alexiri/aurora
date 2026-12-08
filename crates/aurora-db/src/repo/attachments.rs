@@ -137,16 +137,20 @@ pub async fn out_usage(
     .await?)
 }
 
-/// (FIX-368) [`get`] holding the row `FOR SHARE` until the transaction ends: a purge under way
-/// is waited for and seen, and one arriving later waits.
-pub async fn get_for_share(
+/// (FIX-368) The file sent (`out`) from `conversation`, held `FOR SHARE` until the transaction
+/// ends: a purge under way is waited for and seen, and one arriving later waits. Any other row
+/// is neither returned nor locked.
+pub async fn get_sent_for_share(
     exec: impl PgExecutor<'_>,
     id: Uuid,
+    conversation: Uuid,
 ) -> Result<Option<AttachmentRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLS} FROM attachments WHERE id = $1 FOR SHARE"
+        "SELECT {COLS} FROM attachments
+          WHERE id = $1 AND conversation_id = $2 AND direction = 'out' FOR SHARE"
     )))
     .bind(id)
+    .bind(conversation)
     .fetch_optional(exec)
     .await?)
 }

@@ -71,10 +71,8 @@ async fn sources(
     let mut rows = Vec::new();
     for id in ids {
         // Locked to the end of the transaction: its bytes cannot be purged while they are copied.
-        let row = attachments::get_for_share(&mut *conn, id).await?;
-        let Some(row) = row.filter(|a| {
-            a.conversation_id == task_conversation && a.direction == "out" && a.status == "bound"
-        }) else {
+        let row = attachments::get_sent_for_share(&mut *conn, id, task_conversation).await?;
+        let Some(row) = row.filter(|a| a.status == "bound") else {
             return Ok(Err(not_sent_here(&id.to_string())));
         };
         if row.purged_at.is_some() {
