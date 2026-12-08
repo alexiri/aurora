@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::harness::{HarnessError, McpBridgeSpec, SessionOptions, SteerInput};
+use crate::harness::{HarnessError, McpBridgeSpec, SessionOptions};
 
 pub use crate::adapters::claude_code::config::{PLACEHOLDER, render_turn};
 
@@ -300,13 +300,7 @@ pub fn steer_line(text: &str) -> String {
 }
 
 /// The text of a steer as the model sees it (and as the join is matched on).
-pub fn render_steer(s: &SteerInput) -> String {
-    if s.speaker_label.is_empty() {
-        s.text.clone()
-    } else {
-        format!("{}: {}", s.speaker_label, s.text)
-    }
-}
+pub use crate::adapters::claude_code::config::render_steer;
 
 pub const ABORT_LINE: &str = r#"{"type":"abort"}"#;
 
@@ -316,6 +310,7 @@ pub(crate) mod tests {
     use uuid::Uuid;
 
     use super::*;
+    use crate::harness::SteerInput;
 
     /// (P5-GUIDE-7) The session's own variables (`AURORA_SESSION`) reach the harness process.
     #[test]
@@ -556,6 +551,8 @@ pub(crate) mod tests {
             followup_id: Uuid::nil(),
             text: "more".into(),
             speaker_label: "Ann".into(),
+            attachment_paths: vec![],
+            notices: vec![],
         };
         assert_eq!(render_steer(&s), "Ann: more");
         assert!(steer_line("x").contains("\"streamingBehavior\":\"steer\""));

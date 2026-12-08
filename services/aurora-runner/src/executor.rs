@@ -625,10 +625,18 @@ impl Executor {
                 }
             }
         }
-        // Channel order is seq order: every `file.in` frame precedes the `turn.deliver` it belongs to.
-        if let WorkItemBody::TurnDeliver(d) = &body {
-            self.deliver_attachments(sandbox, d.turn_id, &d.attachments)
-                .await;
+        // Channel order is seq order: every `file.in` frame precedes the `turn.deliver` or
+        // `turn.message` it belongs to.
+        match &body {
+            WorkItemBody::TurnDeliver(d) => {
+                self.deliver_attachments(sandbox, d.turn_id, &d.attachments)
+                    .await;
+            }
+            WorkItemBody::TurnMessage(m) => {
+                self.deliver_attachments(sandbox, m.turn_id, &m.attachments)
+                    .await;
+            }
+            _ => {}
         }
         if let Err(e) = self
             .0

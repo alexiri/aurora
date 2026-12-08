@@ -4921,6 +4921,17 @@ not know a key refuses the package (`min_core`).
      not accepted in a message's `attachment_ids` and are not listed in a turn's `attachment_ids`.
   4. **Audit**: `peer_task.cross_org.report` metadata gains `files` (count) and `file_bytes`, never names.
 
+### FIX-369 (2026-12-08, D-589)
+
+- C-1276 **A follow-up's files reach the agent** (no route or DTO changes).
+  1. Work item and supervisor frame `turn.message` gain optional `attachments: [{ attachment_id, filename, size }]`
+     (the type and limit of `turn.deliver.attachments`; omitted when empty, so older runners and supervisors keep
+     working, without the files).
+  2. A steered follow-up's files are bound to the running turn; a promoted one's to the new turn. A turn's
+     `attachment_ids` lists them from then on, and the follow-up's no longer does. A missed or refused steer returns
+     them to the follow-up.
+  3. `(sent N files)`, for a message with no text, counts the files delivered.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

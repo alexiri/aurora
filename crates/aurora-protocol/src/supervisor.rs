@@ -359,7 +359,7 @@ impl Validate for RunnerToSupervisor {
         match self {
             Self::TurnDeliver(v) => v.validate(),
             Self::FileIn(v) => v.validate(),
-            Self::TurnMessage(v) => check_chars("text", &v.text, limits::TURN_TEXT_MAX),
+            Self::TurnMessage(v) => v.validate(),
             Self::TurnNotice(v) => check_chars("text", &v.text, limits::TURN_TEXT_MAX),
             Self::HomeSync(v) => v.validate(),
             Self::ToolResult(v) => v.validate(),

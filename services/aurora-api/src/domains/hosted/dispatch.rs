@@ -401,11 +401,7 @@ async fn arm6_dispatch(
         let attachments: Vec<AttachmentRef> = hosted::turn_attachments(tx, turn.id)
             .await?
             .into_iter()
-            .map(|a| AttachmentRef {
-                attachment_id: a.id,
-                filename: a.filename,
-                size: u64::try_from(a.size_bytes).unwrap_or(0),
-            })
+            .map(attachment_ref)
             .collect();
         // C-725/C-726: the quote block and the files-only line are built here, never stored.
         let delivered_text = crate::domains::conversations::reply::delivered_text_of(
@@ -461,6 +457,14 @@ async fn arm6_dispatch(
     Ok(())
 }
 
+fn attachment_ref(a: hosted::AttachmentMeta) -> AttachmentRef {
+    AttachmentRef {
+        attachment_id: a.id,
+        filename: a.filename,
+        size: u64::try_from(a.size_bytes).unwrap_or(0),
+    }
+}
+
 async fn arm7_steer(
     tx: &mut PgConnection,
     runner: Uuid,
@@ -480,13 +484,20 @@ async fn arm7_steer(
             .await?
             .map(|t| t.agent_id)
             .ok_or_else(|| ApiError::internal("Turn vanished."))?;
+        // The message's files go to the running turn with its text: the runner may only fetch
+        // the files of a turn in flight.
+        let attachments: Vec<AttachmentRef> = turns::hand_followup_files(tx, f.id, c.turn_id)
+            .await?
+            .into_iter()
+            .map(attachment_ref)
+            .collect();
         let text = crate::domains::conversations::reply::delivered_text_of(
             tx,
             c.conversation_id,
             agent_id,
             &f.text,
             f.reply_to_seq,
-            usize::try_from(c.n_files).unwrap_or(0),
+            attachments.len(),
         )
         .await?;
         // (C-1236) A message from a platform says where it was written: it may be another line
@@ -503,6 +514,7 @@ async fn arm7_steer(
                 followup_id: c.followup_id,
                 text,
                 speaker_label: c.speaker_label,
+                attachments,
             }),
         ));
     }

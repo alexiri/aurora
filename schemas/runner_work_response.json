@@ -611,6 +611,13 @@
     },
     "TurnMessage": {
       "properties": {
+        "attachments": {
+          "description": "The files sent with the message. They arrive in the running turn's inbox, ahead of this\nframe.",
+          "items": {
+            "$ref": "#/$defs/AttachmentRef"
+          },
+          "type": "array"
+        },
         "followup_id": {
           "format": "uuid",
           "type": "string"

@@ -277,6 +277,8 @@ async fn steer_is_always_refused_and_background_is_unsupported() {
         followup_id: Uuid::now_v7(),
         text: "x".into(),
         speaker_label: String::new(),
+        attachment_paths: vec![],
+        notices: vec![],
     };
     assert_eq!(s.steer(st.clone()).await.unwrap(), SteerAck::Refused);
     let rx = s.run_turn(turn("go")).await.unwrap();

@@ -458,12 +458,7 @@ pub fn render_turn(input: &TurnInput) -> String {
         }
         s.push_str("</recall>\n");
     }
-    if !input.attachment_paths.is_empty() {
-        s.push_str("Attachments:\n");
-        for p in &input.attachment_paths {
-            s.push_str(&format!("- {}\n", p.display()));
-        }
-    }
+    push_attachments(&mut s, &input.attachment_paths);
     if input.speaker_label.is_empty() {
         s.push_str(&input.text);
     } else {
@@ -477,10 +472,26 @@ pub fn render_turn(input: &TurnInput) -> String {
 
 /// The text of a steer as the model sees it (and as its echo is matched on).
 pub fn render_steer(s: &SteerInput) -> String {
-    if s.speaker_label.is_empty() {
-        s.text.clone()
-    } else {
-        format!("{}: {}", s.speaker_label, s.text)
+    let mut out = String::new();
+    for n in &s.notices {
+        out.push_str(&format!("[notice] {n}\n"));
+    }
+    push_attachments(&mut out, &s.attachment_paths);
+    if !s.speaker_label.is_empty() {
+        out.push_str(&format!("{}: ", s.speaker_label));
+    }
+    out.push_str(&s.text);
+    out
+}
+
+/// The list of a message's files, the same for a delivered turn and a steer.
+fn push_attachments(s: &mut String, paths: &[std::path::PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    s.push_str("Attachments:\n");
+    for p in paths {
+        s.push_str(&format!("- {}\n", p.display()));
     }
 }
 
@@ -970,6 +981,8 @@ mod tests {
             followup_id: Uuid::nil(),
             text: "more".into(),
             speaker_label: label.into(),
+            attachment_paths: vec![],
+            notices: vec![],
         };
         assert_eq!(render_steer(&steer("Ann")), "Ann: more");
         assert_eq!(render_steer(&steer("")), "more");

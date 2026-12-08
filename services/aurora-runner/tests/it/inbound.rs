@@ -217,3 +217,33 @@ async fn turn_without_attachments_is_forwarded_unchanged() {
     let kinds: Vec<String> = rig.hub.sent().into_iter().map(|(_, f)| f.kind).collect();
     assert_eq!(kinds, ["turn.deliver"]);
 }
+
+#[tokio::test]
+async fn attachments_of_a_message_into_a_running_turn_stream_before_turn_message() {
+    let server = MockServer::start().await;
+    let file = Uuid::new_v4();
+    serve(&server, file, b"fine".to_vec()).await;
+    let rig = rig(server, 1024).await;
+    let turn = Uuid::new_v4();
+    let body = json!({
+        "kind": "turn.message", "turn_id": turn, "followup_id": Uuid::new_v4(),
+        "text": "see this", "speaker_label": "Ann",
+        "attachments": [{"attachment_id": file, "filename": "ok.txt", "size": 4}],
+    });
+    rig.exec.submit(WorkItem {
+        item_id: Uuid::new_v4(),
+        sandbox_id: rig.sandbox,
+        boot_id: Uuid::new_v4(),
+        trace_context: None,
+        body: serde_json::from_value::<WorkItemBody>(body).unwrap(),
+    });
+    assert!(rig.exec.drain(Duration::from_secs(10)).await);
+    let sent = rig.hub.sent();
+    let kinds: Vec<&str> = sent.iter().map(|(_, f)| f.kind.as_str()).collect();
+    assert_eq!(kinds, ["file.in", "turn.message"]);
+    assert_eq!(sent[0].1.body["turn_id"], json!(turn));
+    assert_eq!(
+        sent[1].1.body["attachments"][0]["attachment_id"],
+        json!(file)
+    );
+}

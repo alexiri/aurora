@@ -207,6 +207,8 @@ async fn steer_is_always_refused() {
                 followup_id: Uuid::nil(),
                 text: "more".into(),
                 speaker_label: String::new(),
+                attachment_paths: vec![],
+                notices: vec![],
             })
             .await
             .unwrap();

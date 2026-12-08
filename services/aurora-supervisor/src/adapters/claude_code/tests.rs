@@ -316,6 +316,8 @@ fn steer_input(id: Uuid, label: &str) -> SteerInput {
         followup_id: id,
         text: "more".into(),
         speaker_label: label.into(),
+        attachment_paths: vec![],
+        notices: vec![],
     }
 }
 
@@ -410,6 +412,8 @@ async fn steer_refused_between_turns_background_unsupported_and_caps() {
             followup_id: Uuid::nil(),
             text: "x".into(),
             speaker_label: String::new(),
+            attachment_paths: vec![],
+            notices: vec![],
         })
         .await
         .unwrap();

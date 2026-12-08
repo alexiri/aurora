@@ -43,7 +43,7 @@ fn caps() -> Value {
     })
 }
 
-fn multipart(part: &str, filename: &str, ctype: &str, data: &[u8]) -> (String, Vec<u8>) {
+pub(crate) fn multipart(part: &str, filename: &str, ctype: &str, data: &[u8]) -> (String, Vec<u8>) {
     let b = "XBOUNDARYX";
     let mut body = format!(
         "--{b}\r\nContent-Disposition: form-data; name=\"{part}\"; filename=\"{filename}\"\r\nContent-Type: {ctype}\r\n\r\n"
@@ -54,7 +54,7 @@ fn multipart(part: &str, filename: &str, ctype: &str, data: &[u8]) -> (String, V
     (format!("multipart/form-data; boundary={b}"), body)
 }
 
-async fn raw(
+pub(crate) async fn raw(
     h: &Harness,
     m: Method,
     uri: &str,
