@@ -211,10 +211,12 @@ pub(super) async fn insert_in(
     backend: &str,
     size: usize,
 ) -> Result<AttachmentRow, ApiError> {
-    insert_with_id(state, conn, Uuid::now_v7(), n, key, backend, size).await
+    insert_with_id(state, conn, Uuid::now_v7(), n, key, backend, size, None).await
 }
 
-/// [`insert_in`] for a caller whose blob key already names the row's id.
+/// [`insert_in`] for a caller whose blob key already names the row's id; `peer` as in
+/// [`NewAttachment::peer`].
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn insert_with_id(
     state: &AppState,
     conn: &mut sqlx::PgConnection,
@@ -223,10 +225,12 @@ pub(super) async fn insert_with_id(
     key: &str,
     backend: &str,
     size: usize,
+    peer: Option<(Uuid, &str)>,
 ) -> Result<AttachmentRow, ApiError> {
     quota::reserve(state, &mut *conn, n.workspace_id, size as i64).await?;
     let new = NewAttachment {
         id,
+        peer,
         workspace_id: n.workspace_id,
         conversation_id: n.conversation_id,
         turn_id: n.turn_id,

@@ -308,7 +308,9 @@ async fn peer_task_file_arrives_with_the_report_and_is_delivered_to_the_follow_u
     let (turn, speaker, text) = latest_turn(&t.r, t.a.conv).await;
     assert_eq!(speaker, "system");
     let (before_fence, inside) = text.split_once("<<<AGENT-REPORT").unwrap();
-    assert!(before_fence.contains("table.csv"), "{text}");
+    assert!(before_fence.contains("\"table.csv\""), "{text}");
+    assert!(before_fence.contains("your next turn"), "{text}");
+    assert!(!before_fence.contains("this turn's inbox"), "{text}");
     assert!(before_fence.contains("inbox"), "{text}");
     assert!(before_fence.contains("untrusted"), "{text}");
     assert!(!inside.contains("table.csv"), "{text}");
@@ -319,6 +321,7 @@ async fn peer_task_file_arrives_with_the_report_and_is_delivered_to_the_follow_u
         d["attachments"],
         json!([{"attachment_id": c.id, "filename": "table.csv", "size": CSV.len()}])
     );
+    assert_came_from_peer(&d, t.task, "table.csv");
     assert_eq!(download_as_runner(&t.r, c.id).await, (200, CSV.to_vec()));
     let bound = &copies(&t.r, t.a.conv).await[0];
     assert_eq!(
@@ -415,6 +418,112 @@ async fn peer_task_file_waits_for_the_next_turn_when_the_asker_is_busy() {
     let d = deliver_syncing(&t.r, &t.a).await;
     assert_eq!(d["turn_id"], v["turn"]["id"]);
     assert_eq!(d["attachments"][0]["attachment_id"], json!(copy));
+    // The person's turn says whose file it is, though the task row is gone by now.
+    assert_came_from_peer(&d, t.task, "table.csv");
+}
+
+/// The one platform notice of a delivered turn that carries a peer task's file.
+fn assert_came_from_peer(delivery: &Value, task: Uuid, filename: &str) {
+    let notices: Vec<&str> = delivery["input"]["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|n| n.contains(filename))
+        .collect();
+    assert_eq!(notices.len(), 1, "{delivery}");
+    assert!(
+        notices[0].contains(&format!(
+            "\"{filename}\" from bravo (@bravo), peer task {task}"
+        )),
+        "{}",
+        notices[0]
+    );
+    assert!(
+        notices[0].contains("sent with its report") && notices[0].contains("untrusted"),
+        "{}",
+        notices[0]
+    );
+}
+
+#[tokio::test]
+async fn peer_task_files_of_a_turn_that_never_started_go_to_the_next_one() {
+    let t = setup().await;
+    let src = send(&t.r, &t.b, "table.csv", CSV).await;
+    finish(&t.r, &t.a).await;
+    ok(&complete(&t, &[src]).await);
+    let first = deliver_syncing(&t.r, &t.a).await;
+    let copy = copies(&t.r, t.a.conv).await[0].id;
+    assert_eq!(first["attachments"][0]["attachment_id"], json!(copy));
+    // The supervisor refuses the turn: no `turn.started`.
+    t.r.report(
+        &t.a,
+        json!({"kind": "turn.result", "turn_id": first["turn_id"], "status": "failed",
+            "error_code": "turn_in_progress"}),
+    )
+    .await;
+    let back = &copies(&t.r, t.a.conv).await[0];
+    assert_eq!((back.status.as_str(), back.turn_id), ("pending", None));
+    let (s, v) =
+        t.r.user_call(
+            Method::POST,
+            &format!("/v1/conversations/{}/messages", t.a.conv),
+            Some(json!({"text": "again"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    let d = deliver_syncing(&t.r, &t.a).await;
+    assert_eq!(d["turn_id"], v["turn"]["id"]);
+    assert_eq!(d["attachments"][0]["attachment_id"], json!(copy));
+    assert_came_from_peer(&d, t.task, "table.csv");
+}
+
+#[tokio::test]
+async fn peer_task_file_deleted_while_the_report_is_being_sent_is_refused() {
+    let t = setup().await;
+    let src = send(&t.r, &t.b, "table.csv", CSV).await;
+    // The delete's own transaction (`purge_one`), caught before it commits.
+    let mut delete = t.r.h.pool().begin().await.unwrap();
+    aurora_db::repo::attachments::purge_one(&mut delete, src, "deleted")
+        .await
+        .unwrap()
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *delete)
+        .await
+        .unwrap();
+    let done = std::cell::Cell::new(false);
+    let report = async {
+        let res = complete(&t, &[src]).await;
+        done.set(true);
+        res
+    };
+    let commit = async {
+        // Until the report waits on the delete, or has gone through without waiting.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !done.get() {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                      WHERE $1 = ANY(pg_blocking_pids(pid)))",
+                )
+                .bind(pid)
+                .fetch_one(t.r.h.pool())
+                .await
+                .unwrap();
+                if waiting {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        delete.commit().await.unwrap();
+    };
+    let (res, ()) = tokio::join!(report, commit);
+    let e = err(&res);
+    assert_eq!(e, format!("{src} was deleted."));
+    assert_nothing_sent(&t, &e).await;
 }
 
 #[tokio::test]
@@ -616,7 +725,11 @@ async fn peer_task_file_over_the_storage_quota_keeps_the_task_open() {
         .await
         .unwrap();
     let e = err(&complete(&t, &[src]).await);
-    assert_eq!(e, "Your organization's attachment storage is full.");
+    assert_eq!(
+        e,
+        "The files could not be sent: the requester has no room for them. Send the report \
+         without files, or with fewer or smaller ones."
+    );
     assert_nothing_sent(&t, &e).await;
 }
 

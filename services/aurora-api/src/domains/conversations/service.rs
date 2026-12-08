@@ -1010,6 +1010,10 @@ pub async fn finish_turn(
     else {
         return Ok(None);
     };
+    // (FIX-368) Refused or failed before it started: the next turn gets its peer files.
+    if status != "done" && row.started_at.is_none() {
+        turns::release_peer_files(&mut *conn, turn_id).await?;
+    }
     // (P5-USAGE-1, C-1001) The ledger grows in the transaction of the fenced transition; a replay returned
     // above and writes nothing. The stored usage was reduced by the trust rule when it was stored.
     aurora_db::repo::usage::record_turn(&mut *conn, turn_id).await?;

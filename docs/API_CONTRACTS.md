@@ -4908,13 +4908,16 @@ not know a key refuses the package (`min_core`).
   1. **Tool** `complete_task` input: `{ "report": string, "files"?: string[] }`. `files` are attachment ids returned by
      `send_file` in this task; duplicates count once; at most `PEER_REPORT_FILES_MAX` (5). The whole call is refused,
      and the task stays open, with one of: `A report can carry at most 5 files.`; `<id> is not a file you sent in this
-     task.`; `<id> was deleted.`; `<id> is larger than 10 MiB.`; `Your organization's attachment storage is full.`
-     (the asking organization's quota).
+     task.`; `<id> was deleted.`; `<id> is larger than 10 MiB.`; `The files could not be sent: the requester has
+     no room for them. Send the report without files, or with fewer or smaller ones.` (the asking organization's quota,
+     also within one organization).
   2. **Notice** `peer_task_report` payload gains, when files were sent: `files: [{ "attachment_id": uuid, "filename":
      string, "content_type": string, "size_bytes": int }]`. The ids are the copies in the origin conversation,
      downloaded through `GET /v1/attachments/{id}/content` (unchanged authorization). A transcript page's
      `purged_attachments` covers them.
-  3. **Delivery**: the copies are in the `attachments` of the next `turn.deliver` of the origin conversation. They are
+  3. **Delivery**: the copies are in the `attachments` of the next `turn.deliver` of the origin conversation, whose
+     `input.notices` then has one line naming each file, its sending agent and task as untrusted data. A turn that ends
+     before it started gives them back to the next one. They are
      not accepted in a message's `attachment_ids` and are not listed in a turn's `attachment_ids`.
   4. **Audit**: `peer_task.cross_org.report` metadata gains `files` (count) and `file_bytes`, never names.
 

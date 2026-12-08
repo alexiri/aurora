@@ -153,6 +153,7 @@ async fn put_file(
         blob_key: &key,
         caption: caption.as_deref(),
         created_by_user_id: None,
+        peer: None,
     };
     let outcome = store_once(&s, &c, op_id, &new).await;
     match outcome {

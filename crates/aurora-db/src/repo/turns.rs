@@ -601,12 +601,13 @@ pub async fn bind_attachments(
 
 /// (FIX-368) Bind the files that came with peer task reports and wait in this conversation to the
 /// turn being delivered. The dispatcher's alone: a queued follow-up row never hands its files to
-/// the turn it becomes.
+/// the turn it becomes. Returns `(filename, peer_source)` of every such file the turn now holds,
+/// for the notice that goes with them.
 pub async fn bind_peer_files(
     conn: &mut PgConnection,
     conversation_id: Uuid,
     turn_id: Uuid,
-) -> Result<(), DbError> {
+) -> Result<Vec<(String, String)>, DbError> {
     sqlx::query(
         "UPDATE attachments SET turn_id = $2, status = 'bound', updated_at = now()
          WHERE conversation_id = $1 AND from_peer AND direction = 'in' AND status = 'pending'
@@ -615,6 +616,24 @@ pub async fn bind_peer_files(
     .bind(conversation_id)
     .bind(turn_id)
     .execute(&mut *conn)
+    .await?;
+    Ok(sqlx::query_as(
+        "SELECT filename, coalesce(peer_source, 'another agent') FROM attachments
+         WHERE turn_id = $1 AND from_peer AND purged_at IS NULL ORDER BY created_at, id",
+    )
+    .bind(turn_id)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// (FIX-368) A turn that never started used nothing: its peer files wait for the next one.
+pub async fn release_peer_files(conn: &mut PgConnection, turn_id: Uuid) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE attachments SET turn_id = NULL, status = 'pending', updated_at = now()
+         WHERE turn_id = $1 AND from_peer",
+    )
+    .bind(turn_id)
+    .execute(conn)
     .await?;
     Ok(())
 }

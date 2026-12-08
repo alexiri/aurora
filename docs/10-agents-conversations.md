@@ -803,10 +803,14 @@ caps `ATTACH_OUT_*`; produces an `attachment` event and, for threads, a
   open. As the report is posted, each is copied into the origin conversation as
   an `in`, `pending` row (`from_peer`, `peer_task_id`) with its own bytes under
   `attachments/<origin org>/<new id>`, counted toward the origin organization's
-  quota (over it: the call is refused). The dispatcher binds every such pending
+  quota (over it: the call is refused, telling the helper only that the
+  requester has no room). The dispatcher binds every such pending
   row of a conversation to the next turn it delivers there, so they arrive in
-  that turn's inbox; a message cannot name them in `attachment_ids`, and the
-  turn's `attachment_ids` do not list them. The pending sweep keeps them; the
+  that turn's inbox, and that turn's input carries one platform notice naming
+  each file, its sending agent and task and saying it is untrusted (whoever or
+  whatever the turn is for). A turn that fails or is stopped before it started
+  gives them back (`pending`), for the next one. A message cannot name them in
+  `attachment_ids`, and the turn's `attachment_ids` do not list them. The pending sweep keeps them; the
   organization's attachment retention purges them, pending or bound, and
   deleting the conversation removes them. The copy keeps no tie to its source.
   They show on the `peer_task_report` notice and are never posted to a channel.

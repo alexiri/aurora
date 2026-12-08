@@ -49,6 +49,9 @@ pub struct NewAttachment<'a> {
     pub blob_key: &'a str,
     pub caption: Option<&'a str>,
     pub created_by_user_id: Option<Uuid>,
+    /// (FIX-368) For a copy that came with a peer task's report: the task, and the words naming
+    /// its sender and the task (`peer_source`).
+    pub peer: Option<(Uuid, &'a str)>,
 }
 
 pub async fn insert(
@@ -58,8 +61,8 @@ pub async fn insert(
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "INSERT INTO attachments (id, workspace_id, conversation_id, turn_id, direction, status,
             filename, content_type, size_bytes, sha256, blob_backend, blob_key, caption,
-            created_by_user_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+            created_by_user_id, from_peer, peer_task_id, peer_source)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
          RETURNING {COLS}"
     )))
     .bind(n.id)
@@ -76,6 +79,9 @@ pub async fn insert(
     .bind(n.blob_key)
     .bind(n.caption)
     .bind(n.created_by_user_id)
+    .bind(n.peer.is_some())
+    .bind(n.peer.map(|(task, _)| task))
+    .bind(n.peer.map(|(_, source)| source))
     .fetch_one(exec)
     .await?)
 }
@@ -131,18 +137,18 @@ pub async fn out_usage(
     .await?)
 }
 
-/// (FIX-368) Mark a `pending` row as a copy that came with `peer_task`'s report.
-pub async fn mark_from_peer(
+/// (FIX-368) [`get`] holding the row `FOR SHARE` until the transaction ends: a purge under way
+/// is waited for and seen, and one arriving later waits.
+pub async fn get_for_share(
     exec: impl PgExecutor<'_>,
     id: Uuid,
-    peer_task: Uuid,
-) -> Result<(), DbError> {
-    sqlx::query("UPDATE attachments SET from_peer = true, peer_task_id = $2 WHERE id = $1")
-        .bind(id)
-        .bind(peer_task)
-        .execute(exec)
-        .await?;
-    Ok(())
+) -> Result<Option<AttachmentRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM attachments WHERE id = $1 FOR SHARE"
+    )))
+    .bind(id)
+    .fetch_optional(exec)
+    .await?)
 }
 
 /// Delete up to `limit` `pending` rows older than `ttl_secs` (row-claiming, so a concurrent bind
