@@ -59,6 +59,7 @@ case "$op" in
     cp "$body" "$STUB_BODIES/body-$((n + 1)).json"
     if grep -q '"expr": "bad' "$body" || [ "${STUB_FAIL_CALL:-}" = "$((n + 1))" ]; then cat "$STUB_FIX/query_error.txt" >&2; exit 1
     elif grep -q '"instant": true\|"queryType": "instant"' "$body"; then cp "$STUB_FIX/query_instant.json" "$out"
+    elif grep -q 'nodata-ds' "$body"; then cp "$STUB_FIX/query_nodata.json" "$out"
     elif grep -q 'raw_data' "$body"; then cp "$STUB_FIX/query_raw.json" "$out"
     elif grep -q 'os-logs' "$body"; then cp "$STUB_FIX/query_opensearch.json" "$out"
     else cp "$STUB_FIX/query_range.json" "$out"; fi ;;
@@ -230,6 +231,32 @@ echo '{"results":{"A":{"status":400,"error":"boom","errorSource":"plugin","frame
 rc=0; out=$(G frames "$WORK/err.json") || rc=$?
 expect_eq "frames: an error refId exits 1" 1 "$rc"
 expect_has "frames: error shown" "# A 400 error: boom (errorSource plugin)" "$out"
+
+# --- a refId that matched nothing says so ------------------------------------------------------------------------
+nodata_a="# A: no data: the query ran without an error and matched nothing"
+nodata_b="# B: no data: the query ran without an error and matched nothing"
+rc=0; out=$(G frames "$FIX/query_nodata.json") || rc=$?
+expect_eq "no data: is not a failure" 0 "$rc"
+expect_eq "no data: no frames, right after the status line, no field hint without a body" "$nodata_a" "$(sed -n 2p <<<"$out")"
+expect_eq "no data: a frame with no rows" "$nodata_b" "$(grep '^# B:' <<<"$out" || true)"
+hint="; a terms, filters or histogram on a field the index does not have (such as a .keyword subfield that does not exist) gives no buckets rather than an error: check the field names on one document (grafana-os --raw 1) or in a panel that queries this index"
+for type in grafana-opensearch-datasource opensearch elasticsearch prometheus; do
+  printf '{"from":"now-1h","to":"now","queries":[{"refId":"A","datasource":{"uid":"nodata-ds","type":"%s"}},{"refId":"B","datasource":{"uid":"nodata-ds","type":"prometheus"}}]}\n' "$type" > "$WORK/nodata.json"
+  rc=0; out=$(G run "$WORK/nodata.json") || rc=$?
+  expect_eq "no data ($type): exit status 0" 0 "$rc"
+  want=$nodata_a$hint; [ "$type" != prometheus ] || want=$nodata_a
+  expect_eq "no data ($type): the line of its refId" "$want" "$(grep '^# A:' <<<"$out" || true)"
+  expect_eq "no data ($type): the other refId keeps its own type" "$nodata_b" "$(grep '^# B:' <<<"$out" || true)"
+done
+out=$(G frames "$FIX/query_range.json")
+if grep -q "no data" <<<"$out"; then bad "no data: said for a refId with rows"; else ok "no data: not said for a refId with rows"; fi
+rc=0; out=$(G frames "$WORK/err.json") || rc=$?
+expect_eq "no data: an error refId still exits 1" 1 "$rc"
+if grep -q "no data" <<<"$out"; then bad "no data: said for an error refId"; else ok "no data: not said for an error refId"; fi
+echo '{"results":{"A":{"status":500}}}' > "$WORK/err500.json"
+rc=0; out=$(G frames "$WORK/err500.json") || rc=$?
+expect_eq "no data: a status of 500 without an error text exits 1" 1 "$rc"
+if grep -q "no data" <<<"$out"; then bad "no data: said for a status of 500"; else ok "no data: not said for a status of 500"; fi
 
 # --- --columns -------------------------------------------------------------------------------------------------------
 RAW="$FIX/query_raw.json"

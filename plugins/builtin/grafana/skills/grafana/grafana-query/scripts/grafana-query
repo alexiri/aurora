@@ -41,6 +41,10 @@ FIELDS_LISTED = 40  # field names shown when a --columns name matches nothing
 COLUMNS_HELP = ("print only these fields (comma-separated) plus the time field; a name matches a field "
                 "of that name or one ending with .NAME")
 ACCOUNT = None
+LUCENE_TYPES = ("grafana-opensearch-datasource", "opensearch", "elasticsearch")
+NO_FIELD_HINT = ("; a terms, filters or histogram on a field the index does not have (such as a .keyword "
+                 "subfield that does not exist) gives no buckets rather than an error: check the field names "
+                 "on one document (grafana-os --raw 1) or in a panel that queries this index")
 
 
 def clean(v):
@@ -250,8 +254,12 @@ def print_frame(frame, columns=None):
         print(cut_note(n))
 
 
-def print_results(results, columns=None):
-    """Prints every refId; returns the number of refIds with an error."""
+def no_rows(frames):
+    return not any(c for fr in frames for c in (fr.get("data") or {}).get("values") or [])
+
+
+def print_results(results, columns=None, types=None):
+    """Prints every refId; returns the number of refIds with an error. types: refId to data source type."""
     bad = 0
     for ref in sorted(results):
         r = results[ref] or {}
@@ -262,6 +270,9 @@ def print_results(results, columns=None):
         if err or (isinstance(status, int) and status >= 400):
             bad += 1
         frames = [fr for fr in r.get("frames") or [] if isinstance(fr, dict)]
+        if not err and not (isinstance(status, int) and status >= 400) and no_rows(frames):
+            hint = NO_FIELD_HINT if (types or {}).get(ref) in LUCENE_TYPES else ""
+            print(clean(f"# {ref}: no data: the query ran without an error and matched nothing{hint}"))
         if WIDE:
             wide = [fr for fr in frames if is_series_frame(fr)]
             if wide:
@@ -292,7 +303,9 @@ def run_body(body, columns=None):
         if not isinstance(data, dict) or not isinstance(data.get("results"), dict):
             print(f"# no results in the answer: {clean(json.dumps(data)[:300])}")
             return 1
-        return 1 if print_results(data["results"], columns) else 0
+        types = {str(q.get("refId", "A")): q["datasource"].get("type") for q in body.get("queries") or []
+                 if isinstance(q, dict) and isinstance(q.get("datasource"), dict)}
+        return 1 if print_results(data["results"], columns, types) else 0
     queries = body.get("queries") or []
     if len(queries) < 2:
         print(f"# {clean(queries[0].get('refId', 'A') if queries else 'A')} failed: {clean(text)}")
