@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! BE-064: attachments (upload, bind, delivery, download, runner plane, outbound caps, sweep).
 
+mod peer_files;
+
 use crate::common::*;
 use aurora_core::limits::{ATTACH_IN_FILE_MAX, ATTACH_OUT_COUNT, ATTACH_OUT_FILE_MAX};
 use axum::body::Body;
@@ -264,6 +266,12 @@ impl Rig {
             .await;
         assert_eq!(s, 202, "{v}");
         let turn = v["turn"]["id"].as_str().unwrap().to_owned();
+        self.start_sandbox(conv, turn, att).await
+    }
+
+    /// Start the sandbox of the one agent with a queued turn and no sandbox, up to
+    /// `home.synced`.
+    async fn start_sandbox(&self, conv: Uuid, turn: String, att: Uuid) -> Live {
         let items = self.work().await;
         let start = items.iter().find(|i| i["kind"] == "sandbox.start").unwrap();
         let (sb, boot) = (
@@ -312,7 +320,10 @@ impl Rig {
         )
         .await;
         let items = self.work().await;
-        let last = items.iter().rfind(|i| i["kind"] == "home.sync").unwrap();
+        let last = items
+            .iter()
+            .rfind(|i| i["kind"] == "home.sync" && i["sandbox_id"] == json!(lv.sb))
+            .unwrap();
         let generation = last["generation"].as_u64().unwrap();
         self.report(
             &lv,

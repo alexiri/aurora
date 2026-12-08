@@ -150,6 +150,8 @@ struct CompleteTask;
 #[serde(deny_unknown_fields)]
 struct CompleteArgs {
     report: String,
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 #[async_trait::async_trait]
@@ -160,10 +162,14 @@ impl PlatformTool for CompleteTask {
     }
     common!(
         "complete_task",
-        "Finish the peer task you were asked to do and send your report to the requester. Only \
-         works inside a peer task conversation.",
+        "Finish the peer task you were asked to do and send your report to the requester. Files \
+         you sent with send_file in this task can go with the report as `files` (their \
+         attachment ids, at most 5); the requester gets copies, and anything else stays in this \
+         conversation. Only works inside a peer task conversation.",
         json!({"type": "object", "additionalProperties": false, "required": ["report"],
-            "properties": {"report": {"type": "string"}}})
+            "properties": {"report": {"type": "string"},
+                "files": {"type": "array", "items": {"type": "string"},
+                    "maxItems": aurora_core::limits::PEER_REPORT_FILES_MAX}}})
     );
     async fn call(
         &self,
@@ -172,9 +178,17 @@ impl PlatformTool for CompleteTask {
     ) -> Result<Vec<ToolContent>, ToolError> {
         let a: CompleteArgs = parse(args)?;
         let mut tx = ctx.agent.pool.begin().await.map_err(|e| db(e.into()))?;
-        let res = peers::complete(&mut tx, ctx.agent.agent_id, ctx.conversation_id, &a.report)
-            .await
-            .map_err(fail)?;
+        // An error here drops the transaction: nothing closes and nothing is sent.
+        let res = peers::complete(
+            &ctx.state,
+            &mut tx,
+            ctx.agent.agent_id,
+            ctx.conversation_id,
+            &a.report,
+            &a.files,
+        )
+        .await
+        .map_err(fail)?;
         tx.commit().await.map_err(|e| db(e.into()))?;
         match res {
             Ok(t) => out(json!({"status": "completed", "peer_task_id": t.id})),

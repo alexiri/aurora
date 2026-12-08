@@ -700,8 +700,8 @@ pub async fn events(
     })
 }
 
-/// The purged attachments among those the page's events reference (`attachment` events and
-/// `turn.queued.attachments`).
+/// The purged attachments among those the page's events reference (`attachment` events,
+/// `turn.queued.attachments` and the `files` of a peer task report notice).
 async fn purged_attachments_of(
     state: &AppState,
     conversation: Uuid,
@@ -716,6 +716,11 @@ async fn purged_attachments_of(
     for e in items {
         match e.ty.as_str() {
             "attachment" => push(&e.payload["attachment_id"]),
+            "notice" => {
+                if let Some(list) = e.payload["files"].as_array() {
+                    list.iter().for_each(|f| push(&f["attachment_id"]));
+                }
+            }
             "turn.queued" => {
                 if let Some(list) = e.payload["attachments"].as_array() {
                     list.iter().for_each(&mut push);
@@ -1005,6 +1010,11 @@ pub async fn finish_turn(
     else {
         return Ok(None);
     };
+    // (FIX-368) Ended without ever starting (refused, failed, stopped, or `done` by a quiet
+    // schedule gate): the next turn gets its peer files.
+    if row.started_at.is_none() {
+        turns::release_peer_files(&mut *conn, turn_id).await?;
+    }
     // (P5-USAGE-1, C-1001) The ledger grows in the transaction of the fenced transition; a replay returned
     // above and writes nothing. The stored usage was reduced by the trust rule when it was stored.
     aurora_db::repo::usage::record_turn(&mut *conn, turn_id).await?;

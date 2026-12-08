@@ -1205,6 +1205,9 @@ Pending deletions of harness session files after a conversation delete or a `res
 | created_by_user_id | uuid null | |
 | purged_at | timestamptz null | bytes deleted (retention or explicit delete); the row stays for the transcript chip, `blob_key` is cleared and content GET answers 410; partial index (created_at) WHERE purged_at IS NULL AND status <> 'failed'; phase 2, RFE-015 |
 | purge_reason | text null CHECK in (`retention`,`deleted`) | phase 2, RFE-015 |
+| peer_task_id | uuid null FK→peer_tasks (set null) | (FIX-368, C-1275, migration `20261201000317`) the task whose report brought the file; partial index WHERE peer_task_id IS NOT NULL |
+| from_peer | bool not null default false | (FIX-368) a copy that came with a peer task's report: survives the pending sweep and the task row, is bound by the dispatcher only; CHECK (NOT from_peer OR direction = 'in'); partial index (conversation_id) WHERE from_peer AND status = 'pending' |
+| peer_source | text null | (FIX-368) for a `from_peer` row: the sending agent and the task, as the notice of the receiving turn says them |
 
 `failure_reason` gains the open-vocabulary value `quota_exceeded` (phase 2, RFE-015). A row **holds bytes** while `purged_at IS NULL AND status <> 'failed'`; only those rows count towards `org_storage_usage`.
 

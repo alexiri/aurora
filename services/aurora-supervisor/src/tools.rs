@@ -180,7 +180,7 @@ fn send_file_descriptor() -> ToolDescriptor {
     ToolDescriptor {
         name: SEND_FILE.to_owned(),
         description: Some(
-            "Send a file from the workspace to the current conversation as an attachment; returns its attachment id."
+            "Send a file from the workspace to the current conversation as an attachment; returns its attachment id. In a task from another agent, pass the id to complete_task to send the file back."
                 .to_owned(),
         ),
         input_schema: json!({"type":"object","additionalProperties":false,"required":["path"],"properties":{

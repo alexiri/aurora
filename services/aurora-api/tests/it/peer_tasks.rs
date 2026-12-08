@@ -3243,7 +3243,7 @@ async fn a_close_waits_for_an_origin_task_conversation_before_the_link_and_task(
     let close = async {
         let mut tx = pool.begin().await.unwrap();
         pid_tx.send(backend_pid(&mut tx).await).unwrap();
-        peers::complete(&mut tx, d.a, pc, "done")
+        peers::complete(&d.rig.h.state, &mut tx, d.a, pc, "done", &[])
             .await
             .unwrap()
             .unwrap();
@@ -4297,7 +4297,7 @@ async fn a_close_waits_for_every_task_conversation_above_it_before_any_link() {
     let close = async {
         let mut tx = pool.begin().await.unwrap();
         pid_tx.send(backend_pid(&mut tx).await).unwrap();
-        peers::complete(&mut tx, echo, pcd, "done")
+        peers::complete(&x.d.rig.h.state, &mut tx, echo, pcd, "done", &[])
             .await
             .unwrap()
             .unwrap();
@@ -4388,7 +4388,7 @@ async fn a_close_takes_the_conversations_of_tasks_queued_behind_those_above_it()
                 assert_eq!(status.as_u16(), 204, "{body}");
             } else {
                 let mut tx = pool.begin().await.unwrap();
-                peers::complete(&mut tx, c, pcc, "done")
+                peers::complete(&d.rig.h.state, &mut tx, c, pcc, "done", &[])
                     .await
                     .unwrap()
                     .unwrap();

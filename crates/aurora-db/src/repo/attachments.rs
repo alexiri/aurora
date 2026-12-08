@@ -49,6 +49,9 @@ pub struct NewAttachment<'a> {
     pub blob_key: &'a str,
     pub caption: Option<&'a str>,
     pub created_by_user_id: Option<Uuid>,
+    /// (FIX-368) For a copy that came with a peer task's report: the task, and the words naming
+    /// its sender and the task (`peer_source`).
+    pub peer: Option<(Uuid, &'a str)>,
 }
 
 pub async fn insert(
@@ -58,8 +61,8 @@ pub async fn insert(
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "INSERT INTO attachments (id, workspace_id, conversation_id, turn_id, direction, status,
             filename, content_type, size_bytes, sha256, blob_backend, blob_key, caption,
-            created_by_user_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+            created_by_user_id, from_peer, peer_task_id, peer_source)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
          RETURNING {COLS}"
     )))
     .bind(n.id)
@@ -76,6 +79,9 @@ pub async fn insert(
     .bind(n.blob_key)
     .bind(n.caption)
     .bind(n.created_by_user_id)
+    .bind(n.peer.is_some())
+    .bind(n.peer.map(|(task, _)| task))
+    .bind(n.peer.map(|(_, source)| source))
     .fetch_one(exec)
     .await?)
 }
@@ -131,8 +137,27 @@ pub async fn out_usage(
     .await?)
 }
 
+/// (FIX-368) The file sent (`out`) from `conversation`, held `FOR SHARE` until the transaction
+/// ends: a purge under way is waited for and seen, and one arriving later waits. Any other row
+/// is neither returned nor locked.
+pub async fn get_sent_for_share(
+    exec: impl PgExecutor<'_>,
+    id: Uuid,
+    conversation: Uuid,
+) -> Result<Option<AttachmentRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM attachments
+          WHERE id = $1 AND conversation_id = $2 AND direction = 'out' FOR SHARE"
+    )))
+    .bind(id)
+    .bind(conversation)
+    .fetch_optional(exec)
+    .await?)
+}
+
 /// Delete up to `limit` `pending` rows older than `ttl_secs` (row-claiming, so a concurrent bind
-/// loses cleanly) and return their `(blob_backend, blob_key)` for blob removal.
+/// loses cleanly) and return their `(blob_backend, blob_key)` for blob removal. Peer-task copies
+/// wait for their turn however long that takes (FIX-368).
 pub async fn delete_expired_pending(
     exec: impl PgExecutor<'_>,
     ttl_secs: f64,
@@ -141,7 +166,7 @@ pub async fn delete_expired_pending(
     Ok(sqlx::query_as(
         "DELETE FROM attachments WHERE id IN (
              SELECT id FROM attachments
-             WHERE status = 'pending' AND direction = 'in'
+             WHERE status = 'pending' AND direction = 'in' AND NOT from_peer
                AND created_at < now() - make_interval(secs => $1)
              ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED)
          RETURNING blob_backend, blob_key",
@@ -324,8 +349,8 @@ pub async fn purge_one(
     .await?)
 }
 
-/// Purge up to `limit` bound attachments of `org` older than `days` (`purge_reason =
-/// retention`). `SKIP LOCKED` keeps concurrent sweeps disjoint.
+/// Purge up to `limit` bound attachments of `org` older than `days`, and peer-task copies still
+/// waiting for a turn, which no pending sweep removes (FIX-368) (`purge_reason = retention`). `SKIP LOCKED` keeps concurrent sweeps disjoint.
 pub async fn purge_expired(
     conn: &mut PgConnection,
     org: Uuid,
@@ -335,7 +360,8 @@ pub async fn purge_expired(
     Ok(sqlx::query_as(
         "WITH c AS (SELECT a.id, a.size_bytes, a.blob_backend, a.blob_key
                       FROM attachments a JOIN workspaces w ON w.id = a.workspace_id
-                     WHERE w.org_id = $1 AND a.purged_at IS NULL AND a.status = 'bound'
+                     WHERE w.org_id = $1 AND a.purged_at IS NULL
+                       AND (a.status = 'bound' OR (a.from_peer AND a.status = 'pending'))
                        AND a.created_at < now() - make_interval(days => $2::int)
                      ORDER BY a.created_at, a.id LIMIT $3 FOR UPDATE OF a SKIP LOCKED),
               u AS (UPDATE attachments a SET purged_at = now(), purge_reason = 'retention',

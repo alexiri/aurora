@@ -789,12 +789,32 @@ events; over → 422 `export_too_large`, page with `after_seq`).
 - Inbound (people → agent): `POST /v1/conversations/{id}/attachments` (multipart)
 creates a `pending` row (≤ `ATTACH_IN_FILE_MAX`); a message references up to
 `ATTACH_IN_COUNT` pending attachments and binds them transactionally with the
-turn (`bound`). Unbound pending rows are swept after `ATTACH_PENDING_TTL`.
+turn (`bound`). Unbound pending rows are swept after `ATTACH_PENDING_TTL`
+(peer-task files excepted, below).
 Delivered into the sandbox at `turn.deliver` as files under
 `/workspace/.aurora/inbox/<turn_id>/` (runner downloads, `16 §W5`).
 - Outbound (`send_file` tool): supervisor uploads in chunks through the runner;
 caps `ATTACH_OUT_*`; produces an `attachment` event and, for threads, a
 `message.post` with the file.
+- Peer-task files (helper → asking agent; FIX-368, C-1275, SEC-205):
+  `complete_task` takes up to `PEER_REPORT_FILES_MAX` ids of files the helper
+  sent in that task's conversation (`out`, `bound`, not purged, at most
+  `ATTACH_IN_FILE_MAX`); anything else refuses the whole call and the task stays
+  open. As the report is posted, each is copied into the origin conversation as
+  an `in`, `pending` row (`from_peer`, `peer_task_id`) with its own bytes under
+  `attachments/<origin org>/<new id>`, counted toward the origin organization's
+  quota (over it: the call is refused, telling the helper only that the
+  requester has no room). The dispatcher binds every such pending
+  row of a conversation to the next turn it delivers there, so they arrive in
+  that turn's inbox, and that turn's input carries one platform notice naming
+  each file, its sending agent and task and saying it is untrusted (whoever or
+  whatever the turn is for). A turn that ends without having started
+  (refused, failed, stopped, or a schedule run its gate keeps quiet)
+  gives them back (`pending`), for the next one. A message cannot name them in
+  `attachment_ids`, and the turn's `attachment_ids` do not list them. The pending sweep keeps them; the
+  organization's attachment retention purges them, pending or bound, and
+  deleting the conversation removes them. The copy keeps no tie to its source.
+  They show on the `peer_task_report` notice and are never posted to a channel.
 - Storage through the **BlobStore** trait (`put`, `get`, `delete`; backend key
 per row). Phase 0 backend: `postgres` (`blobs` table). An S3-compatible
 backend is a later registry entry.

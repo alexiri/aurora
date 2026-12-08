@@ -7,6 +7,7 @@ import { personName } from "@/lib/workspace-name";
 import { activeTurnId, type TranscriptState } from "@/lib/chat/transcript";
 
 import { AccessRequestCard } from "./access-request-card";
+import { AttachmentCard } from "./attachments";
 import { JumpToLatest } from "./jump-to-latest";
 import { MessageGroup, StreamingBubble } from "./message-group";
 import { PEER_DECIDED_CODE, PEER_WAITING_CODE, PeerApprovalCard, PeerApprovalOutcome } from "./peer-approval-card";
@@ -14,6 +15,16 @@ import { BackgroundActivityNotice, ContinueNotice, NoWakeupNotice, RedactedRow, 
 import type { AgentIdent } from "./types";
 
 const s = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** The `files` of a `peer_task_report` notice; anything without an id is skipped. */
+function reportFiles(v: unknown): { id: string; filename: string; contentType: string; size?: number }[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((f: Record<string, unknown> | null) =>
+    f && s(f.attachment_id)
+      ? [{ id: s(f.attachment_id), filename: s(f.filename), contentType: s(f.content_type), size: typeof f.size_bytes === "number" ? f.size_bytes : undefined }]
+      : [],
+  );
+}
 
 /** (FIX-225, D-470) The system line of a follow-up or send-now event: what happened, in words, never a code. */
 function systemLine(type: string, p: Record<string, unknown>): string {
@@ -238,6 +249,22 @@ export function TranscriptView({
                 }
                 if (s(p.code) === PEER_DECIDED_CODE) {
                   return <PeerApprovalOutcome key={r.key} ev={r.ev} />;
+                }
+                // (FIX-368, C-1275) The files the other agent sent with its report, under its line.
+                const files = s(p.code) === "peer_task_report" ? reportFiles(p.files) : [];
+                if (files.length > 0) {
+                  return (
+                    <div key={r.key} className="flex min-w-0 flex-col items-center gap-2" data-testid="report-files">
+                      <SystemRow>{s(p.text)}</SystemRow>
+                      <ul className="flex max-w-chat-notice flex-wrap justify-center gap-2">
+                        {files.map((f) => (
+                          <li key={f.id} className="min-w-0 max-w-full">
+                            <AttachmentCard id={f.id} filename={f.filename} contentType={f.contentType} size={f.size} purged={state.purged?.[f.id]} />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
                 }
                 return <SystemRow key={r.key}>{s(p.text)}</SystemRow>;
               }
