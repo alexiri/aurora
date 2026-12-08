@@ -55,7 +55,7 @@ const COLS: &str = "turns.id, turns.conversation_id, turns.agent_id, turns.role,
     turns.send_now_requested_at, turns.error_code, turns.error_message, turns.usage, \
     turns.started_at, turns.finished_at, turns.created_at, \
     COALESCE((SELECT array_agg(a.id ORDER BY a.created_at, a.id) FROM attachments a \
-        WHERE a.turn_id = turns.id), '{}'::uuid[]) AS attachment_ids";
+        WHERE a.turn_id = turns.id AND NOT a.from_peer), '{}'::uuid[]) AS attachment_ids";
 
 const ACTIVE: &str = "('queued','dispatched','running')";
 
@@ -589,7 +589,7 @@ pub async fn bind_attachments(
     let done = sqlx::query(
         "UPDATE attachments SET turn_id = $3, status = 'bound', updated_at = now()
          WHERE id = ANY($1) AND conversation_id = $2 AND direction = 'in' AND status = 'pending'
-           AND turn_id IS NULL AND purged_at IS NULL",
+           AND turn_id IS NULL AND purged_at IS NULL AND NOT from_peer",
     )
     .bind(ids)
     .bind(conversation_id)
@@ -597,6 +597,26 @@ pub async fn bind_attachments(
     .execute(&mut *conn)
     .await?;
     Ok(done.rows_affected())
+}
+
+/// (FIX-368) Bind the files that came with peer task reports and wait in this conversation to the
+/// turn being delivered. The dispatcher's alone: a queued follow-up row never hands its files to
+/// the turn it becomes.
+pub async fn bind_peer_files(
+    conn: &mut PgConnection,
+    conversation_id: Uuid,
+    turn_id: Uuid,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE attachments SET turn_id = $2, status = 'bound', updated_at = now()
+         WHERE conversation_id = $1 AND from_peer AND direction = 'in' AND status = 'pending'
+           AND purged_at IS NULL",
+    )
+    .bind(conversation_id)
+    .bind(turn_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// The turn a promoted follow-up became: the `turn_id` of the durable `turn.queued` event whose

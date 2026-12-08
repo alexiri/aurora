@@ -3,6 +3,7 @@
 //! and the hourly pending sweep.
 pub mod blob;
 pub mod dto;
+pub mod peer;
 pub mod quota;
 mod routes;
 pub mod runner;

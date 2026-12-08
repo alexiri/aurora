@@ -131,8 +131,23 @@ pub async fn out_usage(
     .await?)
 }
 
+/// (FIX-368) Mark a `pending` row as a copy that came with `peer_task`'s report.
+pub async fn mark_from_peer(
+    exec: impl PgExecutor<'_>,
+    id: Uuid,
+    peer_task: Uuid,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE attachments SET from_peer = true, peer_task_id = $2 WHERE id = $1")
+        .bind(id)
+        .bind(peer_task)
+        .execute(exec)
+        .await?;
+    Ok(())
+}
+
 /// Delete up to `limit` `pending` rows older than `ttl_secs` (row-claiming, so a concurrent bind
-/// loses cleanly) and return their `(blob_backend, blob_key)` for blob removal.
+/// loses cleanly) and return their `(blob_backend, blob_key)` for blob removal. Peer-task copies
+/// wait for their turn however long that takes (FIX-368).
 pub async fn delete_expired_pending(
     exec: impl PgExecutor<'_>,
     ttl_secs: f64,
@@ -141,7 +156,7 @@ pub async fn delete_expired_pending(
     Ok(sqlx::query_as(
         "DELETE FROM attachments WHERE id IN (
              SELECT id FROM attachments
-             WHERE status = 'pending' AND direction = 'in'
+             WHERE status = 'pending' AND direction = 'in' AND NOT from_peer
                AND created_at < now() - make_interval(secs => $1)
              ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED)
          RETURNING blob_backend, blob_key",
@@ -324,8 +339,8 @@ pub async fn purge_one(
     .await?)
 }
 
-/// Purge up to `limit` bound attachments of `org` older than `days` (`purge_reason =
-/// retention`). `SKIP LOCKED` keeps concurrent sweeps disjoint.
+/// Purge up to `limit` bound attachments of `org` older than `days`, and peer-task copies still
+/// waiting for a turn, which no pending sweep removes (FIX-368) (`purge_reason = retention`). `SKIP LOCKED` keeps concurrent sweeps disjoint.
 pub async fn purge_expired(
     conn: &mut PgConnection,
     org: Uuid,
@@ -335,7 +350,8 @@ pub async fn purge_expired(
     Ok(sqlx::query_as(
         "WITH c AS (SELECT a.id, a.size_bytes, a.blob_backend, a.blob_key
                       FROM attachments a JOIN workspaces w ON w.id = a.workspace_id
-                     WHERE w.org_id = $1 AND a.purged_at IS NULL AND a.status = 'bound'
+                     WHERE w.org_id = $1 AND a.purged_at IS NULL
+                       AND (a.status = 'bound' OR (a.from_peer AND a.status = 'pending'))
                        AND a.created_at < now() - make_interval(days => $2::int)
                      ORDER BY a.created_at, a.id LIMIT $3 FOR UPDATE OF a SKIP LOCKED),
               u AS (UPDATE attachments a SET purged_at = now(), purge_reason = 'retention',

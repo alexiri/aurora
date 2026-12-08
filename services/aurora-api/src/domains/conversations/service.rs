@@ -700,8 +700,8 @@ pub async fn events(
     })
 }
 
-/// The purged attachments among those the page's events reference (`attachment` events and
-/// `turn.queued.attachments`).
+/// The purged attachments among those the page's events reference (`attachment` events,
+/// `turn.queued.attachments` and the `files` of a peer task report notice).
 async fn purged_attachments_of(
     state: &AppState,
     conversation: Uuid,
@@ -716,6 +716,11 @@ async fn purged_attachments_of(
     for e in items {
         match e.ty.as_str() {
             "attachment" => push(&e.payload["attachment_id"]),
+            "notice" => {
+                if let Some(list) = e.payload["files"].as_array() {
+                    list.iter().for_each(|f| push(&f["attachment_id"]));
+                }
+            }
             "turn.queued" => {
                 if let Some(list) = e.payload["attachments"].as_array() {
                     list.iter().for_each(&mut push);

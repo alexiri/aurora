@@ -392,6 +392,8 @@ async fn arm6_dispatch(
                 .push((recalled.memories, turn.conversation_id));
         }
         let snippets = recalled.snippets;
+        // (FIX-368) Files that came with a peer task's report go to the next turn delivered here.
+        aurora_db::repo::turns::bind_peer_files(tx, turn.conversation_id, turn.id).await?;
         let attachments: Vec<AttachmentRef> = hosted::turn_attachments(tx, turn.id)
             .await?
             .into_iter()

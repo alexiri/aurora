@@ -484,6 +484,8 @@ pub const PEER_TASK_WAKES_MAX: i32 = 20;
 /// (FIX-288, D-509) Tasks in one delegation chain (A → B is one, B → C two): a message that
 /// would open one more is refused. Also bounds the walk up a chain.
 pub const PEER_CHAIN_DEPTH_MAX: i32 = 8;
+/// (FIX-368, D-588) Files a helper may send with one peer task report.
+pub const PEER_REPORT_FILES_MAX: usize = 5;
 /// pending action approvals expire after this (docs/03 `action_approvals.expires_at`: 24 h).
 pub const ACTION_APPROVAL_TTL: Duration = Duration::from_secs(86400);
 pub const SESSION_IDLE: Duration = Duration::from_secs(1209600);
@@ -1058,6 +1060,7 @@ mod tests {
         assert_eq!(APPROVAL_TIMEOUT, Duration::from_secs(300));
         assert_eq!(SESSION_ABSOLUTE, Duration::from_secs(2_592_000));
         assert_eq!(ATTACH_OUT_DAILY_PER_CONVERSATION, 209_715_200);
+        assert_eq!(PEER_REPORT_FILES_MAX, 5);
         assert_eq!(CONDITION_BODY_BUFFER, 262_144);
         assert_eq!(SKILL_BODY_MAX, 48_000);
         assert_eq!(SKILL_TOTAL_MAX, 300_000);

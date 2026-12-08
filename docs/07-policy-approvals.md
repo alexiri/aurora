@@ -1365,7 +1365,9 @@ requires it). Unknown key at decide time → 500 and a logged error (fail loud).
     direction and the side policies above; a link grants no access to the
     peer's workspace, conversations, tools, files or credentials (the peer task
     runs in the peer's own conversation, under the peer's own grants and
-    policy).
+    policy). What a link carries back is the report **and the files the helper
+    chose to send with it** (`complete_task` `files`, `10 §Attachments`,
+    SEC-205): copies of files it sent with `send_file` in that task.
   - `agent_link.create`, `agent_link.direction` and `agent_link.delete` are
     security-critical audit rows written in the change's transaction.
 - **Peer task**: opened by `message_agent` when the sending turn has a person as
@@ -1552,7 +1554,8 @@ below holds, at link creation and at **every** task step; whatever they do not a
   and no organization) when a direction it would allow breaks it, and is paused (both directions) when a change makes one
   break it; narrowing the direction to the flows that pass resumes it at once.
 - **What crosses.** The receiver works under its own organization's governance, grants, egress and approvals. The sender
-  gets the task's report and the messages inside the task; nothing else of the other side (no conversations, files, tools,
+  gets the task's report, the files the receiver chose to send with it (they cross when the report does, under the same
+  check; SEC-205) and the messages inside the task; nothing else of the other side (no conversations, other files, tools,
   credentials or memory). An approval raised in the receiver's task appears in the requester's origin conversation with the
   FIX-252 redaction and **names the receiving organization**; Approve and Deny stay `can_approve` in that organization.
   Chains: every hop must pass the check; the depth limit is unchanged. An approval's notices and channel card climb the
