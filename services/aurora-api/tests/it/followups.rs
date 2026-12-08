@@ -1147,3 +1147,204 @@ async fn a_steered_platform_follow_up_says_where_it_was_written() {
     // What is stored is what the person wrote.
     assert_eq!(w.row(f).await.1, "and this line too");
 }
+
+// ---- FIX-369: the files of a follow-up reach the agent with its text --------------------------
+
+const NOTES: &[u8] = b"the quarterly numbers";
+
+impl W {
+    async fn upload(&self, conv: Uuid, name: &str) -> Uuid {
+        let (ct, body) = crate::attachments::multipart("file", name, "text/plain", NOTES);
+        let (s, _, v) = crate::attachments::raw(
+            &self.r.h,
+            Method::POST,
+            &format!("/v1/conversations/{conv}/attachments"),
+            &[
+                ("cookie", &self.a.cookie),
+                ("origin", ORIGIN),
+                ("content-type", &ct),
+            ],
+            body,
+        )
+        .await;
+        let v: Value = serde_json::from_slice(&v).unwrap();
+        assert_eq!(s, 201, "{v}");
+        v["id"].as_str().unwrap().parse().unwrap()
+    }
+
+    /// `a` sends a message with one file while the turn runs. Returns (follow-up, file).
+    async fn followup_with_file(&self, text: &str) -> (Uuid, Uuid) {
+        let att = self.upload(self.conv, "numbers.txt").await;
+        let (s, v) = self
+            .call(
+                &self.a,
+                Method::POST,
+                &format!("/v1/conversations/{}/messages", self.conv),
+                Some(json!({"text": text, "attachment_ids": [att]})),
+            )
+            .await;
+        assert_eq!(s, 202, "{v}");
+        assert_eq!(v["followup"]["status"], "joining", "{v}");
+        (v["followup"]["id"].as_str().unwrap().parse().unwrap(), att)
+    }
+
+    /// The runner downloads `att`: status and bytes.
+    async fn fetch(&self, att: Uuid) -> (u16, Vec<u8>) {
+        let (s, _, b) = crate::attachments::raw(
+            &self.r.h,
+            Method::GET,
+            &format!("/v1/runner/attachments/{att}"),
+            &[
+                ("authorization", &bearer(&self.r.tok)),
+                ("x-aurora-replica", &self.r.rep.to_string()),
+            ],
+            vec![],
+        )
+        .await;
+        (s, b)
+    }
+
+    async fn turn_of(&self, att: Uuid) -> Option<Uuid> {
+        sqlx::query_scalar("SELECT turn_id FROM attachments WHERE id = $1")
+            .bind(att)
+            .fetch_one(self.r.h.pool())
+            .await
+            .unwrap()
+    }
+}
+
+fn listed(att: Uuid) -> Value {
+    json!([{"attachment_id": att, "filename": "numbers.txt", "size": NOTES.len()}])
+}
+
+#[tokio::test]
+async fn a_follow_up_file_goes_with_the_promoted_turn() {
+    for (text, delivered) in [("see this", "see this"), ("", "(sent 1 file)")] {
+        let w = world(false).await;
+        let (_, att) = w.followup_with_file(text).await;
+        w.finish().await;
+        let d = w.r.deliver().await;
+        assert_eq!(d["attachments"], listed(att), "{d}");
+        assert_eq!(delivered_text(&d), delivered);
+        assert_eq!(w.fetch(att).await, (200, NOTES.to_vec()));
+    }
+}
+
+#[tokio::test]
+async fn a_steered_follow_up_file_goes_with_the_message_into_the_running_turn() {
+    let w = world(false).await;
+    let (f, att) = w.followup_with_file("see this").await;
+    w.steer(&w.a, f).await;
+    let items = w.steered().await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["turn_id"], json!(w.turn));
+    assert_eq!(items[0]["attachments"], listed(att), "{}", items[0]);
+    assert_eq!(w.fetch(att).await, (200, NOTES.to_vec()));
+    // Joined: the file stays with the turn that got it.
+    w.r.report(
+        &w.lv,
+        json!({"kind": "turn.events", "turn_id": w.turn,
+               "events": [ev(1, "message.joined", json!({"followup_id": f}))]}),
+    )
+    .await;
+    assert_eq!(w.row(f).await.0, "joined");
+    w.finish().await;
+    assert_eq!(w.turn_of(att).await, Some(w.turn));
+    assert_eq!(w.promoted_turns().await, 0);
+}
+
+#[tokio::test]
+async fn a_failed_steer_keeps_the_file_for_the_next_turn() {
+    for reason in ["missed", "refused"] {
+        let w = world(false).await;
+        let (f, att) = w.followup_with_file("see this").await;
+        w.steer(&w.a, f).await;
+        assert_eq!(w.steered().await.len(), 1);
+        w.r.report(
+            &w.lv,
+            json!({"kind": "steer.result", "followup_id": f, "outcome": reason}),
+        )
+        .await;
+        // The message waits again, with its file.
+        assert_eq!(w.turn_of(att).await, Some(f));
+        // (a follow-up may be edited to no text only while it has files)
+        let (s, v) = w.edit(&w.a, f, "").await;
+        assert_eq!(s, 200, "{v}");
+        w.finish().await;
+        let d = w.r.deliver().await;
+        assert_eq!(d["attachments"], listed(att), "{d}");
+        assert_eq!(delivered_text(&d), "(sent 1 file)");
+        assert_eq!(w.fetch(att).await, (200, NOTES.to_vec()));
+    }
+}
+
+#[tokio::test]
+async fn a_steer_still_unanswered_when_the_turn_ends_takes_the_file_to_the_next_turn() {
+    let w = world(false).await;
+    let (f, att) = w.followup_with_file("see this").await;
+    w.steer(&w.a, f).await;
+    assert_eq!(w.steered().await.len(), 1);
+    w.finish().await;
+    assert_eq!(w.row(f).await.0, "promoted");
+    let d = w.r.deliver().await;
+    assert_eq!(d["attachments"], listed(att), "{d}");
+    assert_eq!(w.fetch(att).await, (200, NOTES.to_vec()));
+}
+
+#[tokio::test]
+async fn a_follow_up_file_never_moves_to_a_turn_of_another_conversation() {
+    let w = world(false).await;
+    let (f, att) = w.followup_with_file("see this").await;
+    // A second conversation of the same agent, with its own turn.
+    let (_, key) = w.r.h.api_key(w.a.id, w.r.org, Some(w.r.ws), false).await;
+    let (s, _, v) =
+        w.r.h
+            .send(
+                Method::POST,
+                &format!("/v1/agents/{}/conversations", w.lv.agent),
+                &[("authorization", &bearer(&key)), ("origin", ORIGIN)],
+                Some(json!({"external_ref": "fup-other"})),
+            )
+            .await;
+    assert_eq!(s, 201, "{v}");
+    let other: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+    let v = w.r.say(other, "go").await;
+    let other_turn: Uuid = v["turn"]["id"].as_str().unwrap().parse().unwrap();
+    let mut conn = w.r.h.pool().acquire().await.unwrap();
+    let moved = turns::hand_followup_files(&mut conn, f, other_turn)
+        .await
+        .unwrap();
+    assert!(moved.is_empty());
+    assert_eq!(w.turn_of(att).await, Some(f));
+    // Its own running turn takes it.
+    let moved = turns::hand_followup_files(&mut conn, f, w.turn)
+        .await
+        .unwrap();
+    assert_eq!(moved.len(), 1);
+    assert_eq!(w.turn_of(att).await, Some(w.turn));
+}
+
+#[tokio::test]
+async fn two_follow_ups_each_keep_their_own_file_across_two_promotions() {
+    let w = world(false).await;
+    let (f1, a1) = w.followup_with_file("one").await;
+    let (f2, a2) = w.followup_with_file("two").await;
+    w.steer(&w.a, f1).await;
+    w.steer(&w.a, f2).await;
+    assert_eq!(w.steered().await.len(), 2);
+    w.finish().await;
+    let d = w.r.deliver().await;
+    assert_eq!(d["attachments"], listed(a1), "{d}");
+    let next = d["turn_id"].as_str().unwrap().to_owned();
+    // The second one waits behind the first and still holds its own file.
+    assert_eq!(w.turn_of(a2).await, Some(f2));
+    w.r.report(&w.lv, json!({"kind": "turn.started", "turn_id": next}))
+        .await;
+    w.r.report(
+        &w.lv,
+        json!({"kind": "turn.result", "turn_id": next, "status": "done"}),
+    )
+    .await;
+    let d = w.r.deliver().await;
+    assert_eq!(d["attachments"], listed(a2), "{d}");
+}

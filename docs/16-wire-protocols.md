@@ -91,7 +91,7 @@ It is never forwarded to the supervisor or the sandbox. Additive: an older runne
 | `sandbox.stop` | `{ reason: "idle"|"cap"|"evict"|"restart"|"delete"|"failure", grace_secs }` |
 | `home.sync` | `{ generation, part_index, part_count, part: HomeSyncPart }` |
 | `turn.deliver` | `{ conversation_id, turn_id, session: { resume_ref?, epoch }, model: ModelChoice, context_credential: "auc_…", input: TurnInput, attachments: [{ attachment_id, filename, size }], gate?: { command, timeout_secs } }` |
-| `turn.message` | `{ turn_id, followup_id, text, speaker_label }` |
+| `turn.message` | `{ turn_id, followup_id, text, speaker_label, attachments?: [{ attachment_id, filename, size }] }` (FIX-369, C-1276: absent when empty; at most `ATTACH_IN_COUNT`; the runner streams them as `file.in` frames under `turn_id` before the frame, as for `turn.deliver`) |
 | `turn.send_now` | `{ turn_id }` |
 | `turn.abort` | `{ turn_id }` |
 | `turn.notice` | `{ turn_id, text }` (platform notice steered into the live run, e.g. ceiling warning) |

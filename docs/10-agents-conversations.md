@@ -793,6 +793,13 @@ turn (`bound`). Unbound pending rows are swept after `ATTACH_PENDING_TTL`
 (peer-task files excepted, below).
 Delivered into the sandbox at `turn.deliver` as files under
 `/workspace/.aurora/inbox/<turn_id>/` (runner downloads, `16 §W5`).
+- A follow-up's files go with its text, by every path (FIX-369, D-589, C-1276).
+  They are bound to the follow-up and move, only within its conversation, to the
+  turn that receives the text: the turn it is promoted to, or, when it is
+  steered, the running turn, whose inbox they join (`turn.message.attachments`;
+  the steered text lists their paths as a delivered turn does). A steer that is
+  missed, refused or still unconfirmed when the turn ends gives them back to the
+  follow-up. A joined follow-up's files stay with the running turn.
 - Outbound (`send_file` tool): supervisor uploads in chunks through the runner;
 caps `ATTACH_OUT_*`; produces an `attachment` event and, for threads, a
 `message.post` with the file.

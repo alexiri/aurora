@@ -378,7 +378,9 @@ async fn steer_is_always_refused_and_a_second_turn_while_running_is_an_error() {
         s.steer(SteerInput {
             followup_id: Uuid::now_v7(),
             text: "x".into(),
-            speaker_label: String::new()
+            speaker_label: String::new(),
+            attachment_paths: vec![],
+            notices: vec![],
         })
         .await
         .unwrap(),

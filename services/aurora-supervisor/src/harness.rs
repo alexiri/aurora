@@ -113,6 +113,9 @@ pub struct SteerInput {
     pub followup_id: Uuid,
     pub text: String,
     pub speaker_label: String,
+    pub attachment_paths: Vec<PathBuf>,
+    /// One line per file of the message that could not be delivered.
+    pub notices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

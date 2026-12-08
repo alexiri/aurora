@@ -613,6 +613,10 @@ pub struct TurnMessage {
     pub followup_id: Uuid,
     pub text: String,
     pub speaker_label: String,
+    /// The files sent with the message. They arrive in the running turn's inbox, ahead of this
+    /// frame.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1260,17 +1264,29 @@ fn validate_turn_input(i: &TurnInput) -> Result<(), ValidationError> {
     Ok(())
 }
 
+fn validate_attachments(list: &[AttachmentRef]) -> Result<(), ValidationError> {
+    check_max("attachments", list.len(), MAX_TURN_ATTACHMENTS)?;
+    for a in list {
+        check_max(
+            "attachments[].size",
+            a.size as usize,
+            limits::ATTACH_IN_FILE_MAX as usize,
+        )?;
+    }
+    Ok(())
+}
+
+impl Validate for TurnMessage {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_chars("text", &self.text, MAX_TURN_TEXT)?;
+        validate_attachments(&self.attachments)
+    }
+}
+
 impl Validate for TurnDeliver {
     fn validate(&self) -> Result<(), ValidationError> {
         validate_turn_input(&self.input)?;
-        check_max("attachments", self.attachments.len(), MAX_TURN_ATTACHMENTS)?;
-        for a in &self.attachments {
-            check_max(
-                "attachments[].size",
-                a.size as usize,
-                limits::ATTACH_IN_FILE_MAX as usize,
-            )?;
-        }
+        validate_attachments(&self.attachments)?;
         if let Some(g) = &self.gate {
             check_max(
                 "gate.timeout_secs",
@@ -1299,7 +1315,7 @@ impl Validate for WorkItemBody {
         match self {
             Self::HomeSync(v) => v.validate(),
             Self::TurnDeliver(v) => v.validate(),
-            Self::TurnMessage(v) => check_chars("text", &v.text, MAX_TURN_TEXT),
+            Self::TurnMessage(v) => v.validate(),
             Self::TurnNotice(v) => check_chars("text", &v.text, MAX_TURN_TEXT),
             _ => Ok(()),
         }

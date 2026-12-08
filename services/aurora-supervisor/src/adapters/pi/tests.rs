@@ -86,6 +86,8 @@ fn steer(text: &str) -> SteerInput {
         followup_id: Uuid::now_v7(),
         text: text.into(),
         speaker_label: String::new(),
+        attachment_paths: vec![],
+        notices: vec![],
     }
 }
 
@@ -270,6 +272,8 @@ async fn a_steer_during_a_run_is_queued_and_joins_when_pi_takes_it_into_the_tran
         followup_id: Uuid::now_v7(),
         text: "more".into(),
         speaker_label: "Ann".into(),
+        attachment_paths: vec![],
+        notices: vec![],
     };
     let id = input.followup_id;
     let steering = tokio::spawn({

@@ -222,6 +222,8 @@ async fn suite_with(
                 followup_id: Uuid::now_v7(),
                 text: "late".into(),
                 speaker_label: String::new(),
+                attachment_paths: vec![],
+                notices: vec![],
             })
             .await
             .unwrap();
@@ -232,6 +234,8 @@ async fn suite_with(
             followup_id: Uuid::now_v7(),
             text: "late".into(),
             speaker_label: String::new(),
+            attachment_paths: vec![],
+            notices: vec![],
         })
         .await
         .unwrap();
@@ -305,6 +309,8 @@ async fn suite_with(
                     followup_id: id,
                     text: "more".into(),
                     speaker_label: String::new(),
+                    attachment_paths: vec![],
+                    notices: vec![],
                 })
                 .await
                 .unwrap();
@@ -333,6 +339,8 @@ async fn suite_with(
                     followup_id: Uuid::now_v7(),
                     text: "m".into(),
                     speaker_label: String::new(),
+                    attachment_paths: vec![],
+                    notices: vec![],
                 })
                 .await
                 .unwrap();
@@ -513,6 +521,8 @@ async fn claude_code_steer_reaches_the_model_at_the_next_tool_boundary_and_the_r
                 followup_id: id,
                 text: "STEER-MARKER please also say hi".into(),
                 speaker_label: "Ann".into(),
+                attachment_paths: vec![],
+                notices: vec![],
             })
             .await
             .unwrap();
@@ -1911,6 +1921,8 @@ async fn a_steer_during_a_run_is_refused_and_never_reaches_the_model(
                 followup_id: Uuid::now_v7(),
                 text: "STEER-MARKER".into(),
                 speaker_label: String::new(),
+                attachment_paths: vec![],
+                notices: vec![],
             })
             .await
             .unwrap();

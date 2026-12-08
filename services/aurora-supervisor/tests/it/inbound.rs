@@ -224,9 +224,11 @@ async fn per_turn_attachment_count_is_capped() {
 
 type Seen = Arc<Mutex<Vec<TurnInput>>>;
 
-/// FakeHarness that records every `TurnInput` it is given.
-struct Recording(Seen);
-struct RecordingSession(Box<dyn HarnessSession>, Seen);
+type Steers = Arc<Mutex<Vec<SteerInput>>>;
+
+/// FakeHarness that records every `TurnInput` and `SteerInput` it is given.
+struct Recording(Seen, Steers);
+struct RecordingSession(Box<dyn HarnessSession>, Seen, Steers);
 
 #[async_trait]
 impl HarnessAdapter for Recording {
@@ -244,7 +246,11 @@ impl HarnessAdapter for Recording {
         opts: SessionOptions,
     ) -> Result<Box<dyn HarnessSession>, HarnessError> {
         let s = FakeHarness.start_session(opts).await?;
-        Ok(Box::new(RecordingSession(s, self.0.clone())))
+        Ok(Box::new(RecordingSession(
+            s,
+            self.0.clone(),
+            self.1.clone(),
+        )))
     }
     async fn purge_session(
         &self,
@@ -265,6 +271,7 @@ impl HarnessSession for RecordingSession {
         self.0.run_turn(input).await
     }
     async fn steer(&mut self, input: SteerInput) -> Result<SteerAck, HarnessError> {
+        self.2.lock().unwrap().push(input.clone());
         self.0.steer(input).await
     }
     async fn background_running_tool(&mut self) -> Result<SendNowOutcome, HarnessError> {
@@ -282,6 +289,7 @@ struct Rig {
     to_sup: mpsc::Sender<RunnerToSupervisor>,
     from_sup: mpsc::Receiver<SupervisorToRunner>,
     seen: Seen,
+    steers: Steers,
     ws: PathBuf,
     sock: PathBuf,
 }
@@ -308,10 +316,11 @@ async fn rig_with(call_timeout: Duration) -> Rig {
     cfg.tools.registry = Some(crate::common::registry_with_this_process_as_harness(CONV));
     cfg.tools.call_timeout = call_timeout;
     let seen = Seen::default();
+    let steers = Steers::default();
     let sup = Supervisor::new(
         cfg,
         ChannelSender::from_mpsc(out_tx),
-        Arc::new(Recording(seen.clone())),
+        Arc::new(Recording(seen.clone(), steers.clone())),
         aurora_supervisor::streams::StreamsHandle::noop(),
         aurora_supervisor::pty::PtyHandle::noop(),
     );
@@ -320,6 +329,7 @@ async fn rig_with(call_timeout: Duration) -> Rig {
         to_sup: in_tx,
         from_sup: out_rx,
         seen,
+        steers,
         ws,
         sock,
     };
@@ -414,6 +424,38 @@ async fn turn_input_lists_only_the_files_that_exist_and_notes_the_rest() {
         assert!(!n.contains('\u{202e}') && !n.contains('\n'));
     }
     rig.next("turn.result").await;
+}
+
+#[tokio::test]
+async fn a_message_into_a_running_turn_lists_its_files_in_the_inbox() {
+    let mut rig = rig().await;
+    let turn = Uuid::now_v7();
+    rig.deliver(turn, "[[steer-accept]] [[sleep: 3s]]", &[])
+        .await;
+    rig.next("turn.started").await;
+    let (good, absent) = (att("notes.txt", 5), att("absent.png", 9));
+    for f in &frames(turn, &good, b"hello", 2) {
+        rig.file_in(f).await;
+    }
+    rig.send(
+        "turn.message",
+        json!({"turn_id": turn, "followup_id": Uuid::now_v7(), "text": "see this",
+               "speaker_label": "Ann", "attachments": [good, absent]}),
+    )
+    .await;
+    rig.next("turn.result").await;
+    let steer = rig.steers.lock().unwrap()[0].clone();
+    let path = rig.ws.join(format!(".aurora/inbox/{turn}/notes.txt"));
+    assert_eq!(fs::read(&path).unwrap(), b"hello");
+    let claude = aurora_supervisor::adapters::claude_code::config::render_steer(&steer);
+    let pi = aurora_supervisor::adapters::pi::config::render_steer(&steer);
+    assert_eq!(claude, pi);
+    assert!(
+        claude.contains(&format!("Attachments:\n- {}\n", path.display())),
+        "{claude}"
+    );
+    assert!(claude.contains("`absent.png`") && claude.contains("not received"));
+    assert!(claude.ends_with("Ann: see this"), "{claude}");
 }
 
 // -------------------------------------------------------------- send_file

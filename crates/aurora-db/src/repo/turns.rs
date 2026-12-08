@@ -5,6 +5,7 @@
 //! fence no longer holds (idempotent replays, I-25).
 
 use crate::DbError;
+use crate::repo::hosted::AttachmentMeta;
 use chrono::{DateTime, Utc};
 use sqlx::{Connection, PgConnection, PgExecutor};
 use uuid::Uuid;
@@ -501,7 +502,50 @@ pub async fn set_steer_error(
     if done.rows_affected() == 0 {
         return Ok(None);
     }
+    return_followup_files(conn, id).await?;
     get(conn, id).await
+}
+
+/// Move the files bound to a follow-up to the turn that receives its text: a turn of the same
+/// conversation and agent, else nothing moves. Returns the files moved, oldest first.
+pub async fn hand_followup_files(
+    conn: &mut PgConnection,
+    followup_id: Uuid,
+    turn_id: Uuid,
+) -> Result<Vec<AttachmentMeta>, DbError> {
+    Ok(sqlx::query_as(
+        "WITH moved AS (
+           UPDATE attachments a SET turn_id = t.id, updated_at = now()
+             FROM turns f JOIN turns t ON t.conversation_id = f.conversation_id
+                  AND t.agent_id = f.agent_id AND t.role = 'turn'
+            WHERE f.id = $1 AND f.role = 'followup' AND t.id = $2
+              AND a.turn_id = f.id AND a.conversation_id = f.conversation_id
+              AND a.direction = 'in' AND a.purged_at IS NULL AND NOT a.from_peer
+           RETURNING a.id, a.filename, a.size_bytes, a.created_at)
+         SELECT id, filename, size_bytes FROM moved ORDER BY created_at, id",
+    )
+    .bind(followup_id)
+    .bind(turn_id)
+    .fetch_all(conn)
+    .await?)
+}
+
+/// Take back the files a still `joining` follow-up handed to its running turn (the steer did not
+/// arrive). The message's own `turn.queued` event says which files are its.
+async fn return_followup_files(conn: &mut PgConnection, followup_id: Uuid) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE attachments a SET turn_id = f.id, updated_at = now()
+           FROM turns f JOIN transcript_events e ON e.conversation_id = f.conversation_id
+                AND e.turn_id = f.id AND e.type = 'turn.queued'
+          WHERE f.id = $1 AND f.role = 'followup' AND f.status = 'joining'
+            AND a.turn_id = f.parent_turn_id AND a.conversation_id = f.conversation_id
+            AND a.direction = 'in' AND NOT a.from_peer
+            AND (e.payload -> 'attachments') ? a.id::text",
+    )
+    .bind(followup_id)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// (C-1154) The conversation's `joining` follow-ups whose parent turn is still active, oldest
@@ -527,11 +571,13 @@ pub async fn waiting_of_conversation<'e, E: PgExecutor<'e>>(
 /// Promote a `joining` follow-up into a new `queued` turn (one promotion per follow-up, fenced by
 /// `promoted_at`). Returns the new turn, or `None` when already promoted/joined or when another
 /// turn became active meanwhile (then the follow-up is re-parented under that turn and stays
-/// `joining`).
+/// `joining`). Its files go to the new turn; a follow-up that stays `joining` keeps them.
 pub async fn promote_followup(
     conn: &mut PgConnection,
     followup_id: Uuid,
 ) -> Result<Option<TurnRow>, DbError> {
+    // A steer nobody confirmed leaves its files on the turn that is ending.
+    return_followup_files(&mut *conn, followup_id).await?;
     let mut sp = conn.begin().await?;
     let done = sqlx::query(
         "UPDATE turns SET status = 'promoted', promoted_at = now(), updated_at = now()
@@ -560,6 +606,9 @@ pub async fn promote_followup(
     };
     match insert(&mut sp, &n, "turn", "queued", None).await {
         Ok(row) => {
+            hand_followup_files(&mut sp, followup_id, row.id).await?;
+            // Re-read: the row's `attachment_ids` now has them.
+            let row = get(&mut *sp, row.id).await?.ok_or(DbError::NotFound)?;
             sp.commit().await?;
             Ok(Some(row))
         }

@@ -1422,7 +1422,10 @@ impl Supervisor {
         self.fail_turn(turn_id, code, Some(&e.message)).await;
     }
 
-    async fn steer(&self, m: TurnMessage) {
+    async fn steer(&mut self, m: TurnMessage) {
+        // The runner sent the message's `file.in` frames first, under the running turn; settle
+        // them even when the steer is refused.
+        let inbound = self.inbox.resolve(m.turn_id, &m.attachments).await;
         let refuse = SteerResult {
             followup_id: m.followup_id,
             outcome: SteerOutcome::Refused,
@@ -1441,6 +1444,8 @@ impl Supervisor {
                 followup_id: m.followup_id,
                 text: m.text,
                 speaker_label: m.speaker_label,
+                attachment_paths: inbound.paths,
+                notices: inbound.notices,
             })
             .await;
         if !matches!(ack, Ok(SteerAck::Accepted)) {
