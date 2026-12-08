@@ -105,7 +105,8 @@ Send it with `aurora-agent call grafana query_datasources --body @body.json --ou
 with `labels`). The script prints `# <refId> <status>` (and the error), then per frame a header and
 tab-separated rows, times in RFC 3339 UTC; `"$S" frames q.json` prints a saved answer. A field is
 `name{labels}`, then `[display name]` when the data source gives one. `--columns a,b,c` (`run`, `frames`)
-prints only those fields of documents.
+prints only those fields of documents. `# <refId>: no data: …` is not an error: read its hint before concluding
+there is no data.
 
 **Never quote a count from cut output.** Rows over `--max-rows` end in `... N more rows not shown (M in all)`:
 use M. A `terms` answer with exactly `size` buckets is a lower bound: "at least N", or raise `size`.

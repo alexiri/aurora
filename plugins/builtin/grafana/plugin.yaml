@@ -1,6 +1,6 @@
 package:
   id: grafana
-  version: 1.10.2
+  version: 1.10.3
   contract: 1
   min_core: 0.1.0
   publisher: aurora

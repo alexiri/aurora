@@ -92,6 +92,8 @@ These are separate permissions and are held for approval:
   `C`, that the routes require.)
   (1.10.2: the notes agents get say how to link to a dashboard, a panel or an alert rule. No tool or
   approval changes.)
+  (1.10.3: a query that matched nothing says so, and the OpenSearch notes say which aggregations return nothing.
+  No tool or approval changes.)
   A **delete** card shows the rule's title and group, read from Grafana when the deletion is held
   (since 1.10.0): one `GET` of that rule with the connection's own token. The package that comes with
   an Aurora release takes effect with the release; a copy installed from elsewhere waits for an

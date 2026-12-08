@@ -48,12 +48,15 @@ O="$SKILLS_DIR/grafana-opensearch/scripts/grafana-os"
 - `terms` `orderBy` is `_count`, `_key`, or the `id` of one of the query's metrics; other numbers are
   ignored (default: count, descending). Ordering by a metric id came back unordered once, correct on later
   runs: check the order of the rows.
-- `percentiles` under `terms` alone returns nulls (seen on one instance): add `--hist` as long as the window
-  (`grafana-os` notes it on stderr when `--hist` is left out).
+- `percentiles` under `terms` alone returns nulls (seen on one instance): add `--hist` as long as the window.
 - Columns named just `Value` differ only by display name (`<term> Count`, `<term> Sum bytes`): the script
-  uses it; `--wide` puts all series in one table.
+  uses it.
 - `cardinality` on an IP field returned 0 or null once: count `terms` buckets instead (`search.max_buckets`;
-  default `terms` size 500). `sum` of a missing field returns 0, not an error: check the field in a panel.
+  default `terms` size 500).
+- A `terms` or `histogram` on a field the index lacks gives no buckets and no error (`sum` of one gives 0):
+  take names from a document (`--raw 1`) or a panel; use `.keyword` only if the mapping or a panel shows it.
+- `filters` needs `"settings":{"filters":[{"query":…,"label":…}]}` (not an array or string) and a
+  `date_histogram` or `terms` listed after it; as the last bucket it returns no frames.
 - A large `terms` `size` with a fine `date_histogram` multiplies buckets: widen the interval or filter first.
 
 ## Reading log numbers
@@ -62,5 +65,3 @@ O="$SKILLS_DIR/grafana-opensearch/scripts/grafana-os"
   host's network metrics before reasoning about bandwidth.
 - Check the unit of a duration or size on one raw document first (`--raw 1`): response times are often
   microseconds.
-- A distinct count read from `terms` buckets is "at least N" when the buckets equal `size`: raise `size` or
-  use `cardinality`.

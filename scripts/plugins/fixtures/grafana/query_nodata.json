@@ -1,0 +1,6 @@
+{
+  "results": {
+    "A": {"status": 200},
+    "B": {"status": 200, "frames": [{"schema": {"refId": "B", "fields": [{"name": "Time", "type": "time"}, {"name": "Value", "type": "number"}]}, "data": {"values": [[], []]}}]}
+  }
+}
