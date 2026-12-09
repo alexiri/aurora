@@ -133,6 +133,11 @@ Worth knowing: `config.hosted.model_translation` (default `true`, an instance se
 use an AI key whose service speaks another API format than its program, at the cost of features such
 as prompt caching.
 
+Also: `config.hosted.home_idle_retention_days` (P6-LIM-8, D-593; default `30`, an instance setting
+and a movable key) removes an agent's computer files, the agent kept, once its computer has not
+started for that many days; `0` = never, otherwise 14–3650. It is on by default, so an upgrade turns
+it on (`15 §Upgrades`); pin `0` to keep today's behaviour.
+
 ## Instance settings and Helm locks (phase 5, SET-1, D-195(c), D-236..D-238)
 
 Not built yet (SET-1 and the section briefs SET-2..SET-5, FIX-124). From then on most of the

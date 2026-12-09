@@ -19,7 +19,7 @@ use aurora_protocol::runner::{
 };
 use aurora_runner::api::{ApiClient, RetryPolicy};
 use aurora_runner::backend::{
-    Backend, BackendError, HoldCallback, ManagedObject, ObjectKind, StartRequest,
+    Backend, BackendError, HoldCallback, HomeOutcome, ManagedObject, ObjectKind, StartRequest,
 };
 use aurora_runner::backends::fake::FakeBackend;
 use aurora_runner::backends::kubernetes::{KubernetesBackend, KubernetesSettings, PodConfig};
@@ -2091,4 +2091,121 @@ async fn missing_in_cluster_config_is_a_clear_startup_error() {
         Err(e) => e,
     };
     assert!(err.contains("in-cluster"), "{err}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// (P6-LIM-8, C-1277, SEC-206) `delete_home`: an explicit order, and the guards the runner keeps.
+// ---------------------------------------------------------------------------------------------
+
+fn own_claim(fake: &Fake, sbx: Uuid) -> String {
+    let home = format!("home-{sbx}");
+    fake.put(
+        "persistentvolumeclaims",
+        &home,
+        json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+               "metadata": {"name": home, "labels": {
+                   "aurora.managed": "true", "aurora.sandbox": sbx.to_string()}},
+               "spec": {}, "status": {"phase": "Bound"}}),
+    );
+    home
+}
+
+/// The sandbox's own claim goes once no Pod of it exists, and only it.
+#[tokio::test]
+async fn delete_home_removes_the_sandboxs_own_claim_and_nothing_else() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let (sbx, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let home = own_claim(&fake, sbx);
+    let other_home = own_claim(&fake, other);
+    let done = b.delete_home(sbx, &home).await.unwrap();
+    assert_eq!(done.outcome, HomeOutcome::Deleted);
+    assert!(fake.get("persistentvolumeclaims", &home).is_none());
+    assert!(
+        fake.get("persistentvolumeclaims", &other_home).is_some(),
+        "another sandbox's claim is untouched"
+    );
+}
+
+/// SEC-206 (3): a Pod of the sandbox, in any state, refuses; nothing is deleted.
+#[tokio::test]
+async fn delete_home_refuses_while_a_pod_of_the_sandbox_exists() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let sbx = Uuid::now_v7();
+    // A real start: Pod, Secret and claim.
+    b.start(&request(sbx, Uuid::now_v7()), &Holds::default())
+        .await
+        .unwrap();
+    let home = format!("home-{sbx}");
+    let done = b.delete_home(sbx, &home).await.unwrap();
+    assert_eq!(done.outcome, HomeOutcome::Refused);
+    assert_eq!(done.code, Some("container_present"));
+    assert!(fake.get("persistentvolumeclaims", &home).is_some());
+    assert!(
+        fake.0
+            .lock()
+            .unwrap()
+            .deletes
+            .iter()
+            .all(|(k, ..)| k != "persistentvolumeclaims"),
+        "no claim delete was issued"
+    );
+}
+
+/// SEC-206 (3): a claim without the sandbox's own label (none, or another sandbox's) is never
+/// deleted, whatever its name.
+#[tokio::test]
+async fn delete_home_refuses_a_claim_without_the_sandboxs_own_label() {
+    for labels in [
+        json!({ "aurora.managed": "true" }),
+        json!({ "aurora.managed": "true", "aurora.sandbox": Uuid::now_v7().to_string() }),
+    ] {
+        let fake = Fake::with(Behaviour::Run);
+        let b = backend(&fake, 4, Duration::ZERO);
+        let sbx = Uuid::now_v7();
+        let home = format!("home-{sbx}");
+        fake.put(
+            "persistentvolumeclaims",
+            &home,
+            json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+                   "metadata": {"name": home, "labels": labels}, "spec": {}}),
+        );
+        let done = b.delete_home(sbx, &home).await.unwrap();
+        assert_eq!(done.outcome, HomeOutcome::Refused, "{labels}");
+        assert_eq!(done.code, Some("label_mismatch"));
+        assert!(fake.get("persistentvolumeclaims", &home).is_some());
+        assert!(fake.0.lock().unwrap().deletes.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn delete_home_of_a_missing_claim_is_absent() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let sbx = Uuid::now_v7();
+    let done = b.delete_home(sbx, &format!("home-{sbx}")).await.unwrap();
+    assert_eq!(done.outcome, HomeOutcome::Absent);
+}
+
+/// A claim the cluster keeps (finalizers, a slow provisioner) is `pending` after the bounded wait,
+/// not `deleted`: the order stays and is sent again.
+#[tokio::test(start_paused = true)]
+async fn delete_home_is_pending_while_the_claim_is_still_terminating() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let sbx = Uuid::now_v7();
+    let home = own_claim(&fake, sbx);
+    fake.0.lock().unwrap().stuck.push(home.clone());
+    let done = b.delete_home(sbx, &home).await.unwrap();
+    assert_eq!(done.outcome, HomeOutcome::Pending);
+    assert!(fake.get("persistentvolumeclaims", &home).is_some());
+}
+
+#[tokio::test]
+async fn delete_home_validates_the_name() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let done = b.delete_home(Uuid::now_v7(), "Not_A_Label").await.unwrap();
+    assert_eq!(done.outcome, HomeOutcome::Refused);
 }

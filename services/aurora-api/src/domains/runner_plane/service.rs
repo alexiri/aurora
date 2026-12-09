@@ -197,6 +197,12 @@ async fn apply(
     replica: Uuid,
     r: &Report,
 ) -> Result<ReportResult, ApiError> {
+    // (P6-LIM-8, SEC-206) The result of a home removal is fenced on the order's claim (its id and
+    // the runner that holds it), not on the sandbox's last runner: any runner that reaches the
+    // home may have been given the order.
+    if let ReportBody::HomeDeleteResult(res) = &r.body {
+        return super::home_delete::apply(s, runner, r, res).await;
+    }
     // The sandbox must be placed on the reporting runner.
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
     match sandboxes::get(&mut tx, r.sandbox_id).await? {

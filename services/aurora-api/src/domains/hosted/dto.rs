@@ -83,6 +83,49 @@ pub struct SandboxView {
     /// (P5-REFINE-4, C-1059, D-408, D-412) The computer in words, for everyone who can use the
     /// agent: a state, flags, a fixed-vocabulary phase and times; never an address or an image.
     pub computer: ComputerView,
+    /// (P6-LIM-8, C-1277 (10)) The computer's files: when an idle computer's files are due to be
+    /// removed, a removal in progress or failed, the last removal.
+    pub files: SandboxFiles,
+}
+
+/// (P6-LIM-8, C-1277 (10)) `SandboxView.files`.
+#[derive(Serialize, ToSchema, Debug, Clone, PartialEq, Eq)]
+pub struct SandboxFiles {
+    /// When the files will be removed; set from the week notice until a wake, Keep or the removal.
+    pub removal_due_at: Option<DateTime<Utc>>,
+    /// Why they will be removed: `idle` (the retention) or `requested` (a person asked).
+    pub removal_reason: Option<String>,
+    /// A removal is ordered and not finished (it may wait for a runner that reaches the files).
+    pub removal_pending: bool,
+    /// The code of a removal that was refused; for people who administer the agent only, else null.
+    pub removal_failed: Option<String>,
+    /// When the files were last removed; kept until the next start reports running.
+    pub removed_at: Option<DateTime<Utc>>,
+    /// `idle` or `requested`.
+    pub removed_reason: Option<String>,
+    /// After an `idle` removal: how many days the computer had not been used.
+    pub removed_idle_days: Option<i32>,
+    /// After a `requested` removal: the display name of the person who asked.
+    pub removed_by: Option<String>,
+    /// The instance's retention in days; `0` = idle files are never removed.
+    pub retention_days: u32,
+}
+
+impl SandboxFiles {
+    /// Nothing due, ordered or removed.
+    pub fn none(retention_days: u32) -> Self {
+        Self {
+            removal_due_at: None,
+            removal_reason: None,
+            removal_pending: false,
+            removal_failed: None,
+            removed_at: None,
+            removed_reason: None,
+            removed_idle_days: None,
+            removed_by: None,
+            retention_days,
+        }
+    }
 }
 
 /// (P5-REFINE-4, C-1059) What a person sees of the computer (the header and the Computer page).

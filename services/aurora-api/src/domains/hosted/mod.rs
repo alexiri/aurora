@@ -5,6 +5,7 @@ pub mod answer;
 pub mod dispatch;
 pub mod dto;
 pub mod home;
+pub mod home_retention;
 pub mod lifecycle;
 pub mod model;
 pub mod readiness;

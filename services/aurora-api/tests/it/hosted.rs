@@ -32,7 +32,9 @@ pub(crate) fn caps() -> Value {
         "resources": {"cpu": {"min": 250, "max": 4000}, "memory_mib": {"min": 256, "max": 8192},
                       "pids": {"min": 64, "max": 4096}, "home_gib": {"min": 1, "max": 100}},
         "max_sandboxes": 4, "harnesses": ["fake", "claude-code", "codex"], "max_attachment_bytes": 1048576,
-        "image": "registry.example/aurora-sandbox:9.9.9"
+        "image": "registry.example/aurora-sandbox:9.9.9",
+        // (P6-LIM-8) This runner carries out a `home.delete` order.
+        "home_delete": true
     })
 }
 

@@ -779,6 +779,18 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       409 `sandbox_busy` is shown in words) and **Restart** are Set up controls (`computer.actions`). Files and the Terminal wake the
       computer by themselves. While `computer.waiting_for_runner` (C-1192, D-524) the line is **"Waiting for its computer to come
       back"** (attention tone), with no **Wake it now** and no **Try again**, which could not start it.
+    - **The files notice** (P6-LIM-8, D-593, C-1277; test ids `computer-files-notice`, `computer-files-keep`, `computer-files-delete`,
+      `computer-files-removed`): with `files.removal_due_at` a warning `Notice` under the line, "Its files will be removed on <date>
+      because the computer hasn't been used for <N> days." with **Keep files** (`POST …/sandbox/keep-files`, `can_use`). While a removal
+      is ordered: "Removing its files…", or, when no runner can reach them, "Its files will be removed when its computer's runner is back."
+      After a removal, until the next start: "Its files were removed on <date> (not used for <N> days | by <person>). The next start
+      begins with an empty computer." **Details** has **Delete files now** in the administrators' area, a destructive button that opens the
+      type-the-handle confirm dialog ("Delete <Agent>'s files? Repositories, installed tools and anything else saved on its computer are
+      removed. Its memories, skills, instructions and conversations stay. This can't be undone."), disabled for a frozen agent ("A paused
+      agent's files are kept for investigation."); `files.removal_failed` is shown there to administrators only. The workspace feed and
+      Needs you carry the attention kind `computer_files_expiring` (not a decision, never e-mailed or pushed as one; the notice e-mails
+      are the retention's own) with **Keep files**. Administration › Agents & sandboxes has "Remove an idle computer's files after"
+      (days; 0 = never).
     - **Details** (D-412, SEC-141): a member reads "Dani's computer / Started 23:55 · running" and nothing else; the raw phase is a
       secondary line at Expert (`computer.phase`); an **Admin only** heading holds the collapsed Technical details (image, runner, state,
       last start attempt, start log, Awake because, Processes) for instance admins. The API view itself does not carry the image or runner

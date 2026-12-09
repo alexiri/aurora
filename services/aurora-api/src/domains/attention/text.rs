@@ -275,6 +275,32 @@ pub fn token_text(e: &ExpiringTokenRow) -> (String, String) {
     }
 }
 
+/// (P6-LIM-8, C-1277) The notice that an idle computer's files will be removed: the title and the
+/// detail, for the attention item and the e-mail. `date` is the removal day; `tomorrow` says so
+/// (the day notice). Plain words only: no ids, no references to documents.
+pub fn computer_files_text(
+    agent: &str,
+    idle_days: i64,
+    date: chrono::DateTime<chrono::Utc>,
+    tomorrow: bool,
+) -> (String, String) {
+    let who = name(agent);
+    let day = date.format("%Y-%m-%d");
+    let when = if tomorrow {
+        format!("tomorrow, {day}")
+    } else {
+        format!("on {day}")
+    };
+    (
+        format!("{who}'s computer files will be removed {when}"),
+        format!(
+            "{who}'s computer hasn't been used for {idle_days} days. Its files will be removed \
+             {when}: repositories, installed tools and anything else saved on it. Its memories, \
+             skills, instructions and conversations stay."
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

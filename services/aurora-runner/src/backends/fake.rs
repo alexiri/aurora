@@ -12,8 +12,9 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::backend::{
-    Backend, BackendError, ContainerRef, HoldCallback, LABEL_BOOT, LABEL_INSTALLATION,
-    LABEL_RUNNER, LABEL_SANDBOX, ManagedObject, ObjectKind, Observation, StartRequest,
+    Backend, BackendError, ContainerRef, HoldCallback, HomeDeletion, HomeFacts, HomeOutcome,
+    LABEL_BOOT, LABEL_INSTALLATION, LABEL_RUNNER, LABEL_SANDBOX, ManagedObject, ObjectKind,
+    Observation, StartRequest, judge_home_delete,
 };
 
 #[derive(Debug, Clone)]
@@ -28,6 +29,10 @@ struct Container {
 #[derive(Default)]
 struct State {
     homes: HashSet<String>,
+    /// `home_ref -> aurora.sandbox label` of the homes `provision_home` made.
+    home_labels: HashMap<String, String>,
+    /// The next `delete_home` finds the claim still terminating (Kubernetes' `pending`).
+    home_delete_pending: bool,
     containers: HashMap<Uuid, Container>,
     extra: Vec<ManagedObject>,
     log: Vec<String>,
@@ -102,6 +107,27 @@ impl FakeBackend {
     /// What `home_location` answers.
     pub fn set_home_location(&self, location: &str) {
         self.with(|s| s.home_location = Some(location.to_owned()));
+    }
+
+    /// Whether the home named `home_ref` exists.
+    pub fn has_home(&self, home_ref: &str) -> bool {
+        self.with(|s| s.homes.contains(home_ref))
+    }
+
+    /// Plant a home with an arbitrary `aurora.sandbox` label (`None`: no label at all).
+    pub fn insert_home(&self, home_ref: &str, sandbox_label: Option<&str>) {
+        self.with(|s| {
+            s.homes.insert(home_ref.to_owned());
+            match sandbox_label {
+                Some(l) => s.home_labels.insert(home_ref.to_owned(), l.to_owned()),
+                None => s.home_labels.remove(home_ref),
+            };
+        });
+    }
+
+    /// The next `delete_home` that would delete finds the claim still terminating.
+    pub fn delete_home_pends_once(&self) {
+        self.with(|s| s.home_delete_pending = true);
     }
 
     /// The next `start` fails with `err`.
@@ -205,7 +231,37 @@ impl Backend for FakeBackend {
             files: false,
             ssh: false,
             home_location: None,
+            home_delete: true,
         }
+    }
+
+    async fn delete_home(
+        &self,
+        sandbox_id: Uuid,
+        home_ref: &str,
+    ) -> Result<HomeDeletion, BackendError> {
+        Ok(self.with(|s| {
+            s.log.push(format!("delete_home:{sandbox_id}"));
+            let facts = HomeFacts {
+                container_present: s.containers.contains_key(&sandbox_id)
+                    || s.extra.iter().any(|o| {
+                        o.kind == ObjectKind::Container && o.sandbox_id == Some(sandbox_id)
+                    }),
+                home: s
+                    .homes
+                    .contains(home_ref)
+                    .then(|| s.home_labels.get(home_ref).cloned()),
+            };
+            if let Err(r) = judge_home_delete(sandbox_id, &facts) {
+                return r;
+            }
+            if std::mem::take(&mut s.home_delete_pending) {
+                return HomeDeletion::new(HomeOutcome::Pending);
+            }
+            s.homes.remove(home_ref);
+            s.home_labels.remove(home_ref);
+            HomeDeletion::new(HomeOutcome::Deleted)
+        }))
     }
 
     async fn home_location(&self) -> Option<String> {
@@ -220,7 +276,10 @@ impl Backend for FakeBackend {
     ) -> Result<(), BackendError> {
         self.with(|s| {
             s.log.push(format!("provision:{sandbox_id}"));
-            s.homes.insert(home_ref.to_owned());
+            if s.homes.insert(home_ref.to_owned()) {
+                s.home_labels
+                    .insert(home_ref.to_owned(), sandbox_id.to_string());
+            }
         });
         Ok(())
     }

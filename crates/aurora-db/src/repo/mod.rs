@@ -48,6 +48,7 @@ pub mod gateway;
 pub mod governance;
 pub mod grants;
 pub mod groups;
+pub mod home_retention;
 pub mod hosted;
 pub mod identities;
 pub mod idp_roles;

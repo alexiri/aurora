@@ -702,6 +702,14 @@ fn agents_defs() -> Vec<SettingDef> {
         up(S, "hosted.turn_ceiling_secs", 2_592_000, 6 * 3600),
         up(S, "hosted.turn_stall_secs", 604_800, 10 * 60),
         up(S, "hosted.sandbox_ready_timeout_secs", 86_400, 300),
+        // (P6-LIM-8, C-1277, D-593) Read at each hourly sweep; 0 = never, otherwise 14–3650.
+        SettingDef::new(
+            S,
+            "hosted.home_idle_retention_days",
+            SettingType::Int { min: 0, max: 3650 },
+            json!(30),
+        )
+        .loosening(Loosening::NumberZeroIsMax),
         // (P5-GUIDE-7, C-657) read at each home sync: no new generation trigger.
         SettingDef::new(
             S,

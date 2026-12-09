@@ -22,7 +22,7 @@ Effective at the next gateway cache refresh (about 5 seconds):
 
 - **Gateway.** Every credential of a frozen agent is refused (403 `frozen`), live tunnels and WebSockets are closed, and requests held for approval are answered 403 (their approvals become `abandoned`). Database-lane sessions end too.
 - **Turns.** No turn starts (API: 423 `frozen`; chat channels answer once that the agent is paused). Queued turns are aborted and running turns are told to abort.
-- **Sandboxes.** A running sandbox is parked. Its home volume is kept for investigation and the reconciler never destroys it.
+- **Sandboxes.** A running sandbox is parked. Its home volume is kept until the idle retention removes it, and the reconciler never destroys it (kept until the idle retention removes it; copy or snapshot the volume if the evidence must last longer). Nobody can delete a frozen agent's files by hand.
 - **Webhooks and schedules.** Webhooks answer 410 `frozen`; schedules do not fire (missed fires are not replayed after unfreezing).
 - **BYO agents.** `GET /v1/agent/container-config` and `POST /v1/agent/context-credentials` answer 423 `frozen`.
 

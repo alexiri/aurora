@@ -4948,15 +4948,18 @@ not know a key refuses the package (`min_core`).
   4. **Notices** (week, day): e-mail and attention item `computer_files_expiring { agent, workspace, due_at,
      idle_days }` (action Keep files) to the workspace's administrators (`can_administer`) and, for a frozen agent,
      whoever may unfreeze it; best-effort audit `agent.home_removal_notice { threshold: "week" | "day", due_at }`.
-  5. **Work item** `home.delete { sandbox_id, home_ref, order_id }` (`WorkItemBody::HomeDelete`), claimed under the
+  5. **Work item** `home.delete { home_ref, order_id }` (`WorkItemBody::HomeDelete`; the sandbox and its last
+     boot are the envelope's `sandbox_id` and `boot_id`: the body is flattened beside them, so it carries no
+     `sandbox_id` of its own, and the boot id fences and starts nothing), claimed under the
      lifecycle lease only when an order is set, the state is `stopped`/`failed` and the runner reaches the home
      (`11 §Homes`) and registered capability `home_delete`. An unclaimed `idle` order yields to a start (cancelled); a
      `requested` order runs first and the start waits for it.
   6. **Runner** refuses with any container or Pod of the sandbox present (`container_present`) or a volume whose
      `aurora.sandbox` label is not the sandbox's (`label_mismatch`); deletes the volume named `home_ref`; reports
-     `home.delete_result { sandbox_id, order_id, outcome: "deleted" | "absent" | "pending" | "refused", code?: string,
-     detail?: string }` (Kubernetes: `deleted` once the claim is gone, `pending` while it terminates). A result for
-     another `order_id` is ignored.
+     `home.delete_result { order_id, outcome: "deleted" | "absent" | "pending" | "refused", code?: string,
+     detail?: string }` (a report; the sandbox is the report envelope's `sandbox_id`; Kubernetes: `deleted` once
+     the claim is gone, `pending` while it terminates). A result for another `order_id`, or from a runner that
+     does not hold the claim, is ignored (`fenced`). The runner reports the capability `home_delete`.
   7. **On `deleted`/`absent`**, one transaction: critical audit `agent.home_deleted { reason: "idle" | "requested",
      idle_since, retention_days?, requested_by?, home_ref, runner_id }`; `home_deleted_at`/`_reason` set; order, due
      date, stamps and home placement (`home_backend`, `home_location`, `home_runner_id`) cleared; every conversation
@@ -4974,8 +4977,9 @@ not know a key refuses the package (`min_core`).
      past the shared wake budget; best-effort audit `agent.home_delete_requested`.
   10. `SandboxView` gains `files: { removal_due_at: Timestamp | null, removal_reason: "idle" | "requested" | null,
       removal_pending: boolean, removal_failed: string | null, removed_at: Timestamp | null, removed_reason: "idle" |
-      "requested" | null, retention_days: integer }`. `removal_failed` is non-null only for callers with
-      `can_administer`; `removed_*` stay until the next boot reaches `running`.
+      "requested" | null, retention_days: integer, removed_idle_days: integer | null (after an `idle` removal),
+      removed_by: string | null (the display name, after a `requested` one) }`. `removal_failed` is non-null only
+      for callers with `can_administer`; `removed_*` stay until the next boot reaches `running`.
 
 ## Shared schemas
 

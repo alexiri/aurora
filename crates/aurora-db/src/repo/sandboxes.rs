@@ -39,7 +39,7 @@ const DUE_SCHEDULE: &str = "EXISTS (SELECT 1 FROM schedules sc WHERE sc.agent_id
 /// one recorded. Kubernetes: the same `home_location` (namespace and cluster); where either side
 /// does not say, only the runner that holds the home. Any other backend: a volume stays on its
 /// host, so only the runner that holds it.
-fn reaches_home(r: &str) -> String {
+pub(crate) fn reaches_home(r: &str) -> String {
     format!(
         "(s.home_backend = {r}.backend
           AND CASE WHEN s.home_backend = 'kubernetes' AND s.home_location IS NOT NULL
@@ -84,16 +84,31 @@ fn start_eligible() -> String {
                     OR EXISTS (SELECT 1 FROM turns t
                         WHERE t.agent_id = s.agent_id AND t.role = 'turn' AND t.status = 'queued'
                           AND coalesce(t.revived_at, t.created_at) > s.updated_at))))
-         AND ({ACTIVE_TURN} OR {DUE_SCHEDULE} OR {PREVIEW_DEMAND} OR {TERMINAL_DEMAND})
+         AND {demand}
          AND NOT {frozen}
+         -- (P6-LIM-8, SEC-206) A claimed removal holds the sandbox (its lease is released while a
+         -- `pending` order waits, but the claim stays until the order is resolved), and a
+         -- `requested` removal goes first: the start waits for it and then boots an empty home.
+         AND s.home_delete_order_id IS NULL
+         AND NOT (s.home_delete_requested_at IS NOT NULL AND s.home_delete_reason = 'requested')
          AND coalesce((SELECT capabilities->'harnesses' FROM runners WHERE id = $1) ? coalesce(a.harness, $3), false)",
         reaches = reaches_home("hr"),
+        demand = start_demand(),
         // (phase 2, RFE-006) Due-work arm 3 skips effectively frozen agents.
         frozen = super::freeze::frozen_agent_sql("a.id"),
+    )
+}
+
+/// The reasons to start a sandbox: an active turn, a due schedule, a preview or terminal wake
+/// demand (`$6` = the wake window in seconds; `a` = the agent, `s` = the sandbox). Shared by the
+/// start arm and the removal arm, which yields to a start that is waiting.
+pub(crate) fn start_demand() -> String {
+    format!(
+        "({ACTIVE_TURN} OR {DUE_SCHEDULE} OR {PREVIEW_DEMAND} OR {TERMINAL_DEMAND})",
         // (P4-PRV-1, D-145) a preview request found the sandbox stopped: the demand
         // (`preview_wake_at`, set by the relay resolve) is due work for the wake window. The org
         // must have Port previews on and an active share must exist; a frozen agent never wakes
-        // (the `NOT {frozen}` above already covers it) and the hosted check is `a.kind`.
+        // (the start arm's `NOT frozen`) and the hosted check is `a.kind`.
         PREVIEW_DEMAND = "EXISTS (SELECT 1 FROM preview_shares ps
                JOIN organizations po ON po.id = a.org_id
                WHERE ps.agent_id = s.agent_id AND ps.state = 'active'
@@ -474,6 +489,12 @@ pub async fn claim_starts(
              -- (FIX-093) the attempt clock starts at the claim (not at the previous boot's stamp);
              -- a re-claim of a still-`starting` row keeps it, so the deadline cannot be renewed.
              start_attempt_at = CASE WHEN s.state = 'starting' THEN s.start_attempt_at ELSE now() END,
+             -- (P6-LIM-8, SEC-206 (1)) A wake wins: an idle removal order no runner has claimed is
+             -- cancelled by the start. (A `requested` one is never eligible here; it goes first.)
+             home_delete_requested_at = CASE WHEN s.home_delete_reason = 'idle'
+                 AND s.home_delete_order_id IS NULL THEN NULL ELSE s.home_delete_requested_at END,
+             home_delete_reason = CASE WHEN s.home_delete_reason = 'idle'
+                 AND s.home_delete_order_id IS NULL THEN NULL ELSE s.home_delete_reason END,
              lifecycle_lease_until = now() + make_interval(secs => $5), updated_at = now()
          FROM cand WHERE s.id = cand.id
          RETURNING s.id AS sandbox_id, s.agent_id",
@@ -1143,8 +1164,19 @@ pub async fn apply_status(
                     // (P5-REFINE-4, C-1059) Never move the phase backwards: the supervisor can
                     // connect (`booting`) and the harness report `ready` before this report is
                     // applied; `waiting_supervisor` only replaces an earlier phase.
+                    // (P6-LIM-8, SEC-206 (1)) The same statement that stamps `last_active_at`
+                    // clears the removal cycle: due date, both notices, an unclaimed idle order.
+                    // (A claimed order cannot meet a boot: the start arm waits for it.)
                     "UPDATE sandboxes SET state='running', container_ref=$2, lifecycle_lease_until=NULL,
                          last_active_at=now(),
+                         home_removal_due_at = NULL, home_notice_week_at = NULL,
+                         home_notice_day_at = NULL, home_delete_failed_at = NULL,
+                         home_delete_failure = NULL, home_delete_refusals = 0,
+                         home_delete_retry_at = NULL,
+                         home_delete_requested_at = CASE WHEN home_delete_reason = 'idle'
+                             AND home_delete_order_id IS NULL THEN NULL ELSE home_delete_requested_at END,
+                         home_delete_reason = CASE WHEN home_delete_reason = 'idle'
+                             AND home_delete_order_id IS NULL THEN NULL ELSE home_delete_reason END,
                          running_at = now(),
                          start_phase = CASE WHEN start_phase IN ('booting', 'ready')
                                             THEN start_phase ELSE $3 END,

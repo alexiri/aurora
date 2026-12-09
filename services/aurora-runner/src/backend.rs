@@ -92,6 +92,68 @@ pub fn bound_events(events: impl IntoIterator<Item = String>) -> Vec<String> {
         .collect()
 }
 
+/// (P6-LIM-8, C-1277, SEC-206) How a backend ended a `home.delete` order.
+pub use aurora_protocol::runner::HomeDeleteOutcome as HomeOutcome;
+
+/// What a `home.delete` ended with, with the reason when it refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeDeletion {
+    pub outcome: HomeOutcome,
+    pub code: Option<&'static str>,
+    pub detail: Option<String>,
+}
+
+impl HomeDeletion {
+    pub fn new(outcome: HomeOutcome) -> Self {
+        Self {
+            outcome,
+            code: None,
+            detail: None,
+        }
+    }
+    pub fn refused(code: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            outcome: HomeOutcome::Refused,
+            code: Some(code),
+            detail: Some(detail.into()),
+        }
+    }
+}
+
+/// (SEC-206) What a backend found when asked to delete a sandbox's home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeFacts {
+    /// Any container or Pod carrying the sandbox's label exists, in any state and of any boot
+    /// (Kubernetes: a gated Pod included).
+    pub container_present: bool,
+    /// The volume named by `home_ref`: `None` when it does not exist, else the value of its
+    /// `aurora.sandbox` label (`Some(None)` when it has none).
+    pub home: Option<Option<String>>,
+}
+
+/// What may happen to the home of `sandbox_id`, judged only from `facts`. This is the one place
+/// the deletion guards live: every backend asks it before it deletes anything.
+///
+/// * a container or Pod of the sandbox exists: `container_present`, nothing is touched;
+/// * the volume carries no `aurora.sandbox` label, or another sandbox's: `label_mismatch`;
+/// * no volume by that name: `absent`.
+pub fn judge_home_delete(sandbox_id: Uuid, facts: &HomeFacts) -> Result<bool, HomeDeletion> {
+    if facts.container_present {
+        return Err(HomeDeletion::refused(
+            "container_present",
+            "a container of this sandbox still exists",
+        ));
+    }
+    match &facts.home {
+        None => Err(HomeDeletion::new(HomeOutcome::Absent)),
+        Some(label) if label.as_deref() == Some(sandbox_id.to_string().as_str()) => Ok(true),
+        Some(_) => Err(HomeDeletion::refused(
+            "label_mismatch",
+            "the volume does not carry this sandbox's label",
+        )),
+    }
+}
+
 /// Opaque substrate handle of a running container.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ContainerRef(pub String);
@@ -172,6 +234,21 @@ pub trait Backend: Send + Sync {
     async fn home_location(&self) -> Option<String> {
         None
     }
+    /// (P6-LIM-8, C-1277, SEC-206) Deletes the home volume named `home_ref` of `sandbox_id`, on the
+    /// API's explicit order and nowhere else. Must call [`judge_home_delete`] on what it reads from
+    /// the substrate before it deletes anything, so no container of the sandbox exists and the
+    /// volume carries the sandbox's own label. The default refuses: a backend that cannot do it
+    /// does not advertise `home_delete`.
+    async fn delete_home(
+        &self,
+        _sandbox_id: Uuid,
+        _home_ref: &str,
+    ) -> Result<HomeDeletion, BackendError> {
+        Ok(HomeDeletion::refused(
+            "unsupported",
+            "this backend does not delete homes",
+        ))
+    }
     /// Idempotent.
     async fn provision_home(
         &self,
@@ -220,4 +297,60 @@ pub trait Backend: Send + Sync {
         obj: &ManagedObject,
         installation: &str,
     ) -> Result<bool, BackendError>;
+}
+
+#[cfg(test)]
+mod home_delete_tests {
+    use super::*;
+
+    fn id() -> Uuid {
+        Uuid::now_v7()
+    }
+
+    /// SEC-206: a container of the sandbox, in any state, forbids the deletion, even when the volume
+    /// is the sandbox's own.
+    #[test]
+    fn a_container_of_the_sandbox_refuses() {
+        let s = id();
+        let facts = HomeFacts {
+            container_present: true,
+            home: Some(Some(s.to_string())),
+        };
+        let r = judge_home_delete(s, &facts).unwrap_err();
+        assert_eq!(r.outcome, HomeOutcome::Refused);
+        assert_eq!(r.code, Some("container_present"));
+    }
+
+    /// SEC-206: only the sandbox's own label allows it; another sandbox's or none refuses.
+    #[test]
+    fn a_volume_without_the_sandboxs_own_label_refuses() {
+        let s = id();
+        for label in [Some(id().to_string()), None] {
+            let facts = HomeFacts {
+                container_present: false,
+                home: Some(label),
+            };
+            let r = judge_home_delete(s, &facts).unwrap_err();
+            assert_eq!(r.outcome, HomeOutcome::Refused);
+            assert_eq!(r.code, Some("label_mismatch"));
+        }
+    }
+
+    #[test]
+    fn a_missing_volume_is_absent_and_the_sandboxs_own_may_go() {
+        let s = id();
+        let missing = HomeFacts {
+            container_present: false,
+            home: None,
+        };
+        assert_eq!(
+            judge_home_delete(s, &missing).unwrap_err().outcome,
+            HomeOutcome::Absent
+        );
+        let own = HomeFacts {
+            container_present: false,
+            home: Some(Some(s.to_string())),
+        };
+        assert_eq!(judge_home_delete(s, &own), Ok(true));
+    }
 }

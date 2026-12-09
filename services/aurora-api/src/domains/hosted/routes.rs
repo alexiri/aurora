@@ -4,14 +4,22 @@
 use super::dto::{
     AgentStartFailure, AgentStartFailures, ComputerFacts, ComputerView, DefaultModel,
     DroppedRoleKey, HarnessList, HarnessView, KeyReadiness, ModelKeyGroup, ModelKeyGroups,
-    ModelKeyItem, ModelOption, ModelOptions, ModelReadiness, RoleView, SandboxPort, SandboxProcess,
-    SandboxStartAttempt, SandboxView, StartLogEntry,
+    ModelKeyItem, ModelOption, ModelOptions, ModelReadiness, RoleView, SandboxFiles, SandboxPort,
+    SandboxProcess, SandboxStartAttempt, SandboxView, StartLogEntry,
 };
 use super::{lifecycle, model, readiness};
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent};
 use crate::domains::conversations::service::{self as conv, load_agent};
 use crate::domains::runner_plane::boot;
+
+/// Body of `POST …/sandbox/delete-files`: the agent's handle. A missing `confirm` is an empty one,
+/// so the rights are checked first and the answer is 422 `confirmation_mismatch`.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+pub struct DeleteFilesRequest {
+    #[serde(default)]
+    pub confirm: String,
+}
 use crate::http::auth::Caller;
 use crate::http::auth::require_own;
 use crate::http::error::ErrorEnvelope;
@@ -32,6 +40,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(retry_sandbox))
         .routes(routes!(wake_sandbox))
         .routes(routes!(sleep_sandbox))
+        .routes(routes!(keep_files))
+        .routes(routes!(delete_files))
         .routes(routes!(start_failures))
         .routes(routes!(list_models))
         .routes(routes!(list_models_by_key))
@@ -133,6 +143,10 @@ async fn view(s: &AppState, c: &Caller, a: &AgentRow) -> Result<SandboxView, Api
     if !can_see_engine(c) {
         reduce_view(&mut v);
     }
+    // (P6-LIM-8, C-1277 (10)) The files: a refused removal's code is for people who administer
+    // the agent only.
+    let administers = aurora_db::authz::can_administer(&s.pool, c.user_id, a.workspace_id).await?;
+    v.files = super::home_retention::files_view(s, a.id, administers).await?;
     Ok(v)
 }
 
@@ -171,6 +185,7 @@ async fn view_full(s: &AppState, a: &AgentRow) -> Result<SandboxView, ApiError> 
             terminal_in_use: false,
             restart_to_update: false,
             idle_stop_after_secs: idle,
+            files: SandboxFiles::none(s.ops().hosted.home_idle_retention_days),
         });
     };
     let running = matches!(r.state.as_str(), "starting" | "running");
@@ -314,6 +329,7 @@ async fn view_full(s: &AppState, a: &AgentRow) -> Result<SandboxView, ApiError> 
         terminal_in_use: r.terminal_in_use,
         restart_to_update,
         idle_stop_after_secs: idle,
+        files: SandboxFiles::none(s.ops().hosted.home_idle_retention_days),
     })
 }
 
@@ -576,6 +592,186 @@ async fn sleep_sandbox(
             "The computer's last start failed; use retry.",
         )),
     }
+}
+
+/// (P6-LIM-8, C-1277 (8), SEC-206) Keep an idle computer's files: counts as use for the idle clock
+/// and clears the due date, both notices and an idle removal order no runner has claimed yet.
+/// `can_use` (the wake rule); allowed on a frozen agent (it starts nothing). 200 with the view
+/// (unchanged when nothing was due); 409 `not_hosted`; 409 `files_removal_in_progress` once a
+/// runner holds the order. Best-effort audit `agent.home_keep`.
+#[utoipa::path(post, path = "/agents/{agent}/sandbox/keep-files", operation_id = "keepAgentFiles", tag = "agents",
+    params(("agent" = Uuid, Path, description = "Agent id")),
+    responses((status = 200, body = SandboxView), (status = 404, body = ErrorEnvelope),
+        (status = 409, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn keep_files(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(agent): Path<Uuid>,
+) -> Result<Json<SandboxView>, ApiError> {
+    let a = load_agent(&s, &c, agent).await?;
+    if a.kind != "hosted" {
+        return Err(ApiError::conflict(
+            "not_hosted",
+            "This agent runs elsewhere; it has no computer files to keep.",
+        ));
+    }
+    let mut tx = s.pool.begin().await.map_err(DbError::from)?;
+    let sandbox: Option<Uuid> = sqlx::query_scalar("SELECT id FROM sandboxes WHERE agent_id = $1")
+        .bind(agent)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(DbError::from)?;
+    let kept = match sandbox {
+        Some(id) => aurora_db::repo::home_retention::keep(&mut tx, id).await?,
+        None => Some(false),
+    };
+    match kept {
+        None => {
+            return Err(ApiError::conflict(
+                "files_removal_in_progress",
+                "The files are being removed now; it is too late to keep them.",
+            ));
+        }
+        Some(changed) => {
+            tx.commit().await.map_err(DbError::from)?;
+            if changed {
+                crate::audit::record(
+                    &s,
+                    AuditEvent::by(&c, "agent.home_keep")
+                        .org(a.org_id)
+                        .workspace(a.workspace_id)
+                        .target("agent", a.id),
+                );
+            }
+        }
+    }
+    Ok(Json(view(&s, &c, &a).await?))
+}
+
+/// (P6-LIM-8, C-1277 (9), SEC-206) Delete an agent's computer files now. `can_administer` on the
+/// workspace, and the agent's handle typed as `confirm`. An awake computer is first put to sleep
+/// exactly as Sleep now; the removal itself is carried out by a runner on the order, once the
+/// computer is down, and writes the critical audit row. 202 with the view; 422
+/// `confirmation_mismatch`; 409 `sandbox_busy` (`details.reasons`, nothing written), `not_hosted`,
+/// `no_files`; 423 `frozen` (a frozen agent's files are evidence: only the retention removes
+/// them); 429 past the shared wake budget. Best-effort audit `agent.home_delete_requested`.
+#[utoipa::path(post, path = "/agents/{agent}/sandbox/delete-files", operation_id = "deleteAgentFiles", tag = "agents",
+    params(("agent" = Uuid, Path, description = "Agent id")),
+    request_body = DeleteFilesRequest,
+    responses((status = 202, body = SandboxView), (status = 404, body = ErrorEnvelope),
+        (status = 409, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope),
+        (status = 423, body = ErrorEnvelope), (status = 429, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn delete_files(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(agent): Path<Uuid>,
+    Json(req): Json<DeleteFilesRequest>,
+) -> Result<(StatusCode, Json<SandboxView>), ApiError> {
+    let a = aurora_db::repo::agents::get(&s.pool, agent)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
+    // `can_administer` on the agent's workspace: an own-right owner, or an organization owner/admin.
+    c.administer(&s, a.workspace_id).await?;
+    if a.kind != "hosted" {
+        return Err(ApiError::conflict(
+            "not_hosted",
+            "This agent runs elsewhere; it has no computer files to delete.",
+        ));
+    }
+    if req.confirm.trim() != a.handle {
+        return Err(ApiError::unprocessable(
+            "confirmation_mismatch",
+            "Type the agent's handle to confirm.",
+        ));
+    }
+    // 423 `frozen`: a frozen agent's files are evidence. Also checked inside the transaction below.
+    crate::domains::freeze::service::ensure_agent_active_pool(&s, agent).await?;
+    let state: Option<String> =
+        sqlx::query_scalar("SELECT state FROM sandboxes WHERE agent_id = $1")
+            .bind(agent)
+            .fetch_optional(&s.pool)
+            .await
+            .map_err(DbError::from)?;
+    // The wake budget is shared (C-1060): only a computer that is awake spends it.
+    if matches!(state.as_deref(), Some("starting" | "running"))
+        && s.rate_limiter
+            .check_quota(
+                "terminal_wake",
+                &agent.to_string(),
+                crate::http::ratelimit::Quota {
+                    capacity: aurora_core::limits::TERMINAL_WAKES_PER_AGENT_HOUR,
+                    per: std::time::Duration::from_secs(3600),
+                },
+            )
+            .is_err()
+    {
+        return Err(ApiError::rate_limited(
+            60,
+            "The computer was woken or put to sleep too often; try again later.",
+        ));
+    }
+    let mut tx = s.pool.begin().await.map_err(DbError::from)?;
+    // Lock the agent's sandbox first, then re-check the freeze under it.
+    let sandbox: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM sandboxes WHERE agent_id = $1 FOR UPDATE")
+            .bind(agent)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(DbError::from)?;
+    crate::domains::freeze::service::ensure_agent_active(&mut tx, agent).await?;
+    let Some(sandbox) = sandbox else {
+        return Err(no_files());
+    };
+    // An awake computer is put to sleep exactly as Sleep now; busy work refuses and writes nothing.
+    match hosted::request_sleep(&mut tx, agent).await? {
+        hosted::SleepOutcome::Busy(reasons) => {
+            return Err(ApiError::conflict(
+                "sandbox_busy",
+                "The agent is working on its computer; stop the work first.",
+            )
+            .with_details(serde_json::json!({ "reasons": reasons })));
+        }
+        hosted::SleepOutcome::Requested
+        | hosted::SleepOutcome::AlreadyStopped
+        | hosted::SleepOutcome::Failed => {}
+    }
+    if !aurora_db::repo::home_retention::order_requested_removal(&mut tx, sandbox, c.user_id)
+        .await?
+    {
+        // No home on record, or a person's order is already standing or claimed.
+        let standing: bool = sqlx::query_scalar(
+            "SELECT home_delete_requested_at IS NOT NULL AND home_delete_reason = 'requested'
+             FROM sandboxes WHERE id = $1",
+        )
+        .bind(sandbox)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(DbError::from)?;
+        if !standing {
+            return Err(no_files());
+        }
+    }
+    conv::notify_work(&mut tx).await?;
+    tx.commit().await.map_err(DbError::from)?;
+    crate::domains::runner_plane::service::notify_work(&s, "home_delete_requested").await;
+    crate::audit::record(
+        &s,
+        AuditEvent::by(&c, "agent.home_delete_requested")
+            .org(a.org_id)
+            .workspace(a.workspace_id)
+            .target("agent", a.id)
+            .metadata(serde_json::json!({ "previous_state": state })),
+    );
+    Ok((StatusCode::ACCEPTED, Json(view(&s, &c, &a).await?)))
+}
+
+fn no_files() -> ApiError {
+    ApiError::conflict(
+        "no_files",
+        "This agent's computer has no files to delete yet.",
+    )
 }
 
 /// (FIX-029, C-610, FIX-049, C-626) The one recovery path from `failed`, shared by

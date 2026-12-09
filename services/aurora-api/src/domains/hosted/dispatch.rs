@@ -398,6 +398,13 @@ async fn arm6_dispatch(
         notices.extend(crate::domains::attachments::peer::delivery_notice(
             &from_peers,
         ));
+        // (P6-LIM-8, C-1277 (7)) The first turn delivered in a conversation after the agent's
+        // files were removed says so once.
+        if let Some(removed) =
+            aurora_db::repo::home_retention::take_removal_notice(tx, turn.conversation_id).await?
+        {
+            notices.push(removed.line());
+        }
         let attachments: Vec<AttachmentRef> = hosted::turn_attachments(tx, turn.id)
             .await?
             .into_iter()

@@ -65,6 +65,60 @@
       ],
       "type": "object"
     },
+    "HomeDeleteOutcome": {
+      "description": "How a `home.delete` ended (`home.delete_result`).",
+      "oneOf": [
+        {
+          "const": "deleted",
+          "description": "The home is gone (Kubernetes: its claim no longer exists).",
+          "type": "string"
+        },
+        {
+          "const": "absent",
+          "description": "There was no home to delete.",
+          "type": "string"
+        },
+        {
+          "const": "pending",
+          "description": "The substrate is still removing it; the order stays and is sent again.",
+          "type": "string"
+        },
+        {
+          "const": "refused",
+          "description": "Nothing was deleted: `code` says why (`container_present`, `label_mismatch`, …).",
+          "type": "string"
+        }
+      ]
+    },
+    "HomeDeleteResult": {
+      "description": "(P6-LIM-8, C-1277) Report of a [`HomeDelete`].",
+      "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order_id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/HomeDeleteOutcome"
+        }
+      },
+      "required": [
+        "order_id",
+        "outcome"
+      ],
+      "type": "object"
+    },
     "HomeSynced": {
       "properties": {
         "generation": {
@@ -497,6 +551,24 @@
               "properties": {
                 "kind": {
                   "const": "ports.state"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/HomeDeleteResult"
+            },
+            {
+              "properties": {
+                "kind": {
+                  "const": "home.delete_result"
                 }
               },
               "required": [

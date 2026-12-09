@@ -8,10 +8,10 @@ use aurora_core::token::{self, TokenPrefix};
 use aurora_core::{ApiError, limits};
 use aurora_db::DbError;
 use aurora_db::bus::{Channel, Listener};
-use aurora_db::repo::{credentials, runners::RunnerRow, sandboxes};
+use aurora_db::repo::{credentials, home_retention, runners::RunnerRow, sandboxes};
 use aurora_protocol::runner::{
-    Capacity, RunnerCapabilities, SandboxStart, SandboxStop, StopReason, WorkItem, WorkItemBody,
-    WorkResponse,
+    Capacity, HomeDelete, RunnerCapabilities, SandboxStart, SandboxStop, StopReason, WorkItem,
+    WorkItemBody, WorkResponse,
 };
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -43,6 +43,9 @@ pub fn start_lease_secs(ready_timeout_secs: u64) -> f64 {
 }
 /// Lease on a claimed stop before it is re-driven.
 pub const STOP_LEASE_SECS: f64 = 120.0;
+/// (P6-LIM-8) Lease on a claimed home removal before it is claimed again: longer than the
+/// runner's bound on a Kubernetes claim to disappear.
+pub const HOME_DELETE_LEASE_SECS: f64 = 180.0;
 /// Grace given to the supervisor to flush before the container is stopped.
 pub const STOP_GRACE_SECS: u32 = 10;
 /// Max items per arm per poll (bounded arms).
@@ -212,6 +215,35 @@ async fn compute(
             for id in revoked {
                 credentials::notify_gateway_invalidate(&mut *tx, "credential", id).await?;
             }
+        }
+    }
+    // Arm 3b (P6-LIM-8, C-1277, SEC-206): explicit orders to delete a sleeping computer's home.
+    // After arm 3, so a start that is waiting wins over an idle order (it cancels it). Only a
+    // runner that reports `home_delete` is handed one (older runners skip unknown kinds and
+    // would loop).
+    if caps.as_ref().is_some_and(|c| c.home_delete) {
+        let claims = home_retention::claim_deletes(
+            &mut tx,
+            runner.id,
+            HOME_DELETE_LEASE_SECS,
+            hosted.home_idle_retention_days != 0,
+            s.ops().terminal.wake_window_secs as f64,
+            ARM_LIMIT,
+        )
+        .await?;
+        for c in claims {
+            items.push(WorkItem {
+                item_id: Uuid::now_v7(),
+                sandbox_id: c.sandbox_id,
+                // Only an envelope value (every item has one): the sandbox's last boot. Nothing
+                // in the runner starts or fences a boot with it.
+                boot_id: c.boot_id.unwrap_or_default(),
+                trace_context: None,
+                body: WorkItemBody::HomeDelete(HomeDelete {
+                    home_ref: c.home_ref,
+                    order_id: c.order_id,
+                }),
+            });
         }
     }
     // Arms 4-8 (hosted engine): abort/send-now, home sync, dispatch, steer, stale recovery.

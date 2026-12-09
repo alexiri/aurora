@@ -39,6 +39,24 @@
       ],
       "type": "object"
     },
+    "HomeDelete": {
+      "description": "(P6-LIM-8, C-1277, SEC-206) Delete the home named `home_ref` of `sandbox_id`. The only way a\nrunner deletes a home: reconcile never infers one. The envelope's `boot_id` is the sandbox's\nlast boot, carried only because every item has one: it starts nothing and fences nothing.",
+      "properties": {
+        "home_ref": {
+          "type": "string"
+        },
+        "order_id": {
+          "description": "A fresh id per claim; the result names it, and a result for another one is ignored.",
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "home_ref",
+        "order_id"
+      ],
+      "type": "object"
+    },
     "HomeSync": {
       "properties": {
         "generation": {
@@ -843,6 +861,24 @@
           "properties": {
             "kind": {
               "const": "preview.start"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/HomeDelete"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "home.delete"
             }
           },
           "required": [
