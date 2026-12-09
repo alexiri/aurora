@@ -33,6 +33,61 @@ pub fn parse_args(items: &[String], cap: usize) -> Result<Vec<Arg>, String> {
     parse_args_with(items, cap, read_file)
 }
 
+/// A file argument whose content is a JSON object that has the argument's own name as a key: the
+/// only files `refuse_whole_body` can refuse. Kept beside the arguments (where the value came
+/// from is not part of `Arg`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileSrc {
+    pub name: String,
+    pub path: String,
+    /// `name:=@path` rather than `name=@path`.
+    pub json: bool,
+    /// Every top-level key of the file's object.
+    pub keys: Vec<String>,
+}
+
+/// `parse_args`, and the file arguments that may be a whole request body (see `refuse_whole_body`).
+pub fn parse_args_sourced(
+    items: &[String],
+    cap: usize,
+) -> Result<(Vec<Arg>, Vec<FileSrc>), String> {
+    parse_sourced(items, cap, read_file)
+}
+
+/// The body fields an operation declares for `name=value` (none when `--body` replaces them, or
+/// for a `--path` call, which declares nothing).
+pub fn declared_body_fields(op: Option<&Operation>, whole_body: bool) -> Option<Vec<&str>> {
+    if whole_body {
+        return None;
+    }
+    let b = op?.body.as_ref()?;
+    Some(b.fields.iter().map(|f| f.name.as_str()).collect())
+}
+
+/// (FIX-370) A file that is a whole request body for its own field (`body=@comment.json` holding
+/// `{"body": …}`) is refused: it would be sent as the text of the field, a JSON document posted as
+/// a comment. `declared` is the target's top-level body fields (`None`: it declares none): the file
+/// is refused when the argument's name is its only key, or every key is a declared field. Nothing
+/// else is refused, and the file is read exactly as before.
+pub fn refuse_whole_body(files: &[FileSrc], declared: Option<&[&str]>) -> Result<(), String> {
+    for f in files {
+        let only_name = f.keys.len() == 1;
+        let all_declared = declared.is_some_and(|d| f.keys.iter().all(|k| d.contains(&k.as_str())));
+        if only_name || all_declared {
+            let head = if f.json { ":=@…" } else { "" };
+            let shown = quoted(&f.path, 300);
+            let bare = shown.trim_matches('"');
+            return Err(format!(
+                "argument {n}{head}: file {shown} holds a whole request body ({{\"{n}\": …}}), \
+                 not the value of {n}. Send it with --body @{bare}, or put only the value in the \
+                 file.",
+                n = f.name,
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The same rules as `--body @file`: whatever the process may open, read up to `limit` bytes.
 fn read_file(path: &str, limit: u64) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
@@ -110,8 +165,25 @@ fn parse_args_with(
     cap: usize,
     read: impl Fn(&str, u64) -> std::io::Result<Vec<u8>>,
 ) -> Result<Vec<Arg>, String> {
+    parse_sourced(items, cap, read).map(|(args, _)| args)
+}
+
+/// The top-level keys of `text` when it is a JSON object that has the key `name`.
+fn whole_body_keys(name: &str, text: &str) -> Option<Vec<String>> {
+    let Ok(Value::Object(m)) = serde_json::from_str::<Value>(text) else {
+        return None;
+    };
+    m.contains_key(name).then(|| m.keys().cloned().collect())
+}
+
+fn parse_sourced(
+    items: &[String],
+    cap: usize,
+    read: impl Fn(&str, u64) -> std::io::Result<Vec<u8>>,
+) -> Result<(Vec<Arg>, Vec<FileSrc>), String> {
     let mut total = 0usize;
     let mut out = Vec::with_capacity(items.len());
+    let mut files = Vec::new();
     for s in items {
         let Some(eq) = s.find('=') else {
             return Err(format!(
@@ -129,6 +201,14 @@ fn parse_args_with(
         let (arg, len) = if let Some(path) = value.strip_prefix('@') {
             let text = file_text(name, path, cap, &read)?;
             let len = text.len();
+            if let Some(keys) = whole_body_keys(name, &text) {
+                files.push(FileSrc {
+                    name: name.to_owned(),
+                    path: path.to_owned(),
+                    json,
+                    keys,
+                });
+            }
             let arg = if json {
                 let v = serde_json::from_str(&text).map_err(|e| {
                     format!(
@@ -163,7 +243,7 @@ fn parse_args_with(
         }
         out.push(arg);
     }
-    Ok(out)
+    Ok((out, files))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1061,5 +1141,176 @@ mod tests {
     fn a_long_path_is_cut_in_the_message() {
         let e = parse_args(&[format!("a=@{}", "x".repeat(5000))], CAP).unwrap_err();
         assert!(e.chars().count() < 600, "{}", e.len());
+    }
+
+    // ---- FIX-370: a file that is a whole request body for its own field ----
+
+    const COMMENT: &str = r#"{"id":"add_issue_comment","method":"POST","path":"/rest/api/2/issue/{issueIdOrKey}/comment",
+      "summary":"s","params":[{"name":"issueIdOrKey","in":"path","required":true,"type":"string"}],
+      "body":{"content_type":"application/json","fields":[{"name":"body","type":"string","required":true}]}}"#;
+
+    const NOTE_POS: &str = r#"{"id":"add_note","method":"POST","path":"/notes/{id}",
+      "summary":"s","params":[{"name":"id","in":"path","required":true,"type":"string"}],
+      "body":{"content_type":"application/json","fields":[
+        {"name":"body","type":"string","required":true},{"name":"position","type":"json"}]}}"#;
+
+    const FIELDS: &str = r#"{"id":"create","method":"POST","path":"/issue",
+      "summary":"s","body":{"content_type":"application/json","fields":[{"name":"fields","type":"json"}]}}"#;
+
+    /// What `call` does for an operation: parse (files by name), refuse, build.
+    fn run(o: &Operation, items: &[&str], files: &[(&str, &str)]) -> Result<Built, String> {
+        let read = |p: &str, _: u64| {
+            files
+                .iter()
+                .find(|(n, _)| *n == p)
+                .map(|(_, c)| c.as_bytes().to_vec())
+                .ok_or_else(|| std::io::Error::other("missing"))
+        };
+        let (a, srcs) = parse_sourced(&owned(items), CAP, read)?;
+        refuse_whole_body(&srcs, declared_body_fields(Some(o), false).as_deref())?;
+        build_operation(o, &a, None)
+    }
+
+    fn json_body(b: &Built) -> Value {
+        serde_json::from_slice(&b.body.as_ref().unwrap().bytes).unwrap()
+    }
+
+    #[test]
+    fn a_comment_json_file_as_the_body_field_is_refused() {
+        let o = op(COMMENT);
+        let e = run(
+            &o,
+            &["issueIdOrKey=A-1", "body=@c.json"],
+            &[("c.json", "{\"body\": \"x\\n\\ny\"}\n")],
+        )
+        .unwrap_err();
+        assert_eq!(
+            e,
+            "argument body: file \"c.json\" holds a whole request body ({\"body\": …}), not the \
+             value of body. Send it with --body @c.json, or put only the value in the file."
+        );
+        // The plain text builds the value; --body takes the object as it is.
+        let b = run(
+            &o,
+            &["issueIdOrKey=A-1", "body=@c.txt"],
+            &[("c.txt", "x\n\ny\n")],
+        )
+        .unwrap();
+        assert_eq!(json_body(&b), serde_json::json!({"body": "x\n\ny"}));
+        let w = build_operation(
+            &o,
+            &args(&["issueIdOrKey=A-1"]),
+            Some(b"{\"body\": \"x\\n\\ny\"}".to_vec()),
+        )
+        .unwrap();
+        assert_eq!(w.body.unwrap().bytes, b"{\"body\": \"x\\n\\ny\"}");
+    }
+
+    #[test]
+    fn every_key_declared_is_refused_and_an_undeclared_key_is_text() {
+        let o = op(NOTE_POS);
+        let e = run(
+            &o,
+            &["id=1", "body=@c.json"],
+            &[("c.json", r#"{"body": "x", "position": {"new_line": 3}}"#)],
+        )
+        .unwrap_err();
+        assert!(
+            e.starts_with("argument body: file \"c.json\" holds a whole request body"),
+            "{e}"
+        );
+        let text = r#"{"body": "x", "note": 1}"#;
+        let b = run(&o, &["id=1", "body=@c.json"], &[("c.json", text)]).unwrap();
+        assert_eq!(json_body(&b), serde_json::json!({"body": text}));
+    }
+
+    #[test]
+    fn a_json_file_for_the_same_name_is_refused_and_another_object_is_sent() {
+        let o = op(FIELDS);
+        let e = run(
+            &o,
+            &["fields:=@issue.json"],
+            &[("issue.json", r#"{"fields": {"summary": "s"}}"#)],
+        )
+        .unwrap_err();
+        assert_eq!(
+            e,
+            "argument fields:=@…: file \"issue.json\" holds a whole request body ({\"fields\": …}), \
+             not the value of fields. Send it with --body @issue.json, or put only the value in \
+             the file."
+        );
+        let b = run(
+            &o,
+            &["fields:=@f.json"],
+            &[("f.json", r#"{"summary": "s"}"#)],
+        )
+        .unwrap();
+        assert_eq!(
+            json_body(&b),
+            serde_json::json!({"fields": {"summary": "s"}})
+        );
+    }
+
+    #[test]
+    fn only_an_object_with_the_arguments_own_key_is_refused() {
+        let o = op(COMMENT);
+        for (content, ok) in [
+            ("[\"body\"]", true),
+            ("\"body\"", true),
+            ("7", true),
+            ("{\"other\": 1}", true),
+            ("{\"body\": \"x\"}", false),
+            ("  {\"body\": \"x\"}\n\n", false),
+        ] {
+            let r = run(
+                &o,
+                &["issueIdOrKey=A-1", "body=@c.json"],
+                &[("c.json", content)],
+            );
+            assert_eq!(r.is_ok(), ok, "{content}: {r:?}");
+        }
+        // Inline is never a file.
+        let b = run(&o, &["issueIdOrKey=A-1", "body={\"body\":\"x\"}"], &[]).unwrap();
+        assert_eq!(
+            json_body(&b),
+            serde_json::json!({"body": "{\"body\":\"x\"}"})
+        );
+    }
+
+    #[test]
+    fn the_refusal_comes_before_unknown_and_required_errors() {
+        let o = op(COMMENT);
+        // `nope` is unknown and the path parameter is missing; the file is what the agent sees.
+        let e = run(
+            &o,
+            &["nope=1", "body=@c.json"],
+            &[("c.json", "{\"body\": \"x\"}")],
+        )
+        .unwrap_err();
+        assert!(e.contains("holds a whole request body"), "{e}");
+    }
+
+    #[test]
+    fn an_adhoc_call_declares_no_fields() {
+        let read = |p: &str, _: u64| {
+            Ok(match p {
+                "a.json" => b"{\"q\": 1}".to_vec(),
+                _ => b"{\"q\": 1, \"r\": 2}".to_vec(),
+            })
+        };
+        let (a, srcs) = parse_sourced(&owned(&["q=@a.json"]), CAP, read).unwrap();
+        let e = refuse_whole_body(&srcs, declared_body_fields(None, false).as_deref()).unwrap_err();
+        assert!(
+            e.starts_with("argument q: file \"a.json\" holds a whole request body"),
+            "{e}"
+        );
+        assert_eq!(a.len(), 1);
+        let (a, srcs) = parse_sourced(&owned(&["q=@b.json"]), CAP, read).unwrap();
+        refuse_whole_body(&srcs, None).unwrap();
+        let b = build_adhoc("/x", "get", &a, None).unwrap();
+        assert_eq!(
+            b.query,
+            [("q".to_owned(), "{\"q\": 1, \"r\": 2}".to_owned())]
+        );
     }
 }

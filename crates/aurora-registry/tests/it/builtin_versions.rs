@@ -449,6 +449,12 @@ fn atlassian_1_9_1_widens_nothing_of_1_9_0() {
     assert_eq!(w, []);
 }
 
+/// (FIX-370, D-590) Atlassian 1.9.3 changes skill text only.
+#[test]
+fn atlassian_1_9_3_widens_nothing_of_1_9_2() {
+    check("atlassian", "1.9.2");
+}
+
 /// (FIX-366, D-586) Each app with web pages says in its notes where an item's link comes from.
 /// Notes and skill text only: every bumped package widens nothing.
 #[test]

@@ -514,7 +514,7 @@ async fn call_doc(
     if opts.max_pages.is_some() && !opts.all {
         return Err(usage("--max-pages needs --all".into()));
     }
-    let parsed = request::parse_args(args, BODY_MAX).map_err(usage)?;
+    let (parsed, file_srcs) = request::parse_args_sourced(args, BODY_MAX).map_err(usage)?;
     let op: Option<&Operation> = match name {
         Some(n) => Some(doc.operation(n).ok_or_else(|| {
             usage(format!(
@@ -559,6 +559,10 @@ async fn call_doc(
             account.letter, doc.app.id
         )));
     }
+    // (FIX-370) Before anything is coerced or checked against the operation.
+    let body_fields =
+        request::declared_body_fields(op.filter(|_| opts.path.is_none()), whole_body.is_some());
+    request::refuse_whole_body(&file_srcs, body_fields.as_deref()).map_err(usage)?;
     let mut built = match (&opts.path, op) {
         (Some(p), o) => {
             let method = opts

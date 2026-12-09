@@ -89,6 +89,8 @@ Changing things is a separate permission and is held for approval:
   (1.9.1: on Data Center, the helper that turns an agent's Markdown into Jira markup also makes a link
   from Jira's own `[text|https://…]` form.)
   (1.9.2: the notes agents get say how to link to an issue or a page. No tool or approval changes.)
+  (1.9.3: the Jira skill says a JSON body file goes with `--body @file`, and `aurora-agent` refuses a file that is a
+  whole request body when it is given as one field. No tool or approval changes.)
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,
   title and version, or the page and the comment.
   On **Confluence Data Center** the card of a page update also shows the page's **current title**,
