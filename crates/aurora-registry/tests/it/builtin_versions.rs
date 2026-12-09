@@ -538,7 +538,7 @@ fn atlassian_1_12_0_changes_only_jira_cards_of_1_11_0() {
             assert_eq!(og.items.len(), ng.items.len(), "{app}: same tools");
             for (oi, ni) in og.items.iter().zip(&ng.items) {
                 assert_eq!(oi.id, ni.id, "{app}: same tools in the same order");
-                let (mut a, mut b) = (oi.clone(), ni.clone());
+                let (a, mut b) = (oi.clone(), ni.clone());
                 let gains = jira && CARDS.contains(&oi.id.as_str());
                 if gains {
                     assert!(a.body_check.is_none(), "{app}/{}: had no body shape", oi.id);

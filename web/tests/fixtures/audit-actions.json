@@ -6,7 +6,7 @@
     "admin.connector_host_token_revoke", "admin.connector_rotate", "admin.org.delete", "admin.runner_create", "admin.runner_delete",
     "admin.runner_rotate", "admin.user_update", "admin.workspace.delete", "agent.avatar_remove", "agent.avatar_set", "agent.byo_settings.update",
     "agent.context_credential_create", "agent.create", "agent.delete", "agent.files.delete", "agent.files.download", "agent.files.mkdir",
-    "agent.files.rename", "agent.files.write", "agent.freeze", "agent.helpers_remove", "agent_link.create", "agent_link.delete", "agent_link.direction", "agent_link.pause", "agent_link.policy", "agent_link.resume",
+    "agent.files.rename", "agent.files.write", "agent.freeze", "agent.helpers_remove", "agent.home_delete_requested", "agent.home_delete_withdrawn", "agent.home_deleted", "agent.home_keep", "agent.home_removal_notice", "agent_link.create", "agent_link.delete", "agent_link.direction", "agent_link.pause", "agent_link.policy", "agent_link.resume",
     "agent.sandbox_retry", "agent.sandbox_sleep", "agent.sandbox_wake", "agent.ssh_certificate.mint", "agent.ssh.close", "agent.ssh.open",
     "agent.template_apply", "agent.template_detach",
     "agent.terminal.close", "agent.terminal.open", "agent.token_regenerate", "agent.unfreeze", "agent.update",
