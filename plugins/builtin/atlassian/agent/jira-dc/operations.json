@@ -97,13 +97,14 @@
       "id": "list_issue_comments",
       "method": "GET",
       "path": "/rest/api/2/issue/{issueIdOrKey}/comment",
-      "summary": "The comments on an issue (wiki markup bodies); total above maxResults means more pages via startAt",
+      "summary": "The comments on an issue (wiki markup bodies); total above maxResults means more pages via startAt; expand=properties adds each comment's stored data (comment properties)",
       "tags": ["comments"],
       "params": [
         { "name": "issueIdOrKey", "in": "path", "required": true, "type": "string", "description": "Issue key such as ABC-123, or its numeric id" },
         { "name": "startAt", "in": "query", "type": "integer", "default": 0, "description": "Index of the first comment returned" },
         { "name": "maxResults", "in": "query", "type": "integer", "description": "At most this many comments" },
-        { "name": "orderBy", "in": "query", "type": "string", "enum": ["created", "-created", "+created"], "description": "Order by creation date; -created is newest first" }
+        { "name": "orderBy", "in": "query", "type": "string", "enum": ["created", "-created", "+created"], "description": "Order by creation date; -created is newest first" },
+        { "name": "expand", "in": "query", "type": "string", "description": "properties adds each comment's stored data (comment properties)" }
       ],
       "items": "$.comments",
       "tool": "list_issue_comments"
@@ -112,13 +113,37 @@
       "id": "get_issue_comment",
       "method": "GET",
       "path": "/rest/api/2/issue/{issueIdOrKey}/comment/{id}",
-      "summary": "One comment on an issue",
+      "summary": "One comment on an issue; expand=properties adds its stored data (comment properties)",
       "tags": ["comments"],
       "params": [
         { "name": "issueIdOrKey", "in": "path", "required": true, "type": "string", "description": "Issue key such as ABC-123, or its numeric id" },
-        { "name": "id", "in": "path", "required": true, "type": "string", "description": "Comment id from list_issue_comments" }
+        { "name": "id", "in": "path", "required": true, "type": "string", "description": "Comment id from list_issue_comments" },
+        { "name": "expand", "in": "query", "type": "string", "description": "properties adds the comment's stored data (comment properties)" }
       ],
       "tool": "get_issue_comment"
+    },
+    {
+      "id": "list_comment_properties",
+      "method": "GET",
+      "path": "/rest/api/2/comment/{commentId}/properties",
+      "summary": "The keys of the data stored on a comment (comment properties, hidden from the page); read a value with get_comment_property",
+      "tags": ["comments"],
+      "params": [
+        { "name": "commentId", "in": "path", "required": true, "type": "string", "description": "Comment id (digits) from list_issue_comments" }
+      ],
+      "tool": "list_comment_properties"
+    },
+    {
+      "id": "get_comment_property",
+      "method": "GET",
+      "path": "/rest/api/2/comment/{commentId}/properties/{propertyKey}",
+      "summary": "One piece of data stored on a comment: {key, value}; 404 when the key is not set",
+      "tags": ["comments"],
+      "params": [
+        { "name": "commentId", "in": "path", "required": true, "type": "string", "description": "Comment id (digits) from list_issue_comments" },
+        { "name": "propertyKey", "in": "path", "required": true, "type": "string", "description": "The property key, such as agent.name" }
+      ],
+      "tool": "get_comment_property"
     },
     {
       "id": "list_issue_remote_links",
@@ -173,7 +198,7 @@
       "id": "add_issue_comment",
       "method": "POST",
       "path": "/rest/api/2/issue/{issueIdOrKey}/comment",
-      "summary": "Comment on an issue (a write); the body is wiki markup, not Markdown: convert with md2jira --comment-json",
+      "summary": "Comment on an issue (a write); wiki markup, not Markdown: md2jira --comment-json; --body @file may add \"properties\": [{\"key\", \"value\"}] to store data on the comment",
       "tags": ["comments"],
       "params": [
         { "name": "issueIdOrKey", "in": "path", "required": true, "type": "string", "description": "Issue key such as ABC-123, or its numeric id" }
@@ -185,6 +210,33 @@
         ]
       },
       "tool": "add_issue_comment"
+    },
+    {
+      "id": "set_comment_property",
+      "method": "PUT",
+      "path": "/rest/api/2/comment/{commentId}/properties/{propertyKey}",
+      "summary": "Store data on a comment (a write; hidden from the page, readable by anyone who sees the comment); body is the JSON value itself: --body @file; at most 32,768 bytes; own comments only",
+      "tags": ["comments"],
+      "params": [
+        { "name": "commentId", "in": "path", "required": true, "type": "string", "description": "Comment id (digits) from list_issue_comments" },
+        { "name": "propertyKey", "in": "path", "required": true, "type": "string", "description": "The property key, short and namespaced, such as agent.name" }
+      ],
+      "body": {
+        "content_type": "application/json"
+      },
+      "tool": "set_comment_property"
+    },
+    {
+      "id": "delete_comment_property",
+      "method": "DELETE",
+      "path": "/rest/api/2/comment/{commentId}/properties/{propertyKey}",
+      "summary": "Remove data stored on a comment (a write); 404 when the key is not set",
+      "tags": ["comments"],
+      "params": [
+        { "name": "commentId", "in": "path", "required": true, "type": "string", "description": "Comment id (digits) from list_issue_comments" },
+        { "name": "propertyKey", "in": "path", "required": true, "type": "string", "description": "The property key" }
+      ],
+      "tool": "delete_comment_property"
     },
     {
       "id": "transition_issue",

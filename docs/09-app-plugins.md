@@ -1469,7 +1469,9 @@ approvals:
   (phase 6, P6-GITLAB2, D-572, D-573) **An object or an array** as the value of a `whole` field (GitHub's
   mutation cards show `variables` whole) is shown as **compact JSON text**: the members in the order
   received, strings escaped, no added space; it counts against the card's budget like any text and, when it
-  does not fit, refuses the request (`card_text_not_whole`).
+  does not fit, refuses the request (`card_text_not_whole`). (FIX-372) A `whole` field whose `json` pointer is
+  empty shows the whole body as compact JSON, whatever its kind: `null` as `null`, a string quoted (so `"42"`
+  is not `42`), numbers and booleans as JSON.
   GitLab (1.10.0) sets it on the commit message of `apply_suggestion`, `apply_suggestions`, `create_commit` and
   `write_repository_file` (each way it can be sent) and on the merge and squash commit messages of
   `merge_merge_request`; (1.12.0) on every member of the issue, merge request, comment, reply, commit comment
