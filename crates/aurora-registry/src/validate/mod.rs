@@ -1436,17 +1436,15 @@ fn members_rules(a: &crate::manifest::Approval, p: &str, cx: &mut Ctx<'_>) {
             );
             continue;
         }
-        // Each name left off has a row of its own on this card: a `json` (or `json_text`) read
-        // of the member or of something inside it.
+        // Each name left off has a row of its own on this card: a `json` or `json_text` row that
+        // reads exactly that member (a row that reads only a part of it leaves the rest unshown),
+        // on every request this field is on (no `at`, or the same `at`).
         for name in &m.except {
             let own = format!("{}/{}", m.at, segment(name));
             let shown = a.fields.iter().any(|r| match &r.source {
                 Source::Body { steps } => match steps.as_slice() {
                     [Decoder::Json(q) | Decoder::JsonText(q)] => {
-                        !q.contains('*')
-                            && (q == &own
-                                || q.strip_prefix(&own)
-                                    .is_some_and(|rest| rest.starts_with('/')))
+                        *q == own && (r.at.is_none() || r.at == f.at)
                     }
                     _ => false,
                 },
@@ -1457,7 +1455,7 @@ fn members_rules(a: &crate::manifest::Approval, p: &str, cx: &mut Ctx<'_>) {
                     "card_except_unshown",
                     &format!("{fp}/steps/0/members/except"),
                     format!(
-                        "`{name}` is left off Other fields, but no `json` row of this card reads `{own}`"
+                        "`{name}` is left off Other fields, but no `json` row of this card reads exactly `{own}`"
                     ),
                 );
             }

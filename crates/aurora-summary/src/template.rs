@@ -1441,8 +1441,11 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
             let except = except.unwrap_or_default();
             if repeats_a_name(node) {
                 Member::Unread
-            } else if members.iter().all(|(n, _)| except.contains(n))
-                || source_value(source, inp).is_some()
+            } else if members.iter().all(|(n, v)| {
+                let cleared = matches!(v, Node::Scalar(serde_json::Value::Null))
+                    || matches!(v, Node::Scalar(serde_json::Value::String(s)) if s.is_empty());
+                except.contains(n) && !cleared
+            }) || source_value(source, inp).is_some()
             {
                 Member::AsRead
             } else {
@@ -1652,10 +1655,19 @@ fn member_lines(object: &serde_json::Value, except: &[String]) -> Option<String>
     let lines: Vec<String> = object
         .as_object()?
         .iter()
-        .filter(|(name, _)| !except.iter().any(|e| e == *name))
+        .filter(|(name, value)| member_kept(name, value, except))
         .map(|(name, value)| format!("{} = {value}", quote(name)))
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Whether a member is on the Other fields lines: one not named in `except`, and one that is
+/// named but is `null` or an empty string, which no row shows (a row of its own says nothing for
+/// either, yet the request clears the field with it).
+fn member_kept(name: &str, value: &serde_json::Value, except: &[String]) -> bool {
+    !except.iter().any(|e| e == name)
+        || matches!(value, serde_json::Value::Null)
+        || matches!(value, serde_json::Value::String(s) if s.is_empty())
 }
 
 /// A path segment a server cannot read as another number than it says: plain digits (`0`, or
@@ -3977,6 +3989,26 @@ mod tests {
             assert!(!o.contains(bad), "{bad:?} raw in {o:?}");
         }
         assert!(o.contains(r#"\"b\" = \"2"#), "{o}");
+    }
+
+    #[test]
+    fn members_an_excepted_member_that_is_null_or_empty_stays_on_the_card() {
+        let a = members_card(&["summary"]);
+        let (s, why) = members_ask(&a, &json!({"fields": {"summary": null, "a": 1}}));
+        assert_eq!(why, None);
+        let o = other(&s).unwrap();
+        assert_eq!(
+            o.lines().map(str::trim).collect::<Vec<_>>(),
+            [r#""summary" = null"#, r#""a" = 1"#]
+        );
+        for cleared in [json!(null), json!("")] {
+            let (s, why) = members_ask(&a, &json!({"fields": {"summary": cleared}}));
+            assert_eq!(why, None);
+            assert_eq!(other(&s), Some(format!("\"summary\" = {cleared}")));
+        }
+        // A value a row shows is not repeated.
+        let (s, _) = members_ask(&a, &json!({"fields": {"summary": "S"}}));
+        assert_eq!(other(&s), None);
     }
 
     #[test]

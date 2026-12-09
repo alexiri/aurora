@@ -775,7 +775,7 @@
   expect:
     app: jira-dc
     tool: create_issue
-    summary: { title: "create a Jira issue", fields: { Project: "DEMO", Type: "Task", Summary: "S", Other fields: "\"assignee\" = {\"name\":\"jsmith\"}\n\"labels\" = [\"backend\",\"urgent\"]\n\"priority\" = {\"name\":\"High\"}\n\"customfield_10010\" = \"Sprint 42\"" } }
+    summary: { title: "create a Jira issue", fields: { Project: "DEMO", Type: "Task", Summary: "S", Other fields: "\"project\" = {\"key\":\"DEMO\"}\n\"issuetype\" = {\"name\":\"Task\"}\n\"assignee\" = {\"name\":\"jsmith\"}\n\"labels\" = [\"backend\",\"urgent\"]\n\"priority\" = {\"name\":\"High\"}\n\"customfield_10010\" = \"Sprint 42\"" } }
 - name: "dc edit_issue: every other field of the request is on the card (assignee, labels, priority, a custom field)"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request:
@@ -820,3 +820,25 @@
     app: jira-dc
     tool: create_issue
     refused: tool_body_refused
+- name: "dc create_issue: a project sent by id and an issue type sent by id are on the card"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO","id":"10001"},"issuetype":{"id":"10002"},"summary":"S"}}'
+  expect:
+    app: jira-dc
+    tool: create_issue
+    summary: { title: "create a Jira issue", fields: { Summary: "S", Other fields: "\"project\" = {\"key\":\"DEMO\",\"id\":\"10001\"}\n\"issuetype\" = {\"id\":\"10002\"}" } }
+- name: "dc edit_issue: a cleared description is on the card"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-7"
+    headers: { content-type: application/json }
+    body: '{"fields":{"description":null}}'
+  expect:
+    app: jira-dc
+    tool: edit_issue
+    summary: { title: "edit a Jira issue", fields: { Issue: "DEMO-7", Other fields: "\"description\" = null" } }

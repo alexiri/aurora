@@ -378,7 +378,7 @@
   expect:
     app: jira
     tool: create_issue
-    summary: { title: "create a Jira issue", fields: { Project: "DEMO", Type: "Task", Summary: "S", Other fields: "\"assignee\" = {\"accountId\":\"5b10ac8d\"}\n\"labels\" = [\"backend\",\"urgent\"]\n\"priority\" = {\"name\":\"High\"}\n\"customfield_10010\" = \"Sprint 42\"" } }
+    summary: { title: "create a Jira issue", fields: { Project: "DEMO", Type: "Task", Summary: "S", Other fields: "\"project\" = {\"key\":\"DEMO\"}\n\"issuetype\" = {\"name\":\"Task\"}\n\"assignee\" = {\"accountId\":\"5b10ac8d\"}\n\"labels\" = [\"backend\",\"urgent\"]\n\"priority\" = {\"name\":\"High\"}\n\"customfield_10010\" = \"Sprint 42\"" } }
 - name: "cloud edit_issue: every other field of the request is on the card (assignee, labels, priority, a custom field)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -423,3 +423,25 @@
     app: jira
     tool: create_issue
     refused: tool_body_refused
+- name: "cloud create_issue: a project sent by id and an issue type sent by id are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO","id":"10001"},"issuetype":{"id":"10002"},"summary":"S"}}'
+  expect:
+    app: jira
+    tool: create_issue
+    summary: { title: "create a Jira issue", fields: { Summary: "S", Other fields: "\"project\" = {\"key\":\"DEMO\",\"id\":\"10001\"}\n\"issuetype\" = {\"id\":\"10002\"}" } }
+- name: "cloud edit_issue: a cleared description is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7"
+    headers: { content-type: application/json }
+    body: '{"fields":{"description":null}}'
+  expect:
+    app: jira
+    tool: edit_issue
+    summary: { title: "edit a Jira issue", fields: { Issue: "DEMO-7", Other fields: "\"description\" = null" } }

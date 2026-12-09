@@ -8,7 +8,7 @@ use aurora_registry::{Manifest, Violation, validate};
 const SUMMARY: &str =
     "          - { label: Summary, source: body, steps: [ { json: /fields/summary } ] }";
 const PROJECT: &str =
-    "          - { label: Project, source: body, steps: [ { json: /fields/project/key } ] }";
+    "          - { label: Project, source: body, steps: [ { json: /fields/project } ] }";
 const OTHER: &str = "          - { label: Other fields, source: body, steps: [ { members: { at: /fields, except: [summary, project] } } ], whole: true }";
 
 fn manifest(rows: &[&str]) -> String {
@@ -140,8 +140,30 @@ fn a_name_left_off_must_have_a_row_of_its_own_on_the_same_card() {
             "{row}"
         );
     }
-    // A member shown by what is inside it (`/fields/project/key`) has its row.
+    // A row that reads only a part of the member (`/fields/project/key`) does not count: the
+    // rest of it would be on no row.
+    let part =
+        "          - { label: Project, source: body, steps: [ { json: /fields/project/key } ] }";
+    assert_eq!(
+        codes(&manifest(&[part, SUMMARY, OTHER])),
+        BTreeSet::from(["card_except_unshown"])
+    );
+    let part_text = "          - { label: Project, source: body, steps: [ { json_text: /fields/project/name } ] }";
+    assert_eq!(
+        codes(&manifest(&[part_text, SUMMARY, OTHER])),
+        BTreeSet::from(["card_except_unshown"])
+    );
+    // The member's own row.
     assert!(run(&manifest(&[PROJECT, SUMMARY, OTHER])).is_empty());
+    // A row that is on the card of some requests only does not count for a field on all of them
+    // (`at`), and one with the same `at` does.
+    let tail = PROJECT.replace("steps:", "at: issue, steps:");
+    assert_eq!(
+        codes(&manifest(&[&tail, SUMMARY, OTHER])),
+        BTreeSet::from(["card_except_unshown"])
+    );
+    let same = OTHER.replace("steps:", "at: issue, steps:");
+    assert!(run(&manifest(&[&tail, SUMMARY, &same])).is_empty());
     // A name with a slash or a tilde is written as a pointer says it.
     let row = "          - { label: Odd, source: body, steps: [ { json: /fields/a~1b~0c } ] }";
     let other = OTHER.replace("[summary, project]", "[summary, project, \"a/b~c\"]");

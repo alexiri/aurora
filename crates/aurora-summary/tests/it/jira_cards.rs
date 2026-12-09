@@ -57,10 +57,6 @@ fn card(app: &str, tool: &str, body: &Value) -> (ApprovalSummary, Option<Unshown
     (summarize(approval, &inp), unshown(approval, &inp))
 }
 
-fn labels(s: &ApprovalSummary) -> Vec<&str> {
-    s.fields.iter().map(|f| f.label.as_str()).collect()
-}
-
 /// A body with only the named fields has the rows it had before the card gained Other fields.
 #[test]
 fn a_body_with_only_the_named_fields_shows_the_rows_it_showed_before() {
@@ -72,7 +68,16 @@ fn a_body_with_only_the_named_fields_shows_the_rows_it_showed_before() {
         }
         let (s, why) = card(app, tool, &json!({ "fields": fields }));
         assert_eq!(why, None, "{app}/{tool}: {s:?}");
-        assert!(!labels(&s).contains(&"Other fields"), "{app}/{tool}: {s:?}");
+        let other = s.fields.iter().find(|f| f.label == "Other fields");
+        if tool == "create_issue" {
+            assert_eq!(
+                other.map(|f| f.value.as_str()),
+                Some("\"project\" = {\"key\":\"DEMO\"}\n\"issuetype\" = {\"name\":\"Task\"}"),
+                "{app}/{tool}"
+            );
+        } else {
+            assert!(other.is_none(), "{app}/{tool}: {s:?}");
+        }
     }
 }
 
@@ -87,9 +92,12 @@ fn members_names_a_field_of_a_request_in_other_fields_and_never_one_a_row_shows(
         );
         assert_eq!(why, None, "{app}/{tool}: {s:?}");
         let other = s.fields.iter().find(|f| f.label == "Other fields").unwrap();
-        // `project` has its own row on a create card; on an edit card it is another field.
-        let has_project = other.value.contains("\"project\"");
-        assert_eq!(has_project, tool == "edit_issue", "{app}/{tool}: {other:?}");
+        // `project` is no row's whole member (the Project row reads its key), so it is in Other
+        // fields whole, on a create card as on an edit card.
+        assert!(
+            other.value.contains(r#""project" = {"key":"DEMO"}"#),
+            "{app}/{tool}: {other:?}"
+        );
         assert!(other.value.contains("\"assignee\""), "{app}/{tool}");
         assert!(
             other
@@ -132,15 +140,10 @@ fn every_name_left_off_other_fields_has_its_own_row_on_the_card() {
                 "{app}/{tool}: no row for `{name}`"
             );
         }
-        // And exactly these: create leaves off the four it shows, edit the two.
+        // And exactly these two on both cards: project and issue type are shown whole too.
         let mut names = mm.except.clone();
         names.sort();
-        let expected: &[&str] = if tool == "create_issue" {
-            &["description", "issuetype", "project", "summary"]
-        } else {
-            &["description", "summary"]
-        };
-        assert_eq!(names, expected, "{app}/{tool}");
+        assert_eq!(names, ["description", "summary"], "{app}/{tool}");
     }
 }
 
@@ -156,5 +159,48 @@ fn fields_too_long_for_the_card_refuse_the_request() {
             Some(Unshown::TooLong("Other fields".into())),
             "{app}/{tool}"
         );
+    }
+}
+
+/// The project and the issue type are sent whole, in whatever shape: a Type row that reads only
+/// the name, or a Project row that reads only the key, never stands for the member.
+#[test]
+fn project_and_issue_type_reach_jira_only_on_the_card() {
+    for app in ["jira", "jira-dc"] {
+        for fields in [
+            json!({"summary": "S", "issuetype": {"id": "10002"}}),
+            json!({"summary": "S", "project": {"key": "DEMO", "id": "10001"}}),
+            json!({"summary": "S", "project": {"id": "10001"}}),
+        ] {
+            let (s, why) = card(app, "create_issue", &json!({ "fields": fields }));
+            assert_eq!(why, None, "{app}: {s:?}");
+            let other = s.fields.iter().find(|f| f.label == "Other fields").unwrap();
+            for member in ["project", "issuetype"] {
+                if let Some(v) = fields.get(member) {
+                    assert!(
+                        other.value.contains(&format!("\"{member}\" = {v}")),
+                        "{app}: {member} in {other:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A description or summary cleared on an edit (`null` or empty) is not on any row, so Other
+/// fields says it.
+#[test]
+fn a_cleared_description_on_edit_is_on_the_card() {
+    for app in ["jira", "jira-dc"] {
+        for cleared in [json!(null), json!("")] {
+            let (s, why) = card(
+                app,
+                "edit_issue",
+                &json!({"fields": {"description": cleared}}),
+            );
+            assert_eq!(why, None, "{app}: {s:?}");
+            let other = s.fields.iter().find(|f| f.label == "Other fields").unwrap();
+            assert_eq!(other.value, format!("\"description\" = {cleared}"), "{app}");
+        }
     }
 }
