@@ -224,6 +224,33 @@ agents waiting. Starting such an agent on another computer **with an empty home*
 an operator step (`operator/runners.md` §Homes that wait); there is no button for
 it yet.
 
+**Removing a home** (P6-LIM-8, D-593, D-523, C-1277, SEC-206). A home is removed only on
+an **explicit order from the API**, carried out by a runner; reconcile never infers one
+(`§Reconcile and orphan reaping` is unchanged: it removes a home only when no sandbox row
+has its id). Two things can order it: the **hourly idle sweep** (an `idle` order, only after
+the week notice and the day notice are out and the due date has passed, `10`) and an
+**administrator's typed confirmation** (a `requested` order, `POST …/sandbox/delete-files`,
+never on a frozen agent). The API hands the order as the work item `home.delete { home_ref,
+order_id }` (arm 3b), under the lifecycle lease, **only when** the sandbox is `stopped` or
+`failed`, no start is waiting (a start wins over an idle order and cancels it; a person's
+order goes first and the start then begins with an empty home), and the runner reaches the
+home (the table above) **and reports the capability `home_delete`** (an older runner skips
+unknown item kinds and would loop). With no such runner the order waits and the Computer
+section says so. The runner then, in this order: refuses with `container_present` if any
+container or Pod carrying the sandbox's `aurora.sandbox` label exists (any state, any boot,
+a gated Pod too); looks the home up **by `home_ref`** and refuses with `label_mismatch`, deleting
+nothing, unless its `aurora.sandbox` label is the sandbox's own; deletes it (a Podman volume
+without force; a Kubernetes claim, reporting `deleted` only once the claim is gone and
+`pending` while it terminates; a home that is already gone is `absent`); and reports
+`home.delete_result`. `runner.orphan_reap = log_only` does not apply: this is an order, not
+a reap. On `deleted` or `absent` the API, in **one transaction with the critical audit row
+`agent.home_deleted`** (it fails closed), clears the order, the due date and the notice
+stamps, forgets the home's place (`home_backend`, `home_location`, `home_runner_id`, and the
+runner pin, so any runner may start the next boot, which provisions an empty home), gives
+every conversation of the agent a new harness session, marks parked processes `lost` and
+ends their watches, and marks pending session purges done. A `requested` order does not hold a start while no connected runner that reaches the home reports `home_delete` (the API upgraded before the runners): the agent starts, and the removal happens at its next stop, taking the files made after the order too. A claim that was handed out once (an order id on the row, kept through `pending`) is always finished, whatever changed since (retention turned off, a freeze), because the delete may already have run. `container_present` is retried
+after the reconcile interval, at most five times, then recorded as failed.
+
 **Kubernetes: moving and fencing.** The claim `home-<sandbox_id>` in the shared
 sandbox namespace is the home, whichever runner made it. `provision_home` looks it
 up first and uses an existing one as it is (a full claim quota refuses a create
@@ -509,6 +536,13 @@ work starts a fresh boot.
 `stop_requested_at` with `stop_reason = idle` when no `turn`, `process` or `watch`
 holds the computer (409 `sandbox_busy` otherwise); open terminal, SSH, Files and
 preview sessions end. A message that arrives afterwards wakes it through the start arm.
+- **Idle removal of the files** (P6-LIM-8, D-593, C-1277, SEC-206): a computer that has
+not started for `hosted.home_idle_retention_days` (default 30, `0` = never) has its home
+removed and the agent kept (`§Homes`, *Removing a home*). Memories, skills, instructions,
+conversations, schedules and accounts are in the database and are untouched; what is lost
+is everything on the computer. Nothing exempts an agent from the idle clock (frozen agents
+and agents with schedules, webhooks, watches or parked processes included), and the files
+are removed only after a 7-day and a 1-day notice, or by an administrator's typed order.
 - **Delete**: agent deleted → reconcile destroys container and home.
 
 Stop: claim → `stopping` → `sandbox.stop` → runner `stop` (supervisor gets
@@ -876,7 +910,9 @@ when no sandbox row has its id anywhere**: its id is missing from `existing` of
 `sandboxes/check` (rows go only with their agent). Neither the assignment, `known`
 nor the runner label decides it. When the answer has **no `existing`** (an older
 API), **no home is destroyed**. A home without a sandbox id label is never
-destroyed. `ORPHAN_GRACE` and `log_only` apply as above.
+destroyed. `ORPHAN_GRACE` and `log_only` apply as above. Reconcile **still never infers
+a removal of a home whose agent exists**: idle retention and a person's deletion reach a
+home only through the API's `home.delete` order (`§Homes`, *Removing a home*, SEC-206).
 4. Report containers running without an expected boot (`stray`) so the API can
  fail/record them.
 

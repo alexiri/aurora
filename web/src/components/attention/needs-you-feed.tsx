@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 
+import { FilesItemAction } from "@/components/agents/computer-files";
 import { Avatar } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { AttentionChip } from "@/components/ui/attention-chip";
@@ -50,7 +51,9 @@ export function AttentionRow({
         {item.reason ? <span className="mt-0.5 block text-xs text-muted">“{item.reason}”</span> : null}
       </span>
       <span className="flex shrink-0 flex-wrap items-center gap-2">
-        {item.action ? (
+        {item.kind === "computer_files_expiring" ? (
+          <FilesItemAction item={item} />
+        ) : item.action ? (
           <Link
             href={attentionActionHref(item, item.action)}
             aria-label={`${item.action.label}: ${item.title}`}

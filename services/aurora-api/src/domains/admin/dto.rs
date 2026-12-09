@@ -140,6 +140,10 @@ pub enum AttentionKind {
     AccountExpiring,
     /// (C-1187) The same for an organization's account (organization level).
     OrgAccountExpiring,
+    /// (P6-LIM-8, C-1277) An idle agent's computer files will be removed on a date; shown from the
+    /// week notice until a wake, Keep or the removal, to the people who administer the agent
+    /// (workspace level). Action: Keep files.
+    ComputerFilesExpiring,
     /// (FIX-357, D-578, C-1271) An unresolved issue of a level's tool-problems dashboard (a badge
     /// only: no notice, e-mail or push).
     ToolProblem,
@@ -159,6 +163,7 @@ impl AttentionKind {
                 | Self::TemplateUpdate
                 | Self::AccountExpiring
                 | Self::OrgAccountExpiring
+                | Self::ComputerFilesExpiring
                 | Self::ToolProblem
         )
     }

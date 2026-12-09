@@ -1070,6 +1070,7 @@ The gateway role gets nothing on these tables. (`created_at` is implicit, 03 §C
 | automation_deleted_at | timestamptz null | (phase 5, P5-REFINE-7, C-1074) set when the schedule or webhook is deleted; the transcript stays |
 | previous_title | text null | (phase 5, P5-REFINE-14, C-1098) the title before the automation's last rename (set by the title sync); null if never renamed |
 | origin_conversation_id | uuid null FK→conversations (set null) | where reports go (schedule/webhook/peer) |
+| home_removed_notice_at | timestamptz null | (P6-LIM-8, migration `20261201000318`) the removal of the agent's computer files (`sandboxes.home_deleted_at`) this conversation has been told about, in the `input.notices` of its first delivered turn after it; a conversation made after the removal is never told |
 | harness_session_ref | text null | opaque, adapter-owned |
 | harness_session_epoch | bigint not null default 0 | bumped to force a fresh session (phase 4, P4-HAR: on every conversation of an agent when its harness changes; `harness_session_ref` is also cleared and a `session_purges` row is queued per old session, `12`) |
 | last_seq | bigint not null default 0 | incremented atomically per durable event |
@@ -1553,6 +1554,24 @@ skills and, with them, their updates; deleting an org deletes its libraries.
 | home_backend | text null | (D-524, C-1192; migration `20261201000299`) the backend of the home, recorded when a boot reports `running`; null = no home worth keeping is known and any runner may start the sandbox (`11 §Homes`). The migration records it, with `home_runner_id`, for every sandbox that had run and still named its runner |
 | home_location | text null | (D-524) `kubernetes` only: the holder's registered `<namespace>/<namespace uid>`, overwritten by every boot that runs; null = not known, so only the holder may start it |
 | home_runner_id | uuid null | (D-524) the runner of the last boot that ran. **No FK**: removing a runner must not make its homes look like nobody's. Kept when `runner_id` is cleared (`runner_gone`) |
+| home_kept_at | timestamptz null | (P6-LIM-8, D-593, C-1277; migration `20261201000318`) Keep: counts as use for the idle clock, `idle since = GREATEST(COALESCE(last_active_at, created_at), last_engaged_at, home_stopped_at, home_kept_at)` |
+| home_stopped_at | timestamptz null | (P6-LIM-8) when the state last left `running`, stamped by the trigger `sandboxes_stamp_stopped` on every path, so the time a computer ran is not idle time; backfilled from `updated_at` for computers that are down |
+| home_removal_due_at | timestamptz null | (P6-LIM-8) the date the idle files will be removed; cleared by a boot reaching `running`, by Keep, by retention `0`, and when the retention is lengthened |
+| home_notice_week_at | timestamptz null | (P6-LIM-8) the 7-day notice has been sent (cleared with the due date) |
+| home_notice_day_at | timestamptz null | (P6-LIM-8) the 1-day notice has been sent (cleared with the due date) |
+| home_delete_requested_at | timestamptz null | (P6-LIM-8, SEC-206) the explicit order to remove the home, until carried out: `idle` from the sweep (cancelled by a wake or Keep while no runner holds it), `requested` by an administrator |
+| home_delete_reason | text null | (P6-LIM-8) `idle` or `requested` (CHECK) |
+| home_delete_requested_by | uuid null | (P6-LIM-8) the administrator who asked; no FK |
+| home_delete_order_id | uuid null | (P6-LIM-8) the claim: a fresh UUIDv7 per claim; kept through `pending` (the delete may have run); a result for another id is ignored |
+| home_delete_runner_id | uuid null | (P6-LIM-8) the runner that holds the claim; no FK |
+| home_delete_refusals | integer not null default 0 | (P6-LIM-8) `container_present` refusals so far (at most 5) |
+| home_delete_retry_at | timestamptz null | (P6-LIM-8) when the order is tried again |
+| home_delete_failed_at | timestamptz null | (P6-LIM-8) a refused order ended; an `idle` order is not retried until the next wake or Keep |
+| home_delete_failure | text null | (P6-LIM-8) the refusal's code, shown to administrators |
+| home_deleted_at | timestamptz null | (P6-LIM-8) the last removal; kept until the next one (`SandboxView.files.removed_*` shows it until a boot reports `running`; each conversation's first delivered turn says it once, `conversations.home_removed_notice_at`) |
+| home_deleted_reason | text null | (P6-LIM-8) `idle` or `requested` (CHECK) |
+| home_deleted_idle_days | integer null | (P6-LIM-8) the retention in days of an `idle` removal |
+| home_deleted_by | uuid null | (P6-LIM-8) who asked for a `requested` removal |
 | bootstrap_token_hash | bytea null | `aup_`; single use |
 | bootstrap_used_at | timestamptz null | |
 | channel_held_at | timestamptz null | the first `channel/hold` of the current boot; NULL until the supervisor's channel was admitted, reset by every new boot. A bootstrap token may be re-presented (idempotent claim) while it is NULL, then it is spent (FIX-094, SEC-25) |

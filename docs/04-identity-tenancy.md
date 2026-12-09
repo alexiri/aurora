@@ -1366,7 +1366,12 @@ record and authority).
    effectively frozen agents (`05 §The due-work engine`); a running sandbox is
    **parked** (`stop_reason = frozen`: container removed, home volume kept for
    forensics, processes `parked`, armed watches kept but never fired). Reconcile
-   never destroys a frozen agent's home.
+   never destroys a frozen agent's home. The home is kept until the idle retention
+   removes it (P6-LIM-8, D-593, D-523 (a); `11 §Homes`): a frozen agent's computer
+   has not started for the whole period like any other, so it gets the same notices
+   (to the people who administer the agent and to whoever may lift the freeze) and is
+   removed on the same terms; a person cannot delete a frozen agent's files by hand
+   (423 `frozen`). Copy or snapshot the volume if the evidence must last longer.
 4. **Webhooks** answer 410 `frozen` and record a `webhook_deliveries` row
    `paused`; **schedules** are not fired and not disabled — `next_fire_at`
    advances (missed fires coalesce, no catch-up burst) and a `schedule_runs` row

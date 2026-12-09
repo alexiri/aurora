@@ -3194,6 +3194,18 @@ fn check_hosted(c: &mut Ctx, h: &HostedSection) {
             "must be at most 604800 (7 days)",
         );
     }
+    // (P6-LIM-8, C-1277) 0 = never remove; otherwise 14–3650 days. The code is the stable one the
+    // settings write answers with (`<code> (<detail>)`).
+    if h.home_idle_retention_days != 0
+        && !(aurora_core::limits::HOME_RETENTION_MIN_DAYS
+            ..=aurora_core::limits::HOME_RETENTION_MAX_DAYS)
+            .contains(&h.home_idle_retention_days)
+    {
+        c.err(
+            "hosted.home_idle_retention_days",
+            "home_retention_out_of_range (0 for never, or 14 to 3650 days)",
+        );
+    }
     // (FIX-025, D-158)
     if !(60..=1800).contains(&h.sandbox_ready_timeout_secs) {
         c.err(

@@ -85,6 +85,7 @@ mod home_app_skills;
 mod home_builtin_api_json;
 mod home_checksum;
 mod home_render_inputs;
+mod home_retention;
 mod hosted;
 mod invisible_names;
 mod invitations;

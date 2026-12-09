@@ -590,6 +590,26 @@ struct WsOpen {
     /// (FIX-251, D-488(a)) The template update notices whose offer still stands; every active
     /// member (the people who can apply the update).
     template_updates: Vec<aurora_db::repo::agent_templates::UpdateNoticeRow>,
+    /// (P6-LIM-8, C-1277) Agents whose idle computer's files will be removed, for the people who
+    /// administer the agent (and its freeze); from the week notice until a wake, Keep or removal.
+    files_expiring: Vec<aurora_db::repo::home_retention::Expiring>,
+}
+
+/// One "computer files will be removed" item (C-1277): the notice's sentence, and the action
+/// that keeps them (the agent's Computer tab, where Keep files is).
+fn files_expiring_item(e: &aurora_db::repo::home_retention::Expiring, sl: &Slugs) -> AttentionItem {
+    let days = (chrono::Utc::now() - e.idle_since).num_days().max(0);
+    let tomorrow = e.due_at - chrono::Utc::now() <= chrono::Duration::days(1);
+    let href = dash_paths::ws_agent_computer(&sl.org, &sl.ws, &e.agent_id.to_string());
+    ws_item(
+        AttentionKind::ComputerFilesExpiring,
+        TOPIC_AGENTS,
+        e.agent_id.to_string(),
+        text::computer_files_text(&e.agent_name, days, e.due_at, tomorrow),
+        e.since,
+        href.clone(),
+    )
+    .action("Keep files", href)
 }
 
 /// Most agents checked per call (C-1080): the check is a few queries per agent and the counts are polled.
@@ -681,6 +701,9 @@ async fn ws_open(s: &AppState, c: &Caller, auth: &WorkspaceAuth) -> Result<WsOpe
     let mine = repo::open_of_asker(&s.pool, auth.org_id, c.user_id).await?;
     let template_updates = template_updates_of(s, ws).await?;
     let expiring = arepo::expiring_tokens(&s.pool, auth.org_id, Some(ws), FEED_LIMIT).await?;
+    // (SEC-206 (5)) Only people who already administer the agent or its freeze see it.
+    let files_expiring =
+        aurora_db::repo::home_retention::expiring_for(&s.pool, ws, c.user_id, FEED_LIMIT).await?;
     Ok(WsOpen {
         approvals,
         actions,
@@ -690,6 +713,7 @@ async fn ws_open(s: &AppState, c: &Caller, auth: &WorkspaceAuth) -> Result<WsOpe
         cannot_answer,
         mine,
         template_updates,
+        files_expiring,
     })
 }
 
@@ -976,6 +1000,7 @@ pub async fn workspace_feed(
                 "Ask a workspace owner.",
             )
         }));
+        items.extend(o.files_expiring.iter().map(|e| files_expiring_item(e, &sl)));
         items.extend(o.mine.iter().map(|r| {
             let ask = my_asks
                 .iter()
@@ -1214,6 +1239,7 @@ pub async fn counts(
                         .chain(o.accounts.iter().map(|_| TOPIC_ACCOUNTS))
                         .chain(o.expiring.iter().map(|_| TOPIC_ACCOUNTS))
                         .chain(o.cannot_answer.iter().map(|_| TOPIC_AGENTS))
+                        .chain(o.files_expiring.iter().map(|_| TOPIC_AGENTS))
                         .chain(o.template_updates.iter().map(|_| TOPIC_AGENTS)),
                 );
                 Some(WorkspaceCount {

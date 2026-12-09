@@ -7,6 +7,7 @@
 //! `OpenApiRouter::route`, which carries no schema).
 pub(crate) mod auth;
 pub(crate) mod boot;
+pub(crate) mod home_delete;
 pub(crate) mod preview_streams;
 mod routes;
 pub mod service;

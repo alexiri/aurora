@@ -159,6 +159,12 @@ pub fn ws_agent_access(org: &str, workspace: &str, agent_id: &str) -> String {
     format!("{}/agents/{agent_id}?tab=access", ws(org, workspace))
 }
 
+/// An agent's page on its Computer tab (P6-LIM-8: where Keep files is).
+#[must_use]
+pub fn ws_agent_computer(org: &str, workspace: &str, agent_id: &str) -> String {
+    format!("{}/agents/{agent_id}?tab=computer", ws(org, workspace))
+}
+
 /// The journey's deep link (C-959): the agent's Access tab with the connect journey open.
 #[must_use]
 pub fn ws_agent_connect(org: &str, workspace: &str, agent_id: &str, app: &str) -> String {

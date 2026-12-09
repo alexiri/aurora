@@ -3126,3 +3126,24 @@ fn own_service_hosts_cover_the_urls_and_the_secret_stores() {
         ]
     );
 }
+
+/// (P6-LIM-8, C-1277) `hosted.home_idle_retention_days`: default 30; 0 (never) and 14–3650 are
+/// accepted; anything else is refused with the stable `home_retention_out_of_range`.
+#[test]
+fn home_idle_retention_days_default_and_bounds() {
+    let api = |extra: &str| {
+        load_with(&format!("{BASE}{extra}"), &[])
+            .unwrap()
+            .api_config()
+    };
+    assert_eq!(api("").unwrap().hosted.home_idle_retention_days, 30);
+    for ok in [0u32, 14, 30, 3650] {
+        let cfg = api(&format!("[hosted]\nhome_idle_retention_days = {ok}\n")).unwrap();
+        assert_eq!(cfg.hosted.home_idle_retention_days, ok);
+    }
+    for bad in [1u32, 13, 3651] {
+        let e = api(&format!("[hosted]\nhome_idle_retention_days = {bad}\n")).unwrap_err();
+        assert!(e.has_key("hosted.home_idle_retention_days"), "{bad}: {e}");
+        assert!(e.to_string().contains("home_retention_out_of_range"), "{e}");
+    }
+}

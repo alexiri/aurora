@@ -1,6 +1,7 @@
 //! Single integration-test binary for this crate (OPS-016): one link instead of one per file.
 mod channel;
 mod files_streams;
+mod home_delete;
 mod inbound;
 mod k8s_mock;
 mod keep_awake_heartbeat;

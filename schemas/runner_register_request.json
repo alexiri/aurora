@@ -85,6 +85,10 @@
             "null"
           ]
         },
+        "home_delete": {
+          "description": "(P6-LIM-8, C-1277, SEC-206) The runner carries out a `home.delete` order. Older runners skip\nthe unknown item kind and would loop on it, so the API hands the order only to a runner\nthat says so. Absent (false) from older runners.",
+          "type": "boolean"
+        },
         "home_durability": {
           "$ref": "#/$defs/HomeDurability"
         },

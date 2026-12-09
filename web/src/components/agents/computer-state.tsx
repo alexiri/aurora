@@ -14,6 +14,8 @@ import { COMPUTER_WORD, label } from "@/lib/labels";
 import { durationWords } from "@/lib/settings-words";
 import { useUndoToast } from "@/components/ui/undo-toast";
 
+import { ComputerFilesNotice } from "./computer-files";
+
 /** States where Restart has nothing to do (the API answers 409 `restart_not_applicable`, C-626). */
 const RESTART_NOT_APPLICABLE = new Set(["stopping", "stopped", "unprovisioned"]);
 
@@ -160,6 +162,8 @@ export function ComputerStateLine({ agentId, agentName, frozen = false }: { agen
           restart.mutate(undefined, { onSettled: () => setOpen(false) });
         }}
       />
+      {/* (P6-LIM-8, C-1277) The computer's files: due for removal with Keep files, being removed, or removed. */}
+      <ComputerFilesNotice agentId={agentId} files={v.files} />
       <ErrorNotice error={restart.error} />
       <ErrorNotice error={wake.error} />
       <ErrorNotice error={sleep.error} />

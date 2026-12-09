@@ -17937,6 +17937,265 @@
         ]
       }
     },
+    "/v1/agents/{agent}/sandbox/delete-files": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "(P6-LIM-8, C-1277 (9), SEC-206) Delete an agent's computer files now. `can_administer` on the\nworkspace, and the agent's handle typed as `confirm`. An awake computer is first put to sleep\nexactly as Sleep now; the removal itself is carried out by a runner on the order, once the\ncomputer is down, and writes the critical audit row. 202 with the view; 422\n`confirmation_mismatch`; 409 `sandbox_busy` (`details.reasons`, nothing written), `not_hosted`,\n`no_files`; 423 `frozen` (a frozen agent's files are evidence: only the retention removes\nthem); 429 past the shared wake budget. Best-effort audit `agent.home_delete_requested`.",
+        "operationId": "deleteAgentFiles",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteFilesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "423": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "(P6-LIM-8, C-1277 (9)) Withdraw a person's order to delete the files, until a runner holds it.\n`can_administer`. 200 with the view (state and files only for one who cannot use the agent);\nunchanged when there is no such order; 409 `files_removal_in_progress` once a runner holds it;\n409 `not_hosted`. Best-effort audit `agent.home_delete_withdrawn`.",
+        "operationId": "withdrawAgentFilesDeletion",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/sandbox/keep-files": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "(P6-LIM-8, C-1277 (8), SEC-206) Keep an idle computer's files: counts as use for the idle clock\nand clears the due date, both notices and an idle removal order no runner has claimed yet.\n`can_use` (the wake rule); allowed on a frozen agent (it starts nothing). 200 with the view\n(unchanged when nothing was due); 409 `not_hosted`; 409 `files_removal_in_progress` once a\nrunner holds the order. Best-effort audit `agent.home_keep`.",
+        "operationId": "keepAgentFiles",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/agents/{agent}/sandbox/retry": {
       "post": {
         "tags": [
@@ -55495,6 +55754,7 @@
           "template_update",
           "account_expiring",
           "org_account_expiring",
+          "computer_files_expiring",
           "tool_problem"
         ]
       },
@@ -60594,6 +60854,15 @@
           "member",
           "admin"
         ]
+      },
+      "DeleteFilesRequest": {
+        "type": "object",
+        "description": "Body of `POST …/sandbox/delete-files`: the agent's handle. A missing `confirm` is an empty one,\nso the rights are checked first and the answer is 422 `confirmation_mismatch`.",
+        "properties": {
+          "confirm": {
+            "type": "string"
+          }
+        }
       },
       "DiffItem": {
         "type": "object",
@@ -80222,6 +80491,78 @@
           }
         }
       },
+      "SandboxFiles": {
+        "type": "object",
+        "description": "(P6-LIM-8, C-1277 (10)) `SandboxView.files`.",
+        "required": [
+          "removal_pending",
+          "retention_days"
+        ],
+        "properties": {
+          "removal_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the files will be removed; set from the week notice until a wake, Keep or the removal."
+          },
+          "removal_failed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The code of a removal that was refused; for people who administer the agent only, else null."
+          },
+          "removal_pending": {
+            "type": "boolean",
+            "description": "A removal is ordered and not finished (it may wait for a runner that reaches the files)."
+          },
+          "removal_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why they will be removed: `idle` (the retention) or `requested` (a person asked)."
+          },
+          "removed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the files were last removed; kept until the next start reports running."
+          },
+          "removed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "After a `requested` removal: the display name of the person who asked."
+          },
+          "removed_idle_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "After an `idle` removal: how many days the computer had not been used."
+          },
+          "removed_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`idle` or `requested`."
+          },
+          "retention_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The instance's retention in days; `0` = idle files are never removed.",
+            "minimum": 0
+          }
+        }
+      },
       "SandboxPort": {
         "type": "object",
         "required": [
@@ -80333,7 +80674,8 @@
           "preview_in_use",
           "terminal_in_use",
           "restart_to_update",
-          "computer"
+          "computer",
+          "files"
         ],
         "properties": {
           "agent_id": {
@@ -80362,6 +80704,10 @@
               "string",
               "null"
             ]
+          },
+          "files": {
+            "$ref": "#/components/schemas/SandboxFiles",
+            "description": "(P6-LIM-8, C-1277 (10)) The computer's files: when an idle computer's files are due to be\nremoved, a removal in progress or failed, the last removal."
           },
           "idle_stop_after_secs": {
             "type": [

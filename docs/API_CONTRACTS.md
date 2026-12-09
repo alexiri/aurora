@@ -4937,7 +4937,9 @@ not know a key refuses the package (`min_core`).
 - C-1277 **An idle computer's files are removed, the agent kept.** Migration `20261201000318_home_idle_retention.sql`.
   1. **Setting** `hosted.home_idle_retention_days` (section `agents`, movable): integer, default 30, `0` = never,
      otherwise 14–3650 (422 `settings_invalid`, code `home_retention_out_of_range`).
-  2. **Idle since** = `GREATEST(COALESCE(sandboxes.last_active_at, sandboxes.created_at), sandboxes.home_kept_at)`;
+  2. **Idle since** = `GREATEST(COALESCE(sandboxes.last_active_at, sandboxes.created_at), sandboxes.last_engaged_at,
+     sandboxes.home_stopped_at, sandboxes.home_kept_at)` (`home_stopped_at`: stamped by a trigger whenever the state
+     leaves `running`, so the time a computer spent running is never idle time);
      eligible: a home exists (`home_ref` set, not removed since the last boot) and state `stopped` or `failed`. Nothing
      else exempts an agent (frozen, automations and parked processes included).
   3. **Hourly sweep** (one replica): within 7 days of `idle_since + retention` it sends the week notice once and sets
@@ -4948,15 +4950,18 @@ not know a key refuses the package (`min_core`).
   4. **Notices** (week, day): e-mail and attention item `computer_files_expiring { agent, workspace, due_at,
      idle_days }` (action Keep files) to the workspace's administrators (`can_administer`) and, for a frozen agent,
      whoever may unfreeze it; best-effort audit `agent.home_removal_notice { threshold: "week" | "day", due_at }`.
-  5. **Work item** `home.delete { sandbox_id, home_ref, order_id }` (`WorkItemBody::HomeDelete`), claimed under the
+  5. **Work item** `home.delete { home_ref, order_id }` (`WorkItemBody::HomeDelete`; the sandbox and its last
+     boot are the envelope's `sandbox_id` and `boot_id`: the body is flattened beside them, so it carries no
+     `sandbox_id` of its own, and the boot id fences and starts nothing), claimed under the
      lifecycle lease only when an order is set, the state is `stopped`/`failed` and the runner reaches the home
      (`11 §Homes`) and registered capability `home_delete`. An unclaimed `idle` order yields to a start (cancelled); a
      `requested` order runs first and the start waits for it.
   6. **Runner** refuses with any container or Pod of the sandbox present (`container_present`) or a volume whose
      `aurora.sandbox` label is not the sandbox's (`label_mismatch`); deletes the volume named `home_ref`; reports
-     `home.delete_result { sandbox_id, order_id, outcome: "deleted" | "absent" | "pending" | "refused", code?: string,
-     detail?: string }` (Kubernetes: `deleted` once the claim is gone, `pending` while it terminates). A result for
-     another `order_id` is ignored.
+     `home.delete_result { order_id, outcome: "deleted" | "absent" | "pending" | "refused", code?: string,
+     detail?: string }` (a report; the sandbox is the report envelope's `sandbox_id`; Kubernetes: `deleted` once
+     the claim is gone, `pending` while it terminates). A result for another `order_id`, or from a runner that
+     does not hold the claim, is ignored (`fenced`). The runner reports the capability `home_delete`.
   7. **On `deleted`/`absent`**, one transaction: critical audit `agent.home_deleted { reason: "idle" | "requested",
      idle_since, retention_days?, requested_by?, home_ref, runner_id }`; `home_deleted_at`/`_reason` set; order, due
      date, stamps and home placement (`home_backend`, `home_location`, `home_runner_id`) cleared; every conversation
@@ -4966,16 +4971,32 @@ not know a key refuses the package (`min_core`).
      memories, skills and instructions are unchanged. On `refused`: `home_delete_failed_at`, `home_delete_failure`
      (`container_present` retried after the reconcile interval, at most 5 times).
   8. `POST /v1/agents/{agent}/sandbox/keep-files` — `can_use`; 200 `SandboxView` (unchanged when nothing is due);
-     409 `not_hosted`, `files_removal_in_progress` (order claimed); allowed on a frozen agent; best-effort audit
-     `agent.home_keep`.
+     409 `not_hosted`, `files_removal_in_progress` (an order claimed by a runner, or a person's `requested` order:
+     Keep never undoes what an administrator asked for; an administrator withdraws it, below); allowed on a frozen
+     agent; best-effort audit `agent.home_keep`.
   9. `POST /v1/agents/{agent}/sandbox/delete-files` `{ confirm: string }` (the agent's handle) — `can_administer`;
      202 `SandboxView` with a `requested` order (an awake computer is put to sleep first, as Sleep now); 422
-     `confirmation_mismatch`; 409 `sandbox_busy` `details { reasons }`, `not_hosted`, `no_files`; 423 `frozen`; 429
-     past the shared wake budget; best-effort audit `agent.home_delete_requested`.
+     `confirmation_mismatch`; 409 `sandbox_busy` `details { reasons }`, `not_hosted`, `no_files`,
+     `files_removal_in_progress` (a runner already holds an order); 423 `frozen`; 429 past the shared wake budget;
+     best-effort audit `agent.home_delete_requested`. The answer is the whole view for a caller who can use the agent;
+     for one who only administers it (D-477) it is **state and files only** (no boot, runner, image, processes,
+     ports, awake reasons or start log). In a personal workspace the person is told by e-mail and push when someone
+     else orders it (owner, 2026-12-09). A `requested` order does not hold a start while no connected runner that
+     reaches the home reports `home_delete` (the API upgraded before the runners).
+  9a. `DELETE /v1/agents/{agent}/sandbox/delete-files` — `can_administer`: **withdraws** a `requested` order no
+     runner holds yet. 200 `SandboxView` (same reduced answer; unchanged when there is no such order); 409
+     `files_removal_in_progress` once a runner holds it; 409 `not_hosted`; best-effort audit
+     `agent.home_delete_withdrawn`. (Chosen: the same path as the order, not Keep, because Keep is `can_use` and
+     must not undo an administrator's order.)
+  9b. A `pending` result, or a backend error the runner could not classify, **keeps the claim** (the order id): only
+     the lease is released and the retry time set, because the delete may already have been issued; the order is
+     claimed again after the pause, and the idempotent runner answers `deleted` or `absent`, which writes the audit
+     row. Only a refusal that deleted nothing (`container_present`) releases the claim.
   10. `SandboxView` gains `files: { removal_due_at: Timestamp | null, removal_reason: "idle" | "requested" | null,
       removal_pending: boolean, removal_failed: string | null, removed_at: Timestamp | null, removed_reason: "idle" |
-      "requested" | null, retention_days: integer }`. `removal_failed` is non-null only for callers with
-      `can_administer`; `removed_*` stay until the next boot reaches `running`.
+      "requested" | null, retention_days: integer, removed_idle_days: integer | null (after an `idle` removal),
+      removed_by: string | null (the display name, after a `requested` one) }`. `removal_failed` is non-null only
+      for callers with `can_administer`; `removed_*` stay until the next boot reaches `running`.
 
 ## Shared schemas
 

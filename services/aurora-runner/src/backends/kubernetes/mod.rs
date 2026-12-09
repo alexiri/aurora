@@ -21,9 +21,9 @@ use kube::{Api, Client, ResourceExt};
 use uuid::Uuid;
 
 use crate::backend::{
-    Backend, BackendError, ContainerRef, HoldCallback, LABEL_BOOT, LABEL_INSTALLATION,
-    LABEL_MANAGED, LABEL_RUNNER, LABEL_SANDBOX, ManagedObject, ObjectKind, Observation,
-    StartRequest,
+    Backend, BackendError, ContainerRef, HoldCallback, HomeDeletion, HomeFacts, HomeOutcome,
+    LABEL_BOOT, LABEL_INSTALLATION, LABEL_MANAGED, LABEL_RUNNER, LABEL_SANDBOX, ManagedObject,
+    ObjectKind, Observation, StartRequest, judge_home_delete,
 };
 use crate::runner::installation_fingerprint;
 
@@ -905,6 +905,7 @@ impl Backend for KubernetesBackend {
             ssh: false,
             // Filled in by the runner at registration (`home_location`).
             home_location: None,
+            home_delete: true,
         }
     }
 
@@ -932,6 +933,61 @@ impl Backend for KubernetesBackend {
                     return None;
                 }
             }
+        }
+    }
+
+    /// (P6-LIM-8, SEC-206) Any Pod of the sandbox (any state, a gated one too) refuses; the claim is
+    /// looked up by `home_ref` and goes only with the sandbox's own label. `Deleted` is reported
+    /// once the claim no longer exists (bounded wait); a claim still terminating is `Pending`.
+    async fn delete_home(
+        &self,
+        sandbox_id: Uuid,
+        home_ref: &str,
+    ) -> Result<HomeDeletion, BackendError> {
+        if !is_dns_label(home_ref) {
+            return Ok(HomeDeletion::refused(
+                "invalid_home_ref",
+                "invalid home reference",
+            ));
+        }
+        let sandbox = selector(&[(LABEL_SANDBOX, sandbox_id.to_string())]);
+        let container_present = !self
+            .pods()
+            .list(&sandbox)
+            .await
+            .map_err(other)?
+            .items
+            .is_empty();
+        let claim = self.pvcs().get_opt(home_ref).await.map_err(other)?;
+        let facts = HomeFacts {
+            container_present,
+            home: claim.as_ref().map(|c| label(c, LABEL_SANDBOX).cloned()),
+        };
+        // A claim that is already terminating is waited for, not deleted again.
+        let terminating = claim
+            .as_ref()
+            .is_some_and(|c| c.metadata.deletion_timestamp.is_some());
+        if let Err(r) = judge_home_delete(sandbox_id, &facts) {
+            return Ok(r);
+        }
+        if !terminating {
+            ignore_missing(self.pvcs().delete(home_ref, &DeleteParams::default()).await)?;
+        }
+        let deadline = tokio::time::Instant::now() + STALE_WAIT;
+        loop {
+            if self
+                .pvcs()
+                .get_opt(home_ref)
+                .await
+                .map_err(other)?
+                .is_none()
+            {
+                return Ok(HomeDeletion::new(HomeOutcome::Deleted));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Ok(HomeDeletion::new(HomeOutcome::Pending));
+            }
+            tokio::time::sleep(self.s.poll).await;
         }
     }
 

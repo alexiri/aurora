@@ -653,6 +653,14 @@ pub const SCIM_TOKENS_PER_ORG: usize = 5;
 pub const SCIM_TOKEN_DEFAULT_DAYS: u32 = 365;
 /// `SCIM_TOKEN_MAX_DAYS`: longest token lifetime (`scim.token_max_days`; no non-expiring token).
 pub const SCIM_TOKEN_MAX_DAYS: u32 = 730;
+/// (P6-LIM-8, C-1277) `hosted.home_idle_retention_days` bounds (`0` = never remove).
+pub const HOME_RETENTION_MIN_DAYS: u32 = 14;
+pub const HOME_RETENTION_MAX_DAYS: u32 = 3650;
+/// (P6-LIM-8) The two notice distances before a removal.
+pub const HOME_NOTICE_WEEK_DAYS: i64 = 7;
+pub const HOME_NOTICE_DAY_DAYS: i64 = 1;
+/// (P6-LIM-8) `container_present` refusals retried before the order is recorded as failed.
+pub const HOME_DELETE_REFUSAL_RETRIES: i32 = 5;
 /// `SCIM_ERROR_LOG`: last N sanitized errors kept per org (Directory sync page).
 pub const SCIM_ERROR_LOG: usize = 20;
 

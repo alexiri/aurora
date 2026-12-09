@@ -429,6 +429,9 @@ overridden by the named configuration key (`15`).
 | `SCIM_RATE` | (phase 4, P4-GRP-2) 600 requests / min per token, burst 120 (class `management`; `scim.rate_per_minute`) | `scim.rate_per_minute` | 04, 05, 16 |
 | `SCIM_BODY_MAX` / `SCIM_MAX_PATCH_OPS` / `SCIM_MAX_MEMBERS_PER_REQUEST` | (phase 4, P4-GRP-2) 1 MiB / 100 operations / 1 000 members | — | 04, 16 |
 | `SCIM_PAGE_MAX` / `SCIM_PAGE_DEFAULT` | (phase 4, P4-GRP-2) 100 / 50 resources per page | — | 16 |
+| `HOME_RETENTION_MIN_DAYS` / `HOME_RETENTION_MAX_DAYS` | (P6-LIM-8, D-593, C-1277) 14 / 3650 days (`0` = never remove an idle computer's files; default 30) | `hosted.home_idle_retention_days` | 11, 15 |
+| `HOME_NOTICE_WEEK_DAYS` / `HOME_NOTICE_DAY_DAYS` | (P6-LIM-8, D-593) the two notices before an idle removal: 7 days and 1 day ahead | — | 10, 11 |
+| `HOME_DELETE_REFUSAL_RETRIES` | (P6-LIM-8, C-1277) 5 `container_present` refusals of a removal order before it is recorded as failed | — | 11 |
 | `SCIM_TOKENS_PER_ORG` / `SCIM_TOKEN_DEFAULT_DAYS` / `SCIM_TOKEN_MAX_DAYS` | (phase 4, P4-GRP-2) 5 active / 365 days / 730 days (no non-expiring token) | `scim.token_max_days` | 04, 15 |
 | `SCIM_ERROR_LOG` | (phase 4, P4-GRP-2) last 20 sanitized errors kept per org for the Directory sync page | — | 14 |
 | `PREVIEW_SHARES_PER_AGENT` / `PREVIEW_SHARES_PER_ORG` | (phase 4, P4-PRV-1) 10 / 200 shares | `previews.shares_per_agent`, `previews.shares_per_org` (lower only) | 11, 05 |

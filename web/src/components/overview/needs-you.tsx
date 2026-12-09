@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { FilesItemAction } from "@/components/agents/computer-files";
 import { SetupRequestItem } from "@/components/overview/setup-request-row";
 import { AttentionChip } from "@/components/ui/attention-chip";
 import { buttonVariants } from "@/components/ui/button";
@@ -25,7 +26,9 @@ function AttentionRow({ item }: { item: AttentionItem }) {
           {item.detail} <span className="tabular-nums">Since {whenInSentence(item.since)}.</span>
         </span>
       </span>
-      {item.action ? (
+      {item.kind === "computer_files_expiring" ? (
+        <FilesItemAction item={item} />
+      ) : item.action ? (
         <Link href={attentionActionHref(item, item.action)} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
           {item.action.label}
         </Link>

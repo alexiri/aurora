@@ -657,6 +657,15 @@ pub static FIELDS: &[FieldMeta] = &[
         Some("minutes"),
         RUNNERS,
     ),
+    f(
+        "hosted.home_idle_retention_days",
+        "Remove an idle computer's files after",
+        "When an agent's computer hasn't started for this many days, its files are removed. People responsible for the agent are told 7 days and 1 day ahead and can keep them. Memories, skills, instructions and conversations stay. 0 means never; otherwise 14 to 3650 days.",
+        K::Int,
+        "30 days",
+        Some("days"),
+        RUNNERS,
+    ),
     with_choices(
         f(
             "hosted.platform_tools",

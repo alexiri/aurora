@@ -233,6 +233,9 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     // (phase 5, P4-EVAL-1, C-863, C-873) the judge key an agent's evals send its answers to; every
     // settings write is atomic (a regression-notice toggle included: one action name, one class).
     "eval.settings.update",
+    // (P6-LIM-8, D-593, C-1277, SEC-206) an agent's computer files were removed; the row commits
+    // with the bookkeeping of the removal and fails closed.
+    "agent.home_deleted",
 ];
 
 /// Is `action` in the security-critical set?

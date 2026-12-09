@@ -226,6 +226,11 @@ pub struct RunnerCapabilities {
     /// read its namespace: it then keeps only the homes it already holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_location: Option<String>,
+    /// (P6-LIM-8, C-1277, SEC-206) The runner carries out a `home.delete` order. Older runners skip
+    /// the unknown item kind and would loop on it, so the API hands the order only to a runner
+    /// that says so. Absent (false) from older runners.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub home_delete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1229,7 +1234,46 @@ tagged_open! {
         SessionRelease(SessionRelease) = "session.release",
         SessionPurge(SessionPurge) = "session.purge",
         PreviewStart(PreviewStart) = "preview.start",
+        // (P6-LIM-8, C-1277) The API's explicit order to delete one sleeping computer's home.
+        HomeDelete(HomeDelete) = "home.delete",
     }
+}
+
+/// (P6-LIM-8, C-1277, SEC-206) Delete the home named `home_ref` of `sandbox_id`. The only way a
+/// runner deletes a home: reconcile never infers one. The envelope's `boot_id` is the sandbox's
+/// last boot, carried only because every item has one: it starts nothing and fences nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HomeDelete {
+    // The sandbox is the envelope's `sandbox_id` (the body is flattened beside it).
+    pub home_ref: String,
+    /// A fresh id per claim; the result names it, and a result for another one is ignored.
+    pub order_id: Uuid,
+}
+
+/// How a `home.delete` ended (`home.delete_result`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeDeleteOutcome {
+    /// The home is gone (Kubernetes: its claim no longer exists).
+    Deleted,
+    /// There was no home to delete.
+    Absent,
+    /// The substrate is still removing it; the order stays and is sent again.
+    Pending,
+    /// Nothing was deleted: `code` says why (`container_present`, `label_mismatch`, …).
+    Refused,
+}
+
+/// (P6-LIM-8, C-1277) Report of a [`HomeDelete`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HomeDeleteResult {
+    // The sandbox is the report envelope's `sandbox_id`.
+    pub order_id: Uuid,
+    pub outcome: HomeDeleteOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1572,6 +1616,8 @@ tagged_open! {
         WatchFired(WatchFired) = "watch.fired",
         GateResult(GateResult) = "gate.result",
         PortsState(PortsState) = "ports.state",
+        // (P6-LIM-8, C-1277) The outcome of a `home.delete` order.
+        HomeDeleteResult(HomeDeleteResult) = "home.delete_result",
     }
 }
 
@@ -1612,6 +1658,14 @@ impl Validate for ReportBody {
                 check_chars("error_message", m, MAX_MESSAGE_CHARS)
             }),
             Self::ProcessState(v) => v.validate(),
+            Self::HomeDeleteResult(v) => {
+                check_chars("code", v.code.as_deref().unwrap_or(""), 64)?;
+                check_chars(
+                    "detail",
+                    v.detail.as_deref().unwrap_or(""),
+                    MAX_MESSAGE_CHARS,
+                )
+            }
             Self::WatchFired(v) => check_bytes("detail", &v.detail, MAX_WATCH_DETAIL),
             Self::GateResult(v) => v
                 .output

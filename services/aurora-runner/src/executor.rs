@@ -8,8 +8,8 @@ use std::time::Duration;
 use aurora_core::limits::ATTACH_IN_FILE_MAX;
 use aurora_protocol::runner::AttachmentRef;
 use aurora_protocol::runner::{
-    HomeSyncKind, NAMESPACE_AURORA_REPORT, ReportBody, SandboxStart, SandboxState, SandboxStatus,
-    SandboxStop, StopReason, WorkItem, WorkItemBody,
+    HomeDelete, HomeDeleteResult, HomeSyncKind, NAMESPACE_AURORA_REPORT, ReportBody, SandboxStart,
+    SandboxState, SandboxStatus, SandboxStop, StopReason, WorkItem, WorkItemBody,
 };
 use aurora_protocol::supervisor::{FileIn, MAX_FILE_PART_DECODED};
 use base64::Engine as _;
@@ -32,6 +32,7 @@ fn item_span(item: &WorkItem) -> tracing::Span {
         WorkItemBody::SessionRelease(_) => "session.release",
         WorkItemBody::SessionPurge(_) => "session.purge",
         WorkItemBody::PreviewStart(_) => "preview.start",
+        WorkItemBody::HomeDelete(_) => "home.delete",
         _ => "other",
     };
     let span = tracing::info_span!(
@@ -377,6 +378,7 @@ impl Executor {
         match item.body {
             WorkItemBody::SandboxStart(s) => self.start(item_id, sandbox, boot, s).await,
             WorkItemBody::SandboxStop(s) => self.stop(item_id, sandbox, boot, s).await,
+            WorkItemBody::HomeDelete(d) => self.delete_home(item_id, sandbox, boot, d).await,
             // (P4-PRV-1, D-145) Resolved to the supervisor's `preview.start { port }` frame: the
             // port comes from the `previews` home part this runner already forwarded. A share the
             // runner has no port for (part not applied, stale) is dropped. Sent directly (not
@@ -579,6 +581,52 @@ impl Executor {
                 self.emit(item_id, "failed", sandbox, boot, st);
             }
         }
+    }
+
+    /// (P6-LIM-8, C-1277, SEC-206) The API's order to delete one sleeping computer's home. The
+    /// envelope's boot id is only the address of the report: nothing here starts or fences a
+    /// boot. The backend judges what it finds (no container of the sandbox, the sandbox's own
+    /// label) before it deletes; this executor adds one refusal of its own: a sandbox it believes
+    /// to be running is never touched. `runner.orphan_reap = log_only` does not apply: this is an
+    /// order, not a reap.
+    async fn delete_home(&self, item_id: Uuid, sandbox: Uuid, boot: Uuid, d: HomeDelete) {
+        use crate::backend::{HomeDeletion, HomeOutcome};
+        let running = self.lock().running.contains(&sandbox);
+        let result = if running {
+            Ok(HomeDeletion::refused(
+                "container_present",
+                "the sandbox is running on this runner",
+            ))
+        } else {
+            self.0.backend.delete_home(sandbox, &d.home_ref).await
+        };
+        let done = match result {
+            Ok(done) => done,
+            Err(e) => {
+                tracing::warn!(%sandbox, error = %e, "home delete could not be judged");
+                // Nothing was deleted; the API keeps the order and asks again after a pause.
+                HomeDeletion {
+                    outcome: HomeOutcome::Pending,
+                    code: Some("backend_error"),
+                    detail: Some(e.sanitized_message()),
+                }
+            }
+        };
+        tracing::info!(
+            %sandbox, home = %d.home_ref, outcome = ?done.outcome, code = ?done.code,
+            "home delete order carried out"
+        );
+        self.0.sink.send(report(
+            lifecycle_report_id(item_id, "home_delete"),
+            sandbox,
+            boot,
+            ReportBody::HomeDeleteResult(HomeDeleteResult {
+                order_id: d.order_id,
+                outcome: done.outcome,
+                code: done.code.map(str::to_owned),
+                detail: done.detail.map(|m| aurora_core::sanitize::reason(&m, 500)),
+            }),
+        ));
     }
 
     /// Socket-bound items go to the supervisor, in order, through the hub.

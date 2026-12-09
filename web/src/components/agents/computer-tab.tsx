@@ -24,6 +24,7 @@ import { clockTime } from "@/lib/chat/layout";
 import { COMPUTER_WORD, label } from "@/lib/labels";
 import { TechnicalDetails } from "@/components/ui/technical-details";
 
+import { DeleteFilesSection } from "./computer-files";
 import { computerOf } from "./computer-state";
 import { SHELL_OPTIONS, takeLegacyShell, type Shell } from "./terminal-shell";
 
@@ -214,7 +215,11 @@ export function ComputerTab({
   agentHandle,
   terminal = false,
   workspaceId,
+  frozen = false,
+  administers = false,
 }: {
+  /** (P6-LIM-8) The caller administers the agent's workspace: Delete files now is theirs. */
+  administers?: boolean;
   agentId: string;
   /** For the sentences ("Daneel's computer"). */
   agentName?: string;
@@ -273,6 +278,10 @@ export function ComputerTab({
         </Altitude>
       </section>
       {workspaceId ? <UsageCard wsId={workspaceId} org={org} ws={ws} agentId={agentId} /> : null}
+      {/* (P6-LIM-8, C-1277) The administrators' area: delete the agent's files now (typed handle). */}
+      {administers && agentHandle ? (
+        <DeleteFilesSection agentId={agentId} agentName={name} handle={agentHandle} frozen={frozen} files={v.files} />
+      ) : null}
       {terminal ? (
         <Altitude id="agent.terminal" level="expert">
           <TerminalShellSection agentId={agentId} />

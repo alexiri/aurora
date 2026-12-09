@@ -129,6 +129,7 @@ pub fn revoked_text(cause: &str) -> String {
         "frozen" => "the agent was paused by an administrator",
         "session_reset" => "the agent's session was reset",
         "app_updated" => "the app was updated",
+        "home_deleted" => "the files on its computer were removed",
         _ => "the access it would use was removed",
     };
     format!("An approved request will not be accepted any more: {why}. A new approval is needed.")
@@ -140,6 +141,7 @@ pub fn abandoned_text(cause: &str) -> String {
         "frozen" => "the agent was paused by an administrator",
         "session_reset" => "the agent's session was reset",
         "app_updated" => "the app was updated",
+        "home_deleted" => "the files on its computer were removed",
         _ => "the access it would use was removed",
     };
     format!(

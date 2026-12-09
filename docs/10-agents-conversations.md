@@ -30,6 +30,23 @@ Limits: `organizations.settings.max_agents` (422 `agent_limit_reached`).
 `byo_require_context` (`03 §Planned changes`). `max_agents` counts hosted and BYO
 agents together, as before.
 
+### Idle computers: notices and the agent's own notice (P6-LIM-8, D-593, C-1277)
+
+An agent's computer files (repository checkouts, installed tools, anything the agent saved on
+it) are removed once the computer has not started for `hosted.home_idle_retention_days` (default
+30; `15`, `11 §Homes`). The agent is kept, and so are its memories, skills, instructions,
+conversations, schedules, webhooks, watches, apps and accounts. The hourly sweep tells the
+agent's **workspace administrators** (the person, for a personal workspace; for a frozen agent
+also whoever may lift the freeze, never more people than administer the agent or its freeze) **7
+days and 1 day ahead**, by e-mail and by the attention item `computer_files_expiring` with
+**Keep files**: "<Agent>'s computer hasn't been used for <N> days. Its files will be removed on
+<date>: repositories, installed tools and anything else saved on it. Its memories, skills,
+instructions and conversations stay." (the day notice says "tomorrow, <date>"). A start of the
+computer, or Keep, cancels it. After a removal the first turn delivered in each conversation
+carries one line in `input.notices`: "Your computer's files were removed on <date> because it
+hadn't been used for <N> days (or: by <Person>). Your memories, skills and instructions are
+unchanged; repositories, installed tools and other files you kept on the computer are gone."
+
 ### Default agent: Daneel
 
 Every new workspace gets a default agent in the same transaction that creates

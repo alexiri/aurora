@@ -40,6 +40,10 @@ const ADMINISTER: &[(&str, &[&str])] = &[
     ("/workspaces/{ws}/unfreeze", &["post"]),
     ("/agents/{agent}/freeze", &["post"]),
     ("/agents/{agent}/unfreeze", &["post"]),
+    // (P6-LIM-8, C-1277) Delete an agent's computer files now. The walk's agent is a BYO one, so
+    // the administrator passes the right and gets the state refusal `not_hosted`
+    // (`state_refusal` below).
+    ("/agents/{agent}/sandbox/delete-files", &["post", "delete"]),
     // Offboarding and reassignment (the new creator still needs own `can_use`).
     ("/workspaces/{ws}/members/{user}/offboarding", &["get"]),
     ("/schedules/{id}/creator", &["put"]),
@@ -236,6 +240,7 @@ const OWN: &[(&str, &[&str])] = &[
     ("/agents/{agent}/sandbox", &["get"]),
     ("/agents/{agent}/sandbox/retry", &["post"]),
     ("/agents/{agent}/sandbox/sleep", &["post"]),
+    ("/agents/{agent}/sandbox/keep-files", &["post"]),
     ("/agents/{agent}/sandbox/wake", &["post"]),
     ("/agents/{agent}/schedules", &["post"]),
     ("/agents/{agent}/schedules/preview", &["post"]),
@@ -695,6 +700,18 @@ async fn seed_world() -> World {
 }
 
 /// The body of one walk row: the shared `body_for` table, with the walk's overrides.
+/// (P6-LIM-8) An ADMINISTER route whose success needs state the walk's agent (a BYO one) does not
+/// have: the administrator passes the right and the route answers its state refusal, never a
+/// right-refusal (403/404): 422 `confirmation_mismatch` for the empty confirmation, or 409
+/// `not_hosted`.
+fn state_refusal(p: &str, s: u16, v: &Value) -> bool {
+    p == "/agents/{agent}/sandbox/delete-files"
+        && matches!(
+            (s, v["error"]["code"].as_str()),
+            (422, Some("confirmation_mismatch")) | (409, Some("not_hosted"))
+        )
+}
+
 fn body_for_row(m: &str, p: &str, w: &World) -> Value {
     match (m, p) {
         ("POST", "/connections/{id}/grants") => {
@@ -869,7 +886,7 @@ async fn administer_admits_contentless_and_own_refuses_without_a_binding() {
             )
             .await;
         assert!(
-            (200..300).contains(&s),
+            (200..300).contains(&s) || state_refusal(p, s, &v),
             "ADMINISTER {m} {p} for an admin without a binding: {s} {v}"
         );
         let text = v.to_string();
@@ -1218,7 +1235,7 @@ async fn emergency_reader_reads_the_readauth_routes_and_is_refused_everywhere_el
                 .any(|(ap, ms)| *ap == *p && ms.contains(&m.as_str()));
             assert!(
                 if administered {
-                    (200..300).contains(&s)
+                    (200..300).contains(&s) || state_refusal(p, s, &v)
                 } else {
                     matches!(s, 403 | 404)
                 },

@@ -48,6 +48,7 @@ hosted.default_harness
 hosted.default_timezone
 hosted.enabled
 hosted.enabled_harnesses
+hosted.home_idle_retention_days
 hosted.idle_stop_secs
 hosted.model_translation
 hosted.platform_tools

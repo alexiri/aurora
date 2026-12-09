@@ -29,9 +29,9 @@ use uuid::Uuid;
 
 use super::podman_state::{ListedContainer, parse_inspect, parse_list};
 use crate::backend::{
-    Backend, BackendError, ContainerRef, HoldCallback, LABEL_BOOT, LABEL_INSTALLATION,
-    LABEL_MANAGED, LABEL_RUNNER, LABEL_SANDBOX, ManagedObject, ObjectKind, Observation,
-    StartRequest,
+    Backend, BackendError, ContainerRef, HoldCallback, HomeDeletion, HomeFacts, HomeOutcome,
+    LABEL_BOOT, LABEL_INSTALLATION, LABEL_MANAGED, LABEL_RUNNER, LABEL_SANDBOX, ManagedObject,
+    ObjectKind, Observation, StartRequest, judge_home_delete,
 };
 use crate::runner::installation_fingerprint;
 
@@ -142,7 +142,11 @@ fn filter(label: &str) -> HashMap<&'static str, Vec<String>> {
 }
 
 fn valid_volume_name(n: &str) -> bool {
+    // No dot segments: `.` and `..` name nothing a volume can be called, and a path built from the
+    // name (volume remove, inspect) must never step out of its place.
     !n.is_empty()
+        && n != "."
+        && n != ".."
         && n.len() <= 128
         && n.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -598,6 +602,50 @@ impl Backend for PodmanBackend {
             files: false,
             ssh: false,
             home_location: None,
+            home_delete: true,
+        }
+    }
+
+    /// (P6-LIM-8, SEC-206) Containers of the sandbox, in any state, are looked up by the sandbox
+    /// label (not the managed label); the volume is looked up by its name, and goes only when it
+    /// carries this sandbox's label. The volume is removed without `force`: an unlabelled container
+    /// that still mounts it makes the engine refuse.
+    async fn delete_home(
+        &self,
+        sandbox_id: Uuid,
+        home_ref: &str,
+    ) -> Result<HomeDeletion, BackendError> {
+        if !valid_volume_name(home_ref) {
+            return Ok(HomeDeletion::refused(
+                "invalid_home_ref",
+                "invalid home reference",
+            ));
+        }
+        let sandbox_label = format!("{LABEL_SANDBOX}={sandbox_id}");
+        let container_present = !self.list_containers(&sandbox_label).await?.is_empty();
+        let home = match self.docker.inspect_volume(home_ref).await {
+            Ok(v) => Some(v.labels.get(LABEL_SANDBOX).cloned()),
+            Err(e) if is_status(&e, 404) => None,
+            Err(e) => return Err(other(e)),
+        };
+        let facts = HomeFacts {
+            container_present,
+            home,
+        };
+        if let Err(r) = judge_home_delete(sandbox_id, &facts) {
+            return Ok(r);
+        }
+        let opts = bollard::query_parameters::RemoveVolumeOptionsBuilder::new()
+            .force(false)
+            .build();
+        match self.docker.remove_volume(home_ref, Some(opts)).await {
+            Ok(()) => Ok(HomeDeletion::new(HomeOutcome::Deleted)),
+            Err(e) if is_status(&e, 404) => Ok(HomeDeletion::new(HomeOutcome::Absent)),
+            Err(e) if is_status(&e, 409) => Ok(HomeDeletion::refused(
+                "container_present",
+                "the volume is still in use",
+            )),
+            Err(e) => Err(other(e)),
         }
     }
 
@@ -899,6 +947,10 @@ mod tests {
         assert!(!valid_volume_name("a/b"));
         assert!(!valid_volume_name("a:b"));
         assert!(!valid_volume_name("../x"));
+        // (P6-LIM-8) Dot segments name no volume.
+        assert!(!valid_volume_name("."));
+        assert!(!valid_volume_name(".."));
+        assert!(valid_volume_name("home-1.2"));
     }
 
     /// D-394 / SEC-137: the profile denies `ptrace` and `process_vm_*` with EPERM, allows them in

@@ -496,6 +496,63 @@ async fn run_scim_expiry_notices(
     Ok(notices)
 }
 
+/// (P6-LIM-8, C-1277) The idle-retention sweep of agents' computer files runs hourly.
+pub const HOME_RETENTION_EVERY: Duration = Duration::from_secs(3600);
+const HOME_RETENTION_JOB: &str = "home_idle_retention";
+
+/// (P6-LIM-8, D-593, C-1277) One pass of the idle-retention sweep: notices, due dates and the
+/// idle removal *orders* (never a deletion: a runner carries an order out). Singleton: `Ok(None)`
+/// when another replica holds the lock. `now` is the clock the pass is driven by; the job passes
+/// the wall clock and a test a later one. `retention_days` is `hosted.home_idle_retention_days`
+/// (`0` = never remove). `mail = None`: e-mail off.
+pub async fn sweep_home_retention(
+    pool: &PgPool,
+    mail: Option<&crate::domains::attachments::sweep::QuotaMail>,
+    retention_days: u32,
+    now: chrono::DateTime<Utc>,
+) -> Result<Option<crate::domains::hosted::home_retention::SweepReport>, aurora_core::ApiError> {
+    aurora_db::jobs::try_singleton(pool, HOME_RETENTION_JOB, || {
+        crate::domains::hosted::home_retention::sweep(pool, mail, retention_days, now)
+    })
+    .await?
+    .transpose()
+}
+
+/// The hourly tick of [`sweep_home_retention`]; the setting and the e-mail switch are read at
+/// every tick, so a changed setting applies to the next pass.
+pub fn spawn_home_retention(
+    pool: PgPool,
+    ops: std::sync::Arc<arc_swap::ArcSwap<aurora_config::ApiConfig>>,
+    quota_mail: crate::domains::attachments::sweep::QuotaMail,
+) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(HOME_RETENTION_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let cfg = ops.load_full();
+            let mail = cfg
+                .approvals
+                .email_notifications
+                .then(|| quota_mail.clone());
+            match sweep_home_retention(
+                &pool,
+                mail.as_ref(),
+                cfg.hosted.home_idle_retention_days,
+                Utc::now(),
+            )
+            .await
+            {
+                Ok(Some(r)) if r != Default::default() => {
+                    tracing::info!(report = ?r, "home retention sweep")
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e.message(), "home retention sweep failed"),
+            }
+        }
+    });
+}
+
 /// (P6-PINGS, D-519(f), C-1187) One e-mail per expiry date of a token that backs a chat presence
 /// and is not renewed automatically, 14 days before: to the people who manage the account (the
 /// workspace's own owners, or the organization's owners and admins). The claim is one `UPDATE`,
@@ -795,6 +852,7 @@ pub fn spawn(
 ) {
     spawn_friction_ignore_expiry(pool.clone());
     spawn_friction_signals(pool.clone(), ops.clone());
+    spawn_home_retention(pool.clone(), ops.clone(), quota_mail.clone());
     let rp = pool.clone();
     let sweep_ops = ops.clone();
     tokio::spawn(async move {
