@@ -1384,9 +1384,15 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
         ] => (p.as_str(), true, true),
         [Decoder::ContentSize(c)] => (c.content.as_str(), false, true),
         [Decoder::Inputs(p)] => (p.as_str(), false, true),
+        [Decoder::Members(m)] => (m.at.as_str(), false, true),
         _ => return Member::AsRead,
     };
     let named = matches!(steps.as_slice(), [Decoder::Inputs(_)]);
+    // (FIX-374) The members of an object, but the ones another row shows.
+    let except = match steps.as_slice() {
+        [Decoder::Members(m)] => Some(m.except.as_slice()),
+        _ => None,
+    };
     let max_entries = matches!(steps.as_slice(), [Decoder::CommitActions(_)])
         .then_some(aurora_core::limits::CARD_COMMIT_ACTIONS_MAX as usize);
     if inp.truncated || pointer.contains('*') {
@@ -1429,7 +1435,25 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
                 Member::Unread
             }
         }
-        _ if named => Member::Unread,
+        // (FIX-374) A name repeated at any depth (the excepted ones too) has two readings. An
+        // object with nothing left shows nothing; one with members left must give lines.
+        Node::Object(members) if except.is_some() => {
+            let except = except.unwrap_or_default();
+            if repeats_a_name(node) {
+                Member::Unread
+            } else if members.iter().all(|(n, v)| {
+                let cleared = matches!(v, Node::Scalar(serde_json::Value::Null))
+                    || matches!(v, Node::Scalar(serde_json::Value::String(s)) if s.is_empty());
+                except.contains(n) && !cleared
+            }) || source_value(source, inp).is_some()
+            {
+                Member::AsRead
+            } else {
+                Member::Unread
+            }
+        }
+        // Anything but an object (`null` and absent were answered above) is not read.
+        _ if named || except.is_some() => Member::Unread,
         // A content's size is shown, an empty one included, or the content cannot be measured.
         Node::Scalar(_) if decoded && !list => match source_value(source, inp) {
             Some(_) => Member::AsRead,
@@ -1619,6 +1643,31 @@ fn input_lines(inputs: &serde_json::Value) -> Option<String> {
         })
         .collect::<Option<_>>()?;
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// (FIX-374) The lines of an object's members, in the order sent, but the ones named in
+/// `except`: the name quoted as `variables` quotes (so no name passes for another line), then
+/// ` = ` and the value as compact JSON (a string is quoted, so `"1"` is not `1`). Names match
+/// exactly, so a spelling that differs is shown. `None` for something that is no object and for
+/// an object with no member left. No value is cut: one that does not fit the card refuses the
+/// request.
+fn member_lines(object: &serde_json::Value, except: &[String]) -> Option<String> {
+    let lines: Vec<String> = object
+        .as_object()?
+        .iter()
+        .filter(|(name, value)| member_kept(name, value, except))
+        .map(|(name, value)| format!("{} = {value}", quote(name)))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Whether a member is on the Other fields lines: one not named in `except`, and one that is
+/// named but is `null` or an empty string, which no row shows (a row of its own says nothing for
+/// either, yet the request clears the field with it).
+fn member_kept(name: &str, value: &serde_json::Value, except: &[String]) -> bool {
+    !except.iter().any(|e| e == name)
+        || matches!(value, serde_json::Value::Null)
+        || matches!(value, serde_json::Value::String(s) if s.is_empty())
 }
 
 /// A path segment a server cannot read as another number than it says: plain digits (`0`, or
@@ -1839,6 +1888,7 @@ fn reads_document(d: &Decoder) -> bool {
             | Decoder::LfsObjects(_)
             | Decoder::Names(_)
             | Decoder::Inputs(_)
+            | Decoder::Members(_)
     )
 }
 
@@ -1883,6 +1933,7 @@ fn has_two_readings(steps: &[Decoder], body: &[u8]) -> bool {
             | Decoder::Names(p)
             | Decoder::Inputs(p),
         ) => (vec![p], false),
+        Some(Decoder::Members(m)) => (vec![&m.at], false),
         Some(Decoder::ContentSize(c)) => (vec![&c.content, &c.encoding], false),
         Some(Decoder::Graphql(_)) => (vec!["/query", "/operationName"], false),
         Some(Decoder::Suggestion(s)) => (
@@ -2040,6 +2091,7 @@ fn members_read(steps: &[Decoder]) -> Vec<String> {
             | Decoder::Names(p)
             | Decoder::Inputs(p),
         ) => first(p).into_iter().collect(),
+        Some(Decoder::Members(m)) => first(&m.at).into_iter().collect(),
         Some(Decoder::ContentSize(c)) => [&c.content, &c.encoding]
             .into_iter()
             .filter_map(|p| first(p))
@@ -2278,6 +2330,9 @@ fn step(d: &Decoder, v: &Val) -> Option<Val> {
         }
         Decoder::Inputs(ptr) => {
             input_lines(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
+        }
+        Decoder::Members(m) => {
+            member_lines(json_at(v.bytes(), &m.at, false)?.first()?, &m.except).map(Val::Text)
         }
         Decoder::Names(ptr) => {
             quoted_names(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
@@ -3818,5 +3873,243 @@ mod tests {
         };
         assert_eq!(unshown(&a, &inp), Some(Unshown::TooLong("Message".into())));
         assert!(val(&summarize(&a, &inp), "Message").is_none());
+    }
+
+    // (FIX-374) The `members` decoder: the members of an object but the ones another row shows.
+    fn members_card(except: &[&str]) -> Approval {
+        serde_json::from_value(json!({"title":"T","fields":[
+            {"label":"Summary","source":"body","steps":[{"json":"/fields/summary"}]},
+            {"label":"Other fields","source":"body","whole":true,
+             "steps":[{"members":{"at":"/fields","except":except}}]}]}))
+        .unwrap()
+    }
+
+    fn members_ask(a: &Approval, body: &serde_json::Value) -> (ApprovalSummary, Option<Unshown>) {
+        let body = serde_json::to_vec(body).unwrap();
+        let hdr = |_: &str| None;
+        let inp = Input {
+            method: "POST",
+            host: "api.example.com",
+            base_path: None,
+            path: "/x",
+            query: None,
+            header: &hdr,
+            body_prefix: &body,
+            truncated: false,
+            declared_hosts: &[],
+            web_hosts: &[],
+            injected_headers: &[],
+            raw_path: "/x",
+            lookups: no_lookups(),
+            hints: no_hints(),
+            push: None,
+        };
+        (summarize(a, &inp), unshown(a, &inp))
+    }
+
+    fn other(s: &ApprovalSummary) -> Option<String> {
+        val(s, "Other fields")
+    }
+
+    #[test]
+    fn members_keeps_the_order_sent_and_honours_except() {
+        let a = members_card(&["summary"]);
+        let (s, why) = members_ask(
+            &a,
+            &json!({"fields": {"zeta": 1, "summary": "S", "alpha": "a", "mid": true}}),
+        );
+        assert_eq!(why, None);
+        assert_eq!(val(&s, "Summary").as_deref(), Some("S"));
+        let o = other(&s).unwrap();
+        let lines: Vec<&str> = o.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        assert_eq!(
+            lines,
+            [r#""zeta" = 1"#, r#""alpha" = "a""#, r#""mid" = true"#],
+            "{o}"
+        );
+    }
+
+    #[test]
+    fn members_shows_a_case_variant_of_an_excepted_name() {
+        // With no row of its own, a name is shown in any spelling but the exact one.
+        let a: Approval = serde_json::from_value(json!({"title":"T","fields":[
+            {"label":"Other fields","source":"body","whole":true,
+             "steps":[{"members":{"at":"/fields","except":["summary"]}}]}]}))
+        .unwrap();
+        let (s, why) = members_ask(&a, &json!({"fields": {"Summary": "X", "summary": "S"}}));
+        assert_eq!(why, None);
+        assert_eq!(other(&s).as_deref(), Some(r#""Summary" = "X""#));
+        // Next to a row that reads `summary`, both spellings sent have two readings: refused.
+        let a = members_card(&["summary"]);
+        let (s, why) = members_ask(&a, &json!({"fields": {"Summary": "X", "summary": "S"}}));
+        assert!(why.is_some(), "{s:?}");
+    }
+
+    #[test]
+    fn members_writes_each_kind_of_value_as_compact_json() {
+        let a = members_card(&["summary"]);
+        let (s, why) = members_ask(
+            &a,
+            &json!({"fields": {"s": "1", "n": 1, "z": null, "o": {"b": 1, "a": [1, "x"]}, "l": [], "f": 1.5}}),
+        );
+        assert_eq!(why, None);
+        let o = other(&s).unwrap();
+        for line in [
+            r#""s" = "1""#,
+            r#""n" = 1"#,
+            r#""z" = null"#,
+            r#""o" = {"b":1,"a":[1,"x"]}"#,
+            r#""l" = []"#,
+            r#""f" = 1.5"#,
+        ] {
+            assert!(o.lines().any(|l| l.trim() == line), "{line} in {o}");
+        }
+    }
+
+    #[test]
+    fn members_names_and_values_cannot_pass_for_another_line() {
+        let a = members_card(&["summary"]);
+        let hostile = "a\"\n\"b\" = \"2\\ \u{202E}\u{200B}\r\t\u{85}\u{2028}\u{1b}";
+        let (s, why) = members_ask(
+            &a,
+            &json!({"fields": {hostile: "x", "v": hostile, "w": {hostile: [hostile]}}}),
+        );
+        assert_eq!(why, None, "{s:?}");
+        let o = other(&s).unwrap();
+        // Three members, so three lines that start a member: nothing the sender wrote made a
+        // fourth, and no invisible character is on the card as it is.
+        let starts = o
+            .lines()
+            .filter(|l| l.trim_start().starts_with('"'))
+            .count();
+        assert_eq!(starts, 3, "{o}");
+        for bad in [
+            '\u{202E}', '\u{200B}', '\u{85}', '\u{2028}', '\u{1b}', '\r', '\t',
+        ] {
+            assert!(!o.contains(bad), "{bad:?} raw in {o:?}");
+        }
+        assert!(o.contains(r#"\"b\" = \"2"#), "{o}");
+    }
+
+    #[test]
+    fn members_an_excepted_member_that_is_null_or_empty_stays_on_the_card() {
+        let a = members_card(&["summary"]);
+        let (s, why) = members_ask(&a, &json!({"fields": {"summary": null, "a": 1}}));
+        assert_eq!(why, None);
+        let o = other(&s).unwrap();
+        assert_eq!(
+            o.lines().map(str::trim).collect::<Vec<_>>(),
+            [r#""summary" = null"#, r#""a" = 1"#]
+        );
+        for cleared in [json!(null), json!("")] {
+            let (s, why) = members_ask(&a, &json!({"fields": {"summary": cleared}}));
+            assert_eq!(why, None);
+            assert_eq!(other(&s), Some(format!("\"summary\" = {cleared}")));
+        }
+        // A value a row shows is not repeated.
+        let (s, _) = members_ask(&a, &json!({"fields": {"summary": "S"}}));
+        assert_eq!(other(&s), None);
+    }
+
+    #[test]
+    fn members_with_nothing_to_show_shows_nothing() {
+        let a = members_card(&["summary"]);
+        for body in [
+            json!({"fields": {"summary": "S"}}),
+            json!({"fields": {}}),
+            json!({"fields": null}),
+            json!({"other": 1}),
+        ] {
+            let (s, why) = members_ask(&a, &body);
+            assert_eq!(why, None, "{body}");
+            assert_eq!(other(&s), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn members_that_cannot_be_shown_whole_refuse_the_request() {
+        let a = members_card(&["summary"]);
+        for body in [
+            json!({"fields": []}),
+            json!({"fields": "x"}),
+            json!({"fields": 3}),
+            json!({"fields": true}),
+        ] {
+            let (_, why) = members_ask(&a, &body);
+            assert_eq!(why, Some(Unshown::Unread("Other fields".into())), "{body}");
+        }
+        // A name sent twice has two readings, an excepted one too, and one deeper down.
+        for raw in [
+            r#"{"fields":{"a":1,"a":2}}"#,
+            r#"{"fields":{"summary":"x","summary":"y","a":1}}"#,
+            r#"{"fields":{"a":{"b":1,"b":2}}}"#,
+        ] {
+            let hdr = |_: &str| None;
+            let inp = Input {
+                method: "POST",
+                host: "api.example.com",
+                base_path: None,
+                path: "/x",
+                query: None,
+                header: &hdr,
+                body_prefix: raw.as_bytes(),
+                truncated: false,
+                declared_hosts: &[],
+                web_hosts: &[],
+                injected_headers: &[],
+                raw_path: "/x",
+                lookups: no_lookups(),
+                hints: no_hints(),
+                push: None,
+            };
+            assert_eq!(
+                unshown(&a, &inp),
+                Some(Unshown::Unread("Other fields".into())),
+                "{raw}"
+            );
+        }
+        // A body read only in part.
+        let big = serde_json::to_vec(&json!({"fields": {"a": 1}})).unwrap();
+        let hdr = |_: &str| None;
+        let inp = Input {
+            method: "POST",
+            host: "api.example.com",
+            base_path: None,
+            path: "/x",
+            query: None,
+            header: &hdr,
+            body_prefix: &big,
+            truncated: true,
+            declared_hosts: &[],
+            web_hosts: &[],
+            injected_headers: &[],
+            raw_path: "/x",
+            lookups: no_lookups(),
+            hints: no_hints(),
+            push: None,
+        };
+        assert_eq!(
+            unshown(&a, &inp),
+            Some(Unshown::Unread("Other fields".into()))
+        );
+    }
+
+    #[test]
+    fn members_too_long_for_the_card_refuse_the_request() {
+        let a = members_card(&["summary"]);
+        let huge = "x".repeat(40_000);
+        let (s, why) = members_ask(&a, &json!({"fields": {"customfield_10010": huge}}));
+        assert_eq!(why, Some(Unshown::TooLong("Other fields".into())));
+        assert!(!other(&s).unwrap_or_default().contains("xxxx"));
+        let many: serde_json::Map<String, serde_json::Value> = (0..400)
+            .map(|i| (format!("customfield_{i}"), json!("v")))
+            .collect();
+        let (_, why) = members_ask(&a, &json!({"fields": many}));
+        assert_eq!(why, Some(Unshown::TooLong("Other fields".into())));
+        // One that fits, long as it is, is shown whole.
+        let fits = "y".repeat(600);
+        let (s, why) = members_ask(&a, &json!({"fields": {"a": fits}}));
+        assert_eq!(why, None);
+        assert!(other(&s).unwrap().contains(&fits));
     }
 }

@@ -1401,6 +1401,20 @@ pub enum Decoder {
     /// whole. A value that is no string, number or boolean, and more than `CARD_INPUTS_MAX`
     /// of them, gives nothing.
     Inputs(String),
+    /// (FIX-374) The members of the object at `at`, in the order sent, except the ones named in
+    /// `except` (members another row of the same card shows): one `"name" = <compact JSON>`
+    /// line each, the name quoted as `variables` quotes, every value whole. The field must be
+    /// `whole`: a list that does not fit the card refuses the request.
+    Members(MembersSource),
+}
+
+/// (FIX-374) What the `members` decoder reads: the object at `at` (a JSON pointer) and the
+/// names of its members that another row of the same card already shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MembersSource {
+    pub at: String,
+    pub except: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

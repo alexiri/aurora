@@ -765,3 +765,80 @@
     app: jira-dc
     tool: transition_issue
     refused: tool_body_refused
+- name: "dc create_issue: every other field of the request is on the card (assignee, labels, priority, a custom field)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"S","description":"Body.","assignee":{"name":"jsmith"},"labels":["backend","urgent"],"priority":{"name":"High"},"customfield_10010":"Sprint 42"}}'
+  expect:
+    app: jira-dc
+    tool: create_issue
+    summary: { title: "create a Jira issue", fields: { Project: "DEMO", Type: "Task", Summary: "S", Other fields: "\"project\" = {\"key\":\"DEMO\"}\n\"issuetype\" = {\"name\":\"Task\"}\n\"assignee\" = {\"name\":\"jsmith\"}\n\"labels\" = [\"backend\",\"urgent\"]\n\"priority\" = {\"name\":\"High\"}\n\"customfield_10010\" = \"Sprint 42\"" } }
+- name: "dc edit_issue: every other field of the request is on the card (assignee, labels, priority, a custom field)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-7"
+    headers: { content-type: application/json }
+    body: '{"fields":{"summary":"S","description":"Body.","assignee":{"name":"jsmith"},"labels":["backend","urgent"],"priority":{"name":"High"},"customfield_10010":"Sprint 42"}}'
+  expect:
+    app: jira-dc
+    tool: edit_issue
+    summary: { title: "edit a Jira issue", fields: { Issue: "DEMO-7", Summary: "S", Other fields: "\"assignee\" = {\"name\":\"jsmith\"}\n\"labels\" = [\"backend\",\"urgent\"]\n\"priority\" = {\"name\":\"High\"}\n\"customfield_10010\" = \"Sprint 42\"" } }
+- name: "dc create_issue: fields too many for the card refuse the request"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"S","customfield_0":"v","customfield_1":"v","customfield_2":"v","customfield_3":"v","customfield_4":"v","customfield_5":"v","customfield_6":"v","customfield_7":"v","customfield_8":"v","customfield_9":"v","customfield_10":"v","customfield_11":"v","customfield_12":"v","customfield_13":"v","customfield_14":"v","customfield_15":"v","customfield_16":"v","customfield_17":"v","customfield_18":"v","customfield_19":"v","customfield_20":"v","customfield_21":"v","customfield_22":"v","customfield_23":"v","customfield_24":"v","customfield_25":"v","customfield_26":"v","customfield_27":"v","customfield_28":"v","customfield_29":"v","customfield_30":"v","customfield_31":"v","customfield_32":"v","customfield_33":"v","customfield_34":"v","customfield_35":"v","customfield_36":"v","customfield_37":"v","customfield_38":"v","customfield_39":"v","customfield_40":"v","customfield_41":"v","customfield_42":"v","customfield_43":"v","customfield_44":"v","customfield_45":"v","customfield_46":"v","customfield_47":"v","customfield_48":"v","customfield_49":"v","customfield_50":"v","customfield_51":"v","customfield_52":"v","customfield_53":"v","customfield_54":"v","customfield_55":"v","customfield_56":"v","customfield_57":"v","customfield_58":"v","customfield_59":"v","customfield_60":"v","customfield_61":"v","customfield_62":"v","customfield_63":"v","customfield_64":"v","customfield_65":"v","customfield_66":"v","customfield_67":"v","customfield_68":"v","customfield_69":"v","customfield_70":"v","customfield_71":"v","customfield_72":"v","customfield_73":"v","customfield_74":"v","customfield_75":"v","customfield_76":"v","customfield_77":"v","customfield_78":"v","customfield_79":"v","customfield_80":"v","customfield_81":"v","customfield_82":"v","customfield_83":"v","customfield_84":"v","customfield_85":"v","customfield_86":"v","customfield_87":"v","customfield_88":"v","customfield_89":"v","customfield_90":"v","customfield_91":"v","customfield_92":"v","customfield_93":"v","customfield_94":"v","customfield_95":"v","customfield_96":"v","customfield_97":"v","customfield_98":"v","customfield_99":"v","customfield_100":"v","customfield_101":"v","customfield_102":"v","customfield_103":"v","customfield_104":"v","customfield_105":"v","customfield_106":"v","customfield_107":"v","customfield_108":"v","customfield_109":"v","customfield_110":"v","customfield_111":"v","customfield_112":"v","customfield_113":"v","customfield_114":"v","customfield_115":"v","customfield_116":"v","customfield_117":"v","customfield_118":"v","customfield_119":"v","customfield_120":"v","customfield_121":"v","customfield_122":"v","customfield_123":"v","customfield_124":"v","customfield_125":"v","customfield_126":"v","customfield_127":"v","customfield_128":"v","customfield_129":"v","customfield_130":"v","customfield_131":"v","customfield_132":"v","customfield_133":"v","customfield_134":"v","customfield_135":"v","customfield_136":"v","customfield_137":"v","customfield_138":"v","customfield_139":"v","customfield_140":"v","customfield_141":"v","customfield_142":"v","customfield_143":"v","customfield_144":"v","customfield_145":"v","customfield_146":"v","customfield_147":"v","customfield_148":"v","customfield_149":"v","customfield_150":"v","customfield_151":"v","customfield_152":"v","customfield_153":"v","customfield_154":"v","customfield_155":"v","customfield_156":"v","customfield_157":"v","customfield_158":"v","customfield_159":"v","customfield_160":"v","customfield_161":"v","customfield_162":"v","customfield_163":"v","customfield_164":"v","customfield_165":"v","customfield_166":"v","customfield_167":"v","customfield_168":"v","customfield_169":"v","customfield_170":"v","customfield_171":"v","customfield_172":"v","customfield_173":"v","customfield_174":"v","customfield_175":"v","customfield_176":"v","customfield_177":"v","customfield_178":"v","customfield_179":"v","customfield_180":"v","customfield_181":"v","customfield_182":"v","customfield_183":"v","customfield_184":"v","customfield_185":"v","customfield_186":"v","customfield_187":"v","customfield_188":"v","customfield_189":"v","customfield_190":"v","customfield_191":"v","customfield_192":"v","customfield_193":"v","customfield_194":"v","customfield_195":"v","customfield_196":"v","customfield_197":"v","customfield_198":"v","customfield_199":"v","customfield_200":"v"}}'
+  expect:
+    app: jira-dc
+    tool: create_issue
+    refused: card_text_not_whole
+- name: "dc edit_issue: fields too many for the card refuse the request"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-7"
+    headers: { content-type: application/json }
+    body: '{"fields":{"summary":"S","customfield_0":"v","customfield_1":"v","customfield_2":"v","customfield_3":"v","customfield_4":"v","customfield_5":"v","customfield_6":"v","customfield_7":"v","customfield_8":"v","customfield_9":"v","customfield_10":"v","customfield_11":"v","customfield_12":"v","customfield_13":"v","customfield_14":"v","customfield_15":"v","customfield_16":"v","customfield_17":"v","customfield_18":"v","customfield_19":"v","customfield_20":"v","customfield_21":"v","customfield_22":"v","customfield_23":"v","customfield_24":"v","customfield_25":"v","customfield_26":"v","customfield_27":"v","customfield_28":"v","customfield_29":"v","customfield_30":"v","customfield_31":"v","customfield_32":"v","customfield_33":"v","customfield_34":"v","customfield_35":"v","customfield_36":"v","customfield_37":"v","customfield_38":"v","customfield_39":"v","customfield_40":"v","customfield_41":"v","customfield_42":"v","customfield_43":"v","customfield_44":"v","customfield_45":"v","customfield_46":"v","customfield_47":"v","customfield_48":"v","customfield_49":"v","customfield_50":"v","customfield_51":"v","customfield_52":"v","customfield_53":"v","customfield_54":"v","customfield_55":"v","customfield_56":"v","customfield_57":"v","customfield_58":"v","customfield_59":"v","customfield_60":"v","customfield_61":"v","customfield_62":"v","customfield_63":"v","customfield_64":"v","customfield_65":"v","customfield_66":"v","customfield_67":"v","customfield_68":"v","customfield_69":"v","customfield_70":"v","customfield_71":"v","customfield_72":"v","customfield_73":"v","customfield_74":"v","customfield_75":"v","customfield_76":"v","customfield_77":"v","customfield_78":"v","customfield_79":"v","customfield_80":"v","customfield_81":"v","customfield_82":"v","customfield_83":"v","customfield_84":"v","customfield_85":"v","customfield_86":"v","customfield_87":"v","customfield_88":"v","customfield_89":"v","customfield_90":"v","customfield_91":"v","customfield_92":"v","customfield_93":"v","customfield_94":"v","customfield_95":"v","customfield_96":"v","customfield_97":"v","customfield_98":"v","customfield_99":"v","customfield_100":"v","customfield_101":"v","customfield_102":"v","customfield_103":"v","customfield_104":"v","customfield_105":"v","customfield_106":"v","customfield_107":"v","customfield_108":"v","customfield_109":"v","customfield_110":"v","customfield_111":"v","customfield_112":"v","customfield_113":"v","customfield_114":"v","customfield_115":"v","customfield_116":"v","customfield_117":"v","customfield_118":"v","customfield_119":"v","customfield_120":"v","customfield_121":"v","customfield_122":"v","customfield_123":"v","customfield_124":"v","customfield_125":"v","customfield_126":"v","customfield_127":"v","customfield_128":"v","customfield_129":"v","customfield_130":"v","customfield_131":"v","customfield_132":"v","customfield_133":"v","customfield_134":"v","customfield_135":"v","customfield_136":"v","customfield_137":"v","customfield_138":"v","customfield_139":"v","customfield_140":"v","customfield_141":"v","customfield_142":"v","customfield_143":"v","customfield_144":"v","customfield_145":"v","customfield_146":"v","customfield_147":"v","customfield_148":"v","customfield_149":"v","customfield_150":"v","customfield_151":"v","customfield_152":"v","customfield_153":"v","customfield_154":"v","customfield_155":"v","customfield_156":"v","customfield_157":"v","customfield_158":"v","customfield_159":"v","customfield_160":"v","customfield_161":"v","customfield_162":"v","customfield_163":"v","customfield_164":"v","customfield_165":"v","customfield_166":"v","customfield_167":"v","customfield_168":"v","customfield_169":"v","customfield_170":"v","customfield_171":"v","customfield_172":"v","customfield_173":"v","customfield_174":"v","customfield_175":"v","customfield_176":"v","customfield_177":"v","customfield_178":"v","customfield_179":"v","customfield_180":"v","customfield_181":"v","customfield_182":"v","customfield_183":"v","customfield_184":"v","customfield_185":"v","customfield_186":"v","customfield_187":"v","customfield_188":"v","customfield_189":"v","customfield_190":"v","customfield_191":"v","customfield_192":"v","customfield_193":"v","customfield_194":"v","customfield_195":"v","customfield_196":"v","customfield_197":"v","customfield_198":"v","customfield_199":"v","customfield_200":"v"}}'
+  expect:
+    app: jira-dc
+    tool: edit_issue
+    refused: card_text_not_whole
+- name: "dc create_issue: a repeated field is refused, not shown once"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"S","labels":["a"],"labels":["b"]}}'
+  expect:
+    app: jira-dc
+    tool: create_issue
+    refused: tool_body_refused
+- name: "dc create_issue: a project sent by id and an issue type sent by id are on the card"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO","id":"10001"},"issuetype":{"id":"10002"},"summary":"S"}}'
+  expect:
+    app: jira-dc
+    tool: create_issue
+    summary: { title: "create a Jira issue", fields: { Summary: "S", Other fields: "\"project\" = {\"key\":\"DEMO\",\"id\":\"10001\"}\n\"issuetype\" = {\"id\":\"10002\"}" } }
+- name: "dc edit_issue: a cleared description is on the card"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-7"
+    headers: { content-type: application/json }
+    body: '{"fields":{"description":null}}'
+  expect:
+    app: jira-dc
+    tool: edit_issue
+    summary: { title: "edit a Jira issue", fields: { Issue: "DEMO-7", Other fields: "\"description\" = null" } }
