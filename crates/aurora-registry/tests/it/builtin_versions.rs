@@ -452,7 +452,28 @@ fn atlassian_1_9_1_widens_nothing_of_1_9_0() {
 /// (FIX-370, D-590) Atlassian 1.9.3 changes skill text only.
 #[test]
 fn atlassian_1_9_3_widens_nothing_of_1_9_2() {
-    check("atlassian", "1.9.2");
+    let w = check_upgrade_to(
+        "atlassian",
+        "1.9.2",
+        "1.9.3",
+        "tests/fixtures/previous/atlassian-1.9.3.yaml",
+    );
+    assert_eq!(w, []);
+}
+
+/// (FIX-371, D-591) Atlassian 1.10.0 adds the one Jira Data Center read `list_issue_remote_links`
+/// and nothing else an upgrade reports.
+#[test]
+fn atlassian_1_10_0_adds_issue_remote_links_and_widens_nothing_else_of_1_9_3() {
+    let w = check_upgrade("atlassian", "1.9.3");
+    assert_eq!(
+        w,
+        [aurora_registry::diff::Widening::NewTool {
+            app: "jira-dc".to_owned(),
+            tool: "list_issue_remote_links".to_owned(),
+            write: false,
+        }]
+    );
 }
 
 /// (FIX-366, D-586) Each app with web pages says in its notes where an item's link comes from.
@@ -471,7 +492,18 @@ fn web_link_notes_bump_ten_packages_and_widen_nothing() {
         ("microsoft-365", "1.9.0"),
         ("google-workspace", "1.5.0"),
     ] {
-        check(id, previous);
+        if id == "atlassian" {
+            // 1.10.0 (FIX-371) adds a read of its own; the bump of this test is 1.9.3.
+            let w = check_upgrade_to(
+                id,
+                previous,
+                "1.9.3",
+                "tests/fixtures/previous/atlassian-1.9.3.yaml",
+            );
+            assert_eq!(w, []);
+        } else {
+            check(id, previous);
+        }
         let new = read(&format!("../../plugins/builtin/{id}/plugin.yaml"));
         for app in &new.apps {
             let notes = &app.agent.as_ref().expect("agent notes").instructions;

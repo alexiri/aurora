@@ -78,7 +78,8 @@ Reading is allowed by default:
 - **Jira** (cloud REST v3, Data Center REST v2): the connected user, projects, issues, JQL search,
   comments and the transitions available for an issue. On Data Center also what the connected
   account may do in a project (for example create issues) and the fields of a create screen, so an
-  agent can tell a missing permission from a bad request.
+  agent can tell a missing permission from a bad request, and an issue's web links (the GitLab
+  commits and merge requests linked to it, with their addresses).
 - **Confluence** (cloud REST v2 plus the v1 search endpoint, Data Center `/rest/api`): spaces, pages
   and their child pages, comments, and CQL search.
 
@@ -91,6 +92,8 @@ Changing things is a separate permission and is held for approval:
   (1.9.2: the notes agents get say how to link to an issue or a page. No tool or approval changes.)
   (1.9.3: the Jira skill says a JSON body file goes with `--body @file`, and `aurora-agent` refuses a file that is a
   whole request body when it is given as one field. No tool or approval changes.)
+  (1.10.0: on Data Center, a new read lists an issue's web links. A read grant gets it; a custom grant has it
+  blocked until someone allows it. Nothing else widens.)
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,
   title and version, or the page and the comment.
   On **Confluence Data Center** the card of a page update also shows the page's **current title**,
