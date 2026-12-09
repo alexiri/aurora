@@ -18,6 +18,20 @@ search_issues` lists them. Quote an argument that has spaces. `fields=` limits w
 every field of every issue is returned, which is large). The answer has `total`, `startAt`, `maxResults` and
 `issues`: when `total` is more than the issues returned, ask for the next page with `startAt=50`, `100`, and so on.
 
+## Links on a ticket
+
+A ticket's web links (the GitLab commits and merge requests GitLab adds to it, other pages) are not in the
+changelog or the comments, and `fields.issuelinks` holds links to other Jira issues, not web links. Read them with:
+
+```sh
+aurora-agent call jira-dc list_issue_remote_links issueIdOrKey=ABC-123 --out /tmp/aurora-agent/links.json
+```
+
+The answer is a list (empty when the ticket has none). Each link has `object.url` (the address),
+`object.title`, and `application.name` (the system that added it, such as GitLab; it can be empty for a plain
+link). A GitLab merge request address names its project: `…/<group>/<project>/-/merge_requests/<iid>`, so you can
+then read that merge request with the GitLab app. A ticket you cannot see answers `404`.
+
 ## JQL you will need
 
 - Open issues: `statusCategory != Done`. Do not list status names; they differ between projects.

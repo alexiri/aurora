@@ -1,6 +1,6 @@
 package:
   id: atlassian
-  version: 1.9.3
+  version: 1.10.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -332,6 +332,7 @@ apps:
           - { id: get_issue, description: "Reads one Jira issue with its fields.", name: Get an issue, host: "{instance}", path: "/rest/api/2/issue/*", methods: [GET] }
           - { id: list_issue_comments, description: "Lists the comments on a Jira issue.", name: List issue comments, host: "{instance}", path: "/rest/api/2/issue/*/comment", methods: [GET] }
           - { id: get_issue_comment, description: "Reads one comment on a Jira issue.", name: Get an issue comment, host: "{instance}", path: "/rest/api/2/issue/*/comment/*", methods: [GET] }
+          - { id: list_issue_remote_links, description: "Lists a Jira issue's web links (remote links), such as the GitLab commits and merge requests linked to it, with their addresses.", name: List an issue's web links, host: "{instance}", path: "/rest/api/2/issue/*/remotelink", methods: [GET] }
           - { id: list_issue_transitions, description: "Lists the workflow steps an issue can move to.", name: List the transitions available for an issue, host: "{instance}", path: "/rest/api/2/issue/*/transitions", methods: [GET] }
       write:
         items:

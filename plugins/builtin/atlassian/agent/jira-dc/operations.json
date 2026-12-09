@@ -121,6 +121,18 @@
       "tool": "get_issue_comment"
     },
     {
+      "id": "list_issue_remote_links",
+      "method": "GET",
+      "path": "/rest/api/2/issue/{issueIdOrKey}/remotelink",
+      "summary": "An issue's web links (GitLab commits, merge requests, pages): object.url is the address, object.title its title, application.name the system that added it",
+      "tags": ["issues"],
+      "params": [
+        { "name": "issueIdOrKey", "in": "path", "required": true, "type": "string", "description": "Issue key such as ABC-123, or its numeric id" }
+      ],
+      "items": "$",
+      "tool": "list_issue_remote_links"
+    },
+    {
       "id": "list_issue_transitions",
       "method": "GET",
       "path": "/rest/api/2/issue/{issueIdOrKey}/transitions",
