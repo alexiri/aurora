@@ -1395,6 +1395,16 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
     let Some(doc) = json::parse(inp.body_prefix) else {
         return Member::AsRead;
     };
+    // (FIX-372) The empty pointer is the whole body: shown as compact JSON whatever its kind
+    // (`null` is `null`, the string "42" is not the number 42), so nothing a request stores
+    // looks like something else or is left off.
+    if pointer.is_empty() && !list && !decoded {
+        return if repeats_a_name(&doc) {
+            Member::Unread
+        } else {
+            Member::Compact(compact(&doc))
+        };
+    }
     let node = match doc.lookup(pointer) {
         Lookup::Found(Node::Scalar(serde_json::Value::Null)) | Lookup::Missing => {
             return Member::AsRead;
@@ -3528,6 +3538,34 @@ mod tests {
                 .all(|f| f.label != "Options" || f.value == crate::TOO_LONG),
             "{s:?}"
         );
+    }
+
+    /// (FIX-372) A `whole` field at the empty pointer shows the whole body as compact JSON,
+    /// whatever its kind: `null`, a string (quoted, so `"42"` is not `42`), numbers, booleans.
+    #[test]
+    fn a_whole_body_is_shown_as_compact_json_whatever_its_kind() {
+        let card = json!({"title":"T","fields":[
+            {"label":"Value","source":"body","steps":[{"json":""}],"whole":true}]});
+        for (body, shown) in [
+            (&b"null"[..], "null"),
+            (&br#""42""#[..], r#""42""#),
+            (&b"42"[..], "42"),
+            (&br#""true""#[..], r#""true""#),
+            (&b"true"[..], "true"),
+            (&br#""""#[..], r#""""#),
+            (&br#"{"a": [1, "x"]}"#[..], r#"{"a":[1,"x"]}"#),
+        ] {
+            let s = run(card.clone(), "/", None, body, false);
+            assert_eq!(
+                s.fields
+                    .iter()
+                    .find(|f| f.label == "Value")
+                    .map(|f| f.value.as_str()),
+                Some(shown),
+                "{}: {s:?}",
+                String::from_utf8_lossy(body)
+            );
+        }
     }
 
     fn push_card(push: Option<&PushUpdates>) -> (ApprovalSummary, Option<Unshown>) {

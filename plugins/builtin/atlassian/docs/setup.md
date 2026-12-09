@@ -79,7 +79,7 @@ Reading is allowed by default:
   comments and the transitions available for an issue. On Data Center also what the connected
   account may do in a project (for example create issues) and the fields of a create screen, so an
   agent can tell a missing permission from a bad request, and an issue's web links (the GitLab
-  commits and merge requests linked to it, with their addresses).
+  commits and merge requests linked to it, with their addresses), and the data stored on a comment.
 - **Confluence** (cloud REST v2 plus the v1 search endpoint, Data Center `/rest/api`): spaces, pages
   and their child pages, comments, and CQL search.
 
@@ -94,6 +94,11 @@ Changing things is a separate permission and is held for approval:
   whole request body when it is given as one field. No tool or approval changes.)
   (1.10.0: on Data Center, a new read lists an issue's web links. A read grant gets it; a custom grant has it
   blocked until someone allows it. Nothing else widens.)
+  (1.11.0: on Data Center, two new reads list and read the data stored on a Jira comment (comment properties), and
+  two new writes store and remove it. A read grant gets the reads; a write grant gets the writes with the approvals
+  you set; a custom grant has all four blocked until someone allows them. The approval of a stored value shows the
+  comment, the key and the whole value, and a comment sent with data shows that data beside its text; a value too
+  large for the card cannot be approved. Nothing else widens.)
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,
   title and version, or the page and the comment.
   On **Confluence Data Center** the card of a page update also shows the page's **current title**,

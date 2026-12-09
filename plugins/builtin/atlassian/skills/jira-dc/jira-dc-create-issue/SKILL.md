@@ -96,6 +96,29 @@ aurora-agent call jira-dc add_issue_comment issueIdOrKey=ABC-1 --body @comment.j
 The `.json` file is the whole body, so it goes with `--body @comment.json`; `body=@comment.json` would post the JSON itself as the comment.
 To pass the comment as a field instead, write plain wiki markup (`md2jira < comment.md > comment.txt`, then `body=@comment.txt`).
 
+## Data on a comment
+
+A comment can carry data that the page does not show, for a later run or another tool to read back (a comment property).
+Anyone who can read the comment can read it over the API, so never store secrets or anything people need to see: put that in
+the comment text. Keys are short and namespaced, for example `<agent>.<name>`; a value is any JSON (an object, a list, text, a
+number) of at most 32,768 bytes. The person approving sees the whole value on the approval card, and a value too large for the
+card cannot be approved, so keep values small.
+
+With the comment, in one call: add `properties` to the whole body, `{"body": "…", "properties": [{"key": "agent.name", "value": {"state": "done"}}]}`,
+and send it with `--body @comment.json` as above.
+
+Afterwards, on a comment that already exists (the account must be able to edit it: normally only its own comment):
+
+```sh
+echo '{"state": "done"}' > value.json
+aurora-agent call jira-dc set_comment_property commentId=10000 propertyKey=agent.name --body @value.json
+aurora-agent call jira-dc delete_comment_property commentId=10000 propertyKey=agent.name
+```
+
+Read it back: `aurora-agent call jira-dc list_issue_comments issueIdOrKey=ABC-1 expand=properties --out …` returns each comment's
+`properties` (`get_issue` does not), or `get_comment_property commentId=10000 propertyKey=agent.name`, and `list_comment_properties
+commentId=10000` lists the keys. A key that is not set is a 404. End a key with a name, never with `.json`.
+
 ## 4. Report
 
 The answer has `key`; the link is `https://<address>/browse/<key>`. Tell the person the key, the type and

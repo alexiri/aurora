@@ -1,6 +1,6 @@
 package:
   id: atlassian
-  version: 1.10.0
+  version: 1.11.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -332,6 +332,8 @@ apps:
           - { id: get_issue, description: "Reads one Jira issue with its fields.", name: Get an issue, host: "{instance}", path: "/rest/api/2/issue/*", methods: [GET] }
           - { id: list_issue_comments, description: "Lists the comments on a Jira issue.", name: List issue comments, host: "{instance}", path: "/rest/api/2/issue/*/comment", methods: [GET] }
           - { id: get_issue_comment, description: "Reads one comment on a Jira issue.", name: Get an issue comment, host: "{instance}", path: "/rest/api/2/issue/*/comment/*", methods: [GET] }
+          - { id: list_comment_properties, description: "Lists the keys of the data stored on a Jira comment (comment properties).", name: List a comment's properties, host: "{instance}", path: "/rest/api/2/comment/*/properties", number_segments: [5], methods: [GET] }
+          - { id: get_comment_property, description: "Reads one piece of data stored on a Jira comment (a comment property).", name: Get a comment property, host: "{instance}", path: "/rest/api/2/comment/*/properties/*", number_segments: [5], methods: [GET] }
           - { id: list_issue_remote_links, description: "Lists a Jira issue's web links (remote links), such as the GitLab commits and merge requests linked to it, with their addresses.", name: List an issue's web links, host: "{instance}", path: "/rest/api/2/issue/*/remotelink", methods: [GET] }
           - { id: list_issue_transitions, description: "Lists the workflow steps an issue can move to.", name: List the transitions available for an issue, host: "{instance}", path: "/rest/api/2/issue/*/transitions", methods: [GET] }
       write:
@@ -340,6 +342,8 @@ apps:
           - { id: edit_issue, description: "Changes the fields of a Jira issue.", name: Edit an issue, host: "{instance}", path: "/rest/api/2/issue/*", methods: [PUT] }
           - { id: add_issue_comment, description: "Adds a comment to a Jira issue.", name: Comment on an issue, host: "{instance}", path: "/rest/api/2/issue/*/comment", methods: [POST] }
           - { id: transition_issue, description: "Moves a Jira issue to another workflow step, such as Done.", name: Move an issue through a workflow transition, host: "{instance}", path: "/rest/api/2/issue/*/transitions", methods: [POST] }
+          - { id: set_comment_property, description: "Stores data on a Jira comment (a comment property), hidden from the page but readable by anyone who can see the comment.", name: Set a comment property, host: "{instance}", path: "/rest/api/2/comment/*/properties/*", number_segments: [5], methods: [PUT] }
+          - { id: delete_comment_property, description: "Removes data stored on a Jira comment (a comment property).", name: Delete a comment property, host: "{instance}", path: "/rest/api/2/comment/*/properties/*", number_segments: [5], methods: [DELETE] }
     approvals:
       create_issue:
         title: create a Jira issue
@@ -348,6 +352,17 @@ apps:
           - { label: Type, source: body, steps: [ { json: /fields/issuetype/name } ] }
           - { label: Summary, source: body, steps: [ { json: /fields/summary } ] }
           - { label: Description, source: body, steps: [ { json_text: /fields/description } ] }
+      set_comment_property:
+        title: store data on a Jira comment
+        fields:
+          - { label: Comment, source: path, segment: 5 }
+          - { label: Key, source: path, segment: 7 }
+          - { label: Value, source: body, steps: [ { json: "" } ], whole: true }
+      delete_comment_property:
+        title: remove data from a Jira comment
+        fields:
+          - { label: Comment, source: path, segment: 5 }
+          - { label: Key, source: path, segment: 7 }
       edit_issue:
         title: edit a Jira issue
         fields:
@@ -360,6 +375,7 @@ apps:
         fields:
           - { label: Issue, source: path, segment: 5 }
           - { label: Comment, source: body, steps: [ { json: /body } ] }
+          - { label: Properties, source: body, steps: [ { json: /properties } ], whole: true }
         link: "https://{request.host}/browse/{path.5}"
       transition_issue:
         title: move a Jira issue
