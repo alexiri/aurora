@@ -103,10 +103,10 @@ apps:
           - { id: list_issue_transitions, description: "Lists the workflow steps an issue can move to.", name: List the transitions available for an issue, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*/transitions", methods: [GET] }
       write:
         items:
-          - { id: create_issue, description: "Creates a Jira issue.", name: Create an issue, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue", methods: [POST], body_check: { allow_keys: [fields, update, properties, historyMetadata, transition] } }
-          - { id: edit_issue, description: "Changes the fields of a Jira issue.", name: Edit an issue, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*", methods: [PUT], body_check: { allow_keys: [fields, update, properties, historyMetadata] } }
+          - { id: create_issue, description: "Creates a Jira issue.", name: Create an issue, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue", methods: [POST], refuse_query: true, body_check: { allow_keys: [fields, update, properties, transition] } }
+          - { id: edit_issue, description: "Changes the fields of a Jira issue.", name: Edit an issue, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*", methods: [PUT], refuse_query: true, body_check: { allow_keys: [fields, update, properties] } }
           - { id: add_issue_comment, description: "Adds a comment to a Jira issue.", name: Comment on an issue, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*/comment", methods: [POST] }
-          - { id: transition_issue, description: "Moves a Jira issue to another workflow step, such as Done.", name: Move an issue through a workflow transition, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*/transitions", methods: [POST], body_check: { allow_keys: [transition, fields, update, properties, historyMetadata] } }
+          - { id: transition_issue, description: "Moves a Jira issue to another workflow step, such as Done.", name: Move an issue through a workflow transition, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*/transitions", methods: [POST], refuse_query: true, body_check: { allow_keys: [transition, fields, update, properties] } }
     approvals:
       create_issue:
         title: create a Jira issue
@@ -117,7 +117,6 @@ apps:
           - { label: Description, source: body, steps: [ { json_text: /fields/description } ] }
           - { label: Update, source: body, steps: [ { json: /update } ], whole: true }
           - { label: Issue properties, source: body, steps: [ { json: /properties } ], whole: true }
-          - { label: History note, source: body, steps: [ { json: /historyMetadata } ], whole: true }
           - { label: Transition, source: body, steps: [ { json: /transition/id } ] }
       edit_issue:
         title: edit a Jira issue
@@ -127,7 +126,6 @@ apps:
           - { label: Description, source: body, steps: [ { json_text: /fields/description } ] }
           - { label: Update, source: body, steps: [ { json: /update } ], whole: true }
           - { label: Issue properties, source: body, steps: [ { json: /properties } ], whole: true }
-          - { label: History note, source: body, steps: [ { json: /historyMetadata } ], whole: true }
       add_issue_comment:
         title: comment on a Jira issue
         fields:
@@ -141,7 +139,6 @@ apps:
           - { label: Fields, source: body, steps: [ { json: /fields } ], whole: true }
           - { label: Update, source: body, steps: [ { json: /update } ], whole: true }
           - { label: Issue properties, source: body, steps: [ { json: /properties } ], whole: true }
-          - { label: History note, source: body, steps: [ { json: /historyMetadata } ], whole: true }
     agent:
       summary: "Jira Cloud issues, projects, comments and transitions: search issues, create an issue with the right project, type and fields."
       instructions: |
@@ -349,10 +346,10 @@ apps:
           - { id: list_issue_transitions, description: "Lists the workflow steps an issue can move to.", name: List the transitions available for an issue, host: "{instance}", path: "/rest/api/2/issue/*/transitions", methods: [GET] }
       write:
         items:
-          - { id: create_issue, description: "Creates a Jira issue.", name: Create an issue, host: "{instance}", path: /rest/api/2/issue, methods: [POST], body_check: { allow_keys: [fields, update, properties, historyMetadata] } }
-          - { id: edit_issue, description: "Changes the fields of a Jira issue.", name: Edit an issue, host: "{instance}", path: "/rest/api/2/issue/*", methods: [PUT], body_check: { allow_keys: [fields, update, properties, historyMetadata] } }
+          - { id: create_issue, description: "Creates a Jira issue.", name: Create an issue, host: "{instance}", path: /rest/api/2/issue, methods: [POST], refuse_query: true, body_check: { allow_keys: [fields, update, properties] } }
+          - { id: edit_issue, description: "Changes the fields of a Jira issue.", name: Edit an issue, host: "{instance}", path: "/rest/api/2/issue/*", methods: [PUT], refuse_query: true, body_check: { allow_keys: [fields, update, properties] } }
           - { id: add_issue_comment, description: "Adds a comment to a Jira issue.", name: Comment on an issue, host: "{instance}", path: "/rest/api/2/issue/*/comment", methods: [POST] }
-          - { id: transition_issue, description: "Moves a Jira issue to another workflow step, such as Done.", name: Move an issue through a workflow transition, host: "{instance}", path: "/rest/api/2/issue/*/transitions", methods: [POST], body_check: { allow_keys: [transition, fields, update, properties, historyMetadata] } }
+          - { id: transition_issue, description: "Moves a Jira issue to another workflow step, such as Done.", name: Move an issue through a workflow transition, host: "{instance}", path: "/rest/api/2/issue/*/transitions", methods: [POST], refuse_query: true, body_check: { allow_keys: [transition, fields, update, properties] } }
           - { id: set_comment_property, description: "Stores data on a Jira comment (a comment property), hidden from the page but readable by anyone who can see the comment.", name: Set a comment property, host: "{instance}", path: "/rest/api/2/comment/*/properties/*", number_segments: [5], methods: [PUT] }
           - { id: delete_comment_property, description: "Removes data stored on a Jira comment (a comment property).", name: Delete a comment property, host: "{instance}", path: "/rest/api/2/comment/*/properties/*", number_segments: [5], methods: [DELETE] }
     approvals:
@@ -365,7 +362,6 @@ apps:
           - { label: Description, source: body, steps: [ { json_text: /fields/description } ] }
           - { label: Update, source: body, steps: [ { json: /update } ], whole: true }
           - { label: Issue properties, source: body, steps: [ { json: /properties } ], whole: true }
-          - { label: History note, source: body, steps: [ { json: /historyMetadata } ], whole: true }
       set_comment_property:
         title: store data on a Jira comment
         fields:
@@ -385,7 +381,6 @@ apps:
           - { label: Description, source: body, steps: [ { json_text: /fields/description } ] }
           - { label: Update, source: body, steps: [ { json: /update } ], whole: true }
           - { label: Issue properties, source: body, steps: [ { json: /properties } ], whole: true }
-          - { label: History note, source: body, steps: [ { json: /historyMetadata } ], whole: true }
         link: "https://{request.host}/browse/{path.5}"
       add_issue_comment:
         title: comment on a Jira issue
@@ -402,7 +397,6 @@ apps:
           - { label: Fields, source: body, steps: [ { json: /fields } ], whole: true }
           - { label: Update, source: body, steps: [ { json: /update } ], whole: true }
           - { label: Issue properties, source: body, steps: [ { json: /properties } ], whole: true }
-          - { label: History note, source: body, steps: [ { json: /historyMetadata } ], whole: true }
         link: "https://{request.host}/browse/{path.5}"
     agent:
       summary: "Jira Data Center issues, projects, comments and transitions: search issues, create an issue with the right project, type and fields."

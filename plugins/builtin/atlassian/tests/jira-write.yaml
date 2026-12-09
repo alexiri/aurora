@@ -93,17 +93,6 @@
     app: jira
     tool: create_issue
     summary: { title: "create a Jira issue", fields: { Project: "DEMO", Type: "Task", Summary: "S", Issue properties: '[{"key":"aurora.p","value":{"x":2}}]' } }
-- name: "cloud create_issue: history metadata is on the card"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
-  request:
-    method: POST
-    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue"
-    headers: { content-type: application/json }
-    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"S"},"historyMetadata":{"type":"aurora","description":"by agent"}}'
-  expect:
-    app: jira
-    tool: create_issue
-    summary: { title: "create a Jira issue", fields: { Project: "DEMO", Type: "Task", Summary: "S", History note: '{"type":"aurora","description":"by agent"}' } }
 - name: "cloud create_issue: an update too large for the card refuses the request"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -148,17 +137,6 @@
     app: jira
     tool: edit_issue
     summary: { title: "edit a Jira issue", fields: { Issue: "DEMO-7", Summary: "S", Issue properties: '[{"key":"aurora.p","value":{"x":2}}]' } }
-- name: "cloud edit_issue: history metadata is on the card"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
-  request:
-    method: PUT
-    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7"
-    headers: { content-type: application/json }
-    body: '{"fields":{"summary":"S"},"historyMetadata":{"type":"aurora","description":"by agent"}}'
-  expect:
-    app: jira
-    tool: edit_issue
-    summary: { title: "edit a Jira issue", fields: { Issue: "DEMO-7", Summary: "S", History note: '{"type":"aurora","description":"by agent"}' } }
 - name: "cloud edit_issue: an update too large for the card refuses the request"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -203,17 +181,6 @@
     app: jira
     tool: transition_issue
     summary: { title: "move a Jira issue", fields: { Issue: "DEMO-7", Transition: "41", Issue properties: '[{"key":"aurora.p","value":{"x":2}}]' } }
-- name: "cloud transition_issue: history metadata is on the card"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
-  request:
-    method: POST
-    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/transitions"
-    headers: { content-type: application/json }
-    body: '{"transition":{"id":"41"},"historyMetadata":{"type":"aurora","description":"by agent"}}'
-  expect:
-    app: jira
-    tool: transition_issue
-    summary: { title: "move a Jira issue", fields: { Issue: "DEMO-7", Transition: "41", History note: '{"type":"aurora","description":"by agent"}' } }
 - name: "cloud transition_issue: an update too large for the card refuses the request"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -268,4 +235,136 @@
   expect:
     app: jira
     tool: edit_issue
+    refused: tool_body_refused
+- name: "cloud create_issue: history metadata is refused (it could make a change look like someone else's)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"S"},"historyMetadata":{"type":"aurora"}}'
+  expect:
+    app: jira
+    tool: create_issue
+    refused: tool_body_refused
+- name: "cloud create_issue: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue?notifyUsers=false"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"S"}}'
+  expect:
+    app: jira
+    tool: create_issue
+    refused: tool_query_refused
+- name: "cloud create_issue: a case-variant top-level key is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"S"},"Update":{"comment":[{"add":{"body":"x"}}]}}'
+  expect:
+    app: jira
+    tool: create_issue
+    refused: tool_body_refused
+- name: "cloud create_issue: a repeated top-level key is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue"
+    headers: { content-type: application/json }
+    body: '{"fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Task"},"summary":"S"},"update":{},"update":{"comment":[{"add":{"body":"x"}}]}}'
+  expect:
+    app: jira
+    tool: create_issue
+    refused: tool_body_refused
+- name: "cloud edit_issue: history metadata is refused (it could make a change look like someone else's)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7"
+    headers: { content-type: application/json }
+    body: '{"fields":{"summary":"S"},"historyMetadata":{"type":"aurora"}}'
+  expect:
+    app: jira
+    tool: edit_issue
+    refused: tool_body_refused
+- name: "cloud edit_issue: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7?notifyUsers=false"
+    headers: { content-type: application/json }
+    body: '{"fields":{"summary":"S"}}'
+  expect:
+    app: jira
+    tool: edit_issue
+    refused: tool_query_refused
+- name: "cloud edit_issue: a case-variant top-level key is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7"
+    headers: { content-type: application/json }
+    body: '{"fields":{"summary":"S"},"Update":{"comment":[{"add":{"body":"x"}}]}}'
+  expect:
+    app: jira
+    tool: edit_issue
+    refused: tool_body_refused
+- name: "cloud edit_issue: a repeated top-level key is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7"
+    headers: { content-type: application/json }
+    body: '{"fields":{"summary":"S"},"update":{},"update":{"comment":[{"add":{"body":"x"}}]}}'
+  expect:
+    app: jira
+    tool: edit_issue
+    refused: tool_body_refused
+- name: "cloud transition_issue: history metadata is refused (it could make a change look like someone else's)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/transitions"
+    headers: { content-type: application/json }
+    body: '{"transition":{"id":"41"},"historyMetadata":{"type":"aurora"}}'
+  expect:
+    app: jira
+    tool: transition_issue
+    refused: tool_body_refused
+- name: "cloud transition_issue: a query string is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/transitions?notifyUsers=false"
+    headers: { content-type: application/json }
+    body: '{"transition":{"id":"41"}}'
+  expect:
+    app: jira
+    tool: transition_issue
+    refused: tool_query_refused
+- name: "cloud transition_issue: a case-variant top-level key is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/transitions"
+    headers: { content-type: application/json }
+    body: '{"transition":{"id":"41"},"Update":{"comment":[{"add":{"body":"x"}}]}}'
+  expect:
+    app: jira
+    tool: transition_issue
+    refused: tool_body_refused
+- name: "cloud transition_issue: a repeated top-level key is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/transitions"
+    headers: { content-type: application/json }
+    body: '{"transition":{"id":"41"},"update":{},"update":{"comment":[{"add":{"body":"x"}}]}}'
+  expect:
+    app: jira
+    tool: transition_issue
     refused: tool_body_refused

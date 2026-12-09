@@ -523,7 +523,7 @@ fn atlassian_1_12_0_changes_only_jira_cards_of_1_11_0() {
         assert_eq!(app, &n.about.id);
         let jira = app.starts_with("jira");
         // Tools: the same ones in the same groups, with the same address, methods and grant; only the
-        // three card tools of a Jira app gain a body shape (never lose one).
+        // three card tools of a Jira app gain a body shape and refuse a query string (never lose either).
         for (og, ng) in [
             (
                 &o.tools.as_ref().unwrap().read,
@@ -547,7 +547,10 @@ fn atlassian_1_12_0_changes_only_jira_cards_of_1_11_0() {
                         "{app}/{}: gains a body shape",
                         oi.id
                     );
+                    assert!(!a.refuse_query, "{app}/{}: took a query before", oi.id);
+                    assert!(b.refuse_query, "{app}/{}: refuses a query now", oi.id);
                     b.body_check = None;
+                    b.refuse_query = false;
                 }
                 assert_eq!(
                     format!("{a:?}"),
