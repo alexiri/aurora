@@ -51,6 +51,8 @@ curl -s -X POST "$J/issue" -H 'content-type: application/json' -d '{
   cannot be set. It is not on the appropriate screen, or unknown." on `summary`, `project` or
   `issuetype`, or on every field, usually means the account may not create issues in that project (there
   is no tool to check it here): tell the person and do not retry with other bodies.
+- Post a comment with the comment endpoint, never inside `update` of a create, edit or move request. A long
+  comment or value sent in `update` (or in `properties`) cannot be approved: the card shows it whole.
 - Confirm project, type and summary with the person first. Create **once**; after an error or a
   timeout look the issue up (`GET $J/search/jql?jql=project=ABC AND summary~"..."` URL-encoded) before
   trying again.
