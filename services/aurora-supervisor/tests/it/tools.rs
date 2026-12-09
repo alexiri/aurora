@@ -1477,6 +1477,40 @@ async fn a_json_file_argument_sends_the_parsed_value() {
     );
 }
 
+/// FIX-370: a file that is a whole request body for the field it is passed to is refused, and the
+/// bridge sees no call; a file with undeclared keys, or the text of the field, is sent.
+#[tokio::test]
+async fn a_file_that_is_a_whole_request_body_for_its_field_is_refused() {
+    let (d, hub, mut rx, sock) = file_args_rig().await;
+    let whole = file_arg(&d, "m.json", b"{\"content\": \"x\"}\n", "content");
+    let e = refused(&mut rx, &sock, agent_call(&["memory_save", &whole])).await;
+    assert!(
+        e.starts_with("argument content: file \"")
+            && e.contains(
+                "m.json\" holds a whole request body ({\"content\": …}), not the value of content."
+            )
+            && e.contains("Send it with --body @")
+            && e.ends_with("m.json, or put only the value in the file."),
+        "{e}"
+    );
+    let json = file_arg(&d, "f.json", b"{\"field\": {\"a\": 1}}", "field:");
+    let e = refused(&mut rx, &sock, agent_call(&["memory_save", &json])).await;
+    assert!(e.starts_with("argument field:=@…: file \""), "{e}");
+    // Every key declared by the tool: refused. A key it does not declare: the file is the text.
+    let two = file_arg(
+        &d,
+        "two.json",
+        b"{\"content\": \"x\", \"note\": \"y\"}",
+        "content",
+    );
+    let e = refused(&mut rx, &sock, agent_call(&["memory_save", &two])).await;
+    assert!(e.contains("holds a whole request body"), "{e}");
+    let text = "{\"content\": \"x\", \"other\": 1}";
+    let other = file_arg(&d, "other.json", text.as_bytes(), "content");
+    let args = sent_args(&hub, &mut rx, &sock, &["memory_save", &other]).await;
+    assert_eq!(args, json!({"content": text}));
+}
+
 #[tokio::test]
 async fn a_file_argument_over_the_size_cap_or_not_utf8_is_refused() {
     const CAP: usize = 1024 * 1024;

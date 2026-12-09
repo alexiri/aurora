@@ -917,6 +917,13 @@ through the proxy environment it inherits, exactly like `curl`.
     for an unreadable file or empty path, how to send a literal `@`. The cap is that of `--body`
     for the target (16 MiB for apps, 1 MiB for `aurora`, whose socket also limits the whole
     request to 1 MiB): per file, and for all `name=value` values together.
+    (FIX-370) A file whose content is a JSON object that has the key `name` and either no other
+    key or only keys the target declares (an operation's body fields, a platform tool's input
+    properties; a `--path` call declares none) is a whole request body for its own field and is
+    refused the same way: `argument body: file "comment.json" holds a whole request body ({"body": …}),
+    not the value of body. Send it with --body @comment.json, or put only the value in the file.`
+    (`argument name:=@…:` for the `:=@` form). Arrays, scalars, objects without that key, objects
+    with undeclared keys and inline values are sent as before; there is no bypass flag.
   - **Pagination**: with `--all`, follows the operation's `pagination` (`link_header`: the
     `rel="next"` URL only when it has the same origin as the first request; `page_param`:
     increments until an empty `items`; `cursor`: reads `next` until absent) up to `--max-pages`

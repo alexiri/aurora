@@ -19,7 +19,7 @@ use tokio::net::UnixStream;
 use super::call::{CallOpts, EXIT_UPSTREAM, Env, Outcome};
 use super::files;
 use super::preview;
-use super::request::{Arg, FILE_ARGS_HELP, parse_args, quoted};
+use super::request::{Arg, FILE_ARGS_HELP, parse_args_sourced, quoted, refuse_whole_body};
 use super::show::bound_lines;
 use super::text::{bound, oneline};
 use crate::tools::{BridgeRequest, BridgeResponse, Method};
@@ -320,7 +320,7 @@ pub async fn call(env: &Env, rest: &[String], opts: &CallOpts) -> Outcome {
         Ok(s) => s,
         Err(o) => return o,
     };
-    let parsed = match parse_args(args, BODY_MAX) {
+    let (parsed, file_srcs) = match parse_args_sourced(args, BODY_MAX) {
         Ok(a) => a,
         Err(e) => return Outcome::usage(e),
     };
@@ -333,7 +333,7 @@ pub async fn call(env: &Env, rest: &[String], opts: &CallOpts) -> Outcome {
     };
     // The schema is only help for coercion; the registry validates on the platform side. A tool
     // the list does not show is still sent (it is refused there, SEC-121).
-    let schema = if parsed.iter().any(|a| matches!(a, Arg::Plain(..))) {
+    let schema = if !file_srcs.is_empty() || parsed.iter().any(|a| matches!(a, Arg::Plain(..))) {
         fetch_tools(env)
             .await
             .ok()
@@ -342,6 +342,14 @@ pub async fn call(env: &Env, rest: &[String], opts: &CallOpts) -> Outcome {
     } else {
         None
     };
+    // (FIX-370) The tool's declared fields are its input schema's `properties`.
+    let declared: Option<Vec<&str>> = schema
+        .as_ref()
+        .and_then(|s| s.get("properties")?.as_object())
+        .map(|p| p.keys().map(String::as_str).collect());
+    if let Err(e) = refuse_whole_body(&file_srcs, declared.as_deref()) {
+        return Outcome::usage(e);
+    }
     for a in parsed {
         match a {
             Arg::Raw(n, v) => {

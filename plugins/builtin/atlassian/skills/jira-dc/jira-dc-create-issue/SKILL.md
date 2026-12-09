@@ -62,6 +62,8 @@ body (text that Jira would read as markup is escaped, so a draft cannot add macr
 aurora-agent call jira-dc create_issue --body @issue.json --out /tmp/aurora-agent/created.json
 ```
 
+The `.json` file is the whole body, so it goes with `--body @issue.json`; `fields:=@issue.json` would nest it inside itself.
+
 - `--type NAME` instead of `--type-id ID` also works; `--label L` (repeat) and `--priority High` are optional.
   No label is added for you. The summary is one line, at most 255 characters.
 - In API v2 `description` and comments are Jira wiki markup (not Markdown, not ADF); that is why you write
@@ -90,6 +92,9 @@ Check first that the account may comment (`get_my_permissions issueKey=ABC-1`, f
 "$SKILLS_DIR/jira-dc-create-issue/scripts/md2jira" --comment-json < comment.md > comment.json
 aurora-agent call jira-dc add_issue_comment issueIdOrKey=ABC-1 --body @comment.json --out /tmp/aurora-agent/comment.json
 ```
+
+The `.json` file is the whole body, so it goes with `--body @comment.json`; `body=@comment.json` would post the JSON itself as the comment.
+To pass the comment as a field instead, write plain wiki markup (`md2jira < comment.md > comment.txt`, then `body=@comment.txt`).
 
 ## 4. Report
 
