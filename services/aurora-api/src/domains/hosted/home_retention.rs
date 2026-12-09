@@ -297,7 +297,7 @@ async fn try_notify_personal_delete(
         .await
         .map_err(aurora_db::DbError::from)?;
     let (who, name) = (text::name(&who), text::name(&agent.name));
-    let title = format!("{who} deleted the files on {name}'s computer");
+    let title = format!("{who} asked to delete the files on {name}'s computer");
     let detail = format!(
         "{who} ordered the removal of the files on {name}'s computer in your personal workspace: \
          repositories, installed tools and anything else saved on it. Its memories, skills, \
@@ -305,11 +305,14 @@ async fn try_notify_personal_delete(
     );
     let path = dash_paths::ws_agent_computer(&org_slug, &ws_slug, &agent.id.to_string());
     let link = format!("{}{path}", s.config.external_url.trim_end_matches('/'));
+    // `approvals.email_notifications = false` switches the e-mail off, as for the sweep's notices.
+    let mail_on = s.ops().approvals.email_notifications;
     for (user, email) in &people {
-        if let Err(e) = s
-            .mailer
-            .send(Mail::new(email, &title, &detail, &link))
-            .await
+        if mail_on
+            && let Err(e) = s
+                .mailer
+                .send(Mail::new(email, &title, &detail, &link))
+                .await
         {
             tracing::error!(error = %e, "personal-workspace files e-mail failed");
         }

@@ -1743,7 +1743,11 @@ async fn the_person_of_a_personal_workspace_is_told_when_an_administrator_delete
     let mails = w.r.h.mail.sent();
     assert_eq!(mails.len(), 1, "{mails:?}");
     assert_eq!(mails[0].to, "wso@x.io");
-    assert!(mails[0].subject.contains("files"), "{}", mails[0].subject);
+    assert!(
+        mails[0].subject.contains("asked to delete the files"),
+        "{}",
+        mails[0].subject
+    );
     // The person's own order tells nobody.
     w.r.h.mail.clear();
     let (s, _) = w
@@ -1938,4 +1942,134 @@ async fn delete_files_on_a_claimed_idle_order_says_it_is_in_progress() {
         )
         .await;
     assert_eq!((s, code(&v)), (409, "files_removal_in_progress"), "{v}");
+}
+
+// ------------------------------------------------------------ the second review's fixes
+
+/// N1: a claim that was handed out once is always finished: after `pending` (the delete may have
+/// run), turning retention off must not leave the order stuck; the re-claim ends `deleted` with its
+/// audit row.
+#[tokio::test]
+async fn a_pending_idle_order_is_finished_even_when_retention_is_turned_off() {
+    let w = world().await;
+    let lv = w.asleep("n1-idle").await;
+    w.idle_order(&lv).await;
+    let order = w.deletes().await[0]["order_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(w.result(&lv, &order, "pending", None).await, "applied");
+    // An administrator turns retention off (the claim stays, the sweep clears nothing claimed).
+    // (The live settings cell the settings write swaps; this harness has no settings source.)
+    let mut cfg = (*w.r.h.state.ops()).clone();
+    cfg.hosted.home_idle_retention_days = 0;
+    w.r.h.state.ops_live.store(std::sync::Arc::new(cfg));
+    assert_eq!(w.view(w.member, &lv).await["files"]["retention_days"], 0);
+    sqlx::query("UPDATE sandboxes SET home_delete_retry_at = now() - interval '1 second'")
+        .execute(w.r.h.pool())
+        .await
+        .unwrap();
+    let again = w.deletes().await;
+    assert_eq!(again.len(), 1, "re-claimed although retention is off");
+    let order = again[0]["order_id"].as_str().unwrap().to_owned();
+    assert_eq!(w.result(&lv, &order, "deleted", None).await, "applied");
+    assert_eq!(w.critical_rows(lv.agent).await, 1);
+}
+
+/// N1: the same for a person's order and a freeze that came after the `pending`.
+#[tokio::test]
+async fn a_pending_requested_order_is_finished_even_when_the_agent_is_frozen() {
+    let w = world().await;
+    let lv = w.asleep("n1-req").await;
+    let (s, v) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "n1-req"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    let order = w.deletes().await[0]["order_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(w.result(&lv, &order, "pending", None).await, "applied");
+    let (s, v) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/freeze", lv.agent),
+            Some(json!({"reason": "incident"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    sqlx::query("UPDATE sandboxes SET home_delete_retry_at = now() - interval '1 second'")
+        .execute(w.r.h.pool())
+        .await
+        .unwrap();
+    let again = w.deletes().await;
+    assert_eq!(again.len(), 1, "re-claimed although frozen");
+    let order = again[0]["order_id"].as_str().unwrap().to_owned();
+    assert_eq!(w.result(&lv, &order, "deleted", None).await, "applied");
+    assert_eq!(w.critical_rows(lv.agent).await, 1);
+}
+
+/// Nit: the personal-workspace e-mail follows `approvals.email_notifications`.
+#[tokio::test]
+async fn the_personal_workspace_notice_respects_the_email_switch() {
+    let r = crate::hosted::rig_with(|c| c.approvals.email_notifications = false).await;
+    let owner = r.h.user("wso@x.io", false).await;
+    let admin = r.h.user("oa@x.io", false).await;
+    r.h.member(r.org, owner, "member", "active").await;
+    r.h.bind_ws(r.ws, owner, "owner").await;
+    r.h.member(r.org, admin, "admin", "active").await;
+    let member: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap();
+    let w = W {
+        r,
+        owner,
+        org_admin: admin,
+        ia: owner,
+        member,
+    };
+    let lv = w.asleep("quiet").await;
+    sqlx::query("UPDATE workspaces SET personal = true WHERE id = $1")
+        .bind(w.r.ws)
+        .execute(w.r.h.pool())
+        .await
+        .unwrap();
+    w.r.h.mail.clear();
+    let (s, v) = w
+        .call(
+            w.org_admin,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "quiet"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    assert!(w.r.h.mail.sent().is_empty());
+}
+
+/// Nit: a person's order resolves the idle week-notice item (its Keep would answer 409).
+#[tokio::test]
+async fn ordering_a_removal_resolves_the_idle_notice_item() {
+    let w = world().await;
+    let lv = w.asleep("item").await;
+    let now = w.t0(&lv).await + Duration::days(24);
+    assert_eq!(w.sweep(30, now).await.week_notices, 1);
+    assert_eq!(w.items(w.owner).await.len(), 1);
+    let (s, v) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "item"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    assert!(w.items(w.owner).await.is_empty());
 }

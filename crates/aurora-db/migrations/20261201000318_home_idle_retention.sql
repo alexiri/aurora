@@ -56,4 +56,4 @@ CREATE TRIGGER sandboxes_stamp_stopped BEFORE UPDATE OF state ON sandboxes
 -- Computers that are down now: the last write is the best known end of their last run (later than
 -- the truth, which only gives people more time).
 UPDATE sandboxes SET home_stopped_at = updated_at
- WHERE state IN ('stopped', 'failed') AND last_active_at IS NOT NULL;
+ WHERE state IN ('stopped', 'stopping', 'failed') AND last_active_at IS NOT NULL;

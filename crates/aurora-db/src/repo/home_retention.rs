@@ -304,6 +304,11 @@ pub async fn claim_deletes(
            AND (s.home_delete_retry_at IS NULL OR s.home_delete_retry_at <= now())
            AND EXISTS (SELECT 1 FROM runners hr WHERE hr.id = $1 AND {reaches})
            AND (
+             -- A claim that was handed out once (an order id on the row: a `pending` answer kept
+             -- it) is always finished, whatever changed since (retention turned off, a freeze):
+             -- the delete may already have run, and only a result writes its audit row.
+             s.home_delete_order_id IS NOT NULL
+             OR
              (s.home_delete_reason = 'requested' AND s.home_delete_requested_by IS NOT NULL
                 AND NOT {frozen})
              OR
@@ -653,6 +658,7 @@ pub async fn expiring_for<'e, E: PgExecutor<'e>>(
            JOIN workspaces w ON w.id = a.workspace_id JOIN organizations o ON o.id = a.org_id
          WHERE a.workspace_id = $1 AND {HAS_HOME} AND s.home_delete_order_id IS NULL
            AND s.home_notice_week_at IS NOT NULL AND s.home_removal_due_at IS NOT NULL
+           AND NOT (s.home_delete_requested_at IS NOT NULL AND s.home_delete_reason = 'requested')
            AND {}
          ORDER BY s.home_removal_due_at, a.id LIMIT $3",
         recipient_sql("$2")

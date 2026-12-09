@@ -248,7 +248,7 @@ a reap. On `deleted` or `absent` the API, in **one transaction with the critical
 stamps, forgets the home's place (`home_backend`, `home_location`, `home_runner_id`, and the
 runner pin, so any runner may start the next boot, which provisions an empty home), gives
 every conversation of the agent a new harness session, marks parked processes `lost` and
-ends their watches, and marks pending session purges done. `container_present` is retried
+ends their watches, and marks pending session purges done. A `requested` order does not hold a start while no connected runner that reaches the home reports `home_delete` (the API upgraded before the runners): the agent starts, and the removal happens at its next stop, taking the files made after the order too. A claim that was handed out once (an order id on the row, kept through `pending`) is always finished, whatever changed since (retention turned off, a freeze), because the delete may already have run. `container_present` is retried
 after the reconcile interval, at most five times, then recorded as failed.
 
 **Kubernetes: moving and fencing.** The claim `home-<sandbox_id>` in the shared
