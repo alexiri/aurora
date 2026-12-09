@@ -99,6 +99,9 @@ Changing things is a separate permission and is held for approval:
   you set; a custom grant has all four blocked until someone allows them. The approval of a stored value shows the
   comment, the key and the whole value, and a comment sent with data shows that data beside its text; a value too
   large for the card cannot be approved. Nothing else widens.)
+  (1.12.0: the approval cards for creating, editing and moving an issue also show a comment, issue properties and
+  other changes sent with them; a request whose extra part is too long for the card is refused, and so is a request
+  with a part Jira does not act on (including history attribution) or with a query string. No tool or grant changes.)
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,
   title and version, or the page and the comment.
   On **Confluence Data Center** the card of a page update also shows the page's **current title**,

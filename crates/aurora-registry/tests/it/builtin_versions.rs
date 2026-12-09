@@ -485,7 +485,12 @@ fn atlassian_1_10_0_adds_issue_remote_links_and_widens_nothing_else_of_1_9_3() {
 /// properties, and nothing else an upgrade reports.
 #[test]
 fn atlassian_1_11_0_adds_comment_properties_and_widens_nothing_else_of_1_10_0() {
-    let w = check_upgrade("atlassian", "1.10.0");
+    let w = check_upgrade_to(
+        "atlassian",
+        "1.10.0",
+        "1.11.0",
+        "tests/fixtures/previous/atlassian-1.11.0.yaml",
+    );
     let new_tool = |tool: &str, write: bool| aurora_registry::diff::Widening::NewTool {
         app: "jira-dc".to_owned(),
         tool: tool.to_owned(),
@@ -499,6 +504,91 @@ fn atlassian_1_11_0_adds_comment_properties_and_widens_nothing_else_of_1_10_0() 
         new_tool("delete_comment_property", true),
     ] {
         assert!(w.contains(&expected), "{expected:?} missing from {w:?}");
+    }
+}
+
+/// (FIX-373, D-594) Atlassian 1.12.0 changes the approval cards of `create_issue`, `edit_issue` and
+/// `transition_issue` of both Jira apps (more rows) and gives those tools a body shape. No tool, route
+/// or grant is added, and nothing an upgrade reports is widened.
+#[test]
+fn atlassian_1_12_0_changes_only_jira_cards_of_1_11_0() {
+    let w = check_upgrade("atlassian", "1.11.0");
+    assert_eq!(w, [], "no tool, route or grant is added or widened");
+    const CARDS: [&str; 3] = ["create_issue", "edit_issue", "transition_issue"];
+    let old = read("tests/fixtures/previous/atlassian-1.11.0.yaml");
+    let new = read("../../plugins/builtin/atlassian/plugin.yaml");
+    assert_eq!(old.apps.len(), new.apps.len());
+    for (o, n) in old.apps.iter().zip(&new.apps) {
+        let app = &o.about.id;
+        assert_eq!(app, &n.about.id);
+        let jira = app.starts_with("jira");
+        // Tools: the same ones in the same groups, with the same address, methods and grant; only the
+        // three card tools of a Jira app gain a body shape and refuse a query string (never lose either).
+        for (og, ng) in [
+            (
+                &o.tools.as_ref().unwrap().read,
+                &n.tools.as_ref().unwrap().read,
+            ),
+            (
+                &o.tools.as_ref().unwrap().write,
+                &n.tools.as_ref().unwrap().write,
+            ),
+        ] {
+            let (og, ng) = (og.as_ref().unwrap(), ng.as_ref().unwrap());
+            assert_eq!(og.items.len(), ng.items.len(), "{app}: same tools");
+            for (oi, ni) in og.items.iter().zip(&ng.items) {
+                assert_eq!(oi.id, ni.id, "{app}: same tools in the same order");
+                let (mut a, mut b) = (oi.clone(), ni.clone());
+                let gains = jira && CARDS.contains(&oi.id.as_str());
+                if gains {
+                    assert!(a.body_check.is_none(), "{app}/{}: had no body shape", oi.id);
+                    assert!(
+                        b.body_check.is_some(),
+                        "{app}/{}: gains a body shape",
+                        oi.id
+                    );
+                    assert!(!a.refuse_query, "{app}/{}: took a query before", oi.id);
+                    assert!(b.refuse_query, "{app}/{}: refuses a query now", oi.id);
+                    b.body_check = None;
+                    b.refuse_query = false;
+                }
+                assert_eq!(
+                    format!("{a:?}"),
+                    format!("{b:?}"),
+                    "{app}/{}: tool unchanged",
+                    oi.id
+                );
+            }
+        }
+        // Cards: the same set; every card is as it was, except that the three Jira ones keep their
+        // title, link and rows and add rows after them.
+        assert_eq!(
+            o.approvals.keys().collect::<Vec<_>>(),
+            n.approvals.keys().collect::<Vec<_>>(),
+            "{app}: same cards"
+        );
+        for (tool, oa) in &o.approvals {
+            let na = &n.approvals[tool];
+            if jira && CARDS.contains(&tool.as_str()) {
+                assert_eq!(oa.title, na.title);
+                assert_eq!(format!("{:?}", oa.link), format!("{:?}", na.link));
+                assert!(
+                    na.fields.len() > oa.fields.len(),
+                    "{app}/{tool}: rows added"
+                );
+                assert_eq!(
+                    format!("{:?}", oa.fields),
+                    format!("{:?}", &na.fields[..oa.fields.len()]),
+                    "{app}/{tool}: the old rows stay first and as they were"
+                );
+            } else {
+                assert_eq!(
+                    format!("{oa:?}"),
+                    format!("{na:?}"),
+                    "{app}/{tool}: card unchanged"
+                );
+            }
+        }
     }
 }
 

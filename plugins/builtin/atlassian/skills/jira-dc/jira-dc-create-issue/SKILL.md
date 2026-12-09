@@ -96,6 +96,10 @@ aurora-agent call jira-dc add_issue_comment issueIdOrKey=ABC-1 --body @comment.j
 The `.json` file is the whole body, so it goes with `--body @comment.json`; `body=@comment.json` would post the JSON itself as the comment.
 To pass the comment as a field instead, write plain wiki markup (`md2jira < comment.md > comment.txt`, then `body=@comment.txt`).
 
+Post a comment with `add_issue_comment`, never inside `update` of a create, edit or move request. What such a request
+carries in `update` or `properties` (and, when moving an issue, `fields`) is shown whole on the approval card, so a long
+comment or value there cannot be approved. A query string on these requests is refused.
+
 ## Data on a comment
 
 A comment can carry data that the page does not show, for a later run or another tool to read back (a comment property).
