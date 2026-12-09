@@ -4937,7 +4937,9 @@ not know a key refuses the package (`min_core`).
 - C-1277 **An idle computer's files are removed, the agent kept.** Migration `20261201000318_home_idle_retention.sql`.
   1. **Setting** `hosted.home_idle_retention_days` (section `agents`, movable): integer, default 30, `0` = never,
      otherwise 14–3650 (422 `settings_invalid`, code `home_retention_out_of_range`).
-  2. **Idle since** = `GREATEST(COALESCE(sandboxes.last_active_at, sandboxes.created_at), sandboxes.home_kept_at)`;
+  2. **Idle since** = `GREATEST(COALESCE(sandboxes.last_active_at, sandboxes.created_at), sandboxes.last_engaged_at,
+     sandboxes.home_stopped_at, sandboxes.home_kept_at)` (`home_stopped_at`: stamped by a trigger whenever the state
+     leaves `running`, so the time a computer spent running is never idle time);
      eligible: a home exists (`home_ref` set, not removed since the last boot) and state `stopped` or `failed`. Nothing
      else exempts an agent (frozen, automations and parked processes included).
   3. **Hourly sweep** (one replica): within 7 days of `idle_since + retention` it sends the week notice once and sets
@@ -4969,12 +4971,27 @@ not know a key refuses the package (`min_core`).
      memories, skills and instructions are unchanged. On `refused`: `home_delete_failed_at`, `home_delete_failure`
      (`container_present` retried after the reconcile interval, at most 5 times).
   8. `POST /v1/agents/{agent}/sandbox/keep-files` — `can_use`; 200 `SandboxView` (unchanged when nothing is due);
-     409 `not_hosted`, `files_removal_in_progress` (order claimed); allowed on a frozen agent; best-effort audit
-     `agent.home_keep`.
+     409 `not_hosted`, `files_removal_in_progress` (an order claimed by a runner, or a person's `requested` order:
+     Keep never undoes what an administrator asked for; an administrator withdraws it, below); allowed on a frozen
+     agent; best-effort audit `agent.home_keep`.
   9. `POST /v1/agents/{agent}/sandbox/delete-files` `{ confirm: string }` (the agent's handle) — `can_administer`;
      202 `SandboxView` with a `requested` order (an awake computer is put to sleep first, as Sleep now); 422
-     `confirmation_mismatch`; 409 `sandbox_busy` `details { reasons }`, `not_hosted`, `no_files`; 423 `frozen`; 429
-     past the shared wake budget; best-effort audit `agent.home_delete_requested`.
+     `confirmation_mismatch`; 409 `sandbox_busy` `details { reasons }`, `not_hosted`, `no_files`,
+     `files_removal_in_progress` (a runner already holds an order); 423 `frozen`; 429 past the shared wake budget;
+     best-effort audit `agent.home_delete_requested`. The answer is the whole view for a caller who can use the agent;
+     for one who only administers it (D-477) it is **state and files only** (no boot, runner, image, processes,
+     ports, awake reasons or start log). In a personal workspace the person is told by e-mail and push when someone
+     else orders it (owner, 2026-12-09). A `requested` order does not hold a start while no connected runner that
+     reaches the home reports `home_delete` (the API upgraded before the runners).
+  9a. `DELETE /v1/agents/{agent}/sandbox/delete-files` — `can_administer`: **withdraws** a `requested` order no
+     runner holds yet. 200 `SandboxView` (same reduced answer; unchanged when there is no such order); 409
+     `files_removal_in_progress` once a runner holds it; 409 `not_hosted`; best-effort audit
+     `agent.home_delete_withdrawn`. (Chosen: the same path as the order, not Keep, because Keep is `can_use` and
+     must not undo an administrator's order.)
+  9b. A `pending` result, or a backend error the runner could not classify, **keeps the claim** (the order id): only
+     the lease is released and the retry time set, because the delete may already have been issued; the order is
+     claimed again after the pause, and the idempotent runner answers `deleted` or `absent`, which writes the audit
+     row. Only a refusal that deleted nothing (`container_present`) releases the claim.
   10. `SandboxView` gains `files: { removal_due_at: Timestamp | null, removal_reason: "idle" | "requested" | null,
       removal_pending: boolean, removal_failed: string | null, removed_at: Timestamp | null, removed_reason: "idle" |
       "requested" | null, retention_days: integer, removed_idle_days: integer | null (after an `idle` removal),

@@ -41,7 +41,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(wake_sandbox))
         .routes(routes!(sleep_sandbox))
         .routes(routes!(keep_files))
-        .routes(routes!(delete_files))
+        .routes(routes!(delete_files, withdraw_file_deletion))
         .routes(routes!(start_failures))
         .routes(routes!(list_models))
         .routes(routes!(list_models_by_key))
@@ -628,10 +628,9 @@ async fn keep_files(
     };
     match kept {
         None => {
-            return Err(ApiError::conflict(
-                "files_removal_in_progress",
-                "The files are being removed now; it is too late to keep them.",
-            ));
+            // A runner holds the order, or a person ordered the removal (an administrator
+            // withdraws that one: `DELETE …/delete-files`).
+            return Err(removal_in_progress());
         }
         Some(changed) => {
             tx.commit().await.map_err(DbError::from)?;
@@ -737,10 +736,11 @@ async fn delete_files(
         | hosted::SleepOutcome::AlreadyStopped
         | hosted::SleepOutcome::Failed => {}
     }
-    if !aurora_db::repo::home_retention::order_requested_removal(&mut tx, sandbox, c.user_id)
-        .await?
-    {
-        // No home on record, or a person's order is already standing or claimed.
+    let placed =
+        aurora_db::repo::home_retention::order_requested_removal(&mut tx, sandbox, c.user_id)
+            .await?;
+    if !placed {
+        // No home on record, or an order that a runner holds, or a person's order already standing.
         let standing: bool = sqlx::query_scalar(
             "SELECT home_delete_requested_at IS NOT NULL AND home_delete_reason = 'requested'
              FROM sandboxes WHERE id = $1",
@@ -750,21 +750,99 @@ async fn delete_files(
         .await
         .map_err(DbError::from)?;
         if !standing {
+            if aurora_db::repo::home_retention::order_claimed(&mut tx, sandbox).await? {
+                return Err(removal_in_progress());
+            }
             return Err(no_files());
         }
     }
     conv::notify_work(&mut tx).await?;
     tx.commit().await.map_err(DbError::from)?;
     crate::domains::runner_plane::service::notify_work(&s, "home_delete_requested").await;
-    crate::audit::record(
-        &s,
-        AuditEvent::by(&c, "agent.home_delete_requested")
-            .org(a.org_id)
-            .workspace(a.workspace_id)
-            .target("agent", a.id)
-            .metadata(serde_json::json!({ "previous_state": state })),
-    );
-    Ok((StatusCode::ACCEPTED, Json(view(&s, &c, &a).await?)))
+    if placed {
+        crate::audit::record(
+            &s,
+            AuditEvent::by(&c, "agent.home_delete_requested")
+                .org(a.org_id)
+                .workspace(a.workspace_id)
+                .target("agent", a.id)
+                .metadata(serde_json::json!({ "previous_state": state })),
+        );
+        super::home_retention::notify_personal_delete(&s, &c, &a).await;
+    }
+    Ok((StatusCode::ACCEPTED, Json(admin_view(&s, &c, &a).await?)))
+}
+
+/// (P6-LIM-8, C-1277 (9)) What the removal routes answer an administrator with: the whole view for
+/// a person who can use the agent, state and files only for one who only administers it (D-477).
+async fn admin_view(s: &AppState, c: &Caller, a: &AgentRow) -> Result<SandboxView, ApiError> {
+    let mut v = view(s, c, a).await?;
+    if c.workspace(s, a.workspace_id).await.is_err() {
+        super::home_retention::state_and_files_only(&mut v);
+    }
+    Ok(v)
+}
+
+/// (P6-LIM-8, C-1277 (9)) Withdraw a person's order to delete the files, until a runner holds it.
+/// `can_administer`. 200 with the view (state and files only for one who cannot use the agent);
+/// unchanged when there is no such order; 409 `files_removal_in_progress` once a runner holds it;
+/// 409 `not_hosted`. Best-effort audit `agent.home_delete_withdrawn`.
+#[utoipa::path(delete, path = "/agents/{agent}/sandbox/delete-files", operation_id = "withdrawAgentFilesDeletion", tag = "agents",
+    params(("agent" = Uuid, Path, description = "Agent id")),
+    responses((status = 200, body = SandboxView), (status = 404, body = ErrorEnvelope),
+        (status = 409, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn withdraw_file_deletion(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(agent): Path<Uuid>,
+) -> Result<Json<SandboxView>, ApiError> {
+    let a = aurora_db::repo::agents::get(&s.pool, agent)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
+    c.administer(&s, a.workspace_id).await?;
+    if a.kind != "hosted" {
+        return Err(ApiError::conflict(
+            "not_hosted",
+            "This agent runs elsewhere; it has no computer files.",
+        ));
+    }
+    let mut tx = s.pool.begin().await.map_err(DbError::from)?;
+    let sandbox: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM sandboxes WHERE agent_id = $1 FOR UPDATE")
+            .bind(agent)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(DbError::from)?;
+    let withdrawn = match sandbox {
+        Some(id) => aurora_db::repo::home_retention::withdraw_requested(&mut tx, id).await?,
+        None => Some(false),
+    };
+    match withdrawn {
+        None => return Err(removal_in_progress()),
+        Some(done) => {
+            tx.commit().await.map_err(DbError::from)?;
+            if done {
+                crate::domains::runner_plane::service::notify_work(&s, "home_delete_withdrawn")
+                    .await;
+                crate::audit::record(
+                    &s,
+                    AuditEvent::by(&c, "agent.home_delete_withdrawn")
+                        .org(a.org_id)
+                        .workspace(a.workspace_id)
+                        .target("agent", a.id),
+                );
+            }
+        }
+    }
+    Ok(Json(admin_view(&s, &c, &a).await?))
+}
+
+fn removal_in_progress() -> ApiError {
+    ApiError::conflict(
+        "files_removal_in_progress",
+        "The files are being removed: a removal was ordered and cannot be undone here any more.",
+    )
 }
 
 fn no_files() -> ApiError {

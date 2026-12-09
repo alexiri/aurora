@@ -86,13 +86,22 @@ fn start_eligible() -> String {
                           AND coalesce(t.revived_at, t.created_at) > s.updated_at))))
          AND {demand}
          AND NOT {frozen}
-         -- (P6-LIM-8, SEC-206) A claimed removal holds the sandbox (its lease is released while a
-         -- `pending` order waits, but the claim stays until the order is resolved), and a
-         -- `requested` removal goes first: the start waits for it and then boots an empty home.
+         -- (P6-LIM-8, SEC-206) A claimed removal holds the sandbox: its lease is released while a
+         -- `pending` order waits, but the claim (the order id) stays until the order is resolved.
+         -- A `requested` removal goes first: the start waits for it and then boots an empty home,
+         -- but only while some connected runner could carry it out (one that reaches the home and
+         -- reports `home_delete`): with none (the API upgraded before the runners), the order
+         -- must not stop the agent from starting.
          AND s.home_delete_order_id IS NULL
-         AND NOT (s.home_delete_requested_at IS NOT NULL AND s.home_delete_reason = 'requested')
+         AND NOT (s.home_delete_requested_at IS NOT NULL AND s.home_delete_reason = 'requested'
+                  AND EXISTS (SELECT 1 FROM runners dr
+                      JOIN runner_replicas dp ON dp.runner_id = dr.id AND dp.retired_at IS NULL
+                          AND dp.last_seen_at > now() - make_interval(secs => {online})
+                      WHERE {deleter_reaches} AND dr.capabilities->>'home_delete' = 'true'))
          AND coalesce((SELECT capabilities->'harnesses' FROM runners WHERE id = $1) ? coalesce(a.harness, $3), false)",
         reaches = reaches_home("hr"),
+        deleter_reaches = reaches_home("dr"),
+        online = limits::REPLICA_ONLINE_THRESHOLD.as_secs_f64(),
         demand = start_demand(),
         // (phase 2, RFE-006) Due-work arm 3 skips effectively frozen agents.
         frozen = super::freeze::frozen_agent_sql("a.id"),

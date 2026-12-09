@@ -18040,6 +18040,82 @@
             "api_key": []
           }
         ]
+      },
+      "delete": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "(P6-LIM-8, C-1277 (9)) Withdraw a person's order to delete the files, until a runner holds it.\n`can_administer`. 200 with the view (state and files only for one who cannot use the agent);\nunchanged when there is no such order; 409 `files_removal_in_progress` once a runner holds it;\n409 `not_hosted`. Best-effort audit `agent.home_delete_withdrawn`.",
+        "operationId": "withdrawAgentFilesDeletion",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
       }
     },
     "/v1/agents/{agent}/sandbox/keep-files": {

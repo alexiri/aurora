@@ -16,6 +16,12 @@ use uuid::Uuid;
 pub(crate) const HAS_HOME: &str = "s.state IN ('stopped', 'failed') AND s.home_ref IS NOT NULL
         AND s.home_backend IS NOT NULL";
 
+/// Idle since: the latest of the last time the computer became `running`, was engaged, stopped
+/// running (`home_stopped_at`, stamped by a trigger whenever the state leaves `running`) and Keep.
+/// Time a computer spent running is never idle time.
+pub(crate) const IDLE_SINCE: &str = "GREATEST(COALESCE(s.last_active_at, s.created_at),
+                s.last_engaged_at, s.home_stopped_at, s.home_kept_at)";
+
 /// What a boot reaching `running` and Keep clear (SEC-206 (1)): the due date, both notice stamps,
 /// the failure of an earlier order, and an `idle` order that no runner has claimed yet. A
 /// `requested` order and a claimed one are not touched.
@@ -51,7 +57,7 @@ pub async fn candidates<'e, E: PgExecutor<'e>>(
 ) -> Result<Vec<Candidate>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT s.id AS sandbox_id, s.agent_id, a.org_id, a.workspace_id, a.name AS agent_name,
-                GREATEST(COALESCE(s.last_active_at, s.created_at), s.home_kept_at) AS idle_since,
+                {IDLE_SINCE} AS idle_since,
                 s.home_removal_due_at AS due_at, s.home_notice_week_at AS week_at,
                 s.home_notice_day_at AS day_at,
                 CASE WHEN s.home_delete_requested_at IS NOT NULL
@@ -189,7 +195,8 @@ pub async fn order_requested_removal(
 /// was due, `None` when a removal is in progress.
 pub async fn keep(conn: &mut PgConnection, sandbox: Uuid) -> Result<Option<bool>, DbError> {
     let row: Option<(bool, bool)> = sqlx::query_as(
-        "SELECT home_delete_order_id IS NOT NULL,
+        "SELECT home_delete_order_id IS NOT NULL
+                  OR (home_delete_requested_at IS NOT NULL AND home_delete_reason = 'requested'),
                 home_removal_due_at IS NOT NULL OR home_notice_week_at IS NOT NULL
                   OR home_delete_requested_at IS NOT NULL OR home_delete_failed_at IS NOT NULL
          FROM sandboxes WHERE id = $1 FOR UPDATE",
@@ -197,10 +204,12 @@ pub async fn keep(conn: &mut PgConnection, sandbox: Uuid) -> Result<Option<bool>
     .bind(sandbox)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((claimed, due)) = row else {
+    let Some((in_progress, due)) = row else {
         return Ok(Some(false));
     };
-    if claimed {
+    // A claimed order, and a person's order (Keep never undoes what an administrator asked for;
+    // an administrator withdraws it, `withdraw_requested`).
+    if in_progress {
         return Ok(None);
     }
     if !due {
@@ -214,6 +223,49 @@ pub async fn keep(conn: &mut PgConnection, sandbox: Uuid) -> Result<Option<bool>
     .execute(conn)
     .await?;
     Ok(Some(true))
+}
+
+/// An administrator withdraws a person's order (`requested`) that no runner holds yet.
+/// `Some(true)` withdrawn, `Some(false)` no such order, `None` a runner holds it (too late).
+pub async fn withdraw_requested(
+    conn: &mut PgConnection,
+    sandbox: Uuid,
+) -> Result<Option<bool>, DbError> {
+    let row: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT home_delete_order_id IS NOT NULL,
+                home_delete_requested_at IS NOT NULL AND home_delete_reason = 'requested'
+         FROM sandboxes WHERE id = $1 FOR UPDATE",
+    )
+    .bind(sandbox)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match row {
+        Some((true, _)) => Ok(None),
+        Some((false, true)) => {
+            sqlx::query(
+                "UPDATE sandboxes SET home_delete_requested_at = NULL, home_delete_reason = NULL,
+                     home_delete_requested_by = NULL, home_delete_refusals = 0,
+                     home_delete_retry_at = NULL, updated_at = now()
+                 WHERE id = $1",
+            )
+            .bind(sandbox)
+            .execute(conn)
+            .await?;
+            Ok(Some(true))
+        }
+        _ => Ok(Some(false)),
+    }
+}
+
+/// Whether a runner holds a removal order of the sandbox (any reason).
+pub async fn order_claimed(conn: &mut PgConnection, sandbox: Uuid) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce(home_delete_order_id IS NOT NULL, false) FROM sandboxes WHERE id = $1",
+    )
+    .bind(sandbox)
+    .fetch_optional(conn)
+    .await?
+    .unwrap_or(false))
 }
 
 /// A claimed removal order, as the runner is told.
@@ -318,18 +370,18 @@ pub async fn lock_order(
     order_id: Uuid,
     runner: Uuid,
 ) -> Result<Option<Order>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT s.id AS sandbox_id, s.agent_id, a.org_id, a.workspace_id,
                 s.home_ref, s.home_delete_reason AS reason,
                 s.home_delete_requested_by AS requested_by,
                 s.home_delete_refusals AS refusals,
-                GREATEST(COALESCE(s.last_active_at, s.created_at), s.home_kept_at) AS idle_since
+                {IDLE_SINCE} AS idle_since
          FROM sandboxes s JOIN agents a ON a.id = s.agent_id
          WHERE s.id = $1 AND s.home_delete_order_id = $2 AND s.home_delete_runner_id = $3
            AND s.home_delete_requested_at IS NOT NULL AND s.home_ref IS NOT NULL
            AND s.home_delete_reason IS NOT NULL
-         FOR UPDATE OF s",
-    )
+         FOR UPDATE OF s"
+    )))
     .bind(sandbox)
     .bind(order_id)
     .bind(runner)
@@ -337,8 +389,31 @@ pub async fn lock_order(
     .await?)
 }
 
-/// `pending`, or a `container_present` refusal still to be retried: the claim is released, the
-/// order stays, and the arm tries again after `retry_secs`.
+/// `pending`, or the runner could not say how its delete went (a backend error after it may have
+/// issued it): the deletion may already have happened, so the **claim stays** (the order id is
+/// kept: the order is not unclaimed, a wake cannot cancel it, a start keeps waiting) and only
+/// the lease is released and the retry time set. `claim_deletes` claims it again after that, under
+/// a new order id, and the idempotent runner answers `deleted` or `absent`, which writes the
+/// audit row.
+pub async fn defer_claim(
+    conn: &mut PgConnection,
+    sandbox: Uuid,
+    retry_secs: f64,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE sandboxes SET lifecycle_lease_until = NULL,
+             home_delete_retry_at = now() + make_interval(secs => $2), updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(sandbox)
+    .bind(retry_secs)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// A `container_present` refusal still to be retried: nothing was deleted, the claim is released,
+/// the order stays, and the arm tries again after `retry_secs`.
 pub async fn release_claim(
     conn: &mut PgConnection,
     sandbox: Uuid,
@@ -572,7 +647,7 @@ pub async fn expiring_for<'e, E: PgExecutor<'e>>(
 ) -> Result<Vec<Expiring>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT a.id AS agent_id, a.name AS agent_name, s.home_removal_due_at AS due_at,
-                GREATEST(COALESCE(s.last_active_at, s.created_at), s.home_kept_at) AS idle_since,
+                {IDLE_SINCE} AS idle_since,
                 s.home_notice_week_at AS since
          FROM sandboxes s JOIN agents a ON a.id = s.agent_id
            JOIN workspaces w ON w.id = a.workspace_id JOIN organizations o ON o.id = a.org_id

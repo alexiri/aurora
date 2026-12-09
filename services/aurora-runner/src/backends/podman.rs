@@ -142,7 +142,11 @@ fn filter(label: &str) -> HashMap<&'static str, Vec<String>> {
 }
 
 fn valid_volume_name(n: &str) -> bool {
+    // No dot segments: `.` and `..` name nothing a volume can be called, and a path built from the
+    // name (volume remove, inspect) must never step out of its place.
     !n.is_empty()
+        && n != "."
+        && n != ".."
         && n.len() <= 128
         && n.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -943,6 +947,10 @@ mod tests {
         assert!(!valid_volume_name("a/b"));
         assert!(!valid_volume_name("a:b"));
         assert!(!valid_volume_name("../x"));
+        // (P6-LIM-8) Dot segments name no volume.
+        assert!(!valid_volume_name("."));
+        assert!(!valid_volume_name(".."));
+        assert!(valid_volume_name("home-1.2"));
     }
 
     /// D-394 / SEC-137: the profile denies `ptrace` and `process_vm_*` with EPERM, allows them in

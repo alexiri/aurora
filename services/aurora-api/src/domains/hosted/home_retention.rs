@@ -227,3 +227,93 @@ pub async fn files_view(
         retention_days,
     })
 }
+
+/// What an administrator who cannot use the agent gets back from the routes that change its files
+/// (D-477: an administrator administers, they do not use): the state and the files, nothing of
+/// the machinery (processes, ports, preview shares, why it is awake, the start log).
+pub fn state_and_files_only(v: &mut super::dto::SandboxView) {
+    v.boot_id = None;
+    v.runner_id = None;
+    v.image = None;
+    v.started_at = None;
+    v.keep_awake_reasons.clear();
+    v.failure_code = None;
+    v.failure_message = None;
+    v.start_attempt = None;
+    v.retryable = false;
+    v.start_log.clear();
+    v.processes.clear();
+    v.ports.clear();
+    v.preview_in_use = false;
+    v.terminal_in_use = false;
+    v.restart_to_update = false;
+    v.computer.phase = None;
+    v.computer.started_at = None;
+    v.computer.sleeps_in_secs = None;
+}
+
+/// (D-593, owner 2026-12-09) In a personal workspace the person is told, by e-mail and push, when
+/// someone else orders the removal of their agent's files (as D-477(e) tells them of a
+/// self-grant). Fire-and-forget after the order committed: a failing notice is logged.
+pub async fn notify_personal_delete(
+    s: &AppState,
+    actor: &crate::http::auth::Caller,
+    agent: &aurora_db::repo::agents::AgentRow,
+) {
+    if let Err(e) = try_notify_personal_delete(s, actor, agent).await {
+        tracing::warn!(error = %e.message(), "personal-workspace files notice failed");
+    }
+}
+
+async fn try_notify_personal_delete(
+    s: &AppState,
+    actor: &crate::http::auth::Caller,
+    agent: &aurora_db::repo::agents::AgentRow,
+) -> Result<(), ApiError> {
+    use crate::domains::auth::mail::Mail;
+    let people: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT o.user_id, u.email::text FROM own_workspace_access o
+           JOIN users u ON u.id = o.user_id AND u.disabled_at IS NULL
+          WHERE o.workspace_id = $1 AND o.role = 'owner' AND o.user_id <> $2
+            AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = $1 AND w.personal)
+          ORDER BY o.user_id LIMIT 10",
+    )
+    .bind(agent.workspace_id)
+    .bind(actor.user_id)
+    .fetch_all(&s.pool)
+    .await
+    .map_err(aurora_db::DbError::from)?;
+    if people.is_empty() {
+        return Ok(());
+    }
+    let Some((org_slug, Some(ws_slug))) =
+        aurora_db::repo::contacts::slugs(&s.pool, agent.org_id, Some(agent.workspace_id)).await?
+    else {
+        return Ok(());
+    };
+    let who: String = sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
+        .bind(actor.user_id)
+        .fetch_one(&s.pool)
+        .await
+        .map_err(aurora_db::DbError::from)?;
+    let (who, name) = (text::name(&who), text::name(&agent.name));
+    let title = format!("{who} deleted the files on {name}'s computer");
+    let detail = format!(
+        "{who} ordered the removal of the files on {name}'s computer in your personal workspace: \
+         repositories, installed tools and anything else saved on it. Its memories, skills, \
+         instructions and conversations stay."
+    );
+    let path = dash_paths::ws_agent_computer(&org_slug, &ws_slug, &agent.id.to_string());
+    let link = format!("{}{path}", s.config.external_url.trim_end_matches('/'));
+    for (user, email) in &people {
+        if let Err(e) = s
+            .mailer
+            .send(Mail::new(email, &title, &detail, &link))
+            .await
+        {
+            tracing::error!(error = %e, "personal-workspace files e-mail failed");
+        }
+        crate::domains::push::deliver::notify_self_grant(s, *user, &title, &path).await;
+    }
+    Ok(())
+}

@@ -46,6 +46,13 @@ pub async fn apply(
         HomeDeleteOutcome::Deleted | HomeDeleteOutcome::Absent => {
             let retention = i32::try_from(s.ops().hosted.home_idle_retention_days).ok();
             let idle = order.reason == "idle";
+            // Parked approvals end with their notices (the repository's own call then finds none).
+            crate::domains::approvals::resume::end_parked(
+                &mut tx,
+                aurora_db::repo::approvals::Scope::Agent(order.agent_id),
+                "home_deleted",
+            )
+            .await?;
             repo::record_deleted(&mut tx, &order, idle.then_some(retention).flatten()).await?;
             repo::forget_home_state(&mut tx, order.agent_id, order.sandbox_id).await?;
             tracing::info!(
@@ -78,8 +85,9 @@ pub async fn apply(
             Ok(answer(r, ReportStatus::Applied, None))
         }
         HomeDeleteOutcome::Pending => {
-            repo::release_claim(&mut tx, order.sandbox_id, RETRY_AFTER.as_secs_f64(), false)
-                .await?;
+            // The delete may already have been issued (Kubernetes answers `pending` after it
+            // issued the delete; a backend error can follow a successful one): the claim stays.
+            repo::defer_claim(&mut tx, order.sandbox_id, RETRY_AFTER.as_secs_f64()).await?;
             commit(tx).await?;
             Ok(answer(r, ReportStatus::Applied, None))
         }

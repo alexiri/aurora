@@ -43,7 +43,7 @@ const ADMINISTER: &[(&str, &[&str])] = &[
     // (P6-LIM-8, C-1277) Delete an agent's computer files now. The walk's agent is a BYO one, so
     // the administrator passes the right and gets the state refusal `not_hosted`
     // (`state_refusal` below).
-    ("/agents/{agent}/sandbox/delete-files", &["post"]),
+    ("/agents/{agent}/sandbox/delete-files", &["post", "delete"]),
     // Offboarding and reassignment (the new creator still needs own `can_use`).
     ("/workspaces/{ws}/members/{user}/offboarding", &["get"]),
     ("/schedules/{id}/creator", &["put"]),

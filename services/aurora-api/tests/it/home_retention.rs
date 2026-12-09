@@ -136,13 +136,17 @@ impl W {
         assert_eq!(self.cycle(lv).await.state, "stopped");
     }
 
-    /// The moment the computer last became `running`: the idle clock's start.
+    /// The idle clock's start: the latest of the last time the computer became `running`, was
+    /// engaged, stopped running and was kept.
     async fn t0(&self, lv: &Live) -> DateTime<Utc> {
-        sqlx::query_scalar("SELECT last_active_at FROM sandboxes WHERE id = $1::uuid")
-            .bind(&lv.sb)
-            .fetch_one(self.r.h.pool())
-            .await
-            .unwrap()
+        sqlx::query_scalar(
+            "SELECT GREATEST(last_active_at, last_engaged_at, home_stopped_at, home_kept_at)
+             FROM sandboxes WHERE id = $1::uuid",
+        )
+        .bind(&lv.sb)
+        .fetch_one(self.r.h.pool())
+        .await
+        .unwrap()
     }
 
     async fn cycle(&self, lv: &Live) -> Cycle {
@@ -1321,14 +1325,44 @@ async fn refusals_are_recorded_and_pending_keeps_the_order() {
         .as_str()
         .unwrap()
         .to_owned();
-    // Pending: the order stays; it is not handed out again before its retry time.
+    // Pending: the delete may already have been issued, so the CLAIM stays (the order id is
+    // kept): only the lease is released and the retry time set. It is not handed out again before
+    // its retry time, and a wake cannot cancel it as an unclaimed order.
     assert_eq!(w.result(&lv, &order, "pending", None).await, "applied");
     let c = w.cycle(&lv).await;
     assert!(
-        c.order_at.is_some() && c.order_id.is_none() && c.deleted_at.is_none(),
+        c.order_at.is_some() && c.order_id.is_some() && c.deleted_at.is_none(),
         "{c:?}"
     );
     assert!(w.deletes().await.is_empty(), "retried after a pause");
+    let (s, v) =
+        w.r.user_call(
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/wake", lv.agent),
+            None,
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    let kinds: Vec<String> =
+        w.r.work()
+            .await
+            .iter()
+            .map(|i| i["kind"].as_str().unwrap().to_owned())
+            .collect();
+    assert!(
+        !kinds.iter().any(|k| k == "sandbox.start"),
+        "a claimed order holds the start: {kinds:?}"
+    );
+    assert!(
+        w.cycle(&lv).await.order_id.is_some(),
+        "the wake did not cancel the claim"
+    );
+    // The wake's demand window passes.
+    sqlx::query("UPDATE sandboxes SET terminal_wake_at = NULL WHERE id = $1::uuid")
+        .bind(&lv.sb)
+        .execute(w.r.h.pool())
+        .await
+        .unwrap();
     // `container_present` five times: retried, then recorded. (The pause is the retry time.)
     for round in 1..=5 {
         sqlx::query(
@@ -1651,4 +1685,257 @@ async fn a_running_computer_is_never_claimable_for_a_removal() {
             .await
             .unwrap();
     assert!(claims.is_empty(), "{claims:?}");
+}
+
+// ------------------------------------------------------------------ the Opus review's fixes
+
+/// S1: a computer that ran for a long time is not idle for that time. The idle clock starts when
+/// the computer last ran, not when it last started. (The one hand-set clock here: a computer that
+/// started 35 days before it stopped; the repo has no clock seam.)
+#[tokio::test]
+async fn a_computer_that_ran_for_weeks_is_idle_from_when_it_stopped() {
+    let w = world().await;
+    let (lv, turn) = running(&w.r, "long-run").await;
+    done(&w.r, &lv, turn).await;
+    sqlx::query(
+        "UPDATE sandboxes SET last_active_at = now() - interval '35 days',
+             last_engaged_at = now() - interval '35 days' WHERE id = $1::uuid",
+    )
+    .bind(&lv.sb)
+    .execute(w.r.h.pool())
+    .await
+    .unwrap();
+    w.sleep(&lv).await;
+    // Just stopped: a pass an hour later has nothing to say (the old clock said 35 days idle).
+    let r = w.sweep(30, Utc::now() + Duration::hours(1)).await;
+    assert_eq!(r, SweepReport::default(), "{r:?}");
+    assert!(w.cycle(&lv).await.week.is_none());
+    // 23 days after it stopped the week notice comes.
+    assert_eq!(
+        w.sweep(30, Utc::now() + Duration::days(23))
+            .await
+            .week_notices,
+        1
+    );
+}
+
+/// S2: a removal ordered in a personal workspace by someone other than the person tells the
+/// person, by e-mail.
+#[tokio::test]
+async fn the_person_of_a_personal_workspace_is_told_when_an_administrator_deletes_their_files() {
+    let w = world().await;
+    let lv = w.asleep("told").await;
+    sqlx::query("UPDATE workspaces SET personal = true WHERE id = $1")
+        .bind(w.r.ws)
+        .execute(w.r.h.pool())
+        .await
+        .unwrap();
+    w.r.h.mail.clear();
+    let (s, v) = w
+        .call(
+            w.org_admin,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "told"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    let mails = w.r.h.mail.sent();
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    assert_eq!(mails[0].to, "wso@x.io");
+    assert!(mails[0].subject.contains("files"), "{}", mails[0].subject);
+    // The person's own order tells nobody.
+    w.r.h.mail.clear();
+    let (s, _) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "told"})),
+        )
+        .await;
+    assert_eq!(s, 202);
+    assert!(w.r.h.mail.sent().is_empty());
+}
+
+/// S3: an administrator who cannot use the workspace gets state and files back, nothing of the
+/// machinery D-477 keeps from them.
+#[tokio::test]
+async fn delete_files_shows_an_administrator_who_cannot_use_the_agent_only_state_and_files() {
+    let w = world().await;
+    let lv = w.asleep("reduced").await;
+    let (s, v) = w
+        .call(
+            w.org_admin,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "reduced"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    assert_eq!(v["files"]["removal_pending"], true, "{v}");
+    assert!(v["start_log"].as_array().unwrap().is_empty(), "{v}");
+    assert!(v["processes"].as_array().unwrap().is_empty());
+    assert!(v["ports"].as_array().unwrap().is_empty());
+    assert!(v["keep_awake_reasons"].as_array().unwrap().is_empty());
+    assert!(v["boot_id"].is_null() && v["start_attempt"].is_null() && v["started_at"].is_null());
+    // A person who can use the agent still gets the whole view.
+    let full = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "reduced"})),
+        )
+        .await;
+    assert_eq!(full.0, 202);
+    assert!(
+        full.1["boot_id"].is_string() && full.1["start_attempt"].is_object(),
+        "{}",
+        full.1
+    );
+}
+
+/// S4: a person's order can't be undone by Keep, but an administrator can withdraw it until a runner
+/// holds it; and it never holds a start when no connected runner could carry it out.
+#[tokio::test]
+async fn a_requested_order_is_withdrawn_by_an_administrator_until_it_is_claimed() {
+    let w = world().await;
+    let lv = w.asleep("withdraw").await;
+    let del = format!("/v1/agents/{}/sandbox/delete-files", lv.agent);
+    let keep = format!("/v1/agents/{}/sandbox/keep-files", lv.agent);
+    // Nothing to withdraw: 200, unchanged.
+    let (s, v) = w.call(w.owner, Method::DELETE, &del, None).await;
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &del,
+            Some(json!({"confirm": "withdraw"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    // Keep does not cancel a person's order.
+    let (s, v) = w.r.user_call(Method::POST, &keep, None).await;
+    assert_eq!((s, code(&v)), (409, "files_removal_in_progress"), "{v}");
+    assert_eq!(w.cycle(&lv).await.reason.as_deref(), Some("requested"));
+    // A plain member cannot withdraw; an administrator can.
+    let (s, _) = w.call(w.member, Method::DELETE, &del, None).await;
+    assert!(matches!(s, 403 | 404), "{s}");
+    let (s, v) = w.call(w.owner, Method::DELETE, &del, None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["files"]["removal_pending"], false, "{v}");
+    let c = w.cycle(&lv).await;
+    assert!(c.order_at.is_none() && c.reason.is_none(), "{c:?}");
+    // Order again; a runner claims it: too late to withdraw.
+    let (s, _) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &del,
+            Some(json!({"confirm": "withdraw"})),
+        )
+        .await;
+    assert_eq!(s, 202);
+    assert_eq!(w.deletes().await.len(), 1);
+    let (s, v) = w.call(w.owner, Method::DELETE, &del, None).await;
+    assert_eq!((s, code(&v)), (409, "files_removal_in_progress"), "{v}");
+}
+
+#[tokio::test]
+async fn a_requested_order_does_not_hold_a_start_when_no_connected_runner_can_carry_it_out() {
+    let w = world().await;
+    let lv = w.asleep("upgrade-order").await;
+    let (s, v) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "upgrade-order"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    // The API was upgraded before the runners: the runner does not report `home_delete`.
+    sqlx::query("UPDATE runners SET capabilities = capabilities - 'home_delete'")
+        .execute(w.r.h.pool())
+        .await
+        .unwrap();
+    let conv = w.r.direct(lv.agent).await;
+    w.r.say(conv, "hello?").await;
+    let items = w.r.work().await;
+    assert!(
+        items.iter().any(|i| i["kind"] == "sandbox.start"),
+        "the agent can start: {items:?}"
+    );
+}
+
+/// S5: parked approvals that end with the removal get their notice.
+#[tokio::test]
+async fn parked_approvals_end_with_a_notice_when_the_files_are_removed() {
+    let w = world().await;
+    let lv = w.asleep("parked").await;
+    let gw = Uuid::now_v7();
+    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
+        .bind(gw)
+        .execute(w.r.h.pool())
+        .await
+        .unwrap();
+    let approval = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id,
+            gateway_instance_id, method, host, path, summary, status, deadline, parked,
+            fp_salt, fingerprint)
+         VALUES ($1,$2,$3,$4,$5,$6,'POST','api.example.com','/items',
+            jsonb_build_object('title','t','fields','[]'::jsonb,'source','generic'),
+            'pending', now() + interval '1 day', true, '\x0102'::bytea, '\x0304'::bytea)",
+    )
+    .bind(approval)
+    .bind(w.r.org)
+    .bind(w.r.ws)
+    .bind(lv.agent)
+    .bind(lv.conv)
+    .bind(gw)
+    .execute(w.r.h.pool())
+    .await
+    .unwrap();
+    w.idle_order(&lv).await;
+    let order = w.deletes().await[0]["order_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(w.result(&lv, &order, "deleted", None).await, "applied");
+    let status: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
+        .bind(approval)
+        .fetch_one(w.r.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(status, "abandoned");
+    let notice: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM transcript_events WHERE conversation_id = $1
+           AND payload->>'code' = 'approval_abandoned'",
+    )
+    .bind(lv.conv)
+    .fetch_one(w.r.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(notice, 1, "the conversation is told");
+}
+
+/// Nit: an idle order a runner already holds is "in progress", not "no files".
+#[tokio::test]
+async fn delete_files_on_a_claimed_idle_order_says_it_is_in_progress() {
+    let w = world().await;
+    let lv = w.asleep("busy-order").await;
+    w.idle_order(&lv).await;
+    assert_eq!(w.deletes().await.len(), 1);
+    let (s, v) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "busy-order"})),
+        )
+        .await;
+    assert_eq!((s, code(&v)), (409, "files_removal_in_progress"), "{v}");
 }

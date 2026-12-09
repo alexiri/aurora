@@ -35,3 +35,25 @@ ALTER TABLE sandboxes
 -- the removal it has been told about.
 ALTER TABLE conversations
     ADD COLUMN home_removed_notice_at    timestamptz;
+
+-- The idle clock counts from when the computer last RAN, not only from when it last started: the
+-- time a computer was running is not idle time. Stamped whenever the state leaves `running`
+-- (stop, failure, restart, give-up: every path), so no writer of `state` can forget it.
+ALTER TABLE sandboxes ADD COLUMN home_stopped_at timestamptz;
+
+CREATE FUNCTION sandboxes_stamp_stopped() RETURNS trigger AS $$
+BEGIN
+    IF OLD.state = 'running' AND NEW.state IS DISTINCT FROM 'running' THEN
+        NEW.home_stopped_at := now();
+    END IF;
+    RETURN NEW;
+END
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER sandboxes_stamp_stopped BEFORE UPDATE OF state ON sandboxes
+    FOR EACH ROW EXECUTE FUNCTION sandboxes_stamp_stopped();
+
+-- Computers that are down now: the last write is the best known end of their last run (later than
+-- the truth, which only gives people more time).
+UPDATE sandboxes SET home_stopped_at = updated_at
+ WHERE state IN ('stopped', 'failed') AND last_active_at IS NOT NULL;
