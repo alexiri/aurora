@@ -272,8 +272,30 @@
   expect:
     app: jira-dc
     tool: set_comment_property
-    summary: { title: "store data on a Jira comment", fields: { Comment: "10000", Key: "s", Value: "merged" } }
-- name: "dc set_comment_property: an empty string value reads (empty)"
+    summary: { title: "store data on a Jira comment", fields: { Comment: "10000", Key: "s", Value: '"merged"' } }
+- name: "dc set_comment_property: the string \"42\" and the number 42 look different"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/comment/10000/properties/q"
+    headers: { content-type: application/json }
+    body: '"42"'
+  expect:
+    app: jira-dc
+    tool: set_comment_property
+    summary: { title: "store data on a Jira comment", fields: { Comment: "10000", Key: "q", Value: '"42"' } }
+- name: "dc set_comment_property: a null body shows null (it overwrites the stored value)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/comment/10000/properties/z"
+    headers: { content-type: application/json }
+    body: 'null'
+  expect:
+    app: jira-dc
+    tool: set_comment_property
+    summary: { title: "store data on a Jira comment", fields: { Comment: "10000", Key: "z", Value: "null" } }
+- name: "dc set_comment_property: an empty string value shows as two quotes"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request:
     method: PUT
@@ -283,7 +305,7 @@
   expect:
     app: jira-dc
     tool: set_comment_property
-    summary: { title: "store data on a Jira comment", fields: { Comment: "10000", Key: "e", Value: '"" (empty)' } }
+    summary: { title: "store data on a Jira comment", fields: { Comment: "10000", Key: "e", Value: '""' } }
 - name: "dc set_comment_property: a value too large for the card refuses the request"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request:
