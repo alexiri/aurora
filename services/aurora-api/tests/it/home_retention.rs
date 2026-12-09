@@ -1573,3 +1573,82 @@ async fn the_view_shows_the_due_date_to_everyone_who_uses_the_agent() {
     assert!(v["files"]["removal_due_at"].is_string(), "{v}");
     assert_eq!(v["files"]["removal_reason"], "idle");
 }
+
+// ------------------------------------------------------------- the statements guard on their own
+
+/// SEC-206 (1): the statement that orders an idle removal refuses without both notices and the due
+/// date passed, whoever calls it (the sweep's own flow is the first layer, this the last).
+#[tokio::test]
+async fn the_order_statement_itself_refuses_without_both_notices_and_the_due_date() {
+    use aurora_db::repo::home_retention as repo;
+    let w = world().await;
+    let lv = w.asleep("statement").await;
+    let sb: Uuid = lv.sb.parse().unwrap();
+    let pool = w.r.h.pool();
+    let far = w.t0(&lv).await + Duration::days(900);
+    assert!(
+        !repo::order_idle_removal(pool, sb, far).await.unwrap(),
+        "no notice at all"
+    );
+    assert!(
+        repo::claim_week_notice(pool, sb, far, far + Duration::days(7))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !repo::order_idle_removal(pool, sb, far + Duration::days(8))
+            .await
+            .unwrap(),
+        "no day notice"
+    );
+    assert!(
+        repo::claim_day_notice(pool, sb, far + Duration::days(6), far + Duration::days(7))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        !repo::order_idle_removal(pool, sb, far + Duration::days(1))
+            .await
+            .unwrap(),
+        "not yet due"
+    );
+    assert!(
+        repo::order_idle_removal(pool, sb, far + Duration::days(8))
+            .await
+            .unwrap()
+    );
+}
+
+/// SEC-206 (2): a requested order on a computer that is still `running` is not claimable: only a
+/// `stopped` or `failed` computer is.
+#[tokio::test]
+async fn a_running_computer_is_never_claimable_for_a_removal() {
+    let w = world().await;
+    let (lv, turn) = running(&w.r, "awake").await;
+    done(&w.r, &lv, turn).await;
+    let (s, v) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "awake"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    assert_eq!(
+        w.cycle(&lv).await.state,
+        "running",
+        "no poll has stopped it yet"
+    );
+    let rid: Uuid = sqlx::query_scalar("SELECT id FROM runners")
+        .fetch_one(w.r.h.pool())
+        .await
+        .unwrap();
+    let mut conn = w.r.h.pool().acquire().await.unwrap();
+    let claims =
+        aurora_db::repo::home_retention::claim_deletes(&mut conn, rid, 180.0, true, 60.0, 4)
+            .await
+            .unwrap();
+    assert!(claims.is_empty(), "{claims:?}");
+}
