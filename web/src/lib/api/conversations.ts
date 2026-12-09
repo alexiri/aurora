@@ -224,6 +224,8 @@ export const chatApi = {
   keepFiles: (agent: string) => call<SandboxView>("POST", `/v1/agents/${agent}/sandbox/keep-files`),
   /** (P6-LIM-8, C-1277) Delete the files now (administrators; the agent's handle typed): 202 with the view. */
   deleteFiles: (agent: string, confirm: string) => call<SandboxView>("POST", `/v1/agents/${agent}/sandbox/delete-files`, { confirm }),
+  /** (P6-LIM-8, C-1277 (9a)) Withdraw a person's order to delete the files until a runner holds it: 200 with the view; 409 `files_removal_in_progress` once it does. */
+  withdrawDeleteFiles: (agent: string) => call<SandboxView>("DELETE", `/v1/agents/${agent}/sandbox/delete-files`),
   /** (FIX-029, C-613) The agent's recent start failures, newest first (≤ 20). */
   startFailures: (agent: string) => unwrap(api.GET("/v1/agents/{agent}/start-failures", { params: { path: { agent } } })),
   models: (agent: string) => call<{ items: ModelOption[] }>("GET", `/v1/agents/${agent}/models`),
@@ -361,6 +363,14 @@ export function useDeleteFiles(agentId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (confirm: string) => chatApi.deleteFiles(agentId, confirm),
+    onSuccess: (view) => qc.setQueryData(["agents", agentId, "sandbox"], view),
+  });
+}
+/** (P6-LIM-8, C-1277 (9a)) **Cancel deletion**: an administrator withdraws the order until a runner holds it. */
+export function useWithdrawDeleteFiles(agentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => chatApi.withdrawDeleteFiles(agentId),
     onSuccess: (view) => qc.setQueryData(["agents", agentId, "sandbox"], view),
   });
 }

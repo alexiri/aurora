@@ -196,3 +196,28 @@ describe("the attention item in the feed", () => {
     expect(screen.queryByRole("link", { name: /Keep files/ })).toBeNull();
   });
 });
+
+describe("withdrawing a person's order", () => {
+  it("offers Cancel deletion to administrators while a requested removal is ordered, and sends the DELETE", async () => {
+    let current = view({ removal_pending: true, removal_reason: "requested" });
+    const fetchFn = serve(() => current, {
+      "DELETE /v1/agents/a1/sandbox/delete-files": () => {
+        current = view();
+        return json(200, current);
+      },
+    });
+    mount(<ComputerTab agentId={AGENT} agentName="Dani" agentHandle="dani" administers frozen={false} />);
+    fireEvent.click(await screen.findByTestId("computer-files-withdraw"));
+    await waitFor(() => expect(screen.queryByTestId("computer-files-withdraw")).toBeNull());
+    const deleted = fetchFn.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "DELETE");
+    expect(deleted).toHaveLength(1);
+    expect(screen.getByTestId("computer-files-delete")).toBeEnabled();
+  });
+
+  it("is not offered for an idle removal", async () => {
+    serve(() => view({ removal_pending: true, removal_reason: "idle" }));
+    mount(<ComputerTab agentId={AGENT} agentName="Dani" agentHandle="dani" administers frozen={false} />);
+    await screen.findByTestId("computer-files-delete");
+    expect(screen.queryByTestId("computer-files-withdraw")).toBeNull();
+  });
+});

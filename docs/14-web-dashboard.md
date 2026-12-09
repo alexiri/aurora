@@ -787,7 +787,7 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       begins with an empty computer." **Details** has **Delete files now** in the administrators' area, a destructive button that opens the
       type-the-handle confirm dialog ("Delete <Agent>'s files? Repositories, installed tools and anything else saved on its computer are
       removed. Its memories, skills, instructions and conversations stay. This can't be undone."), disabled for a frozen agent ("A paused
-      agent's files are kept for investigation."); `files.removal_failed` is shown there to administrators only. The workspace feed and
+      agent's files are kept for investigation."); while a person's removal is ordered the area offers **Cancel deletion** (`DELETE …/sandbox/delete-files`, test id `computer-files-withdraw`; 409 `files_removal_in_progress` once a runner holds it, shown as the error); `files.removal_failed` is shown there to administrators only. The workspace feed and
       Needs you carry the attention kind `computer_files_expiring` (not a decision, never e-mailed or pushed as one; the notice e-mails
       are the retention's own) with **Keep files**. Administration › Agents & sandboxes has "Remove an idle computer's files after"
       (days; 0 = never).

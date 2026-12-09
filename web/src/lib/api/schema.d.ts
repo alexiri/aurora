@@ -3050,7 +3050,13 @@ export interface paths {
          *     them); 429 past the shared wake budget. Best-effort audit `agent.home_delete_requested`.
          */
         post: operations["deleteAgentFiles"];
-        delete?: never;
+        /**
+         * (P6-LIM-8, C-1277 (9)) Withdraw a person's order to delete the files, until a runner holds it.
+         *     `can_administer`. 200 with the view (state and files only for one who cannot use the agent);
+         *     unchanged when there is no such order; 409 `files_removal_in_progress` once a runner holds it;
+         *     409 `not_hosted`. Best-effort audit `agent.home_delete_withdrawn`.
+         */
+        delete: operations["withdrawAgentFilesDeletion"];
         options?: never;
         head?: never;
         patch?: never;
@@ -34164,6 +34170,62 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    withdrawAgentFilesDeletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxView"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
             429: {
                 headers: {
                     [name: string]: unknown;

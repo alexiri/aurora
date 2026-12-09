@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ErrorNotice, Notice } from "@/components/ui/notice";
 import { Section } from "@/components/ui/section";
 import { TypeToConfirm } from "@/components/ui/type-to-confirm";
-import { useDeleteFiles, useKeepFiles } from "@/lib/api/conversations";
+import { useDeleteFiles, useKeepFiles, useWithdrawDeleteFiles } from "@/lib/api/conversations";
 import type { SandboxFiles } from "@/lib/api/conversations";
 
 /** "5 December 2026": the date in words, from an ISO timestamp. */
@@ -90,6 +90,7 @@ export function DeleteFilesSection({
   files: SandboxFiles | undefined;
 }) {
   const del = useDeleteFiles(agentId);
+  const withdraw = useWithdrawDeleteFiles(agentId);
   const [open, setOpen] = useState(false);
   const busy = files?.removal_pending === true;
   return (
@@ -100,7 +101,13 @@ export function DeleteFilesSection({
         </Button>
         {frozen ? <span className="text-sm text-muted">A paused agent&apos;s files are kept for investigation.</span> : null}
         {busy ? <span className="text-sm text-muted">Removing its files…</span> : null}
+        {busy && files?.removal_reason === "requested" ? (
+          <Button variant="outline" size="sm" disabled={withdraw.isPending} onClick={() => withdraw.mutate(undefined)} data-testid="computer-files-withdraw">
+            Cancel deletion
+          </Button>
+        ) : null}
       </div>
+      <ErrorNotice error={withdraw.error} />
       {files?.removal_failed ? (
         <Notice tone="danger" role="alert" className="mt-3" data-testid="computer-files-failed">
           Its files could not be removed ({files.removal_failed}).
