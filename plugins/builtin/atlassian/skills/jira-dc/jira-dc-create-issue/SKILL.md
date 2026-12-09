@@ -72,7 +72,8 @@ The `.json` file is the whole body, so it goes with `--body @issue.json`; `field
   anything else in square brackets (`[~name]`, `[text|ABC-123]`) is shown as text, so name people in words and
   issues by their key.
 - Other optional fields go into `issue.json` under `fields`: `assignee: {"name": "<login>"}` (Data Center
-  uses the user name), `parent: {"key": "ABC-1"}` for a subtask.
+  uses the user name), `parent: {"key": "ABC-1"}` for a subtask. Set what the issue needs: every field you
+  send is shown on the approval, and very long field values can't be approved.
 - A `400` with "Field '...' cannot be set. It is not on the appropriate screen, or unknown." on `summary`,
   `project` or `issuetype`, or on every field you sent, means the account may not create issues in that
   project: check `get_my_permissions`, tell the person, and stop. The body is not wrong. A `403` saying the

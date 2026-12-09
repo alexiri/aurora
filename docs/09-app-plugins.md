@@ -326,7 +326,16 @@ integer, and a sixth, `strings` (FIX-348), a list whose every entry is a string.
 to it from a check without `empty_ok` is reported, since it takes the empty body that check refused). A
 card field may read a list of names with the body decoder `names: <pointer>` (each quoted, so a name
 holding a comma stays one name), named inputs with the body decoder `inputs: <pointer>` (one `"name" = value` line each, in the
-order sent; strings, numbers and booleans only, at most `CARD_INPUTS_MAX`), and a `tail_segment` field
+order sent; strings, numbers and booleans only, at most `CARD_INPUTS_MAX`), the members of an object with the
+body decoder `members: { at: <pointer>, except: [<names>] }` (FIX-374: one `"name" = <compact JSON>` line each, in
+the order sent, the name quoted and escaped as `variables` escapes it, so no name or value passes for another line
+and a string `"1"` is not the number `1`; the field must be `whole: true`, so a list that does not fit the card
+refuses the request, `card_text_not_whole`; an absent or null object, or one with no member left, shows nothing; a
+value that is not an object, a member name sent twice, or a body read only in part refuses the request;
+`except` holds 1 to 16 different plain names that another row of the same card reads (a `json` or `json_text` row
+at `<at>/<name>…`, else the linter says `card_except_unshown`), matched exactly, so `Summary` is not `summary` and
+is shown; `members` is the only step of its field and `at` a pointer without `*`, else `card_members_invalid`; a
+gateway that does not know the decoder refuses the package snapshot), and a `tail_segment` field
 may say `name_or_number: true`: the segment is shown only when it is plain digits or starts with a
 letter, `_` or `.`, since the server reads anything else by its leading digits (GitHub's workflow
 address: `12-lint.yml`, `+12`, `%2012` and `12_0` are numbers); otherwise a `whole` field's request is

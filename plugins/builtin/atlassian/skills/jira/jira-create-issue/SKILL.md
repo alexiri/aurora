@@ -45,7 +45,8 @@ curl -s -X POST "$J/issue" -H 'content-type: application/json' -d '{
 - `description` and comments are **Atlassian Document Format** JSON, not plain text or Markdown.
   Send one `paragraph` per paragraph; plain text in `description` is a 400.
 - Optional fields are the same shape as above: `priority: {"name": "High"}`, `labels: ["a","b"]`,
-  `assignee: {"accountId": "..."}` (the account id, not the e-mail), `parent: {"key": "ABC-1"}`.
+  `assignee: {"accountId": "..."}` (the account id, not the e-mail), `parent: {"key": "ABC-1"}`. Set what the
+  issue needs: every field you send is shown on the approval, and very long field values can't be approved.
 - A `400` names the missing or unknown field in `errors`: a project can require fields (for example
   components or a custom field). Report that field to the person; do not guess a value. "Field '...'
   cannot be set. It is not on the appropriate screen, or unknown." on `summary`, `project` or

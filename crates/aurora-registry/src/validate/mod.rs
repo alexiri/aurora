@@ -967,6 +967,7 @@ fn app_rules(cx: &mut Ctx<'_>, clients: &BTreeSet<&str>, used: &mut BTreeSet<Hoo
                 }
             }
         }
+        members_rules(a, &p, cx);
         lookup_rules(a, &p, &injected, cx);
         if let Some(w) = &a.file_warnings {
             file_warning_rules(a, w, &p, cx);
@@ -1377,6 +1378,93 @@ fn file_warning_rules(
 /// read them. A lookup is a read the gateway makes with the held request's own connection, so the
 /// linter keeps it to: one `GET` path of the same host built from values that match an anchored,
 /// bounded character class, at most [`CARD_LOOKUPS_MAX`] of them, each used by a field.
+/// (FIX-374) The `members` decoder: the only step of a `whole` body field, reading an object at
+/// a plain pointer, and leaving off only members that another row of the same card shows
+/// (`card_except_unshown`), so a card never shows less than the request sends.
+fn members_rules(a: &crate::manifest::Approval, p: &str, cx: &mut Ctx<'_>) {
+    /// The pointer segment of a member name.
+    fn segment(name: &str) -> String {
+        name.replace('~', "~0").replace('/', "~1")
+    }
+    for (j, f) in a.fields.iter().enumerate() {
+        let Source::Body { steps } = &f.source else {
+            continue;
+        };
+        if !steps.iter().any(|s| matches!(s, Decoder::Members(_))) {
+            continue;
+        }
+        let fp = format!("{p}/fields/{j}");
+        let [Decoder::Members(m)] = steps.as_slice() else {
+            cx.v(
+                "card_members_invalid",
+                &format!("{fp}/steps"),
+                "`members` is the only step of its field",
+            );
+            continue;
+        };
+        if !f.whole {
+            cx.v(
+                "card_members_invalid",
+                &format!("{fp}/whole"),
+                "a field that reads `members` is `whole: true`, so a list that does not fit the card refuses the request",
+            );
+        }
+        let plain_name = |n: &String| {
+            !n.is_empty() && n.chars().count() <= 128 && !n.chars().any(char::is_control)
+        };
+        if !m.at.starts_with('/') || m.at.contains('*') {
+            cx.v(
+                "card_members_invalid",
+                &format!("{fp}/steps/0/members/at"),
+                "`at` is a JSON pointer to an object, with no `*`",
+            );
+        }
+        let distinct = m
+            .except
+            .iter()
+            .enumerate()
+            .all(|(i, n)| !m.except[..i].contains(n));
+        if m.except.is_empty()
+            || m.except.len() > 16
+            || !m.except.iter().all(plain_name)
+            || !distinct
+        {
+            cx.v(
+                "card_members_invalid",
+                &format!("{fp}/steps/0/members/except"),
+                "`except` holds 1 to 16 different plain member names (one line, at most 128 characters)",
+            );
+            continue;
+        }
+        // Each name left off has a row of its own on this card: a `json` (or `json_text`) read
+        // of the member or of something inside it.
+        for name in &m.except {
+            let own = format!("{}/{}", m.at, segment(name));
+            let shown = a.fields.iter().any(|r| match &r.source {
+                Source::Body { steps } => match steps.as_slice() {
+                    [Decoder::Json(q) | Decoder::JsonText(q)] => {
+                        !q.contains('*')
+                            && (q == &own
+                                || q.strip_prefix(&own)
+                                    .is_some_and(|rest| rest.starts_with('/')))
+                    }
+                    _ => false,
+                },
+                _ => false,
+            });
+            if !shown {
+                cx.v(
+                    "card_except_unshown",
+                    &format!("{fp}/steps/0/members/except"),
+                    format!(
+                        "`{name}` is left off Other fields, but no `json` row of this card reads `{own}`"
+                    ),
+                );
+            }
+        }
+    }
+}
+
 fn lookup_rules(
     a: &crate::manifest::Approval,
     p: &str,

@@ -21,6 +21,7 @@ mod ldap;
 mod library;
 mod lookups;
 mod manifests;
+mod members;
 mod own_server;
 mod package_text;
 mod packages;

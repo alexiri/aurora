@@ -102,6 +102,9 @@ Changing things is a separate permission and is held for approval:
   (1.12.0: the approval cards for creating, editing and moving an issue also show a comment, issue properties and
   other changes sent with them; a request whose extra part is too long for the card is refused, and so is a request
   with a part Jira does not act on (including history attribution) or with a query string. No tool or grant changes.)
+  (1.13.0: the approval cards for creating and editing an issue show every field the request sets (assignee, labels,
+  custom fields); one whose other fields are too long for the card is refused. Custom fields appear by their id,
+  such as `customfield_10010`. No tool or grant changes.)
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,
   title and version, or the page and the comment.
   On **Confluence Data Center** the card of a page update also shows the page's **current title**,

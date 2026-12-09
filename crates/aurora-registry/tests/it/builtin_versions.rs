@@ -512,11 +512,16 @@ fn atlassian_1_11_0_adds_comment_properties_and_widens_nothing_else_of_1_10_0() 
 /// or grant is added, and nothing an upgrade reports is widened.
 #[test]
 fn atlassian_1_12_0_changes_only_jira_cards_of_1_11_0() {
-    let w = check_upgrade("atlassian", "1.11.0");
+    let w = check_upgrade_to(
+        "atlassian",
+        "1.11.0",
+        "1.12.0",
+        "tests/fixtures/previous/atlassian-1.12.0.yaml",
+    );
     assert_eq!(w, [], "no tool, route or grant is added or widened");
     const CARDS: [&str; 3] = ["create_issue", "edit_issue", "transition_issue"];
     let old = read("tests/fixtures/previous/atlassian-1.11.0.yaml");
-    let new = read("../../plugins/builtin/atlassian/plugin.yaml");
+    let new = read("tests/fixtures/previous/atlassian-1.12.0.yaml");
     assert_eq!(old.apps.len(), new.apps.len());
     for (o, n) in old.apps.iter().zip(&new.apps) {
         let app = &o.about.id;
@@ -538,7 +543,7 @@ fn atlassian_1_12_0_changes_only_jira_cards_of_1_11_0() {
             assert_eq!(og.items.len(), ng.items.len(), "{app}: same tools");
             for (oi, ni) in og.items.iter().zip(&ng.items) {
                 assert_eq!(oi.id, ni.id, "{app}: same tools in the same order");
-                let (mut a, mut b) = (oi.clone(), ni.clone());
+                let (a, mut b) = (oi.clone(), ni.clone());
                 let gains = jira && CARDS.contains(&oi.id.as_str());
                 if gains {
                     assert!(a.body_check.is_none(), "{app}/{}: had no body shape", oi.id);
@@ -580,6 +585,75 @@ fn atlassian_1_12_0_changes_only_jira_cards_of_1_11_0() {
                     format!("{:?}", oa.fields),
                     format!("{:?}", &na.fields[..oa.fields.len()]),
                     "{app}/{tool}: the old rows stay first and as they were"
+                );
+            } else {
+                assert_eq!(
+                    format!("{oa:?}"),
+                    format!("{na:?}"),
+                    "{app}/{tool}: card unchanged"
+                );
+            }
+        }
+    }
+}
+
+/// (FIX-374, D-595) Atlassian 1.13.0 adds an Other fields row (the `members` decoder, `whole`) to the
+/// `create_issue` and `edit_issue` cards of both Jira apps and changes nothing else: no tool, route,
+/// grant or body shape, no other card, and every old row stays as it was.
+#[test]
+fn atlassian_1_13_0_changes_only_jira_cards_of_1_12_0() {
+    let w = check_upgrade("atlassian", "1.12.0");
+    assert_eq!(w, [], "no tool, route or grant is added or widened");
+    const CARDS: [&str; 2] = ["create_issue", "edit_issue"];
+    let old = read("tests/fixtures/previous/atlassian-1.12.0.yaml");
+    let new = read("../../plugins/builtin/atlassian/plugin.yaml");
+    assert_eq!(old.apps.len(), new.apps.len());
+    for (o, n) in old.apps.iter().zip(&new.apps) {
+        let app = &o.about.id;
+        assert_eq!(app, &n.about.id);
+        let jira = app.starts_with("jira");
+        // Everything but the cards, whole: the same tools (their body shapes and query refusals
+        // included), hosts, connect, agent text and the rest.
+        let (mut a, mut b) = (o.clone(), n.clone());
+        a.approvals.clear();
+        b.approvals.clear();
+        assert_eq!(
+            format!("{a:?}"),
+            format!("{b:?}"),
+            "{app}: only cards differ"
+        );
+        assert_eq!(
+            o.approvals.keys().collect::<Vec<_>>(),
+            n.approvals.keys().collect::<Vec<_>>(),
+            "{app}: same cards"
+        );
+        for (tool, oa) in &o.approvals {
+            let na = &n.approvals[tool];
+            if jira && CARDS.contains(&tool.as_str()) {
+                assert_eq!(oa.title, na.title);
+                assert_eq!(format!("{:?}", oa.link), format!("{:?}", na.link));
+                // One row more, Other fields; every other row is as it was, in its order.
+                assert_eq!(na.fields.len(), oa.fields.len() + 1, "{app}/{tool}");
+                let kept: Vec<_> = na
+                    .fields
+                    .iter()
+                    .filter(|f| f.label != "Other fields")
+                    .collect();
+                assert_eq!(
+                    format!("{:?}", oa.fields.iter().collect::<Vec<_>>()),
+                    format!("{kept:?}"),
+                    "{app}/{tool}: the old rows stay as they were"
+                );
+                let other = na
+                    .fields
+                    .iter()
+                    .find(|f| f.label == "Other fields")
+                    .unwrap();
+                assert!(other.whole, "{app}/{tool}: Other fields is whole");
+                assert!(
+                    matches!(&other.source, aurora_registry::manifest::Source::Body { steps }
+                        if matches!(steps.as_slice(), [aurora_registry::manifest::Decoder::Members(_)])),
+                    "{app}/{tool}: it reads `members`"
                 );
             } else {
                 assert_eq!(

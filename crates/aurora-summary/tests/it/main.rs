@@ -6,4 +6,5 @@ mod find_cards;
 mod github_cards;
 mod gitlab_cards;
 mod grafana_cards;
+mod jira_cards;
 mod lookup_cards;
