@@ -4932,6 +4932,51 @@ not know a key refuses the package (`min_core`).
      them to the follow-up.
   3. `(sent N files)`, for a message with no text, counts the files delivered.
 
+### P6-LIM-8 (2026-12-09, D-523, D-593, SEC-206)
+
+- C-1277 **An idle computer's files are removed, the agent kept.** Migration `20261201000318_home_idle_retention.sql`.
+  1. **Setting** `hosted.home_idle_retention_days` (section `agents`, movable): integer, default 30, `0` = never,
+     otherwise 14–3650 (422 `settings_invalid`, code `home_retention_out_of_range`).
+  2. **Idle since** = `GREATEST(COALESCE(sandboxes.last_active_at, sandboxes.created_at), sandboxes.home_kept_at)`;
+     eligible: a home exists (`home_ref` set, not removed since the last boot) and state `stopped` or `failed`. Nothing
+     else exempts an agent (frozen, automations and parked processes included).
+  3. **Hourly sweep** (one replica): within 7 days of `idle_since + retention` it sends the week notice once and sets
+     `home_removal_due_at = max(target, now + 7 d)`; within 1 day of the due date the day notice once,
+     `due = max(due, now + 1 d)`; past the due date with both notices it orders the removal (`idle`). Retention `0`
+     clears due date and stamps; a later target (retention lengthened) restarts the cycle. A boot reaching `running`
+     and Keep clear the due date, both stamps and an unclaimed `idle` order.
+  4. **Notices** (week, day): e-mail and attention item `computer_files_expiring { agent, workspace, due_at,
+     idle_days }` (action Keep files) to the workspace's administrators (`can_administer`) and, for a frozen agent,
+     whoever may unfreeze it; best-effort audit `agent.home_removal_notice { threshold: "week" | "day", due_at }`.
+  5. **Work item** `home.delete { sandbox_id, home_ref, order_id }` (`WorkItemBody::HomeDelete`), claimed under the
+     lifecycle lease only when an order is set, the state is `stopped`/`failed` and the runner reaches the home
+     (`11 §Homes`) and registered capability `home_delete`. An unclaimed `idle` order yields to a start (cancelled); a
+     `requested` order runs first and the start waits for it.
+  6. **Runner** refuses with any container or Pod of the sandbox present (`container_present`) or a volume whose
+     `aurora.sandbox` label is not the sandbox's (`label_mismatch`); deletes the volume named `home_ref`; reports
+     `home.delete_result { sandbox_id, order_id, outcome: "deleted" | "absent" | "pending" | "refused", code?: string,
+     detail?: string }` (Kubernetes: `deleted` once the claim is gone, `pending` while it terminates). A result for
+     another `order_id` is ignored.
+  7. **On `deleted`/`absent`**, one transaction: critical audit `agent.home_deleted { reason: "idle" | "requested",
+     idle_since, retention_days?, requested_by?, home_ref, runner_id }`; `home_deleted_at`/`_reason` set; order, due
+     date, stamps and home placement (`home_backend`, `home_location`, `home_runner_id`) cleared; every conversation
+     of the agent gets a new harness session (epoch bumped, reference cleared); parked processes `lost`, their watches
+     ended (`home_deleted`); pending session purges done; the attention item resolved. The first turn delivered in each
+     conversation afterwards carries one `input.notices` line saying when and why the files were removed and that
+     memories, skills and instructions are unchanged. On `refused`: `home_delete_failed_at`, `home_delete_failure`
+     (`container_present` retried after the reconcile interval, at most 5 times).
+  8. `POST /v1/agents/{agent}/sandbox/keep-files` — `can_use`; 200 `SandboxView` (unchanged when nothing is due);
+     409 `not_hosted`, `files_removal_in_progress` (order claimed); allowed on a frozen agent; best-effort audit
+     `agent.home_keep`.
+  9. `POST /v1/agents/{agent}/sandbox/delete-files` `{ confirm: string }` (the agent's handle) — `can_administer`;
+     202 `SandboxView` with a `requested` order (an awake computer is put to sleep first, as Sleep now); 422
+     `confirmation_mismatch`; 409 `sandbox_busy` `details { reasons }`, `not_hosted`, `no_files`; 423 `frozen`; 429
+     past the shared wake budget; best-effort audit `agent.home_delete_requested`.
+  10. `SandboxView` gains `files: { removal_due_at: Timestamp | null, removal_reason: "idle" | "requested" | null,
+      removal_pending: boolean, removal_failed: string | null, removed_at: Timestamp | null, removed_reason: "idle" |
+      "requested" | null, retention_days: integer }`. `removal_failed` is non-null only for callers with
+      `can_administer`; `removed_*` stay until the next boot reaches `running`.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

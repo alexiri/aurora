@@ -12,6 +12,10 @@
 > **2026-11-28 (D-518(k)):** Q-P6-LIM-1, 3..8 and 10 are answered as recommended below.
 > **2026-11-29 (D-523):** Q-P6-LIM-11 (idle agent volumes) is answered. No question is open. The proposal still
 > starts only on the owner's word.
+> **2026-12-09 (D-593):** idle agent volumes are built now, on their own, as `P6-LIM-8.md`: on by default at 30
+> days, notices 7 and 1 days ahead, an instance setting in the `agents` section (no `quotas` section or profile value
+> yet). §Idle agent volumes below is the background; the brief and C-1277 supersede it where they differ. The rest
+> of this proposal still starts only on the owner's word.
 
 ## Goal
 
@@ -150,6 +154,10 @@ real usage: `runtime_daily` gives the distribution).
 
 ### Idle agent volumes (owner, 2026-11-29; accepted, D-523)
 
+> **Amended 2026-12-09 (D-593), built as `P6-LIM-8.md`:** on by default at 30 days (setting
+> `hosted.home_idle_retention_days`, section `agents`), notices 7 and 1 days ahead. The text below is the
+> original proposal.
+
 Owner, 2026-11-29: "I wonder if we should also delete volumes from agents that haven't been used in a while."
 
 Today an agent's home volume lives as long as the agent. Only deleting the agent, its workspace or its org removes it
@@ -279,7 +287,7 @@ one), `18`, `API_CONTRACTS`. Then implementation briefs, roughly:
 | P6-LIM-5 | Pressure levels: settings, live reload, CLI, banners, audit + e-mail | M, both |
 | P6-LIM-6 | Dashboard: Admin › Limits (defaults, profiles, pressure), Admin › Usage, Org › Usage, My usage, limit notices in forms and chat | L, Next.js |
 | P6-LIM-7 | Abuse signals and metrics/alerts, operator doc | M, both |
-| P6-LIM-8 | Idle home volumes (D-523): retention setting, idle rule, warnings and Keep, the delete work item, fresh-home reset, audit, dashboard; security review (data loss) | M–L, both |
+| P6-LIM-8 | Idle home volumes (D-523, D-593): retention setting, idle rule, warnings and Keep, the delete work item, fresh-home reset, audit, dashboard; security review (data loss). **Briefed 2026-12-09 (`P6-LIM-8.md`), built ahead of the rest** | L, both |
 
 Order: P6-LIM-1 and P6-LIM-2 first, as one batch (the framework and the compute limits it exists for,
 D-276(c)), then P6-LIM-3 (automations, the other half of "too many long jobs"), P6-LIM-6's Limits and Usage
