@@ -181,19 +181,29 @@ describe("the attention item's Keep files", () => {
 });
 
 describe("the attention item in the feed", () => {
-  it("shows Keep files for computer_files_expiring instead of a link", async () => {
+  const item = {
+    id: `computer_files_expiring:${AGENT}`, kind: "computer_files_expiring", level: "workspace", topic: "agents", subject_id: AGENT,
+    title: "Dani's computer files will be removed on 2026-12-20", detail: "Dani's computer hasn't been used for 23 days.",
+    since: "2026-12-13T10:00:00Z", href: "/o/acme/w/ops/agents/a1?tab=computer", decision: false, actors: [], actors_total: 0, reason: null,
+    own: false, action: { label: "Keep files", href: "/o/acme/w/ops/agents/a1?tab=computer" }, can_decline: false, state: "open",
+    closed_at: null, message: null, closed_by_role: null, closed_by: null,
+  };
+
+  it("shows Keep files for someone who can use the agent", async () => {
     const { AttentionRow } = await import("@/components/attention/needs-you-feed");
     serve(() => view());
-    const item = {
-      id: `computer_files_expiring:${AGENT}`, kind: "computer_files_expiring", level: "workspace", topic: "agents", subject_id: AGENT,
-      title: "Dani's computer files will be removed on 2026-12-20", detail: "Dani's computer hasn't been used for 23 days.",
-      since: "2026-12-13T10:00:00Z", href: "/o/acme/w/ops/agents/a1?tab=computer", decision: false, actors: [], actors_total: 0, reason: null,
-      own: false, action: { label: "Keep files", href: "/o/acme/w/ops/agents/a1?tab=computer" }, can_decline: false, state: "open",
-      closed_at: null, message: null, closed_by_role: null, closed_by: null,
-    };
     mount(<ul><AttentionRow item={item as never} /></ul>);
-    expect(screen.getByTestId("computer-files-keep")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Keep files/ })).toBeNull();
+    expect(await screen.findByTestId("computer-files-keep")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Open computer/ })).toBeNull();
+  });
+
+  it("links to the agent for an administrator who cannot use it (Keep would answer 404)", async () => {
+    const { AttentionRow } = await import("@/components/attention/needs-you-feed");
+    serve(() => view(), { "GET /v1/agents/a1/sandbox": () => json(404, { error: { code: "not_found", message: "nf" } }) });
+    mount(<ul><AttentionRow item={item as never} /></ul>);
+    const link = await screen.findByRole("link", { name: /Open computer/ });
+    expect(link.getAttribute("href")).toBe("/o/acme/w/ops/agents/a1?tab=computer");
+    expect(screen.queryByTestId("computer-files-keep")).toBeNull();
   });
 });
 

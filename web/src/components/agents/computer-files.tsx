@@ -1,12 +1,14 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ErrorNotice, Notice } from "@/components/ui/notice";
 import { Section } from "@/components/ui/section";
 import { TypeToConfirm } from "@/components/ui/type-to-confirm";
-import { useDeleteFiles, useKeepFiles, useWithdrawDeleteFiles } from "@/lib/api/conversations";
+import { chatApi, useDeleteFiles, useKeepFiles, useWithdrawDeleteFiles } from "@/lib/api/conversations";
 import type { SandboxFiles } from "@/lib/api/conversations";
 
 /** "5 December 2026": the date in words, from an ISO timestamp. */
@@ -122,7 +124,7 @@ export function DeleteFilesSection({
         typeLabel="Type the agent's handle to confirm"
         name={handle}
         confirmLabel="Delete files"
-        run={() => del.mutateAsync(handle.trim())}
+        run={(typed) => del.mutateAsync(typed.trim())}
         onDone={() => undefined}
       />
     </Section>
@@ -139,5 +141,27 @@ export function KeepFilesAction({ agentId, title }: { agentId: string; title: st
     <Button variant="outline" size="sm" disabled={keep.isPending} aria-label={`Keep files: ${title}`} onClick={() => keep.mutate(undefined)} data-testid="computer-files-keep">
       Keep files
     </Button>
+  );
+}
+
+/**
+ * (P6-LIM-8, C-1277) The action of a `computer_files_expiring` item: **Keep files** for someone who can use the agent
+ * (Keep is `can_use`: for an organization or instance administrator who only administers it, it answers 404), else a link to
+ * the agent's Computer page. Whether the caller can use the agent is read from the agent's computer, which answers them or
+ * not; until it answers, the link shows.
+ */
+export function FilesItemAction({ item }: { item: { subject_id: string; title: string; action?: { label: string; href: string } | null } }) {
+  const q = useQuery({
+    queryKey: ["agents", item.subject_id, "sandbox"] as const,
+    queryFn: () => chatApi.sandbox(item.subject_id),
+    retry: false,
+    staleTime: 60_000,
+  });
+  if (q.isSuccess) return <KeepFilesAction agentId={item.subject_id} title={item.title} />;
+  if (!item.action) return null;
+  return (
+    <Link href={item.action.href} aria-label={`Open computer: ${item.title}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
+      Open computer
+    </Link>
   );
 }

@@ -25,7 +25,8 @@ interface TypeToConfirmProps {
   /** (P5-REFINE-19) The sentence before the name when it is not "Type the <noun> name to confirm" (a bulk delete types the count). */
   typeLabel?: string;
   confirmLabel: string;
-  run: () => Promise<unknown>;
+  /** Gets what was typed, so a call can send the typed text rather than the name it knows (the server check stays meaningful). */
+  run: (typed: string) => Promise<unknown>;
   onDone: () => void;
 }
 
@@ -66,7 +67,7 @@ function ConfirmForm({
     setBusy(true);
     setError(null);
     try {
-      await run();
+      await run(typed);
       onOpenChange(false);
       onDone();
     } catch (err) {
