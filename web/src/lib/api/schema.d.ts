@@ -3031,6 +3031,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent}/sandbox/delete-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * (P6-LIM-8, C-1277 (9), SEC-206) Delete an agent's computer files now. `can_administer` on the
+         *     workspace, and the agent's handle typed as `confirm`. An awake computer is first put to sleep
+         *     exactly as Sleep now; the removal itself is carried out by a runner on the order, once the
+         *     computer is down, and writes the critical audit row. 202 with the view; 422
+         *     `confirmation_mismatch`; 409 `sandbox_busy` (`details.reasons`, nothing written), `not_hosted`,
+         *     `no_files`; 423 `frozen` (a frozen agent's files are evidence: only the retention removes
+         *     them); 429 past the shared wake budget. Best-effort audit `agent.home_delete_requested`.
+         */
+        post: operations["deleteAgentFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/sandbox/keep-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * (P6-LIM-8, C-1277 (8), SEC-206) Keep an idle computer's files: counts as use for the idle clock
+         *     and clears the due date, both notices and an idle removal order no runner has claimed yet.
+         *     `can_use` (the wake rule); allowed on a frozen agent (it starts nothing). 200 with the view
+         *     (unchanged when nothing was due); 409 `not_hosted`; 409 `files_removal_in_progress` once a
+         *     runner holds the order. Best-effort audit `agent.home_keep`.
+         */
+        post: operations["keepAgentFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{agent}/sandbox/retry": {
         parameters: {
             query?: never;
@@ -9859,7 +9907,7 @@ export interface components {
          * @description (FIX-167 Part B, C-1022) What an item of `GET /v1/admin/attention` is about.
          * @enum {string}
          */
-        AttentionKind: "connector_approval" | "package_approval" | "agent_template_version" | "addon_key_changed" | "host_claim_conflict" | "connector_down" | "ownerless_org" | "app_request" | "chat_platform_request" | "ai_key_request" | "library_update" | "org_account_broken" | "approval" | "access_request" | "broken_account" | "agent_cannot_answer" | "my_request" | "template_update" | "account_expiring" | "org_account_expiring" | "tool_problem";
+        AttentionKind: "connector_approval" | "package_approval" | "agent_template_version" | "addon_key_changed" | "host_claim_conflict" | "connector_down" | "ownerless_org" | "app_request" | "chat_platform_request" | "ai_key_request" | "library_update" | "org_account_broken" | "approval" | "access_request" | "broken_account" | "agent_cannot_answer" | "my_request" | "template_update" | "account_expiring" | "org_account_expiring" | "computer_files_expiring" | "tool_problem";
         /**
          * @description (C-1080) The level an item belongs to.
          * @enum {string}
@@ -11587,6 +11635,13 @@ export interface components {
         };
         /** @enum {string} */
         DefaultOrgRole: "member" | "admin";
+        /**
+         * @description Body of `POST …/sandbox/delete-files`: the agent's handle. A missing `confirm` is an empty one,
+         *     so the rights are checked first and the answer is 422 `confirmation_mismatch`.
+         */
+        DeleteFilesRequest: {
+            confirm?: string;
+        };
         DiffItem: {
             after: Record<string, never>;
             after_source: string;
@@ -17957,6 +18012,39 @@ export interface components {
             /** @description `aur_…`, shown once. */
             token: string;
         };
+        /** @description (P6-LIM-8, C-1277 (10)) `SandboxView.files`. */
+        SandboxFiles: {
+            /**
+             * Format: date-time
+             * @description When the files will be removed; set from the week notice until a wake, Keep or the removal.
+             */
+            removal_due_at?: string | null;
+            /** @description The code of a removal that was refused; for people who administer the agent only, else null. */
+            removal_failed?: string | null;
+            /** @description A removal is ordered and not finished (it may wait for a runner that reaches the files). */
+            removal_pending: boolean;
+            /** @description Why they will be removed: `idle` (the retention) or `requested` (a person asked). */
+            removal_reason?: string | null;
+            /**
+             * Format: date-time
+             * @description When the files were last removed; kept until the next start reports running.
+             */
+            removed_at?: string | null;
+            /** @description After a `requested` removal: the display name of the person who asked. */
+            removed_by?: string | null;
+            /**
+             * Format: int32
+             * @description After an `idle` removal: how many days the computer had not been used.
+             */
+            removed_idle_days?: number | null;
+            /** @description `idle` or `requested`. */
+            removed_reason?: string | null;
+            /**
+             * Format: int32
+             * @description The instance's retention in days; `0` = idle files are never removed.
+             */
+            retention_days: number;
+        };
         SandboxPort: {
             /** Format: int32 */
             port: number;
@@ -18009,6 +18097,11 @@ export interface components {
             computer: components["schemas"]["ComputerView"];
             failure_code?: string | null;
             failure_message?: string | null;
+            /**
+             * @description (P6-LIM-8, C-1277 (10)) The computer's files: when an idle computer's files are due to be
+             *     removed, a removal in progress or failed, the last removal.
+             */
+            files: components["schemas"]["SandboxFiles"];
             /**
              * Format: int64
              * @description (P5-APIGAP-1, C-1046) The idle timeout after which this computer is stopped
@@ -33988,6 +34081,137 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deleteAgentFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteFilesRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxView"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    keepAgentFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxView"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

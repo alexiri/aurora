@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { traceAction } from "@/lib/telemetry";
 
 import { api, ApiError } from "./client";
+import { attentionKeys } from "./attention";
 import { fetchAllPages, PAGE_LIMIT } from "./paging";
 import type { components } from "./schema";
 import { unwrap } from "./unwrap";
@@ -102,6 +103,23 @@ export interface SandboxView {
   idle_stop_after_secs?: number | null;
   /** (P5-REFINE-4, C-1059) The computer in words. */
   computer: ComputerView;
+  /** (P6-LIM-8, C-1277) The computer's files: due for removal, ordered, failed or removed. Absent from an older API. */
+  files?: SandboxFiles;
+}
+/** (P6-LIM-8, C-1277 (10)) `SandboxView.files`. */
+export interface SandboxFiles {
+  removal_due_at: string | null;
+  removal_reason: "idle" | "requested" | null;
+  /** A removal is ordered and not finished (it may wait for a runner that reaches the files). */
+  removal_pending: boolean;
+  /** The code of a refused removal; administrators only, else null. */
+  removal_failed: string | null;
+  removed_at: string | null;
+  removed_reason: "idle" | "requested" | null;
+  removed_idle_days: number | null;
+  removed_by: string | null;
+  /** 0 = idle files are never removed. */
+  retention_days: number;
 }
 export interface ModelOption {
   endpoint_id: string;
@@ -202,6 +220,10 @@ export const chatApi = {
   wake: (agent: string) => call<SandboxView>("POST", `/v1/agents/${agent}/sandbox/wake`),
   /** (P5-REFINE-4, C-1060) Sleep now: 202 (stop requested) or 200 (already asleep) with the view; 409 `sandbox_busy` while work runs. */
   sleep: (agent: string) => call<SandboxView>("POST", `/v1/agents/${agent}/sandbox/sleep`),
+  /** (P6-LIM-8, C-1277) Keep an idle computer's files: 200 with the view; 409 `files_removal_in_progress` once a runner holds the order. */
+  keepFiles: (agent: string) => call<SandboxView>("POST", `/v1/agents/${agent}/sandbox/keep-files`),
+  /** (P6-LIM-8, C-1277) Delete the files now (administrators; the agent's handle typed): 202 with the view. */
+  deleteFiles: (agent: string, confirm: string) => call<SandboxView>("POST", `/v1/agents/${agent}/sandbox/delete-files`, { confirm }),
   /** (FIX-029, C-613) The agent's recent start failures, newest first (≤ 20). */
   startFailures: (agent: string) => unwrap(api.GET("/v1/agents/{agent}/start-failures", { params: { path: { agent } } })),
   models: (agent: string) => call<{ items: ModelOption[] }>("GET", `/v1/agents/${agent}/models`),
@@ -319,6 +341,26 @@ export function useSleepSandbox(agentId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => chatApi.sleep(agentId),
+    onSuccess: (view) => qc.setQueryData(["agents", agentId, "sandbox"], view),
+  });
+}
+/** (P6-LIM-8, C-1277) **Keep files**: the view comes back without the due date. */
+export function useKeepFiles(agentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => chatApi.keepFiles(agentId),
+    onSuccess: (view) => {
+      qc.setQueryData(["agents", agentId, "sandbox"], view);
+      // The attention items (the workspace feed and its counts) lose the notice.
+      void qc.invalidateQueries({ queryKey: attentionKeys.all });
+    },
+  });
+}
+/** (P6-LIM-8, C-1277) **Delete files now** (administrators, the handle typed); rejects with the API's error. */
+export function useDeleteFiles(agentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (confirm: string) => chatApi.deleteFiles(agentId, confirm),
     onSuccess: (view) => qc.setQueryData(["agents", agentId, "sandbox"], view),
   });
 }

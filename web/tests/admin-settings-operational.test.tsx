@@ -58,7 +58,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
       agents: [
         "agents.default_name", "agents.default_brief", "hosted.enabled", "hosted.default_harness", "hosted.enabled_harnesses",
         "hosted.default_timezone", "hosted.idle_stop_secs", "hosted.background_cap_secs", "hosted.turn_ceiling_secs",
-        "hosted.turn_stall_secs", "hosted.sandbox_ready_timeout_secs", "hosted.model_translation",
+        "hosted.turn_stall_secs", "hosted.sandbox_ready_timeout_secs", "hosted.model_translation", "hosted.home_idle_retention_days",
       ],
       approvals: ["approvals.timeout_secs", "approvals.max_timeout_secs", "approvals.email_notifications"],
       retention: [

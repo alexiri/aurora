@@ -66,6 +66,12 @@ export const AGENTS_PAGE: OperationalPage = {
         "hosted.sandbox_ready_timeout_secs",
       ],
     },
+    {
+      title: "Unused computers",
+      description:
+        "When an agent's computer hasn't started for this many days, its files are removed. People responsible for the agent are told 7 days and 1 day ahead and can keep them. Memories, skills, instructions and conversations stay.",
+      keys: ["hosted.home_idle_retention_days"],
+    },
   ],
 };
 
