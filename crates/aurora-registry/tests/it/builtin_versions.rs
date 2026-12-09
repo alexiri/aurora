@@ -465,7 +465,12 @@ fn atlassian_1_9_3_widens_nothing_of_1_9_2() {
 /// and nothing else an upgrade reports.
 #[test]
 fn atlassian_1_10_0_adds_issue_remote_links_and_widens_nothing_else_of_1_9_3() {
-    let w = check_upgrade("atlassian", "1.9.3");
+    let w = check_upgrade_to(
+        "atlassian",
+        "1.9.3",
+        "1.10.0",
+        "tests/fixtures/previous/atlassian-1.10.0.yaml",
+    );
     assert_eq!(
         w,
         [aurora_registry::diff::Widening::NewTool {
@@ -474,6 +479,27 @@ fn atlassian_1_10_0_adds_issue_remote_links_and_widens_nothing_else_of_1_9_3() {
             write: false,
         }]
     );
+}
+
+/// (FIX-372, D-592) Atlassian 1.11.0 adds two Jira Data Center reads and two writes on comment
+/// properties, and nothing else an upgrade reports.
+#[test]
+fn atlassian_1_11_0_adds_comment_properties_and_widens_nothing_else_of_1_10_0() {
+    let w = check_upgrade("atlassian", "1.10.0");
+    let new_tool = |tool: &str, write: bool| aurora_registry::diff::Widening::NewTool {
+        app: "jira-dc".to_owned(),
+        tool: tool.to_owned(),
+        write,
+    };
+    assert_eq!(w.len(), 4, "{w:?}");
+    for expected in [
+        new_tool("list_comment_properties", false),
+        new_tool("get_comment_property", false),
+        new_tool("set_comment_property", true),
+        new_tool("delete_comment_property", true),
+    ] {
+        assert!(w.contains(&expected), "{expected:?} missing from {w:?}");
+    }
 }
 
 /// (FIX-366, D-586) Each app with web pages says in its notes where an item's link comes from.
