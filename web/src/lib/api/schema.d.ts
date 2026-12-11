@@ -8734,6 +8734,11 @@ export interface components {
              * @description Computers with saved files.
              */
             computers: number;
+            /**
+             * Format: int64
+             * @description How many of `computers` have a measured size.
+             */
+            measured: number;
             /** Format: date-time */
             next_removal_at?: string | null;
             /** Format: date-time */
@@ -8749,15 +8754,31 @@ export interface components {
              * @description Computers in use now.
              */
             running: number;
+            /**
+             * Format: int64
+             * @description (FIX-376, D-597) The sum of the sizes of the computers that were measured (display only);
+             *     `null` when none was.
+             */
+            used_bytes?: number | null;
             workspace: components["schemas"]["AdminComputersWorkspace"];
         };
         AdminComputersTotals: {
             /** Format: int64 */
             computers: number;
+            /**
+             * Format: int64
+             * @description How many of `computers` have a measured size.
+             */
+            measured: number;
             /** Format: int64 */
             removals_this_week: number;
             /** Format: int64 */
             running: number;
+            /**
+             * Format: int64
+             * @description The sum of every measured computer's size; `null` when none was measured.
+             */
+            used_bytes?: number | null;
         };
         AdminComputersWorkspace: {
             /** Format: uuid */
@@ -14337,6 +14358,8 @@ export interface components {
         /** @description One hosted agent's computer: its clock, nothing of its turns or conversations. */
         OrgComputer: {
             agent: components["schemas"]["OrgComputerAgent"];
+            /** Format: int64 */
+            capacity_bytes?: number | null;
             has_files: boolean;
             /**
              * Format: date-time
@@ -14362,6 +14385,16 @@ export interface components {
             removed_at?: string | null;
             /** @description The computer word: `off` | `starting` | `on` | `stopping` | `failed`. */
             state: string;
+            /**
+             * Format: int64
+             * @description (FIX-376, D-597) What the files take as the computer's supervisor measured it (display
+             *     only); `null` before the first measurement and after a removal.
+             */
+            used_bytes?: number | null;
+            /** @description `false`: `used_bytes` is a lower bound. */
+            used_complete: boolean;
+            /** Format: date-time */
+            used_measured_at?: string | null;
             workspace: components["schemas"]["OrgComputerWorkspace"];
         };
         OrgComputerAgent: {
@@ -18173,6 +18206,11 @@ export interface components {
         };
         /** @description (P6-LIM-8, C-1277 (10)) `SandboxView.files`. */
         SandboxFiles: {
+            /**
+             * Format: int64
+             * @description The size of the filesystem when it could be read (a volume or a CephFS share), else `null`.
+             */
+            capacity_bytes?: number | null;
             /** @description (FIX-375, D-596, C-1278 (2)) The computer has files saved (a removal clears this). */
             has_files: boolean;
             /**
@@ -18217,6 +18255,19 @@ export interface components {
              * @description The instance's retention in days; `0` = idle files are never removed.
              */
             retention_days: number;
+            /**
+             * Format: int64
+             * @description (FIX-376, D-597) What the files take, as the computer's own supervisor measured it; `null`
+             *     before the first measurement and after a removal. For display only: never a limit.
+             */
+            used_bytes?: number | null;
+            /** @description `false`: the measurement stopped early, `used_bytes` is a lower bound. */
+            used_complete: boolean;
+            /**
+             * Format: date-time
+             * @description When the size was measured; `null` when it was not.
+             */
+            used_measured_at?: string | null;
         };
         SandboxPort: {
             /** Format: int32 */
@@ -23807,7 +23858,7 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from a previous response's `next_cursor` (same `sort`). */
                 cursor?: string;
-                sort?: "oldest_unused" | "next_removal" | "computers";
+                sort?: "oldest_unused" | "next_removal" | "computers" | "size";
             };
             header?: never;
             path?: never;
@@ -45765,7 +45816,7 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from a previous response's `next_cursor` (same `sort`). */
                 cursor?: string;
-                sort?: "last_used" | "removal" | "name";
+                sort?: "last_used" | "removal" | "name" | "size";
                 /** @description Only computers with (`true`) or without (`false`) saved files. */
                 has_files?: boolean;
             };

@@ -117,6 +117,15 @@ pub struct SandboxFiles {
     /// (FIX-375) When the files go if nothing changes; `null` while the computer is in use,
     /// without files or with retention off.
     pub removal_at: Option<DateTime<Utc>>,
+    /// (FIX-376, D-597) What the files take, as the computer's own supervisor measured it; `null`
+    /// before the first measurement and after a removal. For display only: never a limit.
+    pub used_bytes: Option<u64>,
+    /// The size of the filesystem when it could be read (a volume or a CephFS share), else `null`.
+    pub capacity_bytes: Option<u64>,
+    /// `false`: the measurement stopped early, `used_bytes` is a lower bound.
+    pub used_complete: bool,
+    /// When the size was measured; `null` when it was not.
+    pub used_measured_at: Option<DateTime<Utc>>,
 }
 
 impl SandboxFiles {
@@ -135,6 +144,10 @@ impl SandboxFiles {
             has_files: false,
             last_used_at: None,
             removal_at: None,
+            used_bytes: None,
+            capacity_bytes: None,
+            used_complete: true,
+            used_measured_at: None,
         }
     }
 }

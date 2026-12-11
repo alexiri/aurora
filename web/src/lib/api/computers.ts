@@ -10,10 +10,10 @@ import { unwrap } from "./unwrap";
 
 /** (FIX-375, D-596, C-1278 (3)) One hosted agent's computer in an organization: its clock, nothing of its turns. */
 export type OrgComputer = components["schemas"]["OrgComputer"];
-export type OrgComputersSort = "last_used" | "removal" | "name";
+export type OrgComputersSort = "last_used" | "removal" | "name" | "size";
 /** (C-1278 (4)) One workspace's computers in aggregate: no agent, no person. */
 export type AdminComputersRow = components["schemas"]["AdminComputersRow"];
-export type AdminComputersSort = "oldest_unused" | "next_removal" | "computers";
+export type AdminComputersSort = "oldest_unused" | "next_removal" | "computers" | "size";
 
 /** The organization's computers (owners and admins), every page, in the chosen order. */
 export function useOrgComputers(orgId: string | undefined, sort: OrgComputersSort) {

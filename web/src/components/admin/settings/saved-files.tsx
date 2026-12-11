@@ -8,6 +8,7 @@ import { ResponsiveTable } from "@/components/ui/responsive-table";
 import { Segmented } from "@/components/ui/segmented";
 import { SettingsCard } from "@/components/ui/setting-field";
 import { useAdminComputers, type AdminComputersRow, type AdminComputersSort } from "@/lib/api/computers";
+import { formatBytes } from "@/lib/api/attachments";
 import { formatAge, formatCount, formatDay } from "@/lib/format-date";
 import { adminRoutes } from "@/lib/routes";
 
@@ -15,6 +16,7 @@ const SORTS: { value: AdminComputersSort; label: string }[] = [
   { value: "oldest_unused", label: "Longest unused" },
   { value: "next_removal", label: "Next removal" },
   { value: "computers", label: "Most computers" },
+  { value: "size", label: "Largest" },
 ];
 
 const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
@@ -42,6 +44,9 @@ export function SavedFiles() {
           <p className="text-sm text-ink-2" data-testid="admin-computers-totals">
             {plural(q.data.totals.computers, "computer", "computers")} with files · {formatCount(q.data.totals.running)} in use now ·{" "}
             {plural(q.data.totals.removals_this_week, "removal", "removals")} due this week
+            {q.data.totals.used_bytes != null
+              ? ` · ${formatBytes(q.data.totals.used_bytes)} saved${q.data.totals.measured < q.data.totals.computers ? ` (${q.data.totals.measured} of ${q.data.totals.computers} measured)` : ""}`
+              : ""}
             {q.data.retention_days === 0 ? " · files are never removed for being unused" : ""}
           </p>
           {q.data.items.length === 0 ? (
@@ -71,7 +76,16 @@ export function SavedFiles() {
                     cell: (r) => (r.oldest_last_used_at ? `${formatDay(r.oldest_last_used_at)} (${formatAge(r.oldest_last_used_at)})` : "—"),
                   },
                   { key: "next", header: "Next removal", cell: (r) => day(r.next_removal_at, "—") },
-                  // The Size column (the files' size) joins here when the API sends it (FIX-376).
+                  {
+                    key: "size",
+                    header: "Size",
+                    cell: (r) =>
+                      r.used_bytes == null
+                        ? "Not measured"
+                        : r.measured < r.computers
+                          ? `${formatBytes(r.used_bytes)} (${r.measured} of ${r.computers} measured)`
+                          : formatBytes(r.used_bytes),
+                  },
                 ]}
               />
             </>

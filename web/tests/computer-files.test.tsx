@@ -27,7 +27,8 @@ const words = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day
 const files = (over: Record<string, unknown> = {}) => ({
   removal_due_at: null, removal_reason: null, removal_pending: false, removal_failed: null,
   removed_at: null, removed_reason: null, removed_idle_days: null, removed_by: null, retention_days: 30,
-  has_files: true, last_used_at: "2026-12-03T10:00:00Z", removal_at: "2027-01-02T10:00:00Z", ...over,
+  has_files: true, last_used_at: "2026-12-03T10:00:00Z", removal_at: "2027-01-02T10:00:00Z",
+  used_bytes: null, capacity_bytes: null, used_complete: true, used_measured_at: null, ...over,
 });
 const view = (f: Record<string, unknown> = {}) => ({
   agent_id: AGENT, state: "stopped", boot_id: "b1", runner_id: null, image: null, started_at: null,
@@ -137,6 +138,34 @@ describe("the Files fact line (FIX-375, D-596)", () => {
     expect(t).toContain(`Last used ${words("2026-12-03T10:00:00Z")}`);
     expect(t).toContain("Files are kept until someone deletes them.");
     expect(t).not.toContain("removed on");
+  });
+
+  it("says what the files take: about, at least, and not measured yet; nothing once the files are removed", async () => {
+    const GIB = 1024 ** 3;
+    const at = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    serve(() => view({ used_bytes: 2.3 * GIB, capacity_bytes: 10 * GIB, used_measured_at: at }));
+    mount(tab());
+    await facts();
+    const size = screen.getByTestId("computer-files-size");
+    expect(size.textContent).toContain("About 2.3 GiB of 10.0 GiB");
+    expect(size.textContent).toContain("measured 2 days ago");
+    expect(size.getAttribute("title")).toContain("Measured");
+    cleanup();
+    serve(() => view({ used_bytes: 2.3 * GIB, used_complete: false, used_measured_at: at }));
+    mount(tab());
+    await facts();
+    expect(screen.getByTestId("computer-files-size").textContent).toContain("At least 2.3 GiB");
+    cleanup();
+    serve(() => view());
+    mount(tab());
+    await facts();
+    expect(screen.getByTestId("computer-files-size").textContent).toContain("Not measured yet");
+    cleanup();
+    // After a removal there is no size to show, however the API answers.
+    serve(() => view({ has_files: false, removal_at: null, removed_at: "2026-12-10T10:00:00Z", removed_reason: "idle", removed_idle_days: 30 }));
+    mount(tab());
+    await facts();
+    expect(screen.queryByTestId("computer-files-size")).toBeNull();
   });
 
   it("says in use now while the computer runs", async () => {

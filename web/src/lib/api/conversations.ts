@@ -126,6 +126,12 @@ export interface SandboxFiles {
   last_used_at?: string | null;
   /** When the files go if nothing changes; null while in use, without files or with retention off. */
   removal_at?: string | null;
+  /** (FIX-376, D-597) What the files take as the computer's supervisor measured it (display only); null before the first measurement and after a removal. Absent from an older API. */
+  used_bytes?: number | null;
+  capacity_bytes?: number | null;
+  /** false: `used_bytes` is a lower bound. */
+  used_complete?: boolean;
+  used_measured_at?: string | null;
 }
 export interface ModelOption {
   endpoint_id: string;

@@ -54,7 +54,7 @@ const approvals = () =>
   section("approvals", "Approvals", [
     { ...base, key: "approvals.timeout_secs", value: 3600, source: "default", default: 3600, schema: schema("int") },
   ]);
-const noComputers = { items: [], next_cursor: null, retention_days: 30, totals: { computers: 0, running: 0, removals_this_week: 0 } };
+const noComputers = { items: [], next_cursor: null, retention_days: 30, totals: { computers: 0, running: 0, removals_this_week: 0, used_bytes: null, measured: 0 } };
 const clean = { generation: 3, diff: [], loosening: [], affected_orgs: [], affected_orgs_total: 0, warnings: [] };
 
 describe("Administration › What agents may do › Defaults: stacked settings sections have one Save (P5-IA-3)", () => {

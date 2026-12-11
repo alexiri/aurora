@@ -2575,6 +2575,7 @@ async fn the_org_computers_list_shows_the_clock_of_its_own_agents() {
         keys,
         [
             "agent",
+            "capacity_bytes",
             "has_files",
             "last_used_at",
             "paused",
@@ -2583,6 +2584,9 @@ async fn the_org_computers_list_shows_the_clock_of_its_own_agents() {
             "removal_pending",
             "removed_at",
             "state",
+            "used_bytes",
+            "used_complete",
+            "used_measured_at",
             "workspace"
         ]
     );
@@ -2669,7 +2673,8 @@ async fn the_instance_computers_list_is_per_workspace_totals_without_names() {
     assert_eq!(v["retention_days"], 30);
     assert_eq!(
         v["totals"],
-        json!({"computers": 4, "running": 1, "removals_this_week": 1}),
+        json!({"computers": 4, "running": 1, "removals_this_week": 1,
+               "used_bytes": null, "measured": 0}),
         "{v}"
     );
     let rows = v["items"].as_array().unwrap();
@@ -2904,4 +2909,193 @@ async fn the_oldest_unused_order_ignores_a_computer_whose_files_are_gone() {
         ),
         "{main}"
     );
+}
+
+// ------------------------------------------------------------------------- sizes in the views
+
+/// FIX-376 Part B: a computer's measured size reaches the agent's Files view, the organization's
+/// list (per agent, `sort=size`: largest first, unmeasured last) and the instance list (a sum of
+/// the measured computers and how many are, no names), and a removal takes it away again.
+#[tokio::test]
+async fn measured_sizes_reach_the_views_and_a_removal_clears_them() {
+    let w = world().await;
+    let h = &w.r.h;
+    // Three computers, each measured (or not) by the report a running supervisor sends.
+    let mut lvs = Vec::new();
+    for (handle, used) in [
+        ("big", Some(5_000_000_000u64)),
+        ("small", Some(2_048)),
+        ("unmeasured", None),
+    ] {
+        let (lv, turn) = running(&w.r, handle).await;
+        if let Some(u) = used {
+            let cap = (handle == "big").then_some(10_000_000_000u64);
+            assert_eq!(
+                w.r.report(
+                    &lv,
+                    usage_report(
+                        u,
+                        cap,
+                        if cap.is_some() { "filesystem" } else { "walk" },
+                        cap.is_some()
+                    )
+                )
+                .await,
+                "applied"
+            );
+        }
+        done(&w.r, &lv, turn).await;
+        w.sleep(&lv).await;
+        lvs.push(lv);
+    }
+    let (big, small, unmeasured) = (&lvs[0], &lvs[1], &lvs[2]);
+    let f = w.files(w.member, unmeasured).await;
+    assert!(
+        f["used_bytes"].is_null() && f["used_measured_at"].is_null(),
+        "{f}"
+    );
+    assert_eq!(f["used_complete"], true, "{f}");
+    // `unmeasured` lives in a workspace of its own.
+    let ws2 = h.workspace(w.r.org).await;
+    sqlx::query("UPDATE agents SET workspace_id = $2 WHERE id = $1")
+        .bind(unmeasured.agent)
+        .bind(ws2)
+        .execute(h.pool())
+        .await
+        .unwrap();
+
+    // The agent's own view.
+    let f = w.files(w.member, big).await;
+    assert_eq!(f["used_bytes"], 5_000_000_000u64, "{f}");
+    assert_eq!(f["capacity_bytes"], 10_000_000_000u64);
+    assert_eq!(f["used_complete"], true);
+    assert!(approx(at(&f["used_measured_at"]), Utc::now()), "{f}");
+    let f = w.files(w.member, small).await;
+    assert_eq!(f["used_bytes"], 2_048);
+    assert!(f["capacity_bytes"].is_null());
+    assert_eq!(
+        f["used_complete"], false,
+        "a walk that was not complete: {f}"
+    );
+
+    // The organization's list: largest first, unmeasured last, the numbers per agent.
+    let uri = format!("/v1/orgs/{}/computers?sort=size", w.r.org);
+    let (s, v) = w.call(w.org_admin, Method::GET, &uri, None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(names(&v), ["big", "small", "unmeasured"], "{v}");
+    assert_eq!(v["items"][0]["used_bytes"], 5_000_000_000u64);
+    assert_eq!(v["items"][0]["capacity_bytes"], 10_000_000_000u64);
+    assert_eq!(v["items"][1]["used_bytes"], 2_048);
+    assert!(v["items"][2]["used_bytes"].is_null());
+    // Paged one at a time, the cursor keeps the order, and belongs to its sort.
+    let mut seen = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut first_cursor = None;
+    loop {
+        let u = match &cursor {
+            Some(c) => format!("{uri}&limit=1&cursor={c}"),
+            None => format!("{uri}&limit=1"),
+        };
+        let (s, p) = w.call(w.org_admin, Method::GET, &u, None).await;
+        assert_eq!(s, 200, "{p}");
+        seen.extend(names(&p));
+        cursor = p["next_cursor"].as_str().map(str::to_owned);
+        first_cursor = first_cursor.or_else(|| cursor.clone());
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(seen, ["big", "small", "unmeasured"]);
+    let (s, v) = w
+        .call(
+            w.org_admin,
+            Method::GET,
+            &format!(
+                "/v1/orgs/{}/computers?sort=name&cursor={}",
+                w.r.org,
+                first_cursor.unwrap()
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(s, 400, "a size cursor is refused by another sort: {v}");
+    // A member of the organization without the admin role still gets the gate's answer.
+    assert_eq!(w.call(w.member, Method::GET, &uri, None).await.0, 403);
+
+    // The instance list: sums and counts only, no names; the unmeasured workspace last.
+    let (s, v) = w
+        .call(w.ia, Method::GET, "/v1/admin/computers?sort=size", None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let body = v.to_string();
+    for secret in ["big", "small", "unmeasured", "handle", "Bob"] {
+        assert!(!body.contains(secret), "{secret} in {body}");
+    }
+    let rows = v["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{v}");
+    assert_eq!(rows[0]["workspace"]["id"], json!(w.r.ws));
+    assert_eq!(rows[0]["computers"], 2);
+    assert_eq!(rows[0]["measured"], 2);
+    assert_eq!(rows[0]["used_bytes"], 5_000_002_048u64);
+    assert_eq!(rows[1]["workspace"]["id"], json!(ws2));
+    assert_eq!(rows[1]["computers"], 1);
+    assert_eq!(rows[1]["measured"], 0);
+    assert!(rows[1]["used_bytes"].is_null());
+    assert_eq!(v["totals"]["used_bytes"], 5_000_002_048u64);
+    assert_eq!(v["totals"]["measured"], 2);
+    assert_eq!(v["totals"]["computers"], 3);
+    let (s, p) = w
+        .call(
+            w.ia,
+            Method::GET,
+            "/v1/admin/computers?sort=size&limit=1",
+            None,
+        )
+        .await;
+    assert_eq!(s, 200);
+    let cur = p["next_cursor"].as_str().unwrap();
+    let (s, _) = w
+        .call(
+            w.ia,
+            Method::GET,
+            &format!("/v1/admin/computers?sort=computers&cursor={cur}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 400);
+
+    // A removal (the runner's real `deleted` result) takes the size away: no stale number.
+    let (s, v) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", small.agent),
+            Some(json!({"confirm": "small"})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    let items = w.deletes().await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    let order = items[0]["order_id"].as_str().unwrap().to_owned();
+    assert_eq!(w.result(small, &order, "deleted", None).await, "applied");
+    let f = w.files(w.member, small).await;
+    assert!(
+        f["used_bytes"].is_null()
+            && f["capacity_bytes"].is_null()
+            && f["used_measured_at"].is_null(),
+        "{f}"
+    );
+    let (_, v) = w.call(w.org_admin, Method::GET, &uri, None).await;
+    let item = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["agent"]["handle"] == "small")
+        .unwrap();
+    assert!(item["used_bytes"].is_null(), "{item}");
+    let (_, v) = w
+        .call(w.ia, Method::GET, "/v1/admin/computers?sort=size", None)
+        .await;
+    assert_eq!(v["totals"]["used_bytes"], 5_000_000_000u64);
+    assert_eq!(v["totals"]["measured"], 1);
 }
