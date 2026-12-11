@@ -22,6 +22,52 @@ pub(crate) const HAS_HOME: &str = "s.state IN ('stopped', 'failed') AND s.home_r
 pub(crate) const IDLE_SINCE: &str = "GREATEST(COALESCE(s.last_active_at, s.created_at),
                 s.last_engaged_at, s.home_stopped_at, s.home_kept_at)";
 
+/// (FIX-375, D-596, C-1278 (1)) The clock of a computer's files, once. Every view reads these
+/// fragments (`s` is the sandbox row); nothing recomputes them in Rust or TypeScript.
+///
+/// The computer is in use now: it is not idle, so nothing is due.
+pub(crate) const IN_USE: &str = "s.state IN ('starting', 'running', 'stopping')";
+
+/// The sandbox has files on record (`home_backend` is cleared by a removal).
+pub(crate) const HAS_FILES: &str = "(s.home_ref IS NOT NULL AND s.home_backend IS NOT NULL)";
+
+/// When the computer was last used: `IDLE_SINCE`; null when the sandbox never ran (a boot
+/// stamps `last_active_at` and the home's backend when it reaches `running`; a start that is only
+/// claimed has neither).
+pub(crate) const FILES_LAST_USED_AT: &str = "CASE WHEN s.last_active_at IS NULL
+                AND s.home_backend IS NULL THEN NULL ELSE GREATEST(COALESCE(s.last_active_at,
+                s.created_at), s.last_engaged_at, s.home_stopped_at, s.home_kept_at) END";
+
+/// When the files go if nothing changes, for the retention in days at placeholder `days`
+/// (`0` = off): the due date once a notice was sent, else the idle date plus the retention but
+/// never sooner than a full week from now (the sweep always gives the week, D-593); null while
+/// the computer is in use, without files or with retention off.
+pub(crate) fn files_removal_at(days: &str) -> String {
+    removal_expr(days, true)
+}
+
+/// [`files_removal_at`] without the "never sooner than a week from now" floor: the same order
+/// (the floor only lifts the earliest dates to one common value) but stable from one request to
+/// the next, so a keyset cursor on it never repeats or skips a row as time passes.
+pub(crate) fn files_removal_sort_at(days: &str) -> String {
+    removal_expr(days, false)
+}
+
+fn removal_expr(days: &str, floor: bool) -> String {
+    let target = format!("{IDLE_SINCE} + {days}::int * interval '1 day'");
+    let idle = if floor {
+        format!("GREATEST({target}, now() + interval '7 days')")
+    } else {
+        target
+    };
+    format!(
+        "CASE WHEN {IN_USE} OR {days}::int <= 0 THEN NULL
+              WHEN s.home_removal_due_at IS NOT NULL THEN s.home_removal_due_at
+              WHEN {HAS_HOME} THEN {idle}
+              ELSE NULL END"
+    )
+}
+
 /// What a boot reaching `running` and Keep clear (SEC-206 (1)): the due date, both notice stamps,
 /// the failure of an earlier order, and an `idle` order that no runner has claimed yet. A
 /// `requested` order and a claimed one are not touched.
@@ -568,13 +614,21 @@ pub struct FilesRow {
     pub deleted_reason: Option<String>,
     pub deleted_idle_days: Option<i32>,
     pub deleted_by_name: Option<String>,
+    /// (FIX-375) The computer has files on record.
+    pub has_files: bool,
+    /// (FIX-375) [`FILES_LAST_USED_AT`].
+    pub last_used_at: Option<DateTime<Utc>>,
+    /// (FIX-375) [`files_removal_at`].
+    pub removal_at: Option<DateTime<Utc>>,
 }
 
+/// `days` is the instance's retention (`0` = off).
 pub async fn files_of<'e, E: PgExecutor<'e>>(
     exec: E,
     agent: Uuid,
+    days: i32,
 ) -> Result<Option<FilesRow>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT s.home_removal_due_at AS due_at, s.home_notice_week_at AS week_at,
                 CASE WHEN s.home_delete_requested_at IS NOT NULL
                      THEN s.home_delete_reason END AS order_reason,
@@ -583,11 +637,224 @@ pub async fn files_of<'e, E: PgExecutor<'e>>(
                      THEN s.home_deleted_at END AS deleted_at,
                 s.home_deleted_reason AS deleted_reason,
                 s.home_deleted_idle_days AS deleted_idle_days,
-                (SELECT u.display_name FROM users u WHERE u.id = s.home_deleted_by) AS deleted_by_name
+                (SELECT u.display_name FROM users u WHERE u.id = s.home_deleted_by) AS deleted_by_name,
+                {HAS_FILES} AS has_files, {FILES_LAST_USED_AT} AS last_used_at,
+                {removal} AS removal_at
          FROM sandboxes s WHERE s.agent_id = $1",
-    )
+        removal = files_removal_at("$2")
+    )))
     .bind(agent)
+    .bind(days)
     .fetch_optional(exec)
+    .await?)
+}
+
+/// (FIX-375, D-596, SEC-207 (2)) A page of the hosted agents of one organization that have a
+/// sandbox row, with the computer's clock only: no turn, conversation or removal failure. The
+/// caller has already passed the organization owner/admin gate. Keyset on `(sort_key, id)`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct OrgComputerRow {
+    pub agent_id: Uuid,
+    pub agent_name: String,
+    pub agent_handle: String,
+    pub workspace_id: Uuid,
+    pub workspace_slug: String,
+    pub workspace_name: String,
+    pub personal_owner_id: Option<Uuid>,
+    pub personal_owner_name: Option<String>,
+    pub state: String,
+    pub start_phase: Option<String>,
+    pub paused: bool,
+    pub has_files: bool,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub removal_at: Option<DateTime<Utc>>,
+    pub removal_notice_sent: bool,
+    pub removal_pending: bool,
+    pub removed_at: Option<DateTime<Utc>>,
+    pub sort_key: String,
+}
+
+/// The order of the organization list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrgComputerSort {
+    LastUsed,
+    Removal,
+    Name,
+}
+
+/// A time as a fixed-width text key (microseconds since the epoch, zero-padded); `none` sorts
+/// last.
+fn time_key(expr: &str) -> String {
+    format!(
+        "COALESCE(lpad((extract(epoch FROM {expr}) * 1000000)::bigint::text, 20, '0'),
+                  '99999999999999999999')"
+    )
+}
+
+/// `has_files`: `Some(b)` keeps only computers with (or without) files.
+pub async fn org_computers<'e, E: PgExecutor<'e>>(
+    exec: E,
+    org: Uuid,
+    days: i32,
+    sort: OrgComputerSort,
+    has_files: Option<bool>,
+    after: Option<(&str, Uuid)>,
+    fetch: i64,
+) -> Result<Vec<OrgComputerRow>, DbError> {
+    let key = match sort {
+        OrgComputerSort::LastUsed => time_key(FILES_LAST_USED_AT),
+        OrgComputerSort::Removal => time_key(&files_removal_sort_at("$2")),
+        OrgComputerSort::Name => "lower(a.name)".to_owned(),
+    };
+    let (k, id) = after.map_or((None, None), |(k, i)| (Some(k), Some(i)));
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT * FROM (
+           SELECT a.id AS agent_id, a.name AS agent_name, a.handle AS agent_handle,
+                  w.id AS workspace_id, w.slug AS workspace_slug, w.name AS workspace_name,
+                  pu.id AS personal_owner_id, pu.display_name AS personal_owner_name,
+                  s.state, s.start_phase,
+                  (a.frozen_at IS NOT NULL OR w.frozen_at IS NOT NULL
+                   OR o.frozen_at IS NOT NULL) AS paused,
+                  {HAS_FILES} AS has_files, {FILES_LAST_USED_AT} AS last_used_at,
+                  {removal} AS removal_at,
+                  (s.home_removal_due_at IS NOT NULL) AS removal_notice_sent,
+                  (s.home_delete_requested_at IS NOT NULL) AS removal_pending,
+                  CASE WHEN s.running_at IS NULL OR s.running_at < s.home_deleted_at
+                       THEN s.home_deleted_at END AS removed_at,
+                  ({key}) AS sort_key
+             FROM agents a
+             JOIN sandboxes s ON s.agent_id = a.id
+             JOIN workspaces w ON w.id = a.workspace_id
+             JOIN organizations o ON o.id = a.org_id
+             LEFT JOIN users pu ON pu.id = w.personal_owner_user_id
+            WHERE a.org_id = $1 AND a.kind = 'hosted'
+              AND ($3::bool IS NULL OR {HAS_FILES} = $3)
+         ) c
+         WHERE $4::text IS NULL OR (c.sort_key COLLATE \"C\", c.agent_id) > ($4::text COLLATE \"C\", $5)
+         ORDER BY c.sort_key COLLATE \"C\", c.agent_id LIMIT $6",
+        removal = files_removal_at("$2")
+    )))
+    .bind(org)
+    .bind(days)
+    .bind(has_files)
+    .bind(k)
+    .bind(id)
+    .bind(fetch)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// (FIX-375, D-596, SEC-207 (1)) One workspace's computers in aggregate, for instance
+/// administrators: counts and dates, never an agent's id, name or handle, and for a personal
+/// workspace neither the person nor the workspace's own name.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct WorkspaceComputersRow {
+    pub org_id: Uuid,
+    pub org_slug: String,
+    pub org_name: String,
+    pub workspace_id: Uuid,
+    pub workspace_slug: String,
+    pub workspace_name: String,
+    pub personal: bool,
+    pub computers: i64,
+    pub running: i64,
+    pub oldest_last_used_at: Option<DateTime<Utc>>,
+    pub next_removal_at: Option<DateTime<Utc>>,
+    pub removals_this_week: i64,
+    pub sort_key: String,
+}
+
+/// The order of the instance list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceComputersSort {
+    OldestUnused,
+    NextRemoval,
+    Computers,
+}
+
+/// The whole instance, for the totals line.
+#[derive(Debug, Clone, Copy, sqlx::FromRow)]
+pub struct ComputersTotals {
+    pub computers: i64,
+    pub running: i64,
+    pub removals_this_week: i64,
+}
+
+/// A page of workspaces with at least one hosted sandbox. One aggregate with `GROUP BY`; no
+/// per-agent row leaves the database.
+pub async fn workspace_computers<'e, E: PgExecutor<'e>>(
+    exec: E,
+    days: i32,
+    sort: WorkspaceComputersSort,
+    after: Option<(&str, Uuid)>,
+    fetch: i64,
+) -> Result<Vec<WorkspaceComputersRow>, DbError> {
+    let key = match sort {
+        WorkspaceComputersSort::OldestUnused => time_key("min(g.last_used_at)"),
+        WorkspaceComputersSort::NextRemoval => time_key("min(g.removal_sort_at)"),
+        WorkspaceComputersSort::Computers => {
+            "lpad((1000000000 - count(*) FILTER (WHERE g.has_files))::text, 12, '0')".to_owned()
+        }
+    };
+    let (k, id) = after.map_or((None, None), |(k, i)| (Some(k), Some(i)));
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT * FROM (
+           SELECT o.id AS org_id, o.slug AS org_slug, o.name AS org_name,
+                  w.id AS workspace_id,
+                  CASE WHEN w.personal THEN w.id::text ELSE w.slug END AS workspace_slug,
+                  CASE WHEN w.personal THEN 'Personal workspace' ELSE w.name END AS workspace_name,
+                  w.personal,
+                  count(*) FILTER (WHERE g.has_files) AS computers,
+                  count(*) FILTER (WHERE g.in_use) AS running,
+                  min(g.last_used_at) FILTER (WHERE g.has_files) AS oldest_last_used_at,
+                  min(g.removal_at) AS next_removal_at,
+                  count(*) FILTER (WHERE g.removal_at <= now() + interval '7 days')
+                      AS removals_this_week,
+                  ({key}) AS sort_key
+             FROM ({inner}) g
+             JOIN workspaces w ON w.id = g.workspace_id
+             JOIN organizations o ON o.id = w.org_id
+            GROUP BY o.id, o.slug, o.name, w.id, w.slug, w.name, w.personal
+         ) c
+         WHERE $2::text IS NULL OR (c.sort_key COLLATE \"C\", c.workspace_id) > ($2::text COLLATE \"C\", $3)
+         ORDER BY c.sort_key COLLATE \"C\", c.workspace_id LIMIT $4",
+        inner = workspace_inner(),
+    )))
+    .bind(days)
+    .bind(k)
+    .bind(id)
+    .bind(fetch)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// One row per hosted sandbox, with the clock; `$1` is the retention.
+fn workspace_inner() -> String {
+    format!(
+        "SELECT a.workspace_id, {HAS_FILES} AS has_files, ({IN_USE}) AS in_use,
+                {FILES_LAST_USED_AT} AS last_used_at, {removal} AS removal_at,
+                {sort_at} AS removal_sort_at
+           FROM sandboxes s JOIN agents a ON a.id = s.agent_id WHERE a.kind = 'hosted'",
+        removal = files_removal_at("$1"),
+        sort_at = files_removal_sort_at("$1")
+    )
+}
+
+/// Totals over every hosted sandbox of the instance.
+pub async fn computers_totals<'e, E: PgExecutor<'e>>(
+    exec: E,
+    days: i32,
+) -> Result<ComputersTotals, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FILTER (WHERE g.has_files) AS computers,
+                count(*) FILTER (WHERE g.in_use) AS running,
+                count(*) FILTER (WHERE g.removal_at <= now() + interval '7 days')
+                    AS removals_this_week
+           FROM ({}) g",
+        workspace_inner()
+    )))
+    .bind(days)
+    .fetch_one(exec)
     .await?)
 }
 

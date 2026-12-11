@@ -35,6 +35,7 @@ use uuid::Uuid;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .merge(super::computers::router())
         .routes(routes!(get_sandbox))
         .routes(routes!(restart))
         .routes(routes!(retry_sandbox))

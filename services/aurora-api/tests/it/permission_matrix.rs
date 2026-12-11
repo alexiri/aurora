@@ -553,6 +553,8 @@ const ROWS: &[Row] = &[
     // (phase 5, P5-ADMDEL, C-733) metadata and deletes; the deletes need a recent re-auth.
     r("GET", "/v1/admin/orgs/{org}", G::Inst, false),
     r("GET", "/v1/admin/orgs/{org}/workspaces", G::Inst, false),
+    // (FIX-375, D-596, C-1278 (4), SEC-207) per-workspace totals of saved files; no agent, no person.
+    r("GET", "/v1/admin/computers", G::Inst, false),
     r("DELETE", "/v1/admin/orgs/{org}", G::Inst, false),
     r("DELETE", "/v1/admin/workspaces/{ws}", G::Inst, false),
     r("POST", "/v1/admin/orgs/{org}/freeze", G::Inst, false),
@@ -973,6 +975,8 @@ const ROWS: &[Row] = &[
     r("POST", "/v1/invitations/{id}/resend", G::Admin, false),
     // (P5-REFINE-6, C-1090) the organization's agents: owners and admins.
     r("GET", "/v1/orgs/{org}/agents", G::Admin, false),
+    // (FIX-375, D-596, C-1278 (3), SEC-207) the organization's computers: the same gate.
+    r("GET", "/v1/orgs/{org}/computers", G::Admin, false),
     r("GET", "/v1/orgs/{org}/members", G::Admin, false),
     r("PATCH", "/v1/orgs/{org}/members/{user}", G::Admin, false),
     r("DELETE", "/v1/orgs/{org}/members/{user}", G::Admin, false),

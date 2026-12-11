@@ -4988,6 +4988,24 @@ not know a key refuses the package (`min_core`).
      `files_removal_in_progress` once a runner holds it; 409 `not_hosted`; best-effort audit
      `agent.home_delete_withdrawn`. (Chosen: the same path as the order, not Keep, because Keep is `can_use` and
      must not undo an administrator's order.)
+- C-1278 **When a computer was last used and when its files go** (FIX-375, D-596, SEC-207). No migration.
+  1. The clock, once, in `repo::home_retention` (every view reads it; nothing recomputes it in Rust or TypeScript):
+     `files_last_used_at` = `IDLE_SINCE`, null when the sandbox never ran (no home on record and no `last_active_at`);
+     `files_removal_at` = null while the computer is `starting`/`running`/`stopping` or retention is 0, else
+     `home_removal_due_at` when set, else with a home `greatest(IDLE_SINCE + retention days, now + 7 days)`, else null;
+     `has_files` = `home_ref` and `home_backend` on record (a removal clears it).
+  2. `SandboxView.files` gains `has_files: bool`, `last_used_at: Timestamp | null`, `removal_at: Timestamp | null`;
+     same audience as the view; no new route.
+  3. `GET /v1/orgs/{org}/computers` — the very gate of `GET /v1/orgs/{org}/agents` (organization owner/admin).
+     Query `sort=last_used|removal|name`, `has_files`, `limit`, `cursor` (keyset on the sort key and the agent id).
+     Response `{ items: [{ agent: { id, name, handle }, workspace: { id, slug, name, personal_of }, state,
+     paused, has_files, last_used_at, removal_at, removal_notice_sent, removal_pending, removed_at }], next_cursor,
+     retention_days }`. No turn, conversation or `removal_failed`. Errors: 400 invalid `sort`/`cursor`, 403, 404.
+  4. `GET /v1/admin/computers` — instance administrators. Query `sort=oldest_unused|next_removal|computers`, `limit`,
+     `cursor`. Response `{ items: [{ org: { id, slug, name }, workspace: { id, slug, name, personal }, computers,
+     running, oldest_last_used_at, next_removal_at, removals_this_week }], next_cursor, totals: { computers, running,
+     removals_this_week }, retention_days }` from one `GROUP BY workspace` aggregate: never an agent id, name or handle,
+     and for a personal workspace neither the person nor the workspace's own name.
   9b. A `pending` result, or a backend error the runner could not classify, **keeps the claim** (the order id): only
      the lease is released and the retry time set, because the delete may already have been issued; the order is
      claimed again after the pause, and the idempotent runner answers `deleted` or `absent`, which writes the audit

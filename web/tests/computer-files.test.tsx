@@ -22,9 +22,12 @@ vi.mock("next/navigation", () => ({
 afterEach(cleanup);
 
 const AGENT = "a1";
+/** The date in words as the page writes it, in the test's locale. */
+const words = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 const files = (over: Record<string, unknown> = {}) => ({
   removal_due_at: null, removal_reason: null, removal_pending: false, removal_failed: null,
-  removed_at: null, removed_reason: null, removed_idle_days: null, removed_by: null, retention_days: 30, ...over,
+  removed_at: null, removed_reason: null, removed_idle_days: null, removed_by: null, retention_days: 30,
+  has_files: true, last_used_at: "2026-12-03T10:00:00Z", removal_at: "2027-01-02T10:00:00Z", ...over,
 });
 const view = (f: Record<string, unknown> = {}) => ({
   agent_id: AGENT, state: "stopped", boot_id: "b1", runner_id: null, image: null, started_at: null,
@@ -111,6 +114,52 @@ describe("the state line and the computer's files", () => {
     await screen.findByTestId("computer-state-words");
     expect(screen.queryByTestId("computer-files-notice")).toBeNull();
     expect(screen.queryByTestId("computer-files-removed")).toBeNull();
+  });
+});
+
+describe("the Files fact line (FIX-375, D-596)", () => {
+  const tab = () => <ComputerTab agentId={AGENT} agentName="Dani" agentHandle="dani" administers={false} />;
+  const facts = async () => (await screen.findByTestId("computer-files-facts")).textContent ?? "";
+
+  it("says when it was last used and when the files go, for someone who only uses the agent", async () => {
+    serve(() => view());
+    mount(tab());
+    const t = await facts();
+    expect(t).toContain(`Last used ${words("2026-12-03T10:00:00Z")} (`);
+    expect(t).toContain(`If it isn't used again, its files will be removed on ${words("2027-01-02T10:00:00Z")}.`);
+    expect(screen.queryByTestId("computer-files-delete")).toBeNull();
+  });
+
+  it("says files are kept until someone deletes them when retention is off", async () => {
+    serve(() => view({ retention_days: 0, removal_at: null }));
+    mount(tab());
+    const t = await facts();
+    expect(t).toContain(`Last used ${words("2026-12-03T10:00:00Z")}`);
+    expect(t).toContain("Files are kept until someone deletes them.");
+    expect(t).not.toContain("removed on");
+  });
+
+  it("says in use now while the computer runs", async () => {
+    serve(() => ({ ...view({ removal_at: null }), state: "running", computer: { ...view().computer, word: "on", ready: true, asleep: false, phase: "ready" } }));
+    mount(tab());
+    expect(await facts()).toContain("In use now.");
+  });
+
+  it("says nothing is saved when its computer has not run, and the removal after one", async () => {
+    serve(() => view({ has_files: false, last_used_at: null, removal_at: null }));
+    mount(tab());
+    expect(await facts()).toContain("Nothing saved yet: its computer hasn't run.");
+    cleanup();
+    serve(() => view({ has_files: false, removal_at: null, removed_at: "2026-12-10T10:00:00Z", removed_reason: "idle", removed_idle_days: 30 }));
+    mount(tab());
+    expect(await facts()).toContain(`Its files were removed on ${words("2026-12-10T10:00:00Z")}.`);
+  });
+
+  it("does not repeat the week warning's date next to Keep files", async () => {
+    serve(() => view({ removal_due_at: "2027-01-02T10:00:00Z", removal_reason: "idle" }));
+    mount(<ComputerStateLine agentId={AGENT} agentName="Dani" />);
+    expect((await screen.findByTestId("computer-files-notice")).textContent).toContain("Its files will be removed on");
+    expect(screen.queryByTestId("computer-files-facts")).toBeNull();
   });
 });
 

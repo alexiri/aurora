@@ -12,6 +12,7 @@ vi.mock("next/navigation", () => ({
 
 import {
   AGENTS_PAGE,
+  UNUSED_COMPUTERS_PAGE,
   APPROVALS_PAGE,
   LIMITS_PAGE,
   PREVIEWS_PAGE,
@@ -58,8 +59,10 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
       agents: [
         "agents.default_name", "agents.default_brief", "hosted.enabled", "hosted.default_harness", "hosted.enabled_harnesses",
         "hosted.default_timezone", "hosted.idle_stop_secs", "hosted.background_cap_secs", "hosted.turn_ceiling_secs",
-        "hosted.turn_stall_secs", "hosted.sandbox_ready_timeout_secs", "hosted.model_translation", "hosted.home_idle_retention_days",
+        "hosted.turn_stall_secs", "hosted.sandbox_ready_timeout_secs", "hosted.model_translation",
       ],
+      // (FIX-375, D-596) The unused-computers setting moved to Health & runners › Computers: one home.
+      agentsComputers: ["hosted.home_idle_retention_days"],
       approvals: ["approvals.timeout_secs", "approvals.max_timeout_secs", "approvals.email_notifications"],
       retention: [
         "retention.request_log_days", "retention.conversation_days_max", "attachments.default_org_quota_mib",
@@ -77,7 +80,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
         "gateway.condition_body_bytes", "gateway.upstream_header_timeout_secs",
       ],
     };
-    const pages = { agents: AGENTS_PAGE, approvals: APPROVALS_PAGE, retention: RETENTION_PAGE, skills: SKILLS_PAGE, scim: SCIM_PAGE, previews: PREVIEWS_PAGE, terminal: TERMINAL_PAGE, limits: LIMITS_PAGE };
+    const pages = { agents: AGENTS_PAGE, agentsComputers: UNUSED_COMPUTERS_PAGE, approvals: APPROVALS_PAGE, retention: RETENTION_PAGE, skills: SKILLS_PAGE, scim: SCIM_PAGE, previews: PREVIEWS_PAGE, terminal: TERMINAL_PAGE, limits: LIMITS_PAGE };
     for (const [id, page] of Object.entries(pages)) {
       const shown = page.groups.flatMap((g) => g.keys ?? []);
       expect([...shown].sort(), id).toEqual([...registry[id]!].sort());

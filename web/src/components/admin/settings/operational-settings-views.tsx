@@ -14,6 +14,7 @@ import {
   type SettingControlCtx,
   type SettingsGroup,
 } from "@/components/admin/settings/settings-section-form";
+import { SavedFiles } from "@/components/admin/settings/saved-files";
 import { ErrorState, Loading } from "@/components/states";
 import { LockPill } from "@/components/ui/lock-pill";
 import { Button } from "@/components/ui/button";
@@ -66,10 +67,16 @@ export const AGENTS_PAGE: OperationalPage = {
         "hosted.sandbox_ready_timeout_secs",
       ],
     },
+  ],
+};
+
+/** (FIX-375, D-596) The unused-computers setting sits beside the totals it governs: Health & runners › Computers. */
+export const UNUSED_COMPUTERS_PAGE: OperationalPage = {
+  groups: [
     {
       title: "Unused computers",
       description:
-        "When an agent's computer hasn't started for this many days, its files are removed. People responsible for the agent are told 7 days and 1 day ahead and can keep them. Memories, skills, instructions and conversations stay.",
+        "When an agent's computer hasn't started for this many days, its files are removed. People responsible for the agent are told 7 days and 1 day ahead and can keep them. Memories, skills, instructions and conversations stay. Organization owners see their own agents' computers under their organization's Agents › Computers.",
       keys: ["hosted.home_idle_retention_days"],
     },
   ],
@@ -223,7 +230,10 @@ function OperationalView({
  */
 function OperationalStack({
   parts,
+  above,
 }: {
+  /** Shown before the settings, whatever they do (and while they load). */
+  above?: ReactNode;
   parts: {
     sectionId: string;
     page: OperationalPage;
@@ -237,12 +247,19 @@ function OperationalStack({
   const failed = qs.find((q) => q.isError);
   if (failed?.isError) return <ErrorState error={failed.error} onRetry={() => void Promise.all(qs.map((q) => q.refetch()))} />;
   const sections = qs.map((q) => q.data);
-  if (sections.some((s) => !s)) return <Loading />;
+  if (sections.some((s) => !s))
+    return (
+      <div className="space-y-6">
+        {above}
+        <Loading />
+      </div>
+    );
   // A part whose feature is missing shows its card and no form; the other parts keep their one Save.
   const missing = parts.map((p, i) => p.unavailable?.(sections[i] as SettingsSection) ?? null);
   const shown = parts.flatMap((p, i) => (missing[i] ? [] : [{ p, s: sections[i] as SettingsSection }]));
   return (
     <div className="space-y-6">
+      {above}
       {missing.map((m, i) => (m ? <div key={parts[i]!.sectionId}>{m}</div> : null))}
       {shown.length > 0 ? (
         <SettingsStackForm
@@ -446,7 +463,9 @@ export function TerminalSettingsView({ bare = false }: { bare?: boolean }) {
 export function ComputersView() {
   return (
     <OperationalStack
+      above={<SavedFiles />}
       parts={[
+        { sectionId: "agents", page: UNUSED_COMPUTERS_PAGE },
         { sectionId: "terminal", page: TERMINAL_PAGE, unavailable: terminalUnavailable },
         { sectionId: "previews", page: PREVIEWS_PAGE, notice: () => previewsNotice(true) },
       ]}

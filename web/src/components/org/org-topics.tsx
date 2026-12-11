@@ -17,6 +17,7 @@ import { OrgDirectoryView } from "@/components/org/directory-view";
 import { OrgKeysView } from "@/components/org/keys-view";
 import { OrgGate } from "@/components/org/org-gate";
 import { OrgAgentsList } from "@/components/org/org-agents-list";
+import { OrgComputers } from "@/components/org/org-computers";
 import { MembersView } from "@/components/org/members-view";
 import { OrgDangerSections, GeneralForm, PreviewsForm } from "@/components/org/settings-view";
 import { OrgRetentionForm } from "@/components/org/retention-form";
@@ -99,6 +100,8 @@ function AdminOrgAgents({ org, slug }: { org: Org; slug: string }) {
   const hidden = showByo ? 0 : 1;
   const tabs: TopicTab<Tabs<"orgAgents">>[] = [
     { id: "agents", label: "Agents", content: <OrgAgentsList orgId={org.id} orgSlug={slug} /> },
+    // (FIX-375, D-596) When each agent's computer was last used and when its files go.
+    { id: "computers", label: "Computers", content: <OrgComputers orgId={org.id} orgSlug={slug} /> },
     ...(showByo
       ? [
           {

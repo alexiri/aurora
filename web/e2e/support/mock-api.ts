@@ -664,6 +664,9 @@ export async function mockApi(
     if (p === "/v1/admin/connector-types") return json({ host_running: true, items: [mattermostType] });
     // FIX-025 (C-586) + FIX-029 (C-614): the runners admin view and its per-runner failures.
     if (p === "/v1/admin/runners") return json({ items: [] });
+    // (FIX-375, C-1278) Saved files per workspace on Health & runners › Computers; the organization's Computers tab.
+    if (p === "/v1/admin/computers") return json({ items: [], next_cursor: null, retention_days: 30, totals: { computers: 0, running: 0, removals_this_week: 0 } });
+    if (/^\/v1\/orgs\/[^/]+\/computers$/.test(p)) return json({ items: [], next_cursor: null, retention_days: 30 });
     if (/^\/v1\/connectors\/[^/]+\/icon$/.test(p)) return route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
     // (FIX-201, C-1120) Like the server: the list filters by `?package_id` and `?status`; `{id}` is a version's UUID.
     if (p === "/v1/admin/plugins") {
