@@ -39,16 +39,17 @@ pub(crate) const FILES_LAST_USED_AT: &str = "CASE WHEN s.last_active_at IS NULL
                 s.created_at), s.last_engaged_at, s.home_stopped_at, s.home_kept_at) END";
 
 /// When the files go if nothing changes, for the retention in days at placeholder `days`
-/// (`0` = off): the due date once a notice was sent, else the idle date plus the retention but
+/// (`0` = off): the due date once a notice was sent (null while a removal is ordered or has failed, and unless the computer is down with files), else the idle date plus the retention but
 /// never sooner than a full week from now (the sweep always gives the week, D-593); null while
 /// the computer is in use, without files or with retention off.
 pub(crate) fn files_removal_at(days: &str) -> String {
     removal_expr(days, true)
 }
 
-/// [`files_removal_at`] without the "never sooner than a week from now" floor: the same order
-/// (the floor only lifts the earliest dates to one common value) but stable from one request to
-/// the next, so a keyset cursor on it never repeats or skips a row as time passes.
+/// [`files_removal_at`] without the "never sooner than a week from now" floor: stable from one
+/// request to the next, so a keyset cursor on it never repeats or skips a row as time passes. It
+/// matches the displayed order (the floor only lifts the earliest dates to one common value)
+/// except transiently, between a retention change and the next hourly sweep.
 pub(crate) fn files_removal_sort_at(days: &str) -> String {
     removal_expr(days, false)
 }
@@ -62,6 +63,9 @@ fn removal_expr(days: &str, floor: bool) -> String {
     };
     format!(
         "CASE WHEN {IN_USE} OR {days}::int <= 0 THEN NULL
+              WHEN s.home_delete_requested_at IS NOT NULL THEN NULL
+              WHEN s.home_delete_failed_at IS NOT NULL THEN NULL
+              WHEN NOT ({HAS_HOME}) THEN NULL
               WHEN s.home_removal_due_at IS NOT NULL THEN s.home_removal_due_at
               WHEN {HAS_HOME} THEN {idle}
               ELSE NULL END"
@@ -790,7 +794,9 @@ pub async fn workspace_computers<'e, E: PgExecutor<'e>>(
     fetch: i64,
 ) -> Result<Vec<WorkspaceComputersRow>, DbError> {
     let key = match sort {
-        WorkspaceComputersSort::OldestUnused => time_key("min(g.last_used_at)"),
+        WorkspaceComputersSort::OldestUnused => {
+            time_key("min(g.last_used_at) FILTER (WHERE g.has_files)")
+        }
         WorkspaceComputersSort::NextRemoval => time_key("min(g.removal_sort_at)"),
         WorkspaceComputersSort::Computers => {
             "lpad((1000000000 - count(*) FILTER (WHERE g.has_files))::text, 12, '0')".to_owned()

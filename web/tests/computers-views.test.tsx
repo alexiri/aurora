@@ -60,6 +60,19 @@ describe("Organization › Agents › Computers", () => {
     expect(screen.queryByRole("button", { name: /keep|delete/i })).toBeNull();
   });
 
+  it("shows the computer word for a computer that is starting or stopping where no removal date applies", async () => {
+    mockFetch({
+      "GET /v1/orgs/o1/computers": () =>
+        json(200, page([item("up", { state: "starting", removal_at: null }), item("down", { state: "stopping", removal_at: null }), item("on", { state: "on", removal_at: null })])),
+      "GET /v1/orgs/o1/workspaces": () => json(200, workspaces([{ id: "w1", my_role: "owner" }])),
+    });
+    mount(<OrgComputers orgId="o1" orgSlug="acme" />);
+    const body = (await screen.findAllByRole("row")).slice(1).map((r) => r.textContent ?? "");
+    expect(body[0]!.endsWith("Starting…")).toBe(true);
+    expect(body[1]!.endsWith("Stopping…")).toBe(true);
+    expect(body[2]!.endsWith("In use")).toBe(true);
+  });
+
   it("says files are never removed at retention 0, and shows an empty state", async () => {
     mockFetch({
       "GET /v1/orgs/o1/computers": () => json(200, page([], 0)),

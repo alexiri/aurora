@@ -2136,6 +2136,20 @@ async fn the_files_clock_says_when_a_computer_was_last_used_and_when_its_files_g
     let due = w.cycle(&lv).await.due.unwrap();
     let f = w.files(w.member, &lv).await;
     assert_eq!(at(&f["removal_at"]), due, "{f}");
+    // The sweep acts only on a stopped or failed computer: an unprovisioned one with a due date shows
+    // none. (The one hand-set state: no product path leaves a sandbox unprovisioned after it ran.)
+    sqlx::query("UPDATE sandboxes SET state = 'unprovisioned' WHERE id = $1::uuid")
+        .bind(&lv.sb)
+        .execute(w.r.h.pool())
+        .await
+        .unwrap();
+    let f = w.files(w.member, &lv).await;
+    assert!(f["removal_at"].is_null(), "{f}");
+    sqlx::query("UPDATE sandboxes SET state = 'stopped' WHERE id = $1::uuid")
+        .bind(&lv.sb)
+        .execute(w.r.h.pool())
+        .await
+        .unwrap();
     // Keep moves the last use and the removal date with it.
     let (s, v) =
         w.r.user_call(
@@ -2166,6 +2180,33 @@ async fn the_files_clock_says_when_a_computer_was_last_used_and_when_its_files_g
     let mut cfg = (*w.r.h.state.ops()).clone();
     cfg.hosted.home_idle_retention_days = 30;
     w.r.h.state.ops_live.store(std::sync::Arc::new(cfg));
+    // A removal ordered by an administrator: no removal date while it stands.
+    let (st, v) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
+            Some(json!({"confirm": "clock"})),
+        )
+        .await;
+    assert_eq!(st, 202, "{v}");
+    assert_eq!(v["files"]["removal_pending"], true, "{v}");
+    assert!(v["files"]["removal_at"].is_null(), "{v}");
+    // The runner refuses it for good: still none (the sweep skips a failed row), the failure is
+    // the administrators' to see.
+    let order = w.deletes().await[0]["order_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        w.result(&lv, &order, "refused", Some("label_mismatch"))
+            .await,
+        "applied"
+    );
+    assert!(w.cycle(&lv).await.failed.is_some());
+    let f = w.files(w.owner, &lv).await;
+    assert!(f["removal_at"].is_null(), "{f}");
+    assert_eq!(f["removal_failed"], "label_mismatch", "{f}");
     // In use: running has no removal date.
     let (run, _turn) = running(&w.r, "busy").await;
     let f = w.files(w.member, &run).await;
@@ -2220,6 +2261,7 @@ struct OrgWorld {
     other_admin: Uuid,
     personal_ws: Uuid,
     zed: Uuid,
+    zed_lv: Live,
     amy: Uuid,
     kim: Uuid,
     nil: Uuid,
@@ -2284,6 +2326,7 @@ async fn org_world() -> OrgWorld {
         other_admin,
         personal_ws,
         zed: zed.agent,
+        zed_lv: zed,
         amy: amy.agent,
         kim: kim.agent,
         nil,
@@ -2585,4 +2628,147 @@ async fn the_instance_computers_list_is_per_workspace_totals_without_names() {
         }
         assert_eq!(seen, order(&all), "sort {sort}");
     }
+}
+
+/// A cursor belongs to the sort (and filter) it came from: another one is refused with 400, on both
+/// routes; and a caller who may not read the list gets the gate's answer first, whatever the query.
+#[tokio::test]
+async fn a_cursor_from_another_sort_is_refused_and_the_gate_answers_first() {
+    let o = org_world().await;
+    let w = &o.w;
+    let org_uri = format!("/v1/orgs/{}/computers", w.r.org);
+    let (s, p) = w
+        .call(
+            w.org_admin,
+            Method::GET,
+            &format!("{org_uri}?sort=name&limit=1"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{p}");
+    let cur = p["next_cursor"].as_str().unwrap().to_owned();
+    for q in ["sort=last_used", "sort=name&has_files=true"] {
+        let (s, v) = w
+            .call(
+                w.org_admin,
+                Method::GET,
+                &format!("{org_uri}?{q}&cursor={cur}"),
+                None,
+            )
+            .await;
+        assert_eq!(s, 400, "{q}: {v}");
+    }
+    let (s, _) = w
+        .call(
+            w.org_admin,
+            Method::GET,
+            &format!("{org_uri}?sort=name&cursor={cur}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200);
+    // A member with a garbage cursor and limit still meets the gate first.
+    let (s, _) = w
+        .call(
+            w.member,
+            Method::GET,
+            &format!("{org_uri}?cursor=%21%21&limit=0"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 403);
+    let admin = "/v1/admin/computers";
+    let (_, p) = w
+        .call(
+            w.ia,
+            Method::GET,
+            &format!("{admin}?sort=computers&limit=1"),
+            None,
+        )
+        .await;
+    let cur = p["next_cursor"].as_str().unwrap().to_owned();
+    let (s, v) = w
+        .call(
+            w.ia,
+            Method::GET,
+            &format!("{admin}?sort=next_removal&cursor={cur}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 400, "{v}");
+    let (s, _) = w
+        .call(
+            w.member,
+            Method::GET,
+            &format!("{admin}?cursor=%21%21&limit=0"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 403);
+}
+
+/// The instance list's "oldest unused" order is the displayed one: a workspace whose oldest computer
+/// had its files removed sorts by the oldest computer that still has files.
+#[tokio::test]
+async fn the_oldest_unused_order_ignores_a_computer_whose_files_are_gone() {
+    let o = org_world().await;
+    let w = &o.w;
+    let other_ws: Uuid = sqlx::query_scalar("SELECT workspace_id FROM agents WHERE id = $1")
+        .bind(o.other)
+        .fetch_one(w.r.h.pool())
+        .await
+        .unwrap();
+    // `zed` (28 days, the oldest) has its files deleted by an administrator, through the route and
+    // the runner's result.
+    let (st, v) = w
+        .call(
+            w.owner,
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/delete-files", o.zed),
+            Some(json!({"confirm": "zed"})),
+        )
+        .await;
+    assert_eq!(st, 202, "{v}");
+    let order = w.deletes().await[0]["order_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        w.result(&o.zed_lv, &order, "deleted", None).await,
+        "applied"
+    );
+    let (s, v) = w
+        .call(
+            w.ia,
+            Method::GET,
+            "/v1/admin/computers?sort=oldest_unused",
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let ids: Vec<String> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["workspace"]["id"].as_str().unwrap().to_owned())
+        .collect();
+    // other (15 days), the main workspace (amy, 10 days, shown), the personal one (kim, 2 days).
+    assert_eq!(
+        ids,
+        [
+            other_ws.to_string(),
+            w.r.ws.to_string(),
+            o.personal_ws.to_string()
+        ],
+        "{v}"
+    );
+    let main = &v["items"][1];
+    assert_eq!(main["computers"], 1, "{main}");
+    assert!(
+        approx(
+            at(&main["oldest_last_used_at"]),
+            Utc::now() - Duration::days(10)
+        ),
+        "{main}"
+    );
 }

@@ -31,7 +31,8 @@ function removal(c: OrgComputer, retention: number): string {
   if (c.removal_at) return formatDay(c.removal_at);
   if (!c.has_files) return c.removed_at ? `Removed ${formatDay(c.removed_at)}` : "No files";
   if (retention === 0) return "Kept";
-  return state(c) === "On" ? "In use" : "—";
+  if (c.state === "on") return "In use";
+  return c.state === "starting" || c.state === "stopping" ? state(c) : "—";
 }
 
 function state(c: OrgComputer): string {

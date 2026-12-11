@@ -31,14 +31,17 @@ pub fn router() -> OpenApiRouter<AppState> {
 struct KeyCursor {
     k: String,
     id: Uuid,
+    /// The sort and filter the cursor belongs to: another one is refused.
+    q: String,
 }
 
-fn decode_cursor(cursor: Option<&str>) -> Result<Option<KeyCursor>, ApiError> {
+fn decode_cursor(cursor: Option<&str>, q: &str) -> Result<Option<KeyCursor>, ApiError> {
     let Some(c) = cursor else { return Ok(None) };
     URL_SAFE_NO_PAD
         .decode(c)
         .ok()
         .and_then(|b| serde_json::from_slice::<KeyCursor>(&b).ok())
+        .filter(|c| c.q == q)
         .map(Some)
         .ok_or_else(|| ApiError::invalid_field("Invalid cursor.", "/cursor", "malformed cursor"))
 }
@@ -46,6 +49,7 @@ fn decode_cursor(cursor: Option<&str>) -> Result<Option<KeyCursor>, ApiError> {
 fn next_cursor<T>(
     rows: &mut Vec<T>,
     limit: u32,
+    q: &str,
     key: impl Fn(&T) -> (String, Uuid),
 ) -> Option<String> {
     let limit = limit as usize;
@@ -54,7 +58,16 @@ fn next_cursor<T>(
     }
     rows.truncate(limit);
     let (k, id) = key(rows.last()?);
-    Some(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&KeyCursor { k, id }).unwrap_or_default()))
+    Some(
+        URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&KeyCursor {
+                k,
+                id,
+                q: q.to_owned(),
+            })
+            .unwrap_or_default(),
+        ),
+    )
 }
 
 fn retention_days(s: &AppState) -> i32 {
@@ -160,10 +173,11 @@ async fn list_org_computers(
     Path(org): Path<Uuid>,
     Query(q): Query<OrgComputersQuery>,
 ) -> Result<Json<OrgComputers>, ApiError> {
-    let p = Pagination::new(q.limit, None)?;
-    let cursor = decode_cursor(q.cursor.as_deref())?;
-    // The very gate of `GET /orgs/{org}/agents`.
+    // The very gate of `GET /orgs/{org}/agents`, before anything of the query is read.
     caller.org(&s, org).await?.require_admin()?;
+    let p = Pagination::new(q.limit, None)?;
+    let cq = format!("{:?}/{:?}", q.sort, q.has_files);
+    let cursor = decode_cursor(q.cursor.as_deref(), &cq)?;
     let sort = match q.sort {
         OrgComputersSort::LastUsed => repo::OrgComputerSort::LastUsed,
         OrgComputersSort::Removal => repo::OrgComputerSort::Removal,
@@ -179,7 +193,9 @@ async fn list_org_computers(
         p.fetch(),
     )
     .await?;
-    let next = next_cursor(&mut rows, p.limit, |r| (r.sort_key.clone(), r.agent_id));
+    let next = next_cursor(&mut rows, p.limit, &cq, |r| {
+        (r.sort_key.clone(), r.agent_id)
+    });
     let items = rows
         .into_iter()
         .map(|r| OrgComputer {
@@ -310,9 +326,11 @@ async fn admin_list_computers(
     State(s): State<AppState>,
     Query(q): Query<AdminComputersQuery>,
 ) -> Result<Json<AdminComputers>, ApiError> {
+    // `InstanceAdmin` above is the gate; the query is read after it.
     let p = Pagination::new(q.limit, None)?;
     debug_assert!(p.limit <= MAX_LIMIT);
-    let cursor = decode_cursor(q.cursor.as_deref())?;
+    let cq = format!("{:?}", q.sort);
+    let cursor = decode_cursor(q.cursor.as_deref(), &cq)?;
     let days = retention_days(&s);
     let sort = match q.sort {
         AdminComputersSort::OldestUnused => repo::WorkspaceComputersSort::OldestUnused,
@@ -327,7 +345,9 @@ async fn admin_list_computers(
         p.fetch(),
     )
     .await?;
-    let next = next_cursor(&mut rows, p.limit, |r| (r.sort_key.clone(), r.workspace_id));
+    let next = next_cursor(&mut rows, p.limit, &cq, |r| {
+        (r.sort_key.clone(), r.workspace_id)
+    });
     let totals = repo::computers_totals(&s.pool, days).await?;
     Ok(Json(AdminComputers {
         items: rows
