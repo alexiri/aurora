@@ -126,12 +126,62 @@ impl Clock {
     }
 }
 
-/// Measures `home`: `statfs` when it is a filesystem of its own, otherwise a walk.
+/// Undoes the octal escapes of a `mountinfo` path (`\040` is a space).
+fn unescape(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\'
+            && i + 3 < b.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 4], 8)
+        {
+            out.push(v);
+            i += 4;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Whether `statfs` of `home` says what the home holds, from the text of `/proc/self/mountinfo`:
+/// only when the mount at `home` is a whole filesystem (its root is `/`, a block-device volume) or
+/// a CephFS share (its `statfs` is the share's quota usage). A mount of a sub-folder of a bigger
+/// filesystem (a Podman volume's bind, a local-path or `hostPath` volume, an NFS subdirectory)
+/// would report the whole disk, and a home that is no mount point has no filesystem of its own.
+/// The last line for the mount point wins: later mounts shadow earlier ones.
+pub(crate) fn statfs_says_the_homes_size(mountinfo: &str, home: &str) -> bool {
+    let mut found = false;
+    for line in mountinfo.lines() {
+        let f: Vec<&str> = line.split(' ').collect();
+        // id parent major:minor root mount-point options [optional…] - fstype source super-options
+        let Some(dash) = f.iter().position(|x| *x == "-") else {
+            continue;
+        };
+        if dash < 6 || dash + 1 >= f.len() {
+            continue;
+        }
+        if unescape(f[4]) == home {
+            found = unescape(f[3]) == "/" || f[dash + 1] == "ceph";
+        }
+    }
+    found
+}
+
+/// Measures `home`: `statfs` when `statfs_says_the_homes_size`, otherwise a walk.
 pub fn measure(home: &Path, bounds: Bounds, measured_at: String) -> io::Result<HomeUsage> {
     let dir = open_root(home)?;
     let stat = rustix::fs::fstat(&dir)?;
     let parent = rustix::fs::statat(&dir, "..", AtFlags::empty())?;
-    if stat.st_dev != parent.st_dev {
+    // The same device as the parent: no mount of its own, no need to read the mount table.
+    let own = stat.st_dev != parent.st_dev && {
+        let real = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+        std::fs::read_to_string("/proc/self/mountinfo")
+            .is_ok_and(|m| statfs_says_the_homes_size(&m, &real.to_string_lossy()))
+    };
+    if own {
         let v = rustix::fs::fstatvfs(&dir)?;
         let unit = if v.f_frsize == 0 {
             v.f_bsize
@@ -482,6 +532,51 @@ mod tests {
                 assert!(u.used_bytes <= cap, "{} > {cap}", u.used_bytes);
             }
         }
+    }
+
+    fn mi(root: &str, mount: &str, fstype: &str) -> String {
+        format!("41 30 8:1 {root} {mount} rw,relatime shared:2 - {fstype} /dev/x rw\n")
+    }
+
+    /// The mount table decides: a sub-folder of a bigger filesystem is walked, never statfsed.
+    #[test]
+    fn only_a_whole_filesystem_or_a_cephfs_share_is_statfsed() {
+        let yes = statfs_says_the_homes_size;
+        // A block-device volume.
+        assert!(yes(&mi("/", "/workspace", "ext4"), "/workspace"));
+        // A CephFS (Manila) share: a sub-folder of the cluster, but its statfs is the quota.
+        assert!(yes(
+            &mi("/volumes/_nogroup/abc", "/workspace", "ceph"),
+            "/workspace"
+        ));
+        // A Podman volume's directory on the host disk, on ext4 and on xfs.
+        for t in ["ext4", "xfs"] {
+            let m = mi(
+                "/var/lib/containers/storage/volumes/x/_data",
+                "/workspace",
+                t,
+            );
+            assert!(!yes(&m, "/workspace"), "{t}");
+        }
+        // A local-path volume, and an NFS subdirectory.
+        let m = mi("/opt/local-path-provisioner/pvc-x", "/workspace", "ext4");
+        assert!(!yes(&m, "/workspace"));
+        assert!(!yes(
+            &mi("/export/home", "/workspace", "nfs4"),
+            "/workspace"
+        ));
+        // Not a mount point, or another one.
+        assert!(!yes("", "/workspace"));
+        assert!(!yes(&mi("/", "/other", "ext4"), "/workspace"));
+        assert!(!yes(&mi("/", "/workspace/sub", "ext4"), "/workspace"));
+        // The last line for the mount point wins.
+        let shadow = mi("/", "/workspace", "ext4") + &mi("/a/b", "/workspace", "ext4");
+        assert!(!yes(&shadow, "/workspace"));
+        let shadow = mi("/a/b", "/workspace", "ext4") + &mi("/", "/workspace", "ext4");
+        assert!(yes(&shadow, "/workspace"));
+        // Escaped spaces, and lines without the separator are ignored.
+        assert!(yes(&mi("/", "/my\\040home", "ext4"), "/my home"));
+        assert!(!yes("41 30 8:1 / /workspace rw junk\n", "/workspace"));
     }
 
     #[test]
