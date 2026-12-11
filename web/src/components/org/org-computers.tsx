@@ -9,12 +9,14 @@ import { ResponsiveTable } from "@/components/ui/responsive-table";
 import { Segmented } from "@/components/ui/segmented";
 import { useOrgComputers, type OrgComputer, type OrgComputersSort } from "@/lib/api/computers";
 import { useWorkspaces } from "@/lib/api/queries";
+import { sizeCell } from "@/lib/computer-size";
 import { formatAge, formatDay } from "@/lib/format-date";
 import { orgRoutes } from "@/lib/routes";
 
 const SORTS: { value: OrgComputersSort; label: string }[] = [
   { value: "last_used", label: "Longest unused" },
   { value: "removal", label: "Next removal" },
+  { value: "size", label: "Largest" },
   { value: "name", label: "Name" },
 ];
 
@@ -93,8 +95,16 @@ export function OrgComputers({ orgId, orgSlug }: { orgId: string; orgSlug: strin
               },
               { key: "computer", header: "Computer", cell: (c) => state(c) },
               { key: "used", header: "Last used", cell: (c) => (c.last_used_at ? <span title={formatDay(c.last_used_at)}>{lastUsed(c)}</span> : "Never") },
+              {
+                key: "size",
+                header: "Size",
+                cell: (c) => (
+                  <span title={c.used_measured_at ? `Measured ${formatDay(c.used_measured_at)}` : undefined}>
+                    {c.has_files ? sizeCell(c.used_bytes, c.used_complete) : "—"}
+                  </span>
+                ),
+              },
               { key: "removal", header: "Files removed on", cell: (c) => removal(c, days) },
-              // The Size column (the files' size) joins here when the API sends it (FIX-376).
             ]}
           />
         </>

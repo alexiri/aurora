@@ -3558,7 +3558,8 @@
               "enum": [
                 "oldest_unused",
                 "next_removal",
-                "computers"
+                "computers",
+                "size"
               ]
             }
           }
@@ -33973,7 +33974,8 @@
               "enum": [
                 "last_used",
                 "removal",
-                "name"
+                "name",
+                "size"
               ]
             }
           },
@@ -52203,13 +52205,19 @@
           "workspace",
           "computers",
           "running",
-          "removals_this_week"
+          "removals_this_week",
+          "measured"
         ],
         "properties": {
           "computers": {
             "type": "integer",
             "format": "int64",
             "description": "Computers with saved files."
+          },
+          "measured": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of `computers` have a measured size."
           },
           "next_removal_at": {
             "type": [
@@ -52238,6 +52246,15 @@
             "format": "int64",
             "description": "Computers in use now."
           },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "(FIX-376, D-597) The sum of the sizes of the computers that were measured (display only);\n`null` when none was.",
+            "minimum": 0
+          },
           "workspace": {
             "$ref": "#/components/schemas/AdminComputersWorkspace"
           }
@@ -52248,12 +52265,18 @@
         "required": [
           "computers",
           "running",
-          "removals_this_week"
+          "removals_this_week",
+          "measured"
         ],
         "properties": {
           "computers": {
             "type": "integer",
             "format": "int64"
+          },
+          "measured": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of `computers` have a measured size."
           },
           "removals_this_week": {
             "type": "integer",
@@ -52262,6 +52285,15 @@
           "running": {
             "type": "integer",
             "format": "int64"
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The sum of every measured computer's size; `null` when none was measured.",
+            "minimum": 0
           }
         }
       },
@@ -69324,11 +69356,20 @@
           "paused",
           "has_files",
           "removal_notice_sent",
-          "removal_pending"
+          "removal_pending",
+          "used_complete"
         ],
         "properties": {
           "agent": {
             "$ref": "#/components/schemas/OrgComputerAgent"
+          },
+          "capacity_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           },
           "has_files": {
             "type": "boolean"
@@ -69372,6 +69413,26 @@
           "state": {
             "type": "string",
             "description": "The computer word: `off` | `starting` | `on` | `stopping` | `failed`."
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "(FIX-376, D-597) What the files take as the computer's supervisor measured it (display\nonly); `null` before the first measurement and after a removal.",
+            "minimum": 0
+          },
+          "used_complete": {
+            "type": "boolean",
+            "description": "`false`: `used_bytes` is a lower bound."
+          },
+          "used_measured_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           },
           "workspace": {
             "$ref": "#/components/schemas/OrgComputerWorkspace"
@@ -81003,9 +81064,19 @@
         "required": [
           "removal_pending",
           "retention_days",
-          "has_files"
+          "has_files",
+          "used_complete"
         ],
         "properties": {
+          "capacity_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The size of the filesystem when it could be read (a volume or a CephFS share), else `null`.",
+            "minimum": 0
+          },
           "has_files": {
             "type": "boolean",
             "description": "(FIX-375, D-596, C-1278 (2)) The computer has files saved (a removal clears this)."
@@ -81087,6 +81158,27 @@
             "format": "int32",
             "description": "The instance's retention in days; `0` = idle files are never removed.",
             "minimum": 0
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "(FIX-376, D-597) What the files take, as the computer's own supervisor measured it; `null`\nbefore the first measurement and after a removal. For display only: never a limit.",
+            "minimum": 0
+          },
+          "used_complete": {
+            "type": "boolean",
+            "description": "`false`: the measurement stopped early, `used_bytes` is a lower bound."
+          },
+          "used_measured_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the size was measured; `null` when it was not."
           }
         }
       },

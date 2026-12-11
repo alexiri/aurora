@@ -10,6 +10,7 @@ import { Section } from "@/components/ui/section";
 import { TypeToConfirm } from "@/components/ui/type-to-confirm";
 import { chatApi, useDeleteFiles, useKeepFiles, useWithdrawDeleteFiles } from "@/lib/api/conversations";
 import type { SandboxFiles } from "@/lib/api/conversations";
+import { sizeWords } from "@/lib/computer-size";
 import { formatAge } from "@/lib/format-date";
 
 /** "5 December 2026": the date in words, from an ISO timestamp. */
@@ -43,9 +44,21 @@ export function ComputerFilesFacts({ files, running }: { files: SandboxFiles | u
   } else {
     text = `${last} If it isn't used again, its files will be removed on ${dateWords(files.removal_at)}.`.trim();
   }
+  // (FIX-376) The size, where there are files; its age on hover and after it. Display only.
+  const size =
+    files.has_files || running ? (
+      <>
+        {" "}
+        <span data-testid="computer-files-size" title={files.used_measured_at ? `Measured ${dateWords(files.used_measured_at)}` : undefined}>
+          {sizeWords(files.used_bytes, files.capacity_bytes, files.used_complete)}
+          {files.used_measured_at ? ` (measured ${formatAge(files.used_measured_at)})` : ""}.
+        </span>
+      </>
+    ) : null;
   return (
     <p className="text-sm text-ink-2" data-testid="computer-files-facts">
       <span className="font-medium text-ink">Files</span> · {text}
+      {size}
     </p>
   );
 }

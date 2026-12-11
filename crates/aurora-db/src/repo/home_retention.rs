@@ -633,7 +633,18 @@ pub struct FilesRow {
     pub last_used_at: Option<DateTime<Utc>>,
     /// (FIX-375) [`files_removal_at`].
     pub removal_at: Option<DateTime<Utc>>,
+    /// (FIX-376, D-597) What the supervisor measured; all `None` before the first measurement and
+    /// after a removal. Display only.
+    pub used_bytes: Option<i64>,
+    pub capacity_bytes: Option<i64>,
+    pub used_complete: Option<bool>,
+    pub used_measured_at: Option<DateTime<Utc>>,
 }
+
+/// (FIX-376) The measured size of the files, as the four columns the views read.
+pub(crate) const USAGE_COLUMNS: &str = "s.home_used_bytes AS used_bytes,
+                s.home_capacity_bytes AS capacity_bytes, s.home_used_complete AS used_complete,
+                s.home_used_measured_at AS used_measured_at";
 
 /// `days` is the instance's retention (`0` = off).
 pub async fn files_of<'e, E: PgExecutor<'e>>(
@@ -652,7 +663,7 @@ pub async fn files_of<'e, E: PgExecutor<'e>>(
                 s.home_deleted_idle_days AS deleted_idle_days,
                 (SELECT u.display_name FROM users u WHERE u.id = s.home_deleted_by) AS deleted_by_name,
                 {HAS_FILES} AS has_files, {FILES_LAST_USED_AT} AS last_used_at,
-                {removal} AS removal_at
+                {removal} AS removal_at, {USAGE_COLUMNS}
          FROM sandboxes s WHERE s.agent_id = $1",
         removal = files_removal_at("$2")
     )))
@@ -684,6 +695,10 @@ pub struct OrgComputerRow {
     pub removal_notice_sent: bool,
     pub removal_pending: bool,
     pub removed_at: Option<DateTime<Utc>>,
+    pub used_bytes: Option<i64>,
+    pub capacity_bytes: Option<i64>,
+    pub used_complete: Option<bool>,
+    pub used_measured_at: Option<DateTime<Utc>>,
     pub sort_key: String,
 }
 
@@ -693,6 +708,8 @@ pub enum OrgComputerSort {
     LastUsed,
     Removal,
     Name,
+    /// Largest measured size first; unmeasured last.
+    Size,
 }
 
 /// A time as a fixed-width text key (microseconds since the epoch, zero-padded); `none` sorts
@@ -718,6 +735,12 @@ pub async fn org_computers<'e, E: PgExecutor<'e>>(
         OrgComputerSort::LastUsed => time_key(FILES_LAST_USED_AT),
         OrgComputerSort::Removal => time_key(&files_removal_sort_at("$2")),
         OrgComputerSort::Name => "lower(a.name)".to_owned(),
+        // Descending as ascending text: the distance from the largest value; none sorts last.
+        OrgComputerSort::Size => {
+            "COALESCE(lpad((9223372036854775807 - s.home_used_bytes)::text, 20, '0'),
+                  '99999999999999999999')"
+                .to_owned()
+        }
     };
     let (k, id) = after.map_or((None, None), |(k, i)| (Some(k), Some(i)));
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -734,6 +757,7 @@ pub async fn org_computers<'e, E: PgExecutor<'e>>(
                   (s.home_delete_requested_at IS NOT NULL) AS removal_pending,
                   CASE WHEN s.running_at IS NULL OR s.running_at < s.home_deleted_at
                        THEN s.home_deleted_at END AS removed_at,
+                  {USAGE_COLUMNS},
                   ({key}) AS sort_key
              FROM agents a
              JOIN sandboxes s ON s.agent_id = a.id
@@ -774,6 +798,10 @@ pub struct WorkspaceComputersRow {
     pub oldest_last_used_at: Option<DateTime<Utc>>,
     pub next_removal_at: Option<DateTime<Utc>>,
     pub removals_this_week: i64,
+    /// (FIX-376) The sum of the measured computers' sizes (`None` when none is measured), and how
+    /// many of `computers` are measured.
+    pub used_bytes: Option<i64>,
+    pub measured: i64,
     pub sort_key: String,
 }
 
@@ -783,6 +811,8 @@ pub enum WorkspaceComputersSort {
     OldestUnused,
     NextRemoval,
     Computers,
+    /// Largest measured total first; workspaces without a measurement last.
+    Size,
 }
 
 /// The whole instance, for the totals line.
@@ -791,6 +821,9 @@ pub struct ComputersTotals {
     pub computers: i64,
     pub running: i64,
     pub removals_this_week: i64,
+    /// (FIX-376) The sum of every measured computer's size, and how many are measured.
+    pub used_bytes: Option<i64>,
+    pub measured: i64,
 }
 
 /// A page of workspaces with at least one hosted sandbox. One aggregate with `GROUP BY`; no
@@ -810,6 +843,11 @@ pub async fn workspace_computers<'e, E: PgExecutor<'e>>(
         WorkspaceComputersSort::Computers => {
             "lpad((1000000000 - count(*) FILTER (WHERE g.has_files))::text, 12, '0')".to_owned()
         }
+        WorkspaceComputersSort::Size => "CASE WHEN count(*) FILTER (WHERE g.has_files AND g.used_bytes IS NOT NULL) = 0
+                  THEN '99999999999999999999'
+                  ELSE lpad((9999999999999999999::numeric
+                       - least(sum(g.used_bytes) FILTER (WHERE g.has_files), 9999999999999999999::numeric))::text, 20, '0') END"
+            .to_owned(),
     };
     let (k, id) = after.map_or((None, None), |(k, i)| (Some(k), Some(i)));
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -825,6 +863,10 @@ pub async fn workspace_computers<'e, E: PgExecutor<'e>>(
                   min(g.removal_at) AS next_removal_at,
                   count(*) FILTER (WHERE g.removal_at <= now() + interval '7 days')
                       AS removals_this_week,
+                  CASE WHEN count(*) FILTER (WHERE g.has_files AND g.used_bytes IS NOT NULL) = 0 THEN NULL
+                     ELSE least(sum(g.used_bytes) FILTER (WHERE g.has_files), 9223372036854775807::numeric)::bigint END
+                      AS used_bytes,
+                  count(*) FILTER (WHERE g.has_files AND g.used_bytes IS NOT NULL) AS measured,
                   ({key}) AS sort_key
              FROM ({inner}) g
              JOIN workspaces w ON w.id = g.workspace_id
@@ -848,7 +890,7 @@ fn workspace_inner() -> String {
     format!(
         "SELECT a.workspace_id, {HAS_FILES} AS has_files, ({IN_USE}) AS in_use,
                 {FILES_LAST_USED_AT} AS last_used_at, {removal} AS removal_at,
-                {sort_at} AS removal_sort_at
+                {sort_at} AS removal_sort_at, s.home_used_bytes AS used_bytes
            FROM sandboxes s JOIN agents a ON a.id = s.agent_id WHERE a.kind = 'hosted'",
         removal = files_removal_at("$1"),
         sort_at = files_removal_sort_at("$1")
@@ -864,7 +906,11 @@ pub async fn computers_totals<'e, E: PgExecutor<'e>>(
         "SELECT count(*) FILTER (WHERE g.has_files) AS computers,
                 count(*) FILTER (WHERE g.in_use) AS running,
                 count(*) FILTER (WHERE g.removal_at <= now() + interval '7 days')
-                    AS removals_this_week
+                    AS removals_this_week,
+                CASE WHEN count(*) FILTER (WHERE g.has_files AND g.used_bytes IS NOT NULL) = 0 THEN NULL
+                     ELSE least(sum(g.used_bytes) FILTER (WHERE g.has_files), 9223372036854775807::numeric)::bigint END
+                    AS used_bytes,
+                count(*) FILTER (WHERE g.has_files AND g.used_bytes IS NOT NULL) AS measured
            FROM ({}) g",
         workspace_inner()
     )))

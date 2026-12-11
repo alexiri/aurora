@@ -206,6 +206,17 @@ ran records nothing, and any runner may take the next one. Each boot that runs
 may have moved, so the old place is not kept). A Kubernetes runner that registers
 with a location fills it in for the homes it holds that have none.
 
+**How much a home takes** (FIX-376, D-597, C-1279) is measured by the supervisor, inside the sandbox, the one place that sees a home
+the same way on every backend: `statfs` when the home is a whole filesystem of its own (a block volume) or a CephFS share (decided from
+`/proc/self/mountinfo`: the mount's root is `/`, or its type is `ceph`), otherwise a bounded walk of the home (blocks, hard links once,
+never following a symlink, never crossing a mount, run at low CPU priority, at most 5 minutes and 2 million entries; cut short = `complete:
+false`, a lower bound). A Podman volume's bind, a local-path or `hostPath` volume and an NFS subdirectory are walked, because their `statfs`
+is the whole disk. When: 2 minutes after the first home sync of a boot, every 30 minutes while it runs, and once after a turn when the last
+measurement is older than 15 minutes; never in a turn's first minute; one at a time. It is reported as `home.usage` through the runner,
+stored per sandbox for the current boot only (at most one per 5 minutes), and cleared by a removal. **Not for enforcement:** the supervisor
+runs as the agent's uid, so the agent can change what it reports; the number is for people to look at, and any later limit must measure from
+the runner.
+
 **Who may claim a sandbox with a recorded home** (the start arm, on top of the
 `runner_id` binding): a runner of the same backend and
 

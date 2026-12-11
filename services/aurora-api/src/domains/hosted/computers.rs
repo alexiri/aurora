@@ -87,6 +87,8 @@ pub enum OrgComputersSort {
     Removal,
     /// By agent name.
     Name,
+    /// Largest measured size first; a computer without a measurement last.
+    Size,
 }
 
 #[derive(Deserialize, IntoParams, Debug)]
@@ -140,6 +142,13 @@ pub struct OrgComputer {
     pub removal_pending: bool,
     /// When the files were last removed, until the next start.
     pub removed_at: Option<DateTime<Utc>>,
+    /// (FIX-376, D-597) What the files take as the computer's supervisor measured it (display
+    /// only); `null` before the first measurement and after a removal.
+    pub used_bytes: Option<u64>,
+    pub capacity_bytes: Option<u64>,
+    /// `false`: `used_bytes` is a lower bound.
+    pub used_complete: bool,
+    pub used_measured_at: Option<DateTime<Utc>>,
 }
 
 /// A page of [`OrgComputer`] with the instance's retention (every person already sees it on their
@@ -182,6 +191,7 @@ async fn list_org_computers(
         OrgComputersSort::LastUsed => repo::OrgComputerSort::LastUsed,
         OrgComputersSort::Removal => repo::OrgComputerSort::Removal,
         OrgComputersSort::Name => repo::OrgComputerSort::Name,
+        OrgComputersSort::Size => repo::OrgComputerSort::Size,
     };
     let mut rows = repo::org_computers(
         &s.pool,
@@ -223,6 +233,10 @@ async fn list_org_computers(
             removal_notice_sent: r.removal_notice_sent,
             removal_pending: r.removal_pending,
             removed_at: r.removed_at,
+            used_bytes: r.used_bytes.map(super::home_retention::non_negative),
+            capacity_bytes: r.capacity_bytes.map(super::home_retention::non_negative),
+            used_complete: r.used_complete.unwrap_or(true),
+            used_measured_at: r.used_measured_at,
         })
         .collect();
     Ok(Json(OrgComputers {
@@ -245,6 +259,8 @@ pub enum AdminComputersSort {
     NextRemoval,
     /// The most computers with files first.
     Computers,
+    /// The largest measured total first; a workspace without a measurement last.
+    Size,
 }
 
 #[derive(Deserialize, IntoParams, Debug)]
@@ -288,6 +304,11 @@ pub struct AdminComputersRow {
     pub next_removal_at: Option<DateTime<Utc>>,
     /// Computers whose files go within 7 days.
     pub removals_this_week: i64,
+    /// (FIX-376, D-597) The sum of the sizes of the computers that were measured (display only);
+    /// `null` when none was.
+    pub used_bytes: Option<u64>,
+    /// How many of `computers` have a measured size.
+    pub measured: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -295,6 +316,10 @@ pub struct AdminComputersTotals {
     pub computers: i64,
     pub running: i64,
     pub removals_this_week: i64,
+    /// The sum of every measured computer's size; `null` when none was measured.
+    pub used_bytes: Option<u64>,
+    /// How many of `computers` have a measured size.
+    pub measured: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -336,6 +361,7 @@ async fn admin_list_computers(
         AdminComputersSort::OldestUnused => repo::WorkspaceComputersSort::OldestUnused,
         AdminComputersSort::NextRemoval => repo::WorkspaceComputersSort::NextRemoval,
         AdminComputersSort::Computers => repo::WorkspaceComputersSort::Computers,
+        AdminComputersSort::Size => repo::WorkspaceComputersSort::Size,
     };
     let mut rows = repo::workspace_computers(
         &s.pool,
@@ -369,6 +395,8 @@ async fn admin_list_computers(
                 oldest_last_used_at: r.oldest_last_used_at,
                 next_removal_at: r.next_removal_at,
                 removals_this_week: r.removals_this_week,
+                used_bytes: r.used_bytes.map(super::home_retention::non_negative),
+                measured: r.measured,
             })
             .collect(),
         next_cursor: next,
@@ -376,6 +404,8 @@ async fn admin_list_computers(
             computers: totals.computers,
             running: totals.running,
             removals_this_week: totals.removals_this_week,
+            used_bytes: totals.used_bytes.map(super::home_retention::non_negative),
+            measured: totals.measured,
         },
         retention_days: s.ops().hosted.home_idle_retention_days,
     }))

@@ -26,7 +26,8 @@ const item = (handle: string, over: Record<string, unknown> = {}, ws: Record<str
   agent: { id: `id-${handle}`, name: handle.toUpperCase(), handle },
   workspace: { id: "w1", slug: "ops", name: "Ops", personal_of: null, ...ws },
   state: "off", paused: false, has_files: true, last_used_at: "2026-12-03T10:00:00Z", removal_at: "2027-01-02T10:00:00Z",
-  removal_notice_sent: false, removal_pending: false, removed_at: null, ...over,
+  removal_notice_sent: false, removal_pending: false, removed_at: null,
+  used_bytes: null, capacity_bytes: null, used_complete: true, used_measured_at: null, ...over,
 });
 const page = (items: unknown[], retention_days = 30) => ({ items, next_cursor: null, retention_days });
 const workspaces = (rows: { id: string; my_role: string | null }[]) => ({ items: rows.map((r) => ({ slug: r.id, name: r.id, ...r })), next_cursor: null });
@@ -58,6 +59,31 @@ describe("Organization › Agents › Computers", () => {
     expect(kim.textContent).toContain("No files");
     // No actions here: Keep files and Delete files now stay on the agent's page.
     expect(screen.queryByRole("button", { name: /keep|delete/i })).toBeNull();
+  });
+
+  it("shows each computer's size: measured, at least, not measured, and none without files; sorts by size on the server", async () => {
+    const seen: string[] = [];
+    mockFetch({
+      "GET /v1/orgs/o1/computers": (req) => {
+        seen.push(new URL(req.url).searchParams.get("sort") ?? "");
+        return json(200, page([
+          item("big", { used_bytes: 5 * 1024 ** 3, capacity_bytes: 10 * 1024 ** 3, used_measured_at: "2026-12-10T10:00:00Z" }),
+          item("cut", { used_bytes: 3 * 1024 ** 2, used_complete: false }),
+          item("new"),
+          item("gone", { has_files: false, last_used_at: null, removal_at: null }),
+        ]));
+      },
+      "GET /v1/orgs/o1/workspaces": () => json(200, workspaces([{ id: "w1", my_role: "owner" }])),
+    });
+    mount(<OrgComputers orgId="o1" orgSlug="acme" />);
+    const body = (await screen.findAllByRole("row")).slice(1).map((r) => r.textContent ?? "");
+    expect(body[0]).toContain("5.0 GiB");
+    expect(body[1]).toContain("At least 3.0 MiB");
+    expect(body[2]).toContain("Not measured");
+    expect(body[3]).not.toContain("Not measured");
+    expect(screen.getByRole("columnheader", { name: "Size" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Largest" }));
+    await waitFor(() => expect(seen).toEqual(["last_used", "size"]));
   });
 
   it("shows the computer word for a computer that is starting or stopping where no removal date applies", async () => {
@@ -106,15 +132,35 @@ describe("Administration › Computers › Saved files", () => {
   const row = (org: string, ws: string, over: Record<string, unknown> = {}, wsOver: Record<string, unknown> = {}) => ({
     org: { id: `o-${org}`, slug: org, name: org.toUpperCase() },
     workspace: { id: `w-${ws}`, slug: ws, name: ws, personal: false, ...wsOver },
-    computers: 2, running: 1, oldest_last_used_at: "2026-11-01T10:00:00Z", next_removal_at: "2026-12-18T10:00:00Z", removals_this_week: 1, ...over,
+    computers: 2, running: 1, oldest_last_used_at: "2026-11-01T10:00:00Z", next_removal_at: "2026-12-18T10:00:00Z", removals_this_week: 1,
+    used_bytes: null, measured: 0, ...over,
   });
+
+  it("shows the sizes: a sum, 'N of M measured' when not all are, and not measured when none is", async () => {
+    mockFetch({
+      "GET /v1/admin/computers": () =>
+        json(200, {
+          items: [row("acme", "ops", { used_bytes: 7 * 1024 ** 3, measured: 2 }), row("acme", "p2", { used_bytes: 1024 ** 3, measured: 1 }), row("acme", "p3")],
+          next_cursor: null, retention_days: 30, totals: { computers: 6, running: 2, removals_this_week: 2, used_bytes: 8 * 1024 ** 3, measured: 3 },
+        }),
+    });
+    mount(<SavedFiles />);
+    const totals = await screen.findByTestId("admin-computers-totals");
+    expect(totals.textContent).toContain("8.0 GiB saved (3 of 6 measured)");
+    const table = screen.getByTestId("admin-computers").textContent ?? "";
+    expect(table).toContain("7.0 GiB");
+    expect(table).toContain("1.0 GiB (1 of 2 measured)");
+    expect(table).toContain("Not measured");
+    expect(screen.getByRole("columnheader", { name: "Size" })).toBeTruthy();
+  });
+
 
   it("shows the totals and one row per workspace, each organization linking to its page, with no agent or person", async () => {
     mockFetch({
       "GET /v1/admin/computers": () =>
         json(200, {
           items: [row("acme", "ops"), row("acme", "p1", {}, { name: "Personal workspace", personal: true })],
-          next_cursor: null, retention_days: 30, totals: { computers: 4, running: 2, removals_this_week: 2 },
+          next_cursor: null, retention_days: 30, totals: { computers: 4, running: 2, removals_this_week: 2, used_bytes: null, measured: 0 },
         }),
     });
     mount(<SavedFiles />);
@@ -135,7 +181,7 @@ describe("Administration › Computers › Saved files", () => {
     mockFetch({
       "GET /v1/admin/computers": (req) => {
         seen.push(new URL(req.url).searchParams.get("sort") ?? "");
-        return json(200, { items: seen.length < 3 ? [row("acme", "ops")] : [], next_cursor: null, retention_days: 0, totals: { computers: 0, running: 0, removals_this_week: 0 } });
+        return json(200, { items: seen.length < 3 ? [row("acme", "ops")] : [], next_cursor: null, retention_days: 0, totals: { computers: 0, running: 0, removals_this_week: 0, used_bytes: null, measured: 0 } });
       },
     });
     mount(<SavedFiles />);

@@ -198,6 +198,11 @@ async fn mail_notice(
     Ok(())
 }
 
+/// A stored size as the unsigned number the API shows (the column is a `bigint` clamped at 0).
+pub(super) fn non_negative(v: i64) -> u64 {
+    u64::try_from(v).unwrap_or(0)
+}
+
 /// `SandboxView.files` for `agent` (C-1277 (10)): what is due, ordered, failed or done. The
 /// failure is for people who administer the agent only; `administers` says whether the caller does.
 pub async fn files_view(
@@ -233,6 +238,10 @@ pub async fn files_view(
         has_files: r.has_files,
         last_used_at: r.last_used_at,
         removal_at: r.removal_at,
+        used_bytes: r.used_bytes.map(non_negative),
+        capacity_bytes: r.capacity_bytes.map(non_negative),
+        used_complete: r.used_complete.unwrap_or(true),
+        used_measured_at: r.used_measured_at,
     })
 }
 

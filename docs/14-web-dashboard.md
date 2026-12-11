@@ -795,16 +795,19 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       sees the tab, above the administrators' Delete files now: with files and retention on, "Last used <date> (<age>). If it isn't used
       again, its files will be removed on <date>."; retention 0, "Last used <date> (<age>). Files are kept until someone deletes them.";
       while the computer runs, "In use now."; with no files, "Nothing saved yet: its computer hasn't run." or, after a removal, the removed
-      line. The dates are `files.last_used_at` and `files.removal_at`; the page computes none.
+      line. The dates are `files.last_used_at` and `files.removal_at`; the page computes none. (FIX-376, D-597) The line ends with the size (test id
+      `computer-files-size`), where there are files or the computer runs: "About 2.3 GiB of 10.0 GiB (measured 2 days ago).", "At least 2.3 GiB"
+      when the measurement stopped early (`used_complete: false`), "Not measured yet" when `used_bytes` is null (also right after a removal and the
+      next start); the date of the measurement on hover. Bytes through the shared `formatBytes`; the numbers are display only.
     - **Organization › Agents › Computers** (FIX-375, D-596, C-1278 (3); test ids `org-computers`, `org-computers-row`, `org-computers-header`;
       owners and admins, `GET /v1/orgs/{org}/computers`): a table, stacked cards at 390 px, one row per hosted agent of the organization,
       personal workspaces included: Agent (a link only when the viewer belongs to its workspace), Workspace ("Bob Builder (personal)"),
-      Computer, Last used, Files removed on; a sort control (Longest unused, Next removal, Name); an empty state; the header line "Removal
+      Computer, Last used, Size (FIX-376: "5.0 GiB", "At least 3.0 MiB", "Not measured", "—" without files), Files removed on; a sort control (Longest unused, Next removal, Largest, Name); an empty state; the header line "Removal
       after <N> days unused, set by the administrators of this installation." ("Files are never removed for being unused." at 0). No actions:
-      Keep files and Delete files now stay on the agent's page. A Size column joins with FIX-376.
+      Keep files and Delete files now stay on the agent's page.
     - **Administration › Health & runners › Computers › Saved files** (FIX-375, D-596, C-1278 (4); test ids `admin-computers`,
       `admin-computers-row`, `admin-computers-totals`; `GET /v1/admin/computers`): the instance totals line, then a table of workspaces
-      (Organization linking to its Administration page, Workspace, Computers, In use, Oldest unused, Next removal) with a sort control.
+      (Organization linking to its Administration page, Workspace, Computers, In use, Oldest unused, Next removal, Size) with a sort control (Longest unused, Next removal, Most computers, Largest). FIX-376: the totals line adds "<size> saved (N of M measured)" and a row's Size is the sum of its measured computers with "(N of M measured)" when not all are, "Not measured" when none is.
       No agent and no person is named ("Personal workspace" for a person's own). The "Unused computers" setting follows it.
     - **Details** (D-412, SEC-141): a member reads "Dani's computer / Started 23:55 · running" and nothing else; the raw phase is a
       secondary line at Expert (`computer.phase`); an **Admin only** heading holds the collapsed Technical details (image, runner, state,
