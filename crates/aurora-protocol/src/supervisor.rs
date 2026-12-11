@@ -16,11 +16,11 @@ use crate::common::{
 };
 use crate::runner::{
     Code, ExecEof, ExecExit, ExecOpen, ExecOpened, ExecRefused, GateResult, HomeSync, HomeSynced,
-    MemoryWrite, PortsState, PreviewStartFrame, ProcessStates, PtyClose, PtyCredit, PtyOpen,
-    PtyOpened, PtyRefused, PtyResize, SandboxStatus, SendNowResult, SessionPurge, SessionPurged,
-    SessionRelease, SessionReleased, SessionReport, SteerResult, StreamClose, StreamCredit,
-    StreamOpen, StreamOpened, StreamRefused, SupervisorReady, TurnDeliver, TurnEvent, TurnEvents,
-    TurnMessage, TurnNotice, TurnRef, TurnResult, WatchArm, WatchFired,
+    HomeUsage, MemoryWrite, PortsState, PreviewStartFrame, ProcessStates, PtyClose, PtyCredit,
+    PtyOpen, PtyOpened, PtyRefused, PtyResize, SandboxStatus, SendNowResult, SessionPurge,
+    SessionPurged, SessionRelease, SessionReleased, SessionReport, SteerResult, StreamClose,
+    StreamCredit, StreamOpen, StreamOpened, StreamRefused, SupervisorReady, TurnDeliver, TurnEvent,
+    TurnEvents, TurnMessage, TurnNotice, TurnRef, TurnResult, WatchArm, WatchFired,
 };
 use crate::tools::{ToolCallBody, ToolError, ToolResult};
 
@@ -222,6 +222,8 @@ tagged_open! {
     pub enum SupervisorToRunner, mode = Adjacent, tag = "kind" {
         Ready(SupervisorReady) = "ready",
         HomeSynced(HomeSynced) = "home.synced",
+        // (FIX-376, D-597) An older runner drops this kind as unknown.
+        HomeUsage(HomeUsage) = "home.usage",
         TurnStarted(TurnRef) = "turn.started",
         TurnEvent(TurnEvent) = "turn.event",
         // (FIX-253, part B) What the idle harness child did after the turn: anchored on the turn

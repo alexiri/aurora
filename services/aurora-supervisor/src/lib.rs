@@ -16,6 +16,7 @@ pub mod harness;
 pub mod harness_env;
 pub mod harvest;
 pub mod home;
+pub mod home_usage;
 pub mod inbox;
 pub mod instructions;
 pub mod links;

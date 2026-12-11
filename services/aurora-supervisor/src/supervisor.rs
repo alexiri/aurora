@@ -66,6 +66,9 @@ pub struct SupervisorConfig {
     pub harness_env: Option<Arc<crate::harness_env::HarnessEnv>>,
     /// (P6-MIX-2, C-1212) What each session's model router is started with: the boot CA.
     pub router: crate::router::RouterSettings,
+    /// (FIX-376, D-597) When the size of the home is measured, and what stops a walk of it.
+    pub home_usage: crate::home_usage::Schedule,
+    pub home_usage_bounds: crate::home_usage::Bounds,
 }
 
 impl SupervisorConfig {
@@ -90,6 +93,8 @@ impl SupervisorConfig {
             process: ProcessConfig::new(PathBuf::from("/workspace")),
             pg: None,
             harness_env: None,
+            home_usage: crate::home_usage::Schedule::default(),
+            home_usage_bounds: crate::home_usage::Bounds::default(),
         }
     }
 }
@@ -226,7 +231,13 @@ pub struct Supervisor {
     /// (FIX-258) Conversations whose release task died: nothing can say any more that all of
     /// theirs ended, so they are not told unasked until a request was answered `ok: true`.
     lost_releases: HashSet<Uuid>,
+    /// (FIX-376, D-597) When the size of the home is next measured, and the measurement running.
+    usage_clock: crate::home_usage::Clock,
+    usage_job: Option<tokio::task::JoinHandle<Option<aurora_protocol::runner::HomeUsage>>>,
 }
+
+/// How often the supervisor looks whether a measurement of the home is due.
+const USAGE_TICK: Duration = Duration::from_secs(15);
 
 /// How often the supervisor looks whether an unfinished release has finished.
 const LATE_RELEASE_TICK: Duration = Duration::from_millis(250);
@@ -389,6 +400,8 @@ impl Supervisor {
             unreleased: Vec::new(),
             owes_released: HashSet::new(),
             lost_releases: HashSet::new(),
+            usage_clock: crate::home_usage::Clock::default(),
+            usage_job: None,
         }
     }
 
@@ -477,8 +490,13 @@ impl Supervisor {
         // Its own interval: it keeps its beat however busy the other arms are.
         let mut late_tick = interval(LATE_RELEASE_TICK);
         late_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut usage_tick = interval(self.cfg.home_usage.tick.unwrap_or(USAGE_TICK));
+        usage_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
+                _ = usage_tick.tick() => {
+                    self.home_usage_poll().await;
+                }
                 _ = late_tick.tick(), if !self.owes_released.is_empty() => {
                     self.acknowledge_late_releases().await;
                 }
@@ -508,6 +526,27 @@ impl Supervisor {
     fn finish_turn(&mut self, turn_id: Uuid) {
         if let Some(t) = self.turns.remove(&turn_id) {
             self.hub.set_turn(t.conversation_id, None);
+            self.usage_clock.turn_ended();
+        }
+    }
+
+    /// (FIX-376, D-597) Reports a finished measurement of the home and starts the next one when
+    /// it is due. One at a time, on its own low-priority thread; never during a turn's first
+    /// minute. A measurement that cannot be made is not reported.
+    async fn home_usage_poll(&mut self) {
+        let now = std::time::Instant::now();
+        if self.usage_job.as_ref().is_some_and(|j| j.is_finished())
+            && let Some(job) = self.usage_job.take()
+        {
+            self.usage_clock.finished(now);
+            if let Ok(Some(usage)) = job.await {
+                self.send(SupervisorToRunner::HomeUsage(usage)).await;
+            }
+        }
+        if self.usage_job.is_none() && self.usage_clock.due(now, &self.cfg.home_usage) {
+            let home = self.cfg.working_dir.clone();
+            let bounds = self.cfg.home_usage_bounds;
+            self.usage_job = Some(tokio::spawn(crate::home_usage::measure_niced(home, bounds)));
         }
     }
 
@@ -1105,6 +1144,7 @@ impl Supervisor {
                 self.ready = true;
                 self.send(SupervisorToRunner::HomeSynced(HomeSynced { generation }))
                     .await;
+                self.usage_clock.synced(std::time::Instant::now());
             }
             Ok(Err(e)) => tracing::warn!(generation, error = %e, "home sync commit failed"),
             Err(_) => {}
@@ -1291,6 +1331,7 @@ impl Supervisor {
         };
         self.hub.set_turn(d.conversation_id, Some(d.turn_id));
         self.turns.insert(d.turn_id, handle);
+        self.usage_clock.turn_started(std::time::Instant::now());
         let done = done_tx.clone();
         let turn_id = task.turn_id;
         tokio::spawn(async move {

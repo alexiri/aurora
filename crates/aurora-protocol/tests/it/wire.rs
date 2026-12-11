@@ -157,6 +157,16 @@ fn reports_roundtrip() -> R {
             json!({"version": "1", "harness": {"id": "fake", "capabilities": ["steer"]}}),
         ),
         base("home.synced", json!({"generation": 2})),
+        base(
+            "home.usage",
+            json!({"used_bytes": 2_300_000_000u64, "capacity_bytes": 10_000_000_000u64,
+            "method": "filesystem", "complete": true, "measured_at": "2026-12-11T10:00:00Z"}),
+        ),
+        base(
+            "home.usage",
+            json!({"used_bytes": 5, "method": "walk", "complete": false,
+            "measured_at": "2026-12-11T10:00:00Z"}),
+        ),
         base("turn.started", json!({"turn_id": U4})),
         base(
             "turn.events",
@@ -299,6 +309,11 @@ fn supervisor_handshake_and_frames() -> R {
         ),
         ("turn.result", json!({"turn_id": U1, "status": "done"})),
         ("ports.state", json!({"ports": [80]})),
+        (
+            "home.usage",
+            json!({"used_bytes": 7, "method": "walk", "complete": true,
+            "measured_at": "2026-12-11T10:00:00Z"}),
+        ),
         (
             "sandbox.status",
             json!({"state": "failed", "reason_code": "harness_unsupported", "message": "no codex"}),

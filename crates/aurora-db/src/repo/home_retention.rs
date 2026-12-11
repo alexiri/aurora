@@ -504,6 +504,15 @@ pub async fn forget_home_state(
     sandbox: Uuid,
 ) -> Result<(), DbError> {
     super::approvals::end_parked_of(&mut *conn, super::approvals::Scope::Agent(agent)).await?;
+    // (FIX-376, D-597) A removed home never shows an old size.
+    sqlx::query(
+        "UPDATE sandboxes SET home_used_bytes = NULL, home_capacity_bytes = NULL,
+             home_used_method = NULL, home_used_complete = NULL, home_used_measured_at = NULL
+         WHERE id = $1",
+    )
+    .bind(sandbox)
+    .execute(&mut *conn)
+    .await?;
     sqlx::query(
         "UPDATE conversations SET harness_session_epoch = harness_session_epoch + 1,
              harness_session_ref = NULL, updated_at = now() WHERE agent_id = $1",
