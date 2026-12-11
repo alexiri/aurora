@@ -132,6 +132,58 @@
       ],
       "type": "object"
     },
+    "HomeUsage": {
+      "description": "(FIX-376, D-597, C-1279) How much the computer's saved files take, measured by the supervisor\ninside the sandbox. **For display only**: the supervisor runs as the agent's uid, so the\nagent can change what it reports; nothing may decide on this number.",
+      "properties": {
+        "capacity_bytes": {
+          "description": "The filesystem's size; only with `method: filesystem`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "complete": {
+          "description": "`false`: the walk stopped early (time, entries, an unreadable folder), `used_bytes` is a\nlower bound.",
+          "type": "boolean"
+        },
+        "measured_at": {
+          "description": "When it was measured (RFC 3339). Informational: the API stores its own receive time.",
+          "type": "string"
+        },
+        "method": {
+          "$ref": "#/$defs/HomeUsageMethod"
+        },
+        "used_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "used_bytes",
+        "method",
+        "complete",
+        "measured_at"
+      ],
+      "type": "object"
+    },
+    "HomeUsageMethod": {
+      "description": "How a home's size was found.",
+      "oneOf": [
+        {
+          "const": "filesystem",
+          "description": "`statfs` of the home, which is its own filesystem.",
+          "type": "string"
+        },
+        {
+          "const": "walk",
+          "description": "A bounded walk of the home.",
+          "type": "string"
+        }
+      ]
+    },
     "NumberedEvent": {
       "properties": {
         "event": {
@@ -554,6 +606,24 @@
           "properties": {
             "kind": {
               "const": "home.synced"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/HomeUsage"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "home.usage"
             }
           },
           "required": [

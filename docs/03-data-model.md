@@ -1572,6 +1572,11 @@ skills and, with them, their updates; deleting an org deletes its libraries.
 | home_deleted_reason | text null | (P6-LIM-8) `idle` or `requested` (CHECK) |
 | home_deleted_idle_days | integer null | (P6-LIM-8) the retention in days of an `idle` removal |
 | home_deleted_by | uuid null | (P6-LIM-8) who asked for a `requested` removal |
+| home_used_bytes | bigint null | (FIX-376, migration `…319`) how much the saved files take, as the supervisor last measured them (`home.usage`, current boot only, at most every 5 minutes); **display only**, never for limits (the reporter runs as the agent's uid); cleared with the other four by a removal |
+| home_capacity_bytes | bigint null | (FIX-376) the filesystem's size, only when the home is a whole filesystem or a CephFS share (`statfs`) |
+| home_used_method | text null | (FIX-376) `filesystem` or `walk` (CHECK) |
+| home_used_complete | boolean null | (FIX-376) false when a walk stopped early (`home_used_bytes` is a lower bound) |
+| home_used_measured_at | timestamptz null | (FIX-376) when the API received the measurement (its own clock) |
 | bootstrap_token_hash | bytea null | `aup_`; single use |
 | bootstrap_used_at | timestamptz null | |
 | channel_held_at | timestamptz null | the first `channel/hold` of the current boot; NULL until the supervisor's channel was admitted, reset by every new boot. A bootstrap token may be re-presented (idempotent claim) while it is NULL, then it is spent (FIX-094, SEC-25) |
