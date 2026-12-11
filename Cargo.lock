@@ -340,7 +340,7 @@ dependencies = [
  "hyper-util",
  "image",
  "lettre",
- "metrics",
+ "metrics 0.24.6",
  "metrics-exporter-prometheus",
  "openidconnect",
  "opentelemetry",
@@ -510,7 +510,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "chrono",
- "metrics",
+ "metrics 0.24.6",
  "percent-encoding",
  "pulldown-cmark",
  "reqwest",
@@ -538,7 +538,7 @@ dependencies = [
  "clap",
  "ed25519-dalek",
  "http",
- "metrics",
+ "metrics 0.24.6",
  "reqwest",
  "serde",
  "serde_json",
@@ -564,7 +564,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "chrono-tz",
- "metrics",
+ "metrics 0.24.6",
  "percent-encoding",
  "pulldown-cmark",
  "reqwest",
@@ -663,7 +663,7 @@ dependencies = [
  "futures",
  "http",
  "http-body-util",
- "metrics",
+ "metrics 0.24.6",
  "metrics-exporter-prometheus",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -693,7 +693,7 @@ dependencies = [
  "aurora-db",
  "aurora-testkit",
  "futures",
- "metrics",
+ "metrics 0.24.6",
  "redis",
  "rustls",
  "rustls-native-certs",
@@ -826,7 +826,7 @@ dependencies = [
  "hyper-util",
  "lru",
  "md-5",
- "metrics",
+ "metrics 0.24.6",
  "metrics-exporter-prometheus",
  "opentelemetry",
  "opentelemetry_sdk",
@@ -876,7 +876,7 @@ dependencies = [
  "clap",
  "hex",
  "http-body-util",
- "metrics",
+ "metrics 0.24.6",
  "reqwest",
  "serde",
  "serde_json",
@@ -991,7 +991,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "metrics",
+ "metrics 0.24.6",
  "percent-encoding",
  "reqwest",
  "serde",
@@ -1119,7 +1119,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "insta",
- "metrics",
+ "metrics 0.24.6",
  "metrics-exporter-prometheus",
  "rcgen",
  "reqwest",
@@ -1172,7 +1172,7 @@ dependencies = [
  "clap",
  "futures",
  "http",
- "metrics",
+ "metrics 0.24.6",
  "reqwest",
  "russh",
  "serde",
@@ -2032,15 +2032,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "crossbeam-epoch"
-version = "0.9.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
-dependencies = [
- "crossbeam-utils",
-]
-
-[[package]]
 name = "crossbeam-queue"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2515,7 +2506,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3971,15 +3962,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "metrics-exporter-prometheus"
-version = "0.18.3"
+name = "metrics"
+version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1db0d8f1fc9e62caebd0319e11eaec5822b0186c171568f0480b46a0137f9108"
+checksum = "eb1b882a87a42420c952fbb7173ff4fa5d380b51eb26c95bf77435811201db7a"
 dependencies = [
- "base64 0.22.1",
+ "portable-atomic",
+ "rapidhash",
+]
+
+[[package]]
+name = "metrics-exporter-prometheus"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35b1bf7b78f45da08f1b25d6ca972ba8ea827ecb212ce84ea9356ccc0d34887f"
+dependencies = [
+ "base64 0.23.1",
  "evmap",
  "indexmap 2.14.2",
- "metrics",
+ "metrics 0.25.1",
  "metrics-util",
  "quanta",
  "thiserror 2.0.21",
@@ -3987,16 +3988,16 @@ dependencies = [
 
 [[package]]
 name = "metrics-util"
-version = "0.20.4"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96f8722f8562635f92f8ed992f26df0532266eb03d5202607c20c0d7e9745e13"
+checksum = "d79fb220b4d9d7f17069360c58dfcefa37cc9d1eb455b340de00551d14139d89"
 dependencies = [
- "crossbeam-epoch",
  "crossbeam-utils",
- "hashbrown 0.16.1",
- "metrics",
+ "hashbrown 0.17.1",
+ "loom",
+ "metrics 0.25.1",
  "quanta",
- "rand 0.9.5",
+ "rand 0.10.4",
  "rand_xoshiro",
  "rapidhash",
  "sketches-ddsketch",
@@ -4962,7 +4963,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be769465445e8c1474e9c5dac2018218498557af32d9ed057325ec9a41ae81bf"
 dependencies = [
  "heck",
- "itertools 0.10.5",
+ "itertools 0.14.0",
  "log",
  "multimap",
  "once_cell",
@@ -4982,7 +4983,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
 dependencies = [
  "anyhow",
- "itertools 0.10.5",
+ "itertools 0.14.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -5163,7 +5164,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5289,11 +5290,11 @@ dependencies = [
 
 [[package]]
 name = "rand_xoshiro"
-version = "0.7.0"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f703f4665700daf5512dcca5f43afa6af89f09db47fb56be587f80636bda2d41"
+checksum = "905ba3ffb2d41441ed3382287a8c9d7cde1bdf49c33db808956e9f01ebb13436"
 dependencies = [
- "rand_core 0.9.5",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -5684,7 +5685,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5753,7 +5754,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6305,9 +6306,9 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "sketches-ddsketch"
-version = "0.3.2"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45f82fa313d625dd72aaa65ec0c9f8c95407add0510c1bef3c18ea7257ec34ce"
+checksum = "e53e2f8d4e9c692f23a90208fad6a64862f413e286d533f1f649f160e2d5caee"
 
 [[package]]
 name = "slab"
@@ -6791,10 +6792,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7932,7 +7933,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
