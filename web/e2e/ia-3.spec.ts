@@ -112,7 +112,7 @@ for (const scheme of ["light", "dark"] as const) {
 
       test("the organization's Agents page: the list, then Bring your own under Administration's limits (with Previews) and Templates", async ({ page }) => {
         await open(page, "/o/acme/agents", scheme);
-        await expect(page.getByRole("tab")).toHaveText(["Agents", "Bring your own", "Templates"]);
+        await expect(page.getByRole("tab")).toHaveText(["Agents", "Computers", "Bring your own", "Templates"]);
         await page.getByRole("tab", { name: "Bring your own" }).click();
         await expect(page).toHaveURL(/\/o\/acme\/agents\?tab=byo$/);
         const above = page.getByRole("region", { name: "Set for you by an Aurora administrator" });
