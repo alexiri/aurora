@@ -542,7 +542,7 @@ removed and the agent kept (`§Homes`, *Removing a home*). Memories, skills, ins
 conversations, schedules and accounts are in the database and are untouched; what is lost
 is everything on the computer. Nothing exempts an agent from the idle clock (frozen agents
 and agents with schedules, webhooks, watches or parked processes included), and the files
-are removed only after a 7-day and a 1-day notice, or by an administrator's typed order.
+are removed only after a 7-day and a 1-day notice, or by an administrator's typed order. When a computer was last used and when its files go (one SQL clock, `repo::home_retention`) are shown on the agent's Computer tab, to organization owners and admins per agent, and to instance administrators as per-workspace totals without agent names (FIX-375, D-596, C-1278, SEC-207).
 - **Delete**: agent deleted → reconcile destroys container and home.
 
 Stop: claim → `stopping` → `sandbox.stop` → runner `stop` (supervisor gets

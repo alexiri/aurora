@@ -3520,6 +3520,98 @@
         ]
       }
     },
+    "/v1/admin/computers": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Saved files per workspace (instance administrators; aggregates only: no agent names, no\nperson of a personal workspace).",
+        "operationId": "adminListComputers",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous response's `next_cursor` (same `sort`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "The order of the instance's per-workspace totals.",
+              "enum": [
+                "oldest_unused",
+                "next_removal",
+                "computers"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-workspace totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminComputers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/admin/connector-host-tokens": {
       "get": {
         "tags": [
@@ -33833,6 +33925,130 @@
         ]
       }
     },
+    "/v1/orgs/{org}/computers": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The hosted agents' computers of an organization, personal workspaces included (organization\nowners and admins, as the organization's agents list).",
+        "operationId": "listOrgComputers",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous response's `next_cursor` (same `sort`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "The order of the organization's computers list.",
+              "enum": [
+                "last_used",
+                "removal",
+                "name"
+              ]
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "description": "Only computers with (`true`) or without (`false`) saved files.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Computers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgComputers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/connections": {
       "get": {
         "tags": [
@@ -51927,6 +52143,153 @@
         ],
         "description": "An integration as the instance administration lists it (C-1216)."
       },
+      "AdminComputers": {
+        "type": "object",
+        "required": [
+          "items",
+          "totals",
+          "retention_days"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminComputersRow"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retention_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The instance's retention in days; `0` = idle files are never removed.",
+            "minimum": 0
+          },
+          "totals": {
+            "$ref": "#/components/schemas/AdminComputersTotals",
+            "description": "Over the whole instance, not just this page."
+          }
+        }
+      },
+      "AdminComputersOrg": {
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminComputersRow": {
+        "type": "object",
+        "description": "One workspace's computers in aggregate. No agent, no person.",
+        "required": [
+          "org",
+          "workspace",
+          "computers",
+          "running",
+          "removals_this_week"
+        ],
+        "properties": {
+          "computers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Computers with saved files."
+          },
+          "next_removal_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "oldest_last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "org": {
+            "$ref": "#/components/schemas/AdminComputersOrg"
+          },
+          "removals_this_week": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Computers whose files go within 7 days."
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Computers in use now."
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/AdminComputersWorkspace"
+          }
+        }
+      },
+      "AdminComputersTotals": {
+        "type": "object",
+        "required": [
+          "computers",
+          "running",
+          "removals_this_week"
+        ],
+        "properties": {
+          "computers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "removals_this_week": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AdminComputersWorkspace": {
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "personal"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "personal": {
+            "type": "boolean",
+            "description": "A personal workspace: its person is never named here."
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
       "AdminOrg": {
         "type": "object",
         "description": "One organization in the instance-admin list (operator view: no org data).",
@@ -68951,6 +69314,149 @@
           }
         }
       },
+      "OrgComputer": {
+        "type": "object",
+        "description": "One hosted agent's computer: its clock, nothing of its turns or conversations.",
+        "required": [
+          "agent",
+          "workspace",
+          "state",
+          "paused",
+          "has_files",
+          "removal_notice_sent",
+          "removal_pending"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/OrgComputerAgent"
+          },
+          "has_files": {
+            "type": "boolean"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the computer was last used; `null` when it never ran."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "The agent, its workspace or the organization is paused."
+          },
+          "removal_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its files go if nothing changes; `null` while in use, without files or with\nretention off."
+          },
+          "removal_notice_sent": {
+            "type": "boolean",
+            "description": "The week notice was sent."
+          },
+          "removal_pending": {
+            "type": "boolean",
+            "description": "A removal is ordered and not finished."
+          },
+          "removed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the files were last removed, until the next start."
+          },
+          "state": {
+            "type": "string",
+            "description": "The computer word: `off` | `starting` | `on` | `stopping` | `failed`."
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/OrgComputerWorkspace"
+          }
+        }
+      },
+      "OrgComputerAgent": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "handle"
+        ],
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "OrgComputerWorkspace": {
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "personal_of": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PersonalOf",
+                "description": "Set for a personal workspace: the person it belongs to."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "OrgComputers": {
+        "type": "object",
+        "description": "A page of [`OrgComputer`] with the instance's retention (every person already sees it on their\nagent's computer), for the list's header line.",
+        "required": [
+          "items",
+          "retention_days"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgComputer"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retention_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The instance's retention in days; `0` = idle files are never removed.",
+            "minimum": 0
+          }
+        }
+      },
       "OrgCount": {
         "type": "object",
         "required": [
@@ -80496,9 +81002,30 @@
         "description": "(P6-LIM-8, C-1277 (10)) `SandboxView.files`.",
         "required": [
           "removal_pending",
-          "retention_days"
+          "retention_days",
+          "has_files"
         ],
         "properties": {
+          "has_files": {
+            "type": "boolean",
+            "description": "(FIX-375, D-596, C-1278 (2)) The computer has files saved (a removal clears this)."
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "(FIX-375) When the computer was last used: it ran, was engaged, stopped or was kept.\n`null` when it never ran."
+          },
+          "removal_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "(FIX-375) When the files go if nothing changes; `null` while the computer is in use,\nwithout files or with retention off."
+          },
           "removal_due_at": {
             "type": [
               "string",

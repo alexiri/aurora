@@ -10,6 +10,7 @@ import { Section } from "@/components/ui/section";
 import { TypeToConfirm } from "@/components/ui/type-to-confirm";
 import { chatApi, useDeleteFiles, useKeepFiles, useWithdrawDeleteFiles } from "@/lib/api/conversations";
 import type { SandboxFiles } from "@/lib/api/conversations";
+import { formatAge } from "@/lib/format-date";
 
 /** "5 December 2026": the date in words, from an ISO timestamp. */
 function dateWords(iso: string): string {
@@ -20,6 +21,33 @@ function dateWords(iso: string): string {
 /** "1 day", "30 days". */
 function daysWords(n: number): string {
   return `${n} ${n === 1 ? "day" : "days"}`;
+}
+
+/**
+ * (FIX-375, D-596, C-1278 (2)) The **Files** fact line, for everyone who sees the Computer tab: when the computer was last
+ * used and, if it is not used again, when its files go. The dates come from the API's one clock; nothing is computed here.
+ * The week warning with Keep files (above) is not repeated.
+ */
+export function ComputerFilesFacts({ files, running }: { files: SandboxFiles | undefined; running: boolean }) {
+  if (!files || files.has_files === undefined) return null;
+  const last = files.last_used_at ? `Last used ${dateWords(files.last_used_at)} (${formatAge(files.last_used_at)}).` : "";
+  let text: string;
+  if (running) {
+    text = "In use now.";
+  } else if (!files.has_files) {
+    text = files.removed_at ? `Its files were removed on ${dateWords(files.removed_at)}.` : "Nothing saved yet: its computer hasn't run.";
+  } else if (files.retention_days === 0) {
+    text = `${last} Files are kept until someone deletes them.`.trim();
+  } else if (!files.removal_at) {
+    text = last;
+  } else {
+    text = `${last} If it isn't used again, its files will be removed on ${dateWords(files.removal_at)}.`.trim();
+  }
+  return (
+    <p className="text-sm text-ink-2" data-testid="computer-files-facts">
+      <span className="font-medium text-ink">Files</span> · {text}
+    </p>
+  );
 }
 
 /**

@@ -205,8 +205,13 @@ pub async fn files_view(
     agent: Uuid,
     administers: bool,
 ) -> Result<SandboxFiles, ApiError> {
-    let row = repo::files_of(&s.pool, agent).await?;
     let retention_days = s.ops().hosted.home_idle_retention_days;
+    let row = repo::files_of(
+        &s.pool,
+        agent,
+        i32::try_from(retention_days).unwrap_or(i32::MAX),
+    )
+    .await?;
     let Some(r) = row else {
         return Ok(SandboxFiles::none(retention_days));
     };
@@ -225,6 +230,9 @@ pub async fn files_view(
         removed_idle_days: r.deleted_at.and(r.deleted_idle_days),
         removed_by: r.deleted_at.and(r.deleted_by_name),
         retention_days,
+        has_files: r.has_files,
+        last_used_at: r.last_used_at,
+        removal_at: r.removal_at,
     })
 }
 

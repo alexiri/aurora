@@ -120,6 +120,12 @@ export interface SandboxFiles {
   removed_by: string | null;
   /** 0 = idle files are never removed. */
   retention_days: number;
+  /** (FIX-375, D-596, C-1278 (2)) The computer has files saved. Absent from an older API. */
+  has_files?: boolean;
+  /** When the computer was last used; null when it never ran. */
+  last_used_at?: string | null;
+  /** When the files go if nothing changes; null while in use, without files or with retention off. */
+  removal_at?: string | null;
 }
 export interface ModelOption {
   endpoint_id: string;

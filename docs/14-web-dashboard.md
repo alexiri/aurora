@@ -789,8 +789,23 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       removed. Its memories, skills, instructions and conversations stay. This can't be undone."), disabled for a frozen agent ("A paused
       agent's files are kept for investigation."); while a person's removal is ordered the area offers **Cancel deletion** (`DELETE …/sandbox/delete-files`, test id `computer-files-withdraw`; 409 `files_removal_in_progress` once a runner holds it, shown as the error); `files.removal_failed` is shown there to administrators only. The workspace feed and
       Needs you carry the attention kind `computer_files_expiring` (not a decision, never e-mailed or pushed as one; the notice e-mails
-      are the retention's own) with **Keep files**. Administration › Agents & sandboxes has "Remove an idle computer's files after"
-      (days; 0 = never).
+      are the retention's own) with **Keep files**. The setting "Remove an idle computer's files after" (days; 0 = never) is in
+      Administration › Health & runners › Computers, under the saved-files totals (FIX-375, D-596).
+    - **The Files fact line** (FIX-375, D-596, C-1278 (2); test id `computer-files-facts`), in the computer's facts card for everyone who
+      sees the tab, above the administrators' Delete files now: with files and retention on, "Last used <date> (<age>). If it isn't used
+      again, its files will be removed on <date>."; retention 0, "Last used <date> (<age>). Files are kept until someone deletes them.";
+      while the computer runs, "In use now."; with no files, "Nothing saved yet: its computer hasn't run." or, after a removal, the removed
+      line. The dates are `files.last_used_at` and `files.removal_at`; the page computes none.
+    - **Organization › Agents › Computers** (FIX-375, D-596, C-1278 (3); test ids `org-computers`, `org-computers-row`, `org-computers-header`;
+      owners and admins, `GET /v1/orgs/{org}/computers`): a table, stacked cards at 390 px, one row per hosted agent of the organization,
+      personal workspaces included: Agent (a link only when the viewer belongs to its workspace), Workspace ("Bob Builder (personal)"),
+      Computer, Last used, Files removed on; a sort control (Longest unused, Next removal, Name); an empty state; the header line "Removal
+      after <N> days unused, set by the administrators of this installation." ("Files are never removed for being unused." at 0). No actions:
+      Keep files and Delete files now stay on the agent's page. A Size column joins with FIX-376.
+    - **Administration › Health & runners › Computers › Saved files** (FIX-375, D-596, C-1278 (4); test ids `admin-computers`,
+      `admin-computers-row`, `admin-computers-totals`; `GET /v1/admin/computers`): the instance totals line, then a table of workspaces
+      (Organization linking to its Administration page, Workspace, Computers, In use, Oldest unused, Next removal) with a sort control.
+      No agent and no person is named ("Personal workspace" for a person's own). The "Unused computers" setting follows it.
     - **Details** (D-412, SEC-141): a member reads "Dani's computer / Started 23:55 · running" and nothing else; the raw phase is a
       secondary line at Expert (`computer.phase`); an **Admin only** heading holds the collapsed Technical details (image, runner, state,
       last start attempt, start log, Awake because, Processes) for instance admins. The API view itself does not carry the image or runner

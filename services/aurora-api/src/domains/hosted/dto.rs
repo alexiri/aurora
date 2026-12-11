@@ -109,6 +109,14 @@ pub struct SandboxFiles {
     pub removed_by: Option<String>,
     /// The instance's retention in days; `0` = idle files are never removed.
     pub retention_days: u32,
+    /// (FIX-375, D-596, C-1278 (2)) The computer has files saved (a removal clears this).
+    pub has_files: bool,
+    /// (FIX-375) When the computer was last used: it ran, was engaged, stopped or was kept.
+    /// `null` when it never ran.
+    pub last_used_at: Option<DateTime<Utc>>,
+    /// (FIX-375) When the files go if nothing changes; `null` while the computer is in use,
+    /// without files or with retention off.
+    pub removal_at: Option<DateTime<Utc>>,
 }
 
 impl SandboxFiles {
@@ -124,6 +132,9 @@ impl SandboxFiles {
             removed_idle_days: None,
             removed_by: None,
             retention_days,
+            has_files: false,
+            last_used_at: None,
+            removal_at: None,
         }
     }
 }

@@ -29,7 +29,7 @@ export const TABS = {
   // Health & runners: Health · Runners · Computers, then the installation's own settings pages.
   adminPlatform: ["health", "runners", "computers", "secret-stores", "email", "limits"],
   // (P5-REFINE-17, org-6) Agents · Bring your own · Templates (C-1115); Previews is a second section of Bring your own.
-  orgAgents: ["agents", "byo", "templates"],
+  orgAgents: ["agents", "computers", "byo", "templates"],
   // (D-506(a), C-1177) Manage <org> › Skills.
   orgSkills: ["skills", "libraries"],
   orgApps: ["accounts", "apps", "oauth-clients", "self-hosted"],

@@ -594,6 +594,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Saved files per workspace (instance administrators; aggregates only: no agent names, no
+         *     person of a personal workspace).
+         */
+        get: operations["adminListComputers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/connector-host-tokens": {
         parameters: {
             query?: never;
@@ -5777,6 +5797,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The hosted agents' computers of an organization, personal workspaces included (organization
+         *     owners and admins, as the organization's agents list).
+         */
+        get: operations["listOrgComputers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/connections": {
         parameters: {
             query?: never;
@@ -8669,6 +8709,63 @@ export interface components {
             org: components["schemas"]["IntegrationOrg"] | null;
             /** @description Per organization with any agent, binding or direct-message choice on it. */
             usage: components["schemas"]["IntegrationOrgUsage"][];
+        };
+        AdminComputers: {
+            items: components["schemas"]["AdminComputersRow"][];
+            next_cursor?: string | null;
+            /**
+             * Format: int32
+             * @description The instance's retention in days; `0` = idle files are never removed.
+             */
+            retention_days: number;
+            /** @description Over the whole instance, not just this page. */
+            totals: components["schemas"]["AdminComputersTotals"];
+        };
+        AdminComputersOrg: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            slug: string;
+        };
+        /** @description One workspace's computers in aggregate. No agent, no person. */
+        AdminComputersRow: {
+            /**
+             * Format: int64
+             * @description Computers with saved files.
+             */
+            computers: number;
+            /** Format: date-time */
+            next_removal_at?: string | null;
+            /** Format: date-time */
+            oldest_last_used_at?: string | null;
+            org: components["schemas"]["AdminComputersOrg"];
+            /**
+             * Format: int64
+             * @description Computers whose files go within 7 days.
+             */
+            removals_this_week: number;
+            /**
+             * Format: int64
+             * @description Computers in use now.
+             */
+            running: number;
+            workspace: components["schemas"]["AdminComputersWorkspace"];
+        };
+        AdminComputersTotals: {
+            /** Format: int64 */
+            computers: number;
+            /** Format: int64 */
+            removals_this_week: number;
+            /** Format: int64 */
+            running: number;
+        };
+        AdminComputersWorkspace: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description A personal workspace: its person is never named here. */
+            personal: boolean;
+            slug: string;
         };
         /** @description One organization in the instance-admin list (operator view: no org data). */
         AdminOrg: {
@@ -14237,6 +14334,62 @@ export interface components {
              */
             source_cidrs: string[];
         };
+        /** @description One hosted agent's computer: its clock, nothing of its turns or conversations. */
+        OrgComputer: {
+            agent: components["schemas"]["OrgComputerAgent"];
+            has_files: boolean;
+            /**
+             * Format: date-time
+             * @description When the computer was last used; `null` when it never ran.
+             */
+            last_used_at?: string | null;
+            /** @description The agent, its workspace or the organization is paused. */
+            paused: boolean;
+            /**
+             * Format: date-time
+             * @description When its files go if nothing changes; `null` while in use, without files or with
+             *     retention off.
+             */
+            removal_at?: string | null;
+            /** @description The week notice was sent. */
+            removal_notice_sent: boolean;
+            /** @description A removal is ordered and not finished. */
+            removal_pending: boolean;
+            /**
+             * Format: date-time
+             * @description When the files were last removed, until the next start.
+             */
+            removed_at?: string | null;
+            /** @description The computer word: `off` | `starting` | `on` | `stopping` | `failed`. */
+            state: string;
+            workspace: components["schemas"]["OrgComputerWorkspace"];
+        };
+        OrgComputerAgent: {
+            handle: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        OrgComputerWorkspace: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            personal_of?: components["schemas"]["PersonalOf"] | null;
+            slug: string;
+        };
+        /**
+         * @description A page of [`OrgComputer`] with the instance's retention (every person already sees it on their
+         *     agent's computer), for the list's header line.
+         */
+        OrgComputers: {
+            items: components["schemas"]["OrgComputer"][];
+            next_cursor?: string | null;
+            /**
+             * Format: int32
+             * @description The instance's retention in days; `0` = idle files are never removed.
+             */
+            retention_days: number;
+        };
         OrgCount: {
             /** Format: int64 */
             count: number;
@@ -18020,6 +18173,20 @@ export interface components {
         };
         /** @description (P6-LIM-8, C-1277 (10)) `SandboxView.files`. */
         SandboxFiles: {
+            /** @description (FIX-375, D-596, C-1278 (2)) The computer has files saved (a removal clears this). */
+            has_files: boolean;
+            /**
+             * Format: date-time
+             * @description (FIX-375) When the computer was last used: it ran, was engaged, stopped or was kept.
+             *     `null` when it never ran.
+             */
+            last_used_at?: string | null;
+            /**
+             * Format: date-time
+             * @description (FIX-375) When the files go if nothing changes; `null` while the computer is in use,
+             *     without files or with retention off.
+             */
+            removal_at?: string | null;
             /**
              * Format: date-time
              * @description When the files will be removed; set from the week notice until a wake, Keep or the removal.
@@ -23615,6 +23782,59 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListComputers: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1..=200 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor from a previous response's `next_cursor` (same `sort`). */
+                cursor?: string;
+                sort?: "oldest_unused" | "next_removal" | "computers";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per-workspace totals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminComputers"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -45519,6 +45739,73 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listOrgComputers: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1..=200 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor from a previous response's `next_cursor` (same `sort`). */
+                cursor?: string;
+                sort?: "last_used" | "removal" | "name";
+                /** @description Only computers with (`true`) or without (`false`) saved files. */
+                has_files?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Computers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgComputers"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not found */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -24,7 +24,7 @@ import { clockTime } from "@/lib/chat/layout";
 import { COMPUTER_WORD, label } from "@/lib/labels";
 import { TechnicalDetails } from "@/components/ui/technical-details";
 
-import { DeleteFilesSection } from "./computer-files";
+import { ComputerFilesFacts, DeleteFilesSection } from "./computer-files";
 import { computerOf } from "./computer-state";
 import { SHELL_OPTIONS, takeLegacyShell, type Shell } from "./terminal-shell";
 
@@ -269,6 +269,8 @@ export function ComputerTab({
         <StatusLine tone={FACT_TONE[c.word]} data-testid="computer-started">
           {factLine(c.word, c.started_at)}
         </StatusLine>
+        {/* (FIX-375, D-596) When it was last used and when its files go: the one clock, from the API. */}
+        <ComputerFilesFacts files={v.files} running={c.word === "on" || c.word === "starting" || c.word === "stopping"} />
         <Altitude id="computer.phase" level="expert">
           {c.phase && !PHASE_SAID[c.word].includes(c.phase) ? (
             <p className="font-mono text-xs text-muted" data-testid="computer-phase">

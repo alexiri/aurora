@@ -54,6 +54,7 @@ const approvals = () =>
   section("approvals", "Approvals", [
     { ...base, key: "approvals.timeout_secs", value: 3600, source: "default", default: 3600, schema: schema("int") },
   ]);
+const noComputers = { items: [], next_cursor: null, retention_days: 30, totals: { computers: 0, running: 0, removals_this_week: 0 } };
 const clean = { generation: 3, diff: [], loosening: [], affected_orgs: [], affected_orgs_total: 0, warnings: [] };
 
 describe("Administration › What agents may do › Defaults: stacked settings sections have one Save (P5-IA-3)", () => {
@@ -95,6 +96,43 @@ describe("Administration › What agents may do › Defaults: stacked settings s
     expect(await screen.findByText("Saved. New agents use these defaults.")).toBeTruthy();
   });
 
+  it("keeps Unused computers on Health & runners › Computers, beside the saved files, and off Defaults (FIX-375, D-596)", async () => {
+    const withRetention = () =>
+      section(
+        "agents",
+        "Agents & sandboxes",
+        [
+          { ...base, key: "hosted.turn_ceiling_secs", value: 21600, source: "default", default: 21600, schema: schema("int") },
+          { ...base, key: "hosted.home_idle_retention_days", value: 30, source: "default", default: 30, schema: schema("int") },
+        ],
+        { runners: [] },
+      );
+    const terminal = () => section("terminal", "Terminal", [{ ...base, key: "terminal.awake_cap_secs", value: 14400, source: "default", default: 14400, schema: schema("int") }], { available: true });
+    const previews = () => section("previews", "Previews", [{ ...base, key: "previews.shares_per_agent", value: 5, source: "default", default: 5, schema: schema("int") }]);
+    mockFetch({
+      "GET /v1/admin/settings/agents": () => json(200, withRetention()),
+      "GET /v1/admin/settings/approvals": () => json(200, approvals()),
+      "GET /v1/admin/settings/terminal": () => json(200, terminal()),
+      "GET /v1/admin/settings/previews": () => json(200, previews()),
+      "GET /v1/admin/computers": () => json(200, noComputers),
+    });
+    const { unmount } = view(<ComputersView />);
+    await screen.findByText("Words of previews.shares_per_agent");
+    expect(document.getElementById("hosted.home_idle_retention_days-c")).not.toBeNull();
+    expect(await screen.findByTestId("admin-computers-totals")).toBeTruthy();
+    expect(screen.getByText("Unused computers")).toBeTruthy();
+    // The Saved files section comes before the setting it governs.
+    const saved = screen.getByText("Saved files");
+    const unused = screen.getByText("Unused computers");
+    expect(saved.compareDocumentPosition(unused) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The Defaults page no longer carries it, nor the other agents settings it shares a section with.
+    unmount();
+    view(<AgentsDefaultsView />);
+    await screen.findByText("Words of approvals.timeout_secs");
+    expect(document.getElementById("hosted.home_idle_retention_days-c")).toBeNull();
+    expect(screen.queryByText("Unused computers")).toBeNull();
+  });
+
   it("writes only the section that changed", async () => {
     const puts: string[] = [];
     mockFetch({
@@ -134,6 +172,8 @@ describe("Administration › What agents may do › Defaults: stacked settings s
     mockFetch({
       "GET /v1/admin/settings/terminal": () => json(200, terminal()),
       "GET /v1/admin/settings/previews": () => json(200, previews()),
+      "GET /v1/admin/settings/agents": () => json(200, agents()),
+      "GET /v1/admin/computers": () => json(200, noComputers),
       "POST /v1/admin/settings/terminal/preview": () => json(200, clean),
       "POST /v1/admin/settings/previews/preview": () =>
         json(200, { ...clean, loosening: [{ key: "previews.shares_per_agent", entry_id: null, reason: "more shares per agent" }] }),
@@ -197,6 +237,8 @@ describe("Administration › What agents may do › Defaults: stacked settings s
     mockFetch({
       "GET /v1/admin/settings/terminal": () => json(200, terminal(false)),
       "GET /v1/admin/settings/previews": () => json(200, previews()),
+      "GET /v1/admin/settings/agents": () => json(200, agents()),
+      "GET /v1/admin/computers": () => json(200, noComputers),
     });
     view(<ComputersView />);
     await screen.findByText("Words of previews.shares_per_agent");
@@ -216,6 +258,8 @@ describe("Administration › What agents may do › Defaults: stacked settings s
     mockFetch({
       "GET /v1/admin/settings/terminal": () => json(200, terminal()),
       "GET /v1/admin/settings/previews": () => json(200, previews()),
+      "GET /v1/admin/settings/agents": () => json(200, agents()),
+      "GET /v1/admin/computers": () => json(200, noComputers),
     });
     const { unmount } = view(<ComputersView />);
     await screen.findByText("Words of previews.shares_per_agent");
