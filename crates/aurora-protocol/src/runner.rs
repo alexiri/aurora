@@ -1414,6 +1414,33 @@ pub struct HomeSynced {
     pub generation: u64,
 }
 
+/// How a home's size was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeUsageMethod {
+    /// `statfs` of the home, which is its own filesystem.
+    Filesystem,
+    /// A bounded walk of the home.
+    Walk,
+}
+
+/// (FIX-376, D-597, C-1279) How much the computer's saved files take, measured by the supervisor
+/// inside the sandbox. **For display only**: the supervisor runs as the agent's uid, so the
+/// agent can change what it reports; nothing may decide on this number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HomeUsage {
+    pub used_bytes: u64,
+    /// The filesystem's size; only with `method: filesystem`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity_bytes: Option<u64>,
+    pub method: HomeUsageMethod,
+    /// `false`: the walk stopped early (time, entries, an unreadable folder), `used_bytes` is a
+    /// lower bound.
+    pub complete: bool,
+    /// When it was measured (RFC 3339). Informational: the API stores its own receive time.
+    pub measured_at: String,
+}
+
 /// Harness event as carried on the wire. `12` lists the event kinds (text
 /// delta, thinking delta, activity, tool started/finished, correction, message
 /// joined, sent-now, session ref, usage, done, error) but not their fields, so
@@ -1601,6 +1628,9 @@ tagged_open! {
         SandboxStatus(SandboxStatus) = "sandbox.status",
         SupervisorReady(SupervisorReady) = "supervisor.ready",
         HomeSynced(HomeSynced) = "home.synced",
+        // (FIX-376, D-597) An older API answers this kind `invalid`/`unknown_kind` for that one
+        // report; the rest of the batch is applied.
+        HomeUsage(HomeUsage) = "home.usage",
         TurnStarted(TurnRef) = "turn.started",
         TurnEvents(TurnEvents) = "turn.events",
         // (FIX-253, part B) `turn.idle.events`: the idle child's work after the anchor turn ended.
@@ -1658,6 +1688,7 @@ impl Validate for ReportBody {
                 check_chars("error_message", m, MAX_MESSAGE_CHARS)
             }),
             Self::ProcessState(v) => v.validate(),
+            Self::HomeUsage(v) => check_chars("measured_at", &v.measured_at, 64),
             Self::HomeDeleteResult(v) => {
                 check_chars("code", v.code.as_deref().unwrap_or(""), 64)?;
                 check_chars(

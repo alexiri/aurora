@@ -2073,3 +2073,136 @@ async fn ordering_a_removal_resolves_the_idle_notice_item() {
     assert_eq!(s, 202, "{v}");
     assert!(w.items(w.owner).await.is_empty());
 }
+
+// ---------------------------------------------------------------------------------- home usage
+
+/// What the API holds of the computer's files size: the five columns, as one tuple.
+type Usage = (
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<bool>,
+    Option<DateTime<Utc>>,
+);
+
+async fn stored_usage(w: &W, lv: &Live) -> Usage {
+    sqlx::query_as(
+        "SELECT home_used_bytes, home_capacity_bytes, home_used_method, home_used_complete,
+                home_used_measured_at FROM sandboxes WHERE id = $1::uuid",
+    )
+    .bind(&lv.sb)
+    .fetch_one(w.r.h.pool())
+    .await
+    .unwrap()
+}
+
+fn usage_report(used: u64, capacity: Option<u64>, method: &str, complete: bool) -> Value {
+    let mut b = json!({"kind": "home.usage", "used_bytes": used, "method": method,
+                       "complete": complete, "measured_at": "2026-12-11T10:00:00Z"});
+    if let Some(c) = capacity {
+        b["capacity_bytes"] = json!(c);
+    }
+    b
+}
+
+/// FIX-376 (D-597): a measurement is stored for the current boot; a report from another boot is
+/// fenced; a second one within five minutes is ignored; after that it is stored again, with
+/// numbers clamped into `0..=i64::MAX`; the time kept is the API's own, not the reported one.
+#[tokio::test]
+async fn a_home_usage_report_is_stored_for_the_current_boot_and_rate_bound() {
+    let w = world().await;
+    let (lv, _turn) = running(&w.r, "usage").await;
+    assert_eq!(stored_usage(&w, &lv).await.0, None);
+
+    // A report that names another boot is fenced and stores nothing.
+    let other = Live {
+        agent: lv.agent,
+        conv: lv.conv,
+        sb: lv.sb.clone(),
+        boot: Uuid::now_v7().to_string(),
+    };
+    assert_eq!(
+        w.r.report(&other, usage_report(1_000, Some(9_000), "filesystem", true))
+            .await,
+        "fenced"
+    );
+    assert_eq!(stored_usage(&w, &lv).await.0, None);
+
+    // The current boot's report is stored; the stored time is the API's, not the report's.
+    assert_eq!(
+        w.r.report(&lv, usage_report(2_300, Some(10_000), "filesystem", true))
+            .await,
+        "applied"
+    );
+    let (used, cap, method, complete, at) = stored_usage(&w, &lv).await;
+    assert_eq!((used, cap), (Some(2_300), Some(10_000)));
+    assert_eq!(
+        (method.as_deref(), complete),
+        (Some("filesystem"), Some(true))
+    );
+    let at = at.unwrap();
+    assert!(Utc::now() - at < Duration::minutes(2), "{at}");
+
+    // Less than five minutes later: ignored, the first measurement stays.
+    assert_eq!(
+        w.r.report(&lv, usage_report(5, None, "walk", false)).await,
+        "duplicate"
+    );
+    assert_eq!(stored_usage(&w, &lv).await.0, Some(2_300));
+
+    // Five minutes later: stored again; a number past i64::MAX is clamped; no capacity clears it.
+    sqlx::query(
+        "UPDATE sandboxes SET home_used_measured_at = now() - interval '301 seconds'
+         WHERE id = $1::uuid",
+    )
+    .bind(&lv.sb)
+    .execute(w.r.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        w.r.report(&lv, usage_report(u64::MAX, Some(u64::MAX), "walk", false))
+            .await,
+        "applied"
+    );
+    let (used, cap, method, complete, _) = stored_usage(&w, &lv).await;
+    assert_eq!((used, cap), (Some(i64::MAX), Some(i64::MAX)));
+    assert_eq!((method.as_deref(), complete), (Some("walk"), Some(false)));
+}
+
+/// FIX-376: a removal of the files (the real removal path of the runner's `deleted` result)
+/// clears all five columns, so a removed home never shows an old size.
+#[tokio::test]
+async fn a_removal_clears_the_measured_size() {
+    let w = world().await;
+    let (lv, turn) = running(&w.r, "usageclear").await;
+    assert_eq!(
+        w.r.report(&lv, usage_report(4_096, Some(8_192), "filesystem", true))
+            .await,
+        "applied"
+    );
+    assert_eq!(stored_usage(&w, &lv).await.0, Some(4_096));
+    done(&w.r, &lv, turn).await;
+    sqlx::query(
+        "UPDATE sandboxes SET state = 'stopping', stop_reason = 'idle' WHERE id = $1::uuid",
+    )
+    .bind(&lv.sb)
+    .execute(w.r.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        w.r.report(
+            &lv,
+            json!({"kind": "sandbox.status", "state": "stopped", "container_ref": "c"})
+        )
+        .await,
+        "applied"
+    );
+    // The measurement outlives the boot (the home is still there).
+    assert_eq!(stored_usage(&w, &lv).await.0, Some(4_096));
+    w.idle_order(&lv).await;
+    let items = w.deletes().await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    let order = items[0]["order_id"].as_str().unwrap().to_owned();
+    assert_eq!(w.result(&lv, &order, "deleted", None).await, "applied");
+    assert_eq!(stored_usage(&w, &lv).await, (None, None, None, None, None));
+}

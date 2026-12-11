@@ -1418,6 +1418,66 @@ pub async fn apply_ports(
     })
 }
 
+/// The shortest time between two stored measurements of one computer's files.
+pub const HOME_USAGE_MIN_GAP_SECS: i64 = 300;
+
+/// What the supervisor measured of a computer's files (FIX-376, D-597). **For display only**: the
+/// reporter is the agent's own uid, so nothing may decide on these numbers.
+#[derive(Debug, Clone, Copy)]
+pub struct HomeUsageUpdate<'a> {
+    pub used_bytes: u64,
+    pub capacity_bytes: Option<u64>,
+    pub method: &'a str,
+    pub complete: bool,
+}
+
+/// Stores a measurement for the sandbox's current boot, on the channel holder. Numbers are clamped
+/// into `0..=i64::MAX`; the time stored is the API's own (`now()`), and a report less than
+/// [`HOME_USAGE_MIN_GAP_SECS`] after the stored one is ignored (`Duplicate`), so a hostile
+/// supervisor cannot make the API write a row more often than that.
+pub async fn apply_home_usage(
+    conn: &mut PgConnection,
+    sandbox: Uuid,
+    boot: Uuid,
+    replica: Uuid,
+    u: &HomeUsageUpdate<'_>,
+) -> Result<Applied, DbError> {
+    let clamp = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+    let r = sqlx::query(
+        "UPDATE sandboxes SET home_used_bytes = $4, home_capacity_bytes = $5,
+             home_used_method = $6, home_used_complete = $7, home_used_measured_at = now()
+         WHERE id=$1 AND boot_id=$2 AND channel_replica_id=$3
+           AND (home_used_measured_at IS NULL
+                OR home_used_measured_at <= now() - make_interval(secs => $8))",
+    )
+    .bind(sandbox)
+    .bind(boot)
+    .bind(replica)
+    .bind(clamp(u.used_bytes))
+    .bind(u.capacity_bytes.map(clamp))
+    .bind(u.method)
+    .bind(u.complete)
+    .bind(HOME_USAGE_MIN_GAP_SECS as f64)
+    .execute(&mut *conn)
+    .await?;
+    if r.rows_affected() > 0 {
+        return Ok(Applied::Applied);
+    }
+    let held: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sandboxes WHERE id=$1 AND boot_id=$2 AND channel_replica_id=$3)",
+    )
+    .bind(sandbox)
+    .bind(boot)
+    .bind(replica)
+    .fetch_one(conn)
+    .await?;
+    Ok(if held {
+        Applied::Duplicate
+    } else {
+        Applied::Fenced
+    })
+}
+
 /// Channel claim: consume the bootstrap token. `Ok(None)` => unknown token. The claim is
 /// idempotent while the boot has never held a channel (`channel_held_at IS NULL`, FIX-094,
 /// SEC-25): a claim whose response was lost, or whose `channel/hold` then failed, is answered

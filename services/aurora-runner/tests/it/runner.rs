@@ -635,6 +635,57 @@ async fn supervisor_boot_refusal_becomes_a_failed_status_report() {
     task.await.unwrap().unwrap();
 }
 
+/// (FIX-376, D-597) The supervisor's `home.usage` frame is forwarded as a `home.usage` report
+/// with its fields unchanged, like `home.synced`; a malformed one is dropped, not forwarded.
+#[tokio::test]
+async fn home_usage_frames_are_forwarded_as_reports() {
+    let server = MockServer::start().await;
+    mount_basics(&server, Uuid::new_v4(), ReportStatus::Applied, vec![]).await;
+    let hub = Arc::new(StubHub::default());
+    let (tx, rx) = watch::channel(false);
+    let task = tokio::spawn(
+        Runner::new(
+            settings(&server.uri()),
+            Arc::new(FakeBackend::new(4)),
+            hub.clone(),
+        )
+        .run(rx),
+    );
+    let (sandbox, boot) = (Uuid::new_v4(), Uuid::new_v4());
+    let ev = |seq, body: Value| HubEvent {
+        sandbox_id: sandbox,
+        boot_id: boot,
+        seq,
+        frame: Frame {
+            kind: "home.usage".into(),
+            body,
+        },
+    };
+    // Not a usage at all: dropped (never reaches the API).
+    hub.emit(ev(1, json!({"used_bytes": "many"}))).await;
+    hub.emit(ev(
+        2,
+        json!({"used_bytes": 2_300_000_000u64, "capacity_bytes": 10_000_000_000u64,
+               "method": "filesystem", "complete": true, "measured_at": "2026-12-11T10:00:00Z"}),
+    ))
+    .await;
+    let reports = wait_reports(&server, 1).await;
+    assert_eq!(reports.len(), 1, "the malformed frame is not forwarded");
+    assert_eq!(
+        reports[0].report_id,
+        aurora_protocol::runner::frame_report_id(boot, 2)
+    );
+    assert!(matches!(
+        &reports[0].body,
+        ReportBody::HomeUsage(u)
+            if u.used_bytes == 2_300_000_000 && u.capacity_bytes == Some(10_000_000_000)
+                && u.method == aurora_protocol::runner::HomeUsageMethod::Filesystem
+                && u.complete
+    ));
+    tx.send(true).unwrap();
+    task.await.unwrap().unwrap();
+}
+
 /// (P4-HAR) The registered `harnesses` come from the image (label) or, for a backend that cannot
 /// read labels, from `runner.image_harnesses`; without either the backend's own list stays.
 #[tokio::test]

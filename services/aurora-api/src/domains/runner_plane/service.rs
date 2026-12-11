@@ -285,6 +285,24 @@ async fn apply(
                 sandboxes::apply_ports(&mut tx, r.sandbox_id, r.boot_id, replica, &ports).await?,
             )
         }
+        // (FIX-376, D-597) Display only: stored for the current boot, rate-bound, clamped.
+        ReportBody::HomeUsage(u) => {
+            let method = match u.method {
+                HomeUsageMethod::Filesystem => "filesystem",
+                HomeUsageMethod::Walk => "walk",
+            };
+            let upd = sandboxes::HomeUsageUpdate {
+                used_bytes: u.used_bytes,
+                capacity_bytes: u.capacity_bytes,
+                method,
+                complete: u.complete,
+            };
+            from_applied(
+                r.report_id,
+                sandboxes::apply_home_usage(&mut tx, r.sandbox_id, r.boot_id, replica, &upd)
+                    .await?,
+            )
+        }
         ReportBody::Other(u) => {
             tracing::warn!(kind = %u.kind.as_str(), "unknown report kind skipped");
             result(r.report_id, ReportStatus::Invalid, Some("unknown_kind"))
