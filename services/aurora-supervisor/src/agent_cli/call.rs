@@ -503,6 +503,34 @@ pub enum OpRef<'a> {
     MethodPath(&'a str, &'a str),
 }
 
+/// (FIX-377) Refusal of a method and path that has a value where the operation's template has a
+/// parameter: that value would be dropped. Says the command that works, with the values given as
+/// `name=value` arguments.
+fn concrete_path(doc: &ApiDoc, op: &Operation, given: &str) -> String {
+    let args: Vec<String> = op
+        .path
+        .trim_end_matches('/')
+        .split('/')
+        .zip(given.trim_end_matches('/').split('/'))
+        .filter_map(|(t, g)| {
+            let n = t.strip_prefix('{')?.strip_suffix('}')?;
+            (!g.starts_with('{') && g != "*").then(|| format!("{n}={}", oneline(g, 60)))
+        })
+        .collect();
+    let args = if args.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", args.join(" "))
+    };
+    let app = oneline(&doc.app.id, 48);
+    format!(
+        "{app}: call takes the path as listed, with the values as arguments: `aurora-agent call {app} {} {}{args}`, or by name: `aurora-agent call {app} {}{args}`",
+        oneline(&op.method, 8),
+        oneline(&op.path, 160),
+        super::text::name(&op.id)
+    )
+}
+
 /// (FIX-377) The operation `call` runs: only an exact id, or a method and path that match exactly
 /// one operation. A name that matches only in another case, or by its cut form, is refused with
 /// the id it may have meant; a wrong operation is never called by a fuzzy match.
@@ -513,7 +541,12 @@ fn resolve<'a>(doc: &'a ApiDoc, r: OpRef<'_>) -> Result<&'a Operation, String> {
         OpRef::MethodPath(m, p) => vec![m, p],
     };
     match doc.find(&words) {
-        Found::One { op, exact: true } => Ok(op),
+        Found::One { op, exact: true } => match r {
+            OpRef::MethodPath(_, p) if !super::api::path_is_template(&op.path, p) => {
+                Err(concrete_path(doc, op, p))
+            }
+            _ => Ok(op),
+        },
         Found::One { op, exact: false } => Err(format!(
             "{}: no operation {:?}; did you mean {}? (call needs the exact name)",
             oneline(&doc.app.id, 48),

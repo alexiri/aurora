@@ -849,7 +849,7 @@ aurora-agent call <app> <METHOD> <path> [name=value …]     (a method and path 
   stays under `AGENT_CLI_PREVIEW_MAX` and repeats the app header, and a cut page ends with
   `… lines 1–37 of 300; next: aurora-agent list big --from 38`, so nothing beyond the bound is
   unreachable. `--from` past the end says how many lines there are (exit 0); `list aurora`
-  refuses `--from` (exit 2). (FIX-336, D-558) In `list <app>` and `search`, a catalogue entry's line ends its summary
+  and `list` without an app refuse `--from` (exit 2). (FIX-336, D-558) In `list <app>` and `search`, a catalogue entry's line ends its summary
   with ` · pattern: call with --path` (before the access cell), so the agent sees before it calls
   that the entry is a URI pattern.
 - **`search`**: ranks, across every target (or the one given with `--in`), app operation ids,
@@ -880,8 +880,11 @@ aurora-agent call <app> <METHOD> <path> [name=value …]     (a method and path 
   refused (exit 2) with one `id METHOD path` line each; none gives up to five near names, the
   `search` command and the hint that `list <app> --from N` pages through the rest. A unique
   case-insensitive name and the cut form of a long name describe too. **`call` is exact:** only
-  an id, or `call <app> GET /path …` whose method and path match exactly one operation (it calls
-  that typed operation, with its parameters, exactly as its id would), runs; a name that matches
+  an id, or `call <app> GET /path …` whose path is the operation's own template (`{param}` in
+  braces, any name; the values go as `name=value`) and matches exactly one operation (it calls that
+  typed operation, with its parameters, exactly as its id would), runs; a concrete value in a
+  parameter's place (`/projects/42/…`) is refused with the command that works, because the value
+  would be dropped; a name that matches
   only in another case or by its cut form is refused with `did you mean <id>?`, so a fuzzy match
   never runs an operation.
 - **Options that do not apply** to the target (`--account`, `--all`, `--max-pages`, `--path`,

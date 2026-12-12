@@ -169,7 +169,13 @@ pub async fn execute(env: &call::Env, apps_dir: &Path, verb: Verb) -> Outcome {
     match verb {
         Verb::List {
             target: None,
-            from: _,
+            from: Some(_),
+        } => Outcome::usage(
+            "--from needs an app: `aurora-agent list <app> --from N` (the list of apps is whole)",
+        ),
+        Verb::List {
+            target: None,
+            from: None,
         } => {
             let mut s = show::list_apps(&api::load_all(apps_dir));
             // Inside a conversation turn the platform is a target too.

@@ -631,7 +631,7 @@ async fn call_by_method_and_path_sends_what_the_id_sends_and_a_fuzzy_name_sends_
         ],
         [
             "get",
-            "/projects/42/merge_requests",
+            "/projects/{project}/merge_requests",
             "id=42",
             "state=opened",
         ],
@@ -682,6 +682,14 @@ async fn call_by_method_and_path_sends_what_the_id_sends_and_a_fuzzy_name_sends_
     let sent = m.seen().len();
     for (words, want) in [
         (vec!["get_thing"], "did you mean Get_Thing?"),
+        (
+            vec!["GET", "/projects/42/merge_requests", "id=7"],
+            "aurora-agent call demo GET /projects/{id}/merge_requests id=42",
+        ),
+        (
+            vec!["get", "/projects/42/merge_requests"],
+            "aurora-agent call demo get_mr id=42",
+        ),
         (vec!["GET_MR", "id=1"], "did you mean get_mr?"),
         (vec!["GET", "/nope"], "no operation matches"),
         (
@@ -719,6 +727,22 @@ async fn list_aurora_refuses_from_and_nothing_else_changes_for_the_platform() {
     .await;
     assert_eq!(o.code, 2, "{}", o.err);
     assert!(o.err.contains("--from does not apply"), "{}", o.err);
+}
+
+#[tokio::test]
+async fn list_without_a_target_refuses_from() {
+    let s = sandbox("list-from");
+    let o = agent_cli::execute(
+        &s.env,
+        &s.apps,
+        Verb::List {
+            target: None,
+            from: Some(2),
+        },
+    )
+    .await;
+    assert_eq!(o.code, 2, "{}", o.err);
+    assert!(o.err.contains("--from needs an app"), "{}", o.err);
 }
 
 #[tokio::test]

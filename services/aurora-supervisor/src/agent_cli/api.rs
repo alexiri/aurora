@@ -377,6 +377,28 @@ fn segment_matches(template: &str, given: &str) -> bool {
     inner.len() > pos
 }
 
+/// (FIX-377) `given` is the operation's own path template: every segment equals the template's,
+/// or is a parameter in braces (any name) where the template has one, or `*` where it has `*`.
+/// A concrete value in a parameter's place is not the template (its value would be lost).
+#[must_use]
+pub fn path_is_template(template: &str, given: &str) -> bool {
+    let trim = |p: &str| {
+        let t = p.trim_end_matches('/');
+        if t.is_empty() {
+            "/".to_owned()
+        } else {
+            t.to_owned()
+        }
+    };
+    let (t, g) = (trim(template), trim(given));
+    let (ts, gs): (Vec<&str>, Vec<&str>) = (t.split('/').collect(), g.split('/').collect());
+    ts.len() == gs.len()
+        && ts
+            .iter()
+            .zip(&gs)
+            .all(|(a, b)| a == b || normalize_params(a) == normalize_params(b))
+}
+
 /// (FIX-377) An operation's path template against a path the agent wrote: exact, or segment by
 /// segment with `{param}` and `*` matching any one segment.
 fn path_matches(template: &str, given: &str) -> bool {
