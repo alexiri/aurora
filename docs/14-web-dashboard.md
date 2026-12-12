@@ -1093,6 +1093,14 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       `DENY` decision) and **Failed** when a call failed for any other reason
       (both when a group has both). A failed call's row reads `Failed`,
       whatever it had been allowed to do; only a denied one reads `DENY`.
+  - **Interim messages** (FIX-378, D-599, C-1280). What the agent wrote before a
+    later tool call stays where it was written, between the tool steps: a
+    `text` event with `interim: true` renders as a quieter line (smaller, muted
+    text, no answer bubble; the same Markdown), while the turn's last text keeps
+    the answer look. The streamed text becomes the durable one by its
+    `message_id`, so nothing jumps or disappears when the turn ends. Interim text
+    is not an answer: the first-answer card and the onboarding "agent replied"
+    step ignore it, and chat apps never get it.
   - **Memory cards** (P5-MEMORY-4, mem-5, C-1172, `memory-card.tsx`). The
     `memory.saved` and `memory.refused` events are cards in the agent's turn,
     under the tool group (which stays, as the record of the call); at most

@@ -41,7 +41,7 @@ export function pendingFirstSuccesses(
 
   if (!seen.includes("first-answer")) {
     // A finished turn of the person's whose turn has an agent text: the person's first finished turn (D-414).
-    const turn = done.find((e) => fresh(e) && events.some((x) => x.type === "text" && str(x.payload.turn_id) === str(e.payload.turn_id)));
+    const turn = done.find((e) => fresh(e) && events.some((x) => x.type === "text" && x.payload.interim !== true && str(x.payload.turn_id) === str(e.payload.turn_id)));
     if (turn) {
       const tools = events.filter((x) => x.type === "tool.started" && str(x.payload.turn_id) === str(turn.payload.turn_id)).length;
       const k = str(turn.payload.ai_key);

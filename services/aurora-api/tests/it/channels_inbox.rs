@@ -1623,6 +1623,39 @@ async fn mirror_posts_a_formatted_answer_unchanged() {
     assert_eq!(posts[0]["content"]["text"].as_str().unwrap(), want);
 }
 
+/// (FIX-378, D-599) A turn's in-between (`interim`) text stays in the web chat: the chat app gets
+/// the final answer only.
+#[tokio::test]
+async fn mirror_posts_only_the_final_answer_not_the_interim_text() {
+    let w = world().await;
+    let a = w.agent("rex").await;
+    w.presence(w.integ, a, "dedicated", Some("BD1")).await;
+    w.link(w.integ, "U1", w.member).await;
+    w.post(w.integ, "e1", dm("U1", "q", "BD1")).await;
+    let (turn, cid): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT id, conversation_id FROM turns WHERE role='turn' AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    let mut tx = w.h.pool().begin().await.unwrap();
+    conv::append_event(
+        &mut tx,
+        cid,
+        Some(turn),
+        "text",
+        &json!({"turn_id": turn, "message_id": "m0", "text": "CANARY-INTERIM", "interim": true}),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    w.finish("done", Some("The final answer."), None).await;
+    let posts = w.ops("message.post").await;
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0]["content"]["text"], "The final answer.");
+    assert!(!serde_json::to_string(&posts).unwrap().contains("CANARY"));
+}
+
 /// (FIX-142) A hostile answer arrives neutralised: no inline image, no script link, no raw
 /// HTML outside the allowlist, no forged mention; `@here` is the only broadcast.
 #[tokio::test]

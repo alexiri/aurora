@@ -363,8 +363,11 @@ async fn events(
     sorted.sort_by_key(|e| e.n);
     let mut n_done = i64::from(last_n);
     let mut applied = false;
-    // Buffer changes are staged and persisted in this transaction after the batch succeeded.
-    let mut staged: Vec<(Uuid, StageOp)> = Vec::new();
+    // (FIX-378) The answer buffer lives in memory for the batch: a `tool.started` writes what it
+    // holds as interim `text` events before the call, so the buffer must be current at that
+    // point. It is persisted in this transaction after the batch, when it changed.
+    let mut buf = load_answers(tx, turn).await?;
+    let before = serde_json::to_value(&buf).unwrap_or_else(|_| json!([]));
     for e in sorted {
         let n = i64::try_from(e.n).unwrap_or(i64::MAX);
         if n <= n_done {
@@ -372,7 +375,7 @@ async fn events(
         }
         n_done = n;
         applied = true;
-        one_event(s, tx, cid, turn, &e.event, &mut staged).await?;
+        one_event(s, tx, cid, turn, &e.event, &mut buf).await?;
         record_skill_use(tx, t.agent_id, cid, turn, &e.event).await?;
     }
     if applied {
@@ -391,12 +394,8 @@ async fn events(
                 }
             }
         }
-        if !staged.is_empty() {
-            let mut buf = load_answers(tx, turn).await?;
-            for (_, op) in staged {
-                op.apply(&mut buf);
-            }
-            let v = serde_json::to_value(&buf).unwrap_or_else(|_| json!([]));
+        let v = serde_json::to_value(&buf).unwrap_or_else(|_| json!([]));
+        if v != before {
             hosted::answer_buffer_set(tx, turn, &v).await?;
         }
     }
@@ -413,7 +412,6 @@ async fn events(
 
 enum StageOp {
     Append(String, String, Option<String>),
-    Clear,
     Retract(String),
     Replace(String, String),
 }
@@ -825,7 +823,6 @@ async fn already_recorded(
 impl StageOp {
     fn apply(self, v: &mut Vec<Msg>) {
         match self {
-            Self::Clear => v.clear(),
             Self::Retract(id) => v.retain(|x| x.id != id),
             Self::Replace(id, text) => {
                 if let Some(x) = v.iter_mut().find(|x| x.id == id) {
@@ -903,7 +900,7 @@ async fn one_event(
     cid: Uuid,
     turn: Uuid,
     ev: &HarnessEventWire,
-    staged: &mut Vec<(Uuid, StageOp)>,
+    buf: &mut Vec<Msg>,
 ) -> Result<(), ApiError> {
     let d = &ev.data;
     match ev.kind.as_str() {
@@ -914,10 +911,7 @@ async fn one_event(
             s.conversation_bus
                 .publish_delta(&s.pool, cid, turn, "text.delta", (Some(mid), rt), delta)
                 .await;
-            staged.push((
-                turn,
-                StageOp::Append(mid.to_owned(), delta.to_owned(), rt.map(str::to_owned)),
-            ));
+            StageOp::Append(mid.to_owned(), delta.to_owned(), rt.map(str::to_owned)).apply(buf);
         }
         "thinking.delta" => {
             let delta = str_of(d, "delta").unwrap_or("");
@@ -932,8 +926,20 @@ async fn one_event(
                 .await;
         }
         "tool.started" => {
-            // A tool call is a structural break: narration before it stays ephemeral.
-            staged.push((turn, StageOp::Clear));
+            // A tool call is a structural break (FIX-378, D-599): what the agent said before it is
+            // kept as durable interim `text` events, in front of the call so the seq order is the
+            // order it was written in. They are never the answer.
+            for m in std::mem::take(buf) {
+                if m.text.trim().is_empty() {
+                    continue;
+                }
+                let mut p = json!({"turn_id": turn, "message_id": m.id,
+                    "text": clip(&m.text, TEXT_MAX_BYTES), "interim": true});
+                if let Some(rt) = m.reply_to.filter(|v| !v.is_empty()) {
+                    p["reply_to"] = json!(rt);
+                }
+                conv::append_event(tx, cid, Some(turn), "text", &p).await?;
+            }
             let p = json!({"turn_id": turn,
                 "call_id": clip(str_of(d, "call_id").unwrap_or(""), 128),
                 "name": clip(str_of(d, "name").unwrap_or(""), 128),
@@ -960,13 +966,11 @@ async fn one_event(
                 p["text"] = json!(clip(t, TEXT_MAX_BYTES));
             }
             conv::append_event(tx, cid, Some(turn), "correction", &p).await?;
-            staged.push((
-                turn,
-                match (action, str_of(d, "text")) {
-                    ("replace", Some(t)) => StageOp::Replace(mid.to_owned(), t.to_owned()),
-                    _ => StageOp::Retract(mid.to_owned()),
-                },
-            ));
+            match (action, str_of(d, "text")) {
+                ("replace", Some(t)) => StageOp::Replace(mid.to_owned(), t.to_owned()),
+                _ => StageOp::Retract(mid.to_owned()),
+            }
+            .apply(buf);
         }
         "message.joined" => {
             let Some(fid) = str_of(d, "followup_id").and_then(|x| Uuid::parse_str(x).ok()) else {

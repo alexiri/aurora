@@ -225,12 +225,16 @@ function Bubble({
   // (P5-REFINE-14, C-1079) A schedule or webhook turn carries what people read; the turn's own text (the safety wrapper) is not shown.
   const display = side === "person" ? automationDisplay(p) : null;
   const attachments = side === "person" && Array.isArray(p.attachments) ? (p.attachments as unknown[]).map(s).filter(Boolean) : [];
+  // (FIX-378, D-599) What the agent wrote before a later tool call: kept in order, quieter than the answer (muted
+  // smaller text on a rule instead of the answer bubble). The toolbar (reply, copy, link) still works on it.
+  const interim = side === "agent" && p.interim === true;
   return (
     // `w-full`: the row spans the column, so the bubble's percentage max-width is measured against the chat
     // column. In the person column (`items-end`) a shrink-to-fit row made 80 % mean "80 % of the text's own
     // width", wrapping "hi" into "h / i".
     <div
       data-seq={ev.seq || undefined}
+      data-testid={interim ? "interim-message" : undefined}
       onKeyDown={(e) => {
         // R on a focused message (or one of its controls) replies to it.
         if (
@@ -254,9 +258,14 @@ function Bubble({
           className={cn(
             // Own width: the in-flow toolbar below 768 px must not stretch the bubble.
             // `max-w-full`: a self-aligned item is content-sized, so a wide table would widen it past the box.
-            "min-w-0 max-w-full space-y-2 break-words px-3.5 py-2.5 text-sm",
+            "min-w-0 max-w-full space-y-2 break-words",
+            interim ? "border-l-2 border-line py-1 pl-3 text-xs text-ink-2" : "px-3.5 py-2.5 text-sm",
             side === "person" ? "self-end" : "self-start",
-            side === "person" ? "rounded-card rounded-tr-tail bg-bubble text-bubble-ink" : "rounded-card rounded-tl-tail bg-subtle text-ink",
+            interim
+              ? null
+              : side === "person"
+                ? "rounded-card rounded-tr-tail bg-bubble text-bubble-ink"
+                : "rounded-card rounded-tl-tail bg-subtle text-ink",
           )}>
           {quote ? <QuoteStrip quote={quote} onJump={actions.jump} side={side} /> : null}
           {display && side === "person" ? (

@@ -43,7 +43,7 @@ export function useAgentReplied(agentId: string | undefined, enabled = true) {
       for (const c of recent) {
         if (c.last_seq < 1) continue;
         const page = await chatApi.events(c.id, 0);
-        if (page.items.some((e) => e.type === "text")) return true;
+        if (page.items.some((e) => e.type === "text" && (e.payload as Record<string, unknown> | undefined)?.interim !== true)) return true;
       }
       return false;
     },

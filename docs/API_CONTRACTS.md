@@ -5015,6 +5015,15 @@ not know a key refuses the package (`min_core`).
       "requested" | null, retention_days: integer, removed_idle_days: integer | null (after an `idle` removal),
       removed_by: string | null (the display name, after a `requested` one) }`. `removal_failed` is non-null only
       for callers with `can_administer`; `removed_*` stay until the next boot reaches `running`.
+- C-1280 **The agent's in-between messages are kept as interim text** (FIX-378, D-599; amends `10 §The answer
+  rule`). No migration, no route. The durable `text` event payload is `{ turn_id, message_id, text, reply_to?,
+  interim? }`: `interim: true` marks text the agent wrote before a later tool call of the same turn (absent on the
+  answer). The API writes it when the runner reports the `tool.started`, in the same transaction and before that
+  `tool.started` event, one event per buffered message (whitespace-only text writes nothing; each text is bounded
+  as the answer's is); a replayed report writes nothing twice. A turn's **answer** is its `text` events without
+  `interim` (`transcript::answer_texts`); chat-app, Jira, GitLab and email posts, evals and every other
+  "the agent answered" reader use only that. The web shows interim text in order, quieter. A `correction`
+  stays a durable event naming `message_id`.
 
 ## Shared schemas
 

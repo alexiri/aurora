@@ -180,7 +180,8 @@ pub async fn redact_quotes_of(
     .await?)
 }
 
-/// The durable `text` events of a turn (its answer), in order.
+/// The durable `text` events of a turn that are its answer, in order (FIX-378, D-599): the
+/// `interim` ones (written before a later tool call) are never the answer.
 pub async fn answer_texts<'e, E: PgExecutor<'e>>(
     exec: E,
     conversation_id: Uuid,
@@ -190,6 +191,7 @@ pub async fn answer_texts<'e, E: PgExecutor<'e>>(
         "SELECT payload->>'text' FROM transcript_events
           WHERE conversation_id = $1 AND turn_id = $2 AND type = 'text'
             AND COALESCE(payload->>'text', '') <> ''
+            AND COALESCE(payload->>'interim', 'false') <> 'true'
           ORDER BY seq",
     )
     .bind(conversation_id)
