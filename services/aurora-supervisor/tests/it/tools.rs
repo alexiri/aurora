@@ -1193,6 +1193,7 @@ async fn the_aurora_target_lists_describes_searches_and_calls_over_the_tools_soc
         &apps,
         Verb::List {
             target: Some("aurora".into()),
+            from: None,
         },
     )
     .await;
@@ -1208,6 +1209,7 @@ async fn the_aurora_target_lists_describes_searches_and_calls_over_the_tools_soc
         Verb::Describe {
             target: "aurora".into(),
             name: "memory_save".into(),
+            path: None,
         },
     )
     .await;
@@ -1226,6 +1228,7 @@ async fn the_aurora_target_lists_describes_searches_and_calls_over_the_tools_soc
             words: vec!["memory".into()],
             target: None,
             limit: 15,
+            from: 1,
         },
     )
     .await;
@@ -1582,15 +1585,18 @@ async fn the_aurora_target_from_a_process_outside_the_harness_is_session_not_cal
         agent_call(&["memory_get"]),
         Verb::List {
             target: Some("aurora".into()),
+            from: None,
         },
         Verb::Describe {
             target: "aurora".into(),
             name: "memory_get".into(),
+            path: None,
         },
         Verb::Search {
             words: vec!["memory".into()],
             target: Some("aurora".into()),
             limit: 5,
+            from: 1,
         },
     ] {
         let o = agent_cli::execute(&env, &apps, v).await;

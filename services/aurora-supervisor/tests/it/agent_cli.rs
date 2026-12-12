@@ -583,6 +583,168 @@ async fn a_path_value_is_one_segment_on_the_wire() {
     assert_eq!(m.seen().len(), before);
 }
 
+/// (FIX-377) `call` by a method and path sends exactly what `call` by the id sends; only an
+/// exact id or a method and path that match one operation calls, never a fuzzy name.
+#[tokio::test]
+async fn call_by_method_and_path_sends_what_the_id_sends_and_a_fuzzy_name_sends_nothing() {
+    let m = mock(|_, _| Resp::json(200, &json!({"ok": true}))).await;
+    let s = sandbox("method-path");
+    let id_param = json!({"name": "id", "in": "path", "required": true, "type": "integer"});
+    write_api(
+        &s.apps,
+        "demo",
+        &api_doc(
+            m.port,
+            1,
+            json!([
+                op(
+                    "get_mr",
+                    "GET",
+                    "/projects/{id}/merge_requests",
+                    json!({"params": [id_param, {"name": "state", "in": "query", "type": "string"}]})
+                ),
+                op(
+                    "create_mr",
+                    "POST",
+                    "/projects/{id}/merge_requests",
+                    json!({"params": [id_param],
+                           "body": {"content_type": "application/json",
+                                    "fields": [{"name": "title", "type": "string", "required": true}]}})
+                ),
+                op("Get_Thing", "GET", "/things", json!({})),
+            ]),
+        ),
+    );
+    let by_id = agent_cli::execute(
+        &s.env,
+        &s.apps,
+        call("demo", &["get_mr", "id=42", "state=opened"]),
+    )
+    .await;
+    assert_eq!(by_id.code, 0, "{}", by_id.err);
+    for words in [
+        [
+            "GET",
+            "/projects/{id}/merge_requests",
+            "id=42",
+            "state=opened",
+        ],
+        [
+            "get",
+            "/projects/{project}/merge_requests",
+            "id=42",
+            "state=opened",
+        ],
+    ] {
+        let o = agent_cli::execute(&s.env, &s.apps, call("demo", &words)).await;
+        assert_eq!(o.code, 0, "{}", o.err);
+    }
+    let seen = m.seen();
+    assert_eq!(seen.len(), 3);
+    for r in &seen[1..] {
+        assert_eq!(
+            (
+                &r.method,
+                &r.target,
+                &r.body,
+                r.header("x-aurora-connection-id")
+            ),
+            (
+                &seen[0].method,
+                &seen[0].target,
+                &seen[0].body,
+                seen[0].header("x-aurora-connection-id")
+            )
+        );
+    }
+    assert_eq!(seen[0].target, "/projects/42/merge_requests?state=opened");
+    // A write by method and path builds the same JSON body as by its id.
+    let o = agent_cli::execute(
+        &s.env,
+        &s.apps,
+        call(
+            "demo",
+            &["POST", "/projects/{id}/merge_requests", "id=42", "title=T"],
+        ),
+    )
+    .await;
+    assert_eq!(o.code, 0, "{}", o.err);
+    let post = &m.seen()[3];
+    assert_eq!(
+        (post.method.as_str(), post.target.as_str()),
+        ("POST", "/projects/42/merge_requests")
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&post.body).unwrap(),
+        json!({"title": "T"})
+    );
+    // Nothing is sent when the choice would be a guess.
+    let sent = m.seen().len();
+    for (words, want) in [
+        (vec!["get_thing"], "did you mean Get_Thing?"),
+        (
+            vec!["GET", "/projects/42/merge_requests", "id=7"],
+            "aurora-agent call demo GET /projects/{id}/merge_requests id=42",
+        ),
+        (
+            vec!["get", "/projects/42/merge_requests"],
+            "aurora-agent call demo get_mr id=42",
+        ),
+        (vec!["GET_MR", "id=1"], "did you mean get_mr?"),
+        (vec!["GET", "/nope"], "no operation matches"),
+        (
+            vec!["PUT", "/projects/1/merge_requests"],
+            "no operation matches",
+        ),
+    ] {
+        let o = agent_cli::execute(&s.env, &s.apps, call("demo", &words)).await;
+        assert_eq!(o.code, 2, "{words:?}");
+        assert!(o.err.contains(want), "{words:?}: {}", o.err);
+    }
+    assert_eq!(m.seen().len(), sent);
+    // `--path` keeps its meaning: the first word is still an operation name.
+    let o = agent_cli::execute(
+        &s.env,
+        &s.apps,
+        set!(call("demo", &["get_thing"]), path = Some("/things".into())),
+    )
+    .await;
+    assert_eq!(o.code, 2, "{}", o.err);
+    assert_eq!(m.seen().len(), sent);
+}
+
+#[tokio::test]
+async fn list_aurora_refuses_from_and_nothing_else_changes_for_the_platform() {
+    let s = sandbox("list-aurora-from");
+    let o = agent_cli::execute(
+        &s.env,
+        &s.apps,
+        Verb::List {
+            target: Some("aurora".into()),
+            from: Some(2),
+        },
+    )
+    .await;
+    assert_eq!(o.code, 2, "{}", o.err);
+    assert!(o.err.contains("--from does not apply"), "{}", o.err);
+}
+
+#[tokio::test]
+async fn list_without_a_target_refuses_from() {
+    let s = sandbox("list-from");
+    let o = agent_cli::execute(
+        &s.env,
+        &s.apps,
+        Verb::List {
+            target: None,
+            from: Some(2),
+        },
+    )
+    .await;
+    assert_eq!(o.code, 2, "{}", o.err);
+    assert!(o.err.contains("--from needs an app"), "{}", o.err);
+}
+
 #[tokio::test]
 async fn path_option_cannot_name_another_host_or_scheme() {
     let m = mock(|_, _| Resp::json(200, &json!({}))).await;
@@ -1235,9 +1397,11 @@ async fn target_aurora_needs_a_conversation_and_refuses_app_options_first() {
         Verb::Describe {
             target: "aurora".into(),
             name: "x".into(),
+            path: None,
         },
         Verb::List {
             target: Some("aurora".into()),
+            from: None,
         },
     ] {
         let o = agent_cli::execute(&s.env, &s.apps, v).await;
@@ -1254,7 +1418,15 @@ async fn target_aurora_needs_a_conversation_and_refuses_app_options_first() {
         "demo",
         &api_doc(1, 1, json!([op("search_things", "GET", "/s", json!({}))])),
     );
-    let l = agent_cli::execute(&s.env, &s.apps, Verb::List { target: None }).await;
+    let l = agent_cli::execute(
+        &s.env,
+        &s.apps,
+        Verb::List {
+            target: None,
+            from: None,
+        },
+    )
+    .await;
     assert!(!text(&l).contains("aurora"), "{}", text(&l));
     let q = agent_cli::execute(
         &s.env,
@@ -1263,6 +1435,7 @@ async fn target_aurora_needs_a_conversation_and_refuses_app_options_first() {
             words: vec!["things".into()],
             target: None,
             limit: 15,
+            from: 1,
         },
     )
     .await;
@@ -1453,6 +1626,7 @@ async fn describe_and_search_cover_the_webhook_notes_and_slots() {
         Verb::Describe {
             target: "webhook".into(),
             name: "send_ops_alerts".into(),
+            path: None,
         },
     )
     .await;
@@ -1479,6 +1653,7 @@ async fn describe_and_search_cover_the_webhook_notes_and_slots() {
                 words: vec![words.into()],
                 target: None,
                 limit: 10,
+                from: 1,
             },
         )
         .await;

@@ -616,6 +616,9 @@ pub const HOME_SYNC_PIECE_TEXT_MAX: usize = HOME_SYNC_PIECE_JSON_MAX / 6;
 pub const HOME_SYNC_PIECES_MAX: usize = 16;
 /// `aurora-agent` stdout preview, in bytes.
 pub const AGENT_CLI_PREVIEW_MAX: usize = 2_000;
+/// (FIX-377) An operation id or skill name is printed whole by `aurora-agent` up to this many
+/// characters; `api.json` is built by Aurora, so the bound is a safety net only.
+pub const AGENT_CLI_NAME_MAX: usize = 256;
 /// `aurora-agent list aurora` output, in characters: the index of the platform tools has its own,
 /// larger bound because every tool must be named in it.
 pub const AGENT_CLI_TOOL_LIST_MAX: usize = 8_000;

@@ -374,7 +374,9 @@ worth reading.",
     if agent_cli {
         o.push_str(
             " `aurora-agent search <words>` finds operations and skills across your apps; \
-`aurora-agent call <app> <operation>` makes a request and saves the response to a file.",
+`aurora-agent call <app> <operation>` makes a request and saves the response to a file. \
+`aurora-agent describe <app>` also takes a method and a path (`GET /projects/{id}`), and a long \
+list or search pages with `--from N`.",
         );
     }
     o.push_str(

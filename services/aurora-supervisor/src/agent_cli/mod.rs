@@ -43,25 +43,44 @@ pub struct AgentArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum Verb {
-    /// List connected apps (and, from P5-GUIDE-7, the platform), or the operations of one.
-    List { target: Option<String> },
-    /// Search operations and skills by words (no network, no model).
+    /// List connected apps (and the platform), or the operations and skills of one, with their
+    /// whole names. A long list is cut to a page that ends with the command for the next one.
+    List {
+        target: Option<String>,
+        /// Start at this line of the app's listing (1-based; default 1). Not for `aurora`.
+        #[arg(long)]
+        from: Option<usize>,
+    },
+    /// Search operations and skills by words (no network, no model). A long answer is paged.
     Search {
         #[arg(required = true)]
         words: Vec<String>,
         /// Only this target.
         #[arg(long = "in")]
         target: Option<String>,
+        /// The most hits kept, best first (default 15, at most 200); pages walk through them.
         #[arg(long, default_value_t = 15)]
         limit: usize,
+        /// Start at this line of the hits (1-based; default 1).
+        #[arg(long, default_value_t = 1)]
+        from: usize,
     },
-    /// Describe one operation or skill: parameters, body, access, an example call.
-    Describe { target: String, name: String },
-    /// Call an operation: `call <app> <operation> [name=value | name:=<json> …]`, or
-    /// `call <app> --path /x [--method M]` for anything not listed. With --path, `name=value`
-    /// are query parameters and `name:=<json>` are JSON body fields. `name=@file` sends a file's
-    /// text as the value and `name:=@file.json` its JSON; write `name=\@…` for text that starts
-    /// with @.
+    /// Describe one operation or skill: parameters, body, access, an example call. Name it by its
+    /// id, or by HTTP method and path: `describe <app> <name>` or `describe <app> GET
+    /// /projects/{id}/merge_requests`; a path alone matches every method at it.
+    Describe {
+        target: String,
+        /// An operation id or skill name, an HTTP method, or a path starting with /.
+        name: String,
+        /// The path, after a method.
+        path: Option<String>,
+    },
+    /// Call an operation: `call <app> <operation> [name=value | name:=<json> …]` (the exact id), or
+    /// `call <app> GET /projects/{id} [name=value …]` (an HTTP method and a path that match one
+    /// operation), or `call <app> --path /x [--method M]` for anything not listed. With --path,
+    /// `name=value` are query parameters and `name:=<json>` are JSON body fields. `name=@file`
+    /// sends a file's text as the value and `name:=@file.json` its JSON; write `name=\@…` for text
+    /// that starts with @.
     Call {
         target: String,
         /// The operation, then `name=value` / `name:=<json>` arguments (`name=@file` and
@@ -121,6 +140,13 @@ fn app_doc<'a>(loaded: &'a [api::AppFolder], target: &str) -> Result<&'a api::Ap
     }
 }
 
+/// (FIX-377) A word that names an HTTP method (any case).
+fn is_http_method(w: &str) -> bool {
+    ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+        .iter()
+        .any(|m| m.eq_ignore_ascii_case(w))
+}
+
 /// Options that do not apply to a platform target are refused before anything else (exit 2).
 fn platform_options(opts: &CallOpts) -> Option<&'static str> {
     if opts.account.is_some() {
@@ -141,7 +167,16 @@ fn platform_options(opts: &CallOpts) -> Option<&'static str> {
 /// Executes one verb against the apps folder `apps_dir`.
 pub async fn execute(env: &call::Env, apps_dir: &Path, verb: Verb) -> Outcome {
     match verb {
-        Verb::List { target: None } => {
+        Verb::List {
+            target: None,
+            from: Some(_),
+        } => Outcome::usage(
+            "--from needs an app: `aurora-agent list <app> --from N` (the list of apps is whole)",
+        ),
+        Verb::List {
+            target: None,
+            from: None,
+        } => {
             let mut s = show::list_apps(&api::load_all(apps_dir));
             // Inside a conversation turn the platform is a target too.
             if env.session.is_some() {
@@ -151,7 +186,13 @@ pub async fn execute(env: &call::Env, apps_dir: &Path, verb: Verb) -> Outcome {
             }
             Outcome::ok(s)
         }
-        Verb::List { target: Some(t) } => match kind_of(&t) {
+        Verb::List {
+            target: Some(t),
+            from,
+        } => match kind_of(&t) {
+            TargetKind::Platform if from.is_some() => Outcome::usage(
+                "--from does not apply to target `aurora` (its list is whole; narrow it with search)",
+            ),
             TargetKind::Platform => match platform::fetch_tools(env).await {
                 Ok(tools) => Outcome::ok(platform::list(&tools)),
                 Err(o) => o,
@@ -159,7 +200,7 @@ pub async fn execute(env: &call::Env, apps_dir: &Path, verb: Verb) -> Outcome {
             TargetKind::App => {
                 let loaded = api::load_all(apps_dir);
                 match app_doc(&loaded, &t) {
-                    Ok(d) => Outcome::ok(show::list_app(d)),
+                    Ok(d) => Outcome::ok(show::list_app(d, from.unwrap_or(1))),
                     Err(o) => o,
                 }
             }
@@ -168,6 +209,7 @@ pub async fn execute(env: &call::Env, apps_dir: &Path, verb: Verb) -> Outcome {
             words,
             target,
             limit,
+            from,
         } => {
             // The platform tools rank beside the apps' operations. Without a session they are
             // left out of an unscoped search; `--in aurora` says why it cannot answer.
@@ -186,10 +228,14 @@ pub async fn execute(env: &call::Env, apps_dir: &Path, verb: Verb) -> Outcome {
                 &platform_tools,
                 &words,
                 target.as_deref(),
-                limit.clamp(1, 100),
+                limit,
+                from,
             ))
         }
-        Verb::Describe { target, name } => match kind_of(&target) {
+        Verb::Describe { target, name, path } => match kind_of(&target) {
+            TargetKind::Platform if path.is_some() => Outcome::usage(
+                "describe aurora takes one tool name (a method and path are for apps)",
+            ),
             TargetKind::Platform => match platform::fetch_tools(env).await {
                 Ok(tools) => match platform::describe(&tools, &name) {
                     Ok(s) => Outcome::ok(s),
@@ -199,8 +245,11 @@ pub async fn execute(env: &call::Env, apps_dir: &Path, verb: Verb) -> Outcome {
             },
             TargetKind::App => {
                 let loaded = api::load_all(apps_dir);
+                let words: Vec<&str> = std::iter::once(name.as_str())
+                    .chain(path.as_deref())
+                    .collect();
                 match app_doc(&loaded, &target)
-                    .and_then(|d| show::describe(d, &name).map_err(Outcome::usage))
+                    .and_then(|d| show::describe(d, &words).map_err(Outcome::usage))
                 {
                     Ok(s) => Outcome::ok(s),
                     Err(o) => o,
@@ -237,19 +286,24 @@ pub async fn execute(env: &call::Env, apps_dir: &Path, verb: Verb) -> Outcome {
                     None => platform::call(env, &rest, &opts).await,
                 },
                 TargetKind::App => {
+                    use call::OpRef;
                     let (name, args) = if opts.path.is_some() {
                         // `call app --path /x [name=value …]`; a leading plain word is an operation
                         // name (its method becomes the default).
                         match rest.split_first() {
                             Some((first, tail)) if !first.contains('=') => {
-                                (Some(first.as_str()), tail)
+                                (Some(OpRef::Id(first.as_str())), tail)
                             }
                             _ => (None, rest.as_slice()),
                         }
                     } else {
-                        match rest.split_first() {
-                            Some((first, tail)) => (Some(first.as_str()), tail),
-                            None => (None, rest.as_slice()),
+                        match rest.as_slice() {
+                            // (FIX-377) `call app GET /path …`: a method, then a path.
+                            [m, p, tail @ ..] if is_http_method(m) && p.starts_with('/') => {
+                                (Some(OpRef::MethodPath(m.as_str(), p.as_str())), tail)
+                            }
+                            [first, tail @ ..] => (Some(OpRef::Id(first.as_str())), tail),
+                            [] => (None, rest.as_slice()),
                         }
                     };
                     call::call_app(env, apps_dir, &target, name, args, &opts).await
