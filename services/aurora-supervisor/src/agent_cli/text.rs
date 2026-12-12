@@ -1,6 +1,6 @@
 //! Output hygiene for `aurora-agent`: everything printed is one line per item, free of control
 //! characters, and bounded (models read it; `AGENT_CLI_PREVIEW_MAX`).
-use aurora_core::limits::AGENT_CLI_PREVIEW_MAX;
+use aurora_core::limits::{AGENT_CLI_NAME_MAX, AGENT_CLI_PREVIEW_MAX};
 
 /// `s` on one line (control characters and runs of whitespace become one space), at most `max`
 /// characters, ending with `…` when cut.
@@ -20,6 +20,20 @@ pub fn oneline(s: &str, max: usize) -> String {
         out.push(c);
     }
     cut(&out, max)
+}
+
+/// (FIX-377) An operation id or skill name as printed: on one line and whole. Only past
+/// `AGENT_CLI_NAME_MAX` characters is it cut, to exactly that many characters plus `…`; the cut
+/// form without the `…` is accepted as the name (`api::cut_form_of`).
+#[must_use]
+pub fn name(s: &str) -> String {
+    let t = oneline(s, usize::MAX);
+    if t.chars().count() <= AGENT_CLI_NAME_MAX {
+        return t;
+    }
+    let mut c: String = t.chars().take(AGENT_CLI_NAME_MAX).collect();
+    c.push('…');
+    c
 }
 
 fn cut(s: &str, max: usize) -> String {

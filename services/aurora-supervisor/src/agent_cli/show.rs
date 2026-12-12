@@ -2,11 +2,14 @@
 //! the parsed `api.json` files: no network, no model. Every line is one line, bounded.
 use aurora_core::limits::AGENT_CLI_PREVIEW_MAX;
 
-use super::api::{ApiDoc, AppFolder, Operation, Pagination, Param};
+use super::api::{ApiDoc, AppFolder, Found, Operation, Pagination, Param};
 use super::request::FILE_ARGS_HELP;
-use super::text::{bound, oneline};
+use super::text::{bound, name, oneline};
 
 const SUMMARY_MAX: usize = 100;
+
+/// (FIX-377) The most hits `search --limit` keeps; pages walk through them.
+pub const SEARCH_LIMIT_MAX: usize = 200;
 
 /// (FIX-336) Ends the summary of a catalogue entry in `list` and `search`.
 const PATTERN_MARK: &str = " · pattern: call with --path";
@@ -73,45 +76,141 @@ pub fn list_apps(apps: &[AppFolder]) -> String {
     )
 }
 
-/// `list <app>`: its operations and skills.
+/// A line of `list` and `search` must never grow past this (the name is never what is cut).
+const LINE_MAX: usize = 400;
+
+/// (FIX-377) One operation as a listing line: `<prefix><id> <METHOD> <path> — <summary>…`. The id
+/// is whole; when the line is too long the summary is cut first, then the path.
+fn op_line(prefix: &str, doc: &ApiDoc, op: &Operation) -> String {
+    let id = name(&op.id);
+    let method = oneline(&op.method, 8);
+    let tail = format!("{}{}", pattern_mark(op), access_cell(doc, op));
+    let mut path = oneline(&op.path, 80);
+    let mut summary = oneline(&op.summary, SUMMARY_MAX);
+    let fixed = prefix.chars().count()
+        + id.chars().count()
+        + method.chars().count()
+        + tail.chars().count()
+        + 6;
+    let over = (fixed + path.chars().count() + summary.chars().count()).saturating_sub(LINE_MAX);
+    if over > 0 {
+        let keep = summary.chars().count().saturating_sub(over);
+        summary = oneline(&summary, keep.max(1));
+        if keep == 0 {
+            summary.clear();
+        }
+        let over =
+            (fixed + path.chars().count() + summary.chars().count()).saturating_sub(LINE_MAX);
+        if over > 0 {
+            path = oneline(&path, path.chars().count().saturating_sub(over).max(12));
+        }
+    }
+    format!("{prefix}{id} {method} {path} — {summary}{tail}")
+}
+
+fn skill_line(prefix: &str, sk: &super::api::Skill) -> String {
+    format!(
+        "{prefix}skill {} — {}",
+        name(&sk.name),
+        oneline(&sk.description, SUMMARY_MAX)
+    )
+}
+
+/// One argument of a command the agent is told to run, quoted when the shell would change it.
+fn shell_word(w: &str) -> String {
+    let w = oneline(w, usize::MAX);
+    if !w.is_empty()
+        && w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-.:/@%+=,".contains(c))
+    {
+        w
+    } else {
+        format!("'{}'", w.replace('\'', "'\\''"))
+    }
+}
+
+/// (FIX-377) A listing of `lines` (after `header`, which every page repeats) as the page that
+/// starts at the 1-based line `from`, under [`AGENT_CLI_PREVIEW_MAX`]. A listing that fits whole
+/// is printed as it is. A page that stops short ends with one line that counts what it showed and
+/// names the command for the next (`next(from)`); the last page of a cut listing says it is the
+/// end. `tail` follows the last line. A `from` past the end says how many lines there are.
+fn page(
+    header: &str,
+    lines: &[String],
+    tail: &str,
+    from: usize,
+    next: impl Fn(usize) -> String,
+) -> String {
+    let total = lines.len();
+    let from = from.max(1);
+    let count = |s: &str| s.chars().count();
+    let whole = count(header) + lines.iter().map(|l| count(l) + 1).sum::<usize>() + count(tail);
+    if from == 1 && whole <= AGENT_CLI_PREVIEW_MAX {
+        let mut o = header.to_owned();
+        for l in lines {
+            o.push_str(l);
+            o.push('\n');
+        }
+        o.push_str(tail);
+        return o;
+    }
+    if from > total {
+        return format!("nothing at --from {from}: the listing has {total} lines\n");
+    }
+    let reserve = count(&format!(
+        "… lines {from}–{total} of {total}; next: {}\n",
+        next(total + 1)
+    )) + count(tail);
+    let mut o = header.to_owned();
+    let mut used = count(&o);
+    let mut shown = 0usize;
+    for l in &lines[from - 1..] {
+        if shown > 0 && used + count(l) + 1 + reserve > AGENT_CLI_PREVIEW_MAX {
+            break;
+        }
+        o.push_str(l);
+        o.push('\n');
+        used += count(l) + 1;
+        shown += 1;
+    }
+    let last = from - 1 + shown;
+    if last == total {
+        o.push_str(tail);
+        o.push_str(&format!("… lines {from}–{last} of {total} (the end)\n"));
+    } else {
+        o.push_str(&format!(
+            "… lines {from}–{last} of {total}; next: {}\n",
+            next(last + 1)
+        ));
+    }
+    o
+}
+
+/// `list <app>`: its operations and skills, from the line `from` (1-based; the lines are the
+/// operations, then the skills).
 #[must_use]
-pub fn list_app(doc: &ApiDoc) -> String {
-    let mut o = format!(
+pub fn list_app(doc: &ApiDoc, from: usize) -> String {
+    let mut header = format!(
         "{} ({}) · accounts: {}\n",
         oneline(&doc.app.name, 60),
         oneline(&doc.app.id, 48),
         accounts_cell(doc)
     );
     if doc.truncated {
-        o.push_str("note: api.json was cut to fit its size limit; parameters of some operations are missing\n");
+        header.push_str(
+            "note: api.json was cut to fit its size limit; parameters of some operations are missing\n",
+        );
     }
-    for op in &doc.operations {
-        o.push_str(&format!(
-            "{} {} {} — {}{}{}\n",
-            oneline(&op.id, 64),
-            oneline(&op.method, 8),
-            oneline(&op.path, 80),
-            oneline(&op.summary, SUMMARY_MAX),
-            pattern_mark(op),
-            access_cell(doc, op)
-        ));
-    }
-    for s in &doc.skills {
-        o.push_str(&format!(
-            "skill {} — {}\n",
-            oneline(&s.name, 64),
-            oneline(&s.description, SUMMARY_MAX)
-        ));
-    }
-    // A long list is cut by lines, never mid-line; the agent narrows with `search`.
-    let id = oneline(&doc.app.id, 48);
-    bound_lines(
-        &o,
-        AGENT_CLI_PREVIEW_MAX,
-        &format!(
-            "find the others with `aurora-agent search <words> --in {id}`, then `aurora-agent describe {id} <name>`"
-        ),
-    )
+    let lines: Vec<String> = doc
+        .operations
+        .iter()
+        .map(|op| op_line("", doc, op))
+        .chain(doc.skills.iter().map(|s| skill_line("", s)))
+        .collect();
+    let id = shell_word(&doc.app.id);
+    page(&header, &lines, "", from, |n| {
+        format!("aurora-agent list {id} --from {n}")
+    })
 }
 
 /// `s` cut at a line end to at most `max` characters; a cut ends with a line that counts what is
@@ -152,8 +251,14 @@ pub(super) fn score(terms: &[String], weighted: &[(&str, u32)]) -> u32 {
 
 /// `search`: ranks operations, catalogue entries and app skills across apps (or one).
 #[must_use]
-pub fn search(apps: &[AppFolder], words: &[String], only: Option<&str>, limit: usize) -> String {
-    search_with(apps, &[], words, only, limit)
+pub fn search(
+    apps: &[AppFolder],
+    words: &[String],
+    only: Option<&str>,
+    limit: usize,
+    from: usize,
+) -> String {
+    search_with(apps, &[], words, only, limit, from)
 }
 
 /// [`search`] with the platform tools ranked beside the apps' operations (P5-GUIDE-7): they are
@@ -165,7 +270,9 @@ pub fn search_with(
     words: &[String],
     only: Option<&str>,
     limit: usize,
+    from: usize,
 ) -> String {
+    let limit = limit.clamp(1, SEARCH_LIMIT_MAX);
     let terms: Vec<String> = words
         .iter()
         .flat_map(|w| w.split_whitespace())
@@ -213,16 +320,7 @@ pub fn search_with(
                     s,
                     d.app.id.clone(),
                     op.id.clone(),
-                    format!(
-                        "{} {} {} {} — {}{}{}",
-                        oneline(&d.app.id, 48),
-                        oneline(&op.id, 64),
-                        oneline(&op.method, 8),
-                        oneline(&op.path, 80),
-                        oneline(&op.summary, SUMMARY_MAX),
-                        pattern_mark(op),
-                        access_cell(d, op)
-                    ),
+                    op_line(&format!("{} ", oneline(&d.app.id, 48)), d, op),
                 ));
             }
         }
@@ -234,12 +332,7 @@ pub fn search_with(
                     s,
                     d.app.id.clone(),
                     format!("~{}", sk.name),
-                    format!(
-                        "{} skill {} — {}",
-                        oneline(&d.app.id, 48),
-                        oneline(&sk.name, 64),
-                        oneline(&sk.description, SUMMARY_MAX)
-                    ),
+                    skill_line(&format!("{} ", oneline(&d.app.id, 48)), sk),
                 ));
             }
         }
@@ -249,18 +342,24 @@ pub fn search_with(
         return "no match; try other words or `aurora-agent list`\n".to_owned();
     }
     let total = hits.len();
-    let mut o: String = hits
-        .iter()
-        .take(limit)
-        .map(|h| format!("{}\n", h.3))
-        .collect();
-    if total > limit {
-        o.push_str(&format!(
-            "… {} more; raise --limit or narrow the words\n",
+    let lines: Vec<String> = hits.iter().take(limit).map(|h| h.3.clone()).collect();
+    let tail = if total > limit {
+        format!(
+            "… {} more hits are not listed; raise --limit (at most {SEARCH_LIMIT_MAX}) or narrow the words\n",
             total - limit
-        ));
-    }
-    bound_lines(&o, AGENT_CLI_PREVIEW_MAX, "narrow the words")
+        )
+    } else {
+        String::new()
+    };
+    let command: String = words
+        .iter()
+        .map(|w| shell_word(w))
+        .chain(only.map(|t| format!("--in {}", shell_word(t))))
+        .collect::<Vec<_>>()
+        .join(" ");
+    page("", &lines, &tail, from, |n| {
+        format!("aurora-agent search {command} --limit {limit} --from {n}")
+    })
 }
 
 fn param_line(p: &Param, desc_max: usize) -> String {
@@ -309,7 +408,7 @@ fn writes(method: &str) -> bool {
 /// entry with several methods (or none) names it.
 pub(crate) fn catalogue_example(app: &str, op: &Operation) -> String {
     let method = oneline(&op.method, 8).to_ascii_uppercase();
-    let mut o = format!("aurora-agent call {app} {}", oneline(&op.id, 64));
+    let mut o = format!("aurora-agent call {app} {}", name(&op.id));
     if op.methods.len() > 1 || method == "ANY" {
         o.push_str(&format!(" --method {method}"));
     }
@@ -336,7 +435,7 @@ fn example(app: &str, op: &Operation) -> String {
     if op.is_catalogue() {
         return catalogue_example(app, op);
     }
-    let mut o = format!("aurora-agent call {app} {}", oneline(&op.id, 64));
+    let mut o = format!("aurora-agent call {app} {}", name(&op.id));
     // (FIX-239) A body no field describes (nested JSON) is passed whole.
     if writes(&op.method) && op.body.as_ref().is_some_and(|b| b.fields.is_empty()) {
         o.push_str(" --body @<file.json>");
@@ -381,7 +480,7 @@ fn describe_with(doc: &ApiDoc, op: &Operation, desc_max: usize) -> String {
     let mut o = format!(
         "{} {} ({})\n{} https://{}{}\n",
         oneline(&doc.app.id, 48),
-        oneline(&op.id, 64),
+        name(&op.id),
         if op.is_catalogue() {
             "catalogue entry: call it with an explicit --path"
         } else {
@@ -465,49 +564,107 @@ fn describe_with(doc: &ApiDoc, op: &Operation, desc_max: usize) -> String {
     o
 }
 
-/// `describe <app> <name>`: an operation (descriptions are dropped first when it would exceed the
-/// bound), or a skill.
-pub fn describe(doc: &ApiDoc, name: &str) -> Result<String, String> {
-    if let Some(op) = doc.operation(name) {
+/// What was asked of a lookup, for a message: `GET /x`, `/x` or the name.
+fn asked(words: &[&str]) -> String {
+    oneline(&words.join(" "), 200)
+}
+
+/// (FIX-377) Refusal when several operations match: one line each, `id METHOD path`, bounded.
+pub(super) fn several(doc: &ApiDoc, words: &[&str], ops: &[&Operation]) -> String {
+    let mut o = format!(
+        "{}: {} operations match {:?}; name one by its id (exit 2):\n",
+        oneline(&doc.app.id, 48),
+        ops.len(),
+        asked(words)
+    );
+    let mut shown = 0usize;
+    for op in ops {
+        let line = format!(
+            "  {} {} {}\n",
+            name(&op.id),
+            oneline(&op.method, 8),
+            oneline(&op.path, 80)
+        );
+        if shown > 0 && o.chars().count() + line.chars().count() + 40 > AGENT_CLI_PREVIEW_MAX {
+            break;
+        }
+        o.push_str(&line);
+        shown += 1;
+    }
+    if shown < ops.len() {
+        o.push_str(&format!("  … and {} more\n", ops.len() - shown));
+    }
+    o
+}
+
+/// (FIX-377) Refusal when nothing matches: up to five near names, the `search` command for the
+/// app and the way to page through everything.
+pub(super) fn none_found(doc: &ApiDoc, words: &[&str], skills_too: bool) -> String {
+    let app = oneline(&doc.app.id, 48);
+    let near = doc.near(words);
+    let mut o = format!(
+        "{app}: no operation{} matches {:?}",
+        if skills_too { " or skill" } else { "" },
+        asked(words)
+    );
+    if !near.is_empty() {
+        o.push_str(&format!(
+            "; did you mean {}?",
+            near.iter().map(|n| name(n)).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    o.push_str(&format!(
+        "\nfind it with `aurora-agent search <words> --in {app}`; `aurora-agent list {app} --from N` pages through all {} lines\n",
+        doc.operations.len() + doc.skills.len()
+    ));
+    bound(&o)
+}
+
+/// `describe <app> <name>`, `describe <app> <METHOD> <path>` or `describe <app> <path>`: an
+/// operation (descriptions are dropped first when it would exceed the bound), or a skill.
+pub fn describe(doc: &ApiDoc, words: &[&str]) -> Result<String, String> {
+    let render = |op: &Operation| {
         for desc_max in [160, 60, 0] {
             let s = describe_with(doc, op, desc_max);
             if s.chars().count() <= AGENT_CLI_PREVIEW_MAX {
-                return Ok(s);
+                return s;
             }
         }
-        return Ok(bound(&describe_with(doc, op, 0)));
-    }
-    if let Some(sk) = doc.skills.iter().find(|s| s.name == name) {
-        return Ok(format!(
+        bound(&describe_with(doc, op, 0))
+    };
+    let skill = |sk: &super::api::Skill| {
+        format!(
             "{} skill {} — {}\nRead it: /workspace/{}\n",
             oneline(&doc.app.id, 48),
-            oneline(&sk.name, 64),
+            name(&sk.name),
             oneline(&sk.description, 120),
             oneline(&sk.path, 120),
-        ));
+        )
+    };
+    // An exact operation id first, then an exact skill name, as before.
+    if let [n] = words
+        && doc.operation(n).is_none()
+        && let Some(sk) = doc.skills.iter().find(|s| s.name == *n)
+    {
+        return Ok(skill(sk));
     }
-    let near: Vec<&str> = doc
-        .operations
-        .iter()
-        .map(|o| o.id.as_str())
-        .filter(|id| id.contains(name) || name.contains(id))
-        .take(5)
-        .collect();
-    Err(format!(
-        "{}: no operation or skill named {:?}{}",
-        doc.app.id,
-        oneline(name, 64),
-        if near.is_empty() {
-            "; `aurora-agent list <app>` shows them".to_owned()
-        } else {
-            format!("; did you mean {}?", near.join(", "))
-        }
-    ))
+    match doc.find(words) {
+        Found::One { op, .. } => Ok(render(op)),
+        Found::Many(ops) => Err(several(doc, words, &ops)),
+        Found::None => match words {
+            [n] => doc
+                .find_skill(n)
+                .map(skill)
+                .ok_or_else(|| none_found(doc, words, true)),
+            _ => Err(none_found(doc, words, true)),
+        },
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aurora_core::limits::AGENT_CLI_NAME_MAX;
 
     pub fn fixture() -> Vec<AppFolder> {
         let json = serde_json::json!({
@@ -554,23 +711,23 @@ mod tests {
     fn list_shows_apps_and_operations() {
         let f = fixture();
         insta::assert_snapshot!("list_apps", list_apps(&f));
-        insta::assert_snapshot!("list_app", list_app(f[0].api.as_ref().unwrap()));
+        insta::assert_snapshot!("list_app", list_app(f[0].api.as_ref().unwrap(), 1));
     }
 
     #[test]
     fn search_ranks_names_above_summaries_and_includes_skills() {
         let f = fixture();
-        let s = search(&f, &["book".into(), "room".into()], None, 15);
+        let s = search(&f, &["book".into(), "room".into()], None, 15, 1);
         insta::assert_snapshot!("search_book_room", &s);
         let first = s.lines().next().unwrap();
         assert!(first.contains("book_room"), "{first}");
-        let limited = search(&f, &["room".into()], Some("indico"), 1);
+        let limited = search(&f, &["room".into()], Some("indico"), 1, 1);
         assert!(
             limited.contains("1 more") || limited.lines().count() == 2,
             "{limited}"
         );
-        assert!(search(&f, &["zzz".into()], None, 15).starts_with("no match"));
-        assert!(search(&f, &["rooms".into()], Some("other"), 15).starts_with("no match"));
+        assert!(search(&f, &["zzz".into()], None, 15, 1).starts_with("no match"));
+        assert!(search(&f, &["rooms".into()], Some("other"), 15, 1).starts_with("no match"));
     }
 
     #[test]
@@ -579,10 +736,10 @@ mod tests {
         let d = f[0].api.as_ref().unwrap();
         insta::assert_snapshot!(
             "describe_search_rooms",
-            describe(d, "search_rooms").unwrap()
+            describe(d, &["search_rooms"]).unwrap()
         );
-        insta::assert_snapshot!("describe_book_room", describe(d, "book_room").unwrap());
-        let ev = describe(d, "list_events").unwrap();
+        insta::assert_snapshot!("describe_book_room", describe(d, &["book_room"]).unwrap());
+        let ev = describe(d, &["list_events"]).unwrap();
         assert!(ev.contains("explicit --path"), "{ev}");
         // (FIX-239) A catalogue entry's example is a command `call` accepts: its name with an
         // explicit --path; the method comes from the entry.
@@ -591,12 +748,12 @@ mod tests {
             "{ev}"
         );
         assert!(
-            describe(d, "indico-book-free-room")
+            describe(d, &["indico-book-free-room"])
                 .unwrap()
                 .contains("Read it: /workspace/.claude/skills/indico-book-free-room/SKILL.md")
         );
         assert!(
-            describe(d, "book")
+            describe(d, &["book"])
                 .unwrap_err()
                 .contains("did you mean book_room")
         );
@@ -620,7 +777,7 @@ mod tests {
             ]
         });
         let d = ApiDoc::parse(json.to_string().as_bytes()).unwrap();
-        let l = list_app(&d);
+        let l = list_app(&d, 1);
         assert!(
             l.contains(
                 "make_note POST /v1/things/*/notes — Comment on a thing · pattern: call with --path [approval]\n"
@@ -635,18 +792,18 @@ mod tests {
             id: "demo".into(),
             api: Ok(d.clone()),
         }];
-        let s = search(&folders, &["comment".into()], None, 15);
+        let s = search(&folders, &["comment".into()], None, 15, 1);
         assert_eq!(
             s,
             "demo make_note POST /v1/things/*/notes — Comment on a thing · pattern: call with --path [approval]\n"
         );
-        let s = search(&folders, &["things".into()], None, 15);
+        let s = search(&folders, &["things".into()], None, 15, 1);
         assert!(
             s.lines()
                 .any(|l| l == "demo read_things GET /v1/things — Things [allowed]"),
             "{s}"
         );
-        let e = describe(&d, "make_note").unwrap();
+        let e = describe(&d, &["make_note"]).unwrap();
         assert!(
             e.contains(
                 "example: aurora-agent call demo make_note --path /v1/things/<id>/notes field:=<json> … or --body @<file.json>\n"
@@ -654,7 +811,7 @@ mod tests {
             "{e}"
         );
         // An entry with several methods keeps --method and says which others it takes.
-        let e = describe(&d, "write_file").unwrap();
+        let e = describe(&d, &["write_file"]).unwrap();
         assert!(
             e.contains(
                 "example: aurora-agent call demo write_file --method POST --path /v1/files/<id> field:=<json> … or --body @<file.json> (--method may also be PUT or DELETE)\n"
@@ -663,27 +820,229 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_cut_app_list_counts_what_is_missing_and_says_how_to_see_it() {
-        let ops: Vec<_> = (0..300)
+    /// (FIX-377) An app of 300 operations, each id different, a few with an id that is long.
+    fn big_doc(extra: &[(&str, &str, &str)]) -> ApiDoc {
+        let mut ops: Vec<_> = (0..300)
             .map(|i| {
-                serde_json::json!({"id": format!("op_{i}"), "method": "GET", "path": "/x",
-                                   "summary": "s", "source": "package"})
+                serde_json::json!({"id": format!("op_{i}"), "method": "GET",
+                                   "path": format!("/items/{{id}}/part{i}"),
+                                   "summary": format!("Does thing number {i}"), "source": "package"})
             })
             .collect();
+        for (id, method, path) in extra {
+            ops.push(serde_json::json!({"id": id, "method": method, "path": path,
+                                        "summary": "x", "source": "package"}));
+        }
         let json = serde_json::json!({
             "format": "aurora.app-api/1", "app": {"id": "big", "name": "Big", "version": "1"},
             "operations": ops
         });
-        let l = list_app(&ApiDoc::parse(json.to_string().as_bytes()).unwrap());
-        assert!(l.chars().count() <= AGENT_CLI_PREVIEW_MAX, "{l}");
-        let last = l.lines().last().unwrap();
-        assert!(last.contains("of 301 lines shown"), "{last}");
+        ApiDoc::parse(json.to_string().as_bytes()).unwrap()
+    }
+
+    /// Walks every page of a listing from the continuation lines alone: the next `--from`.
+    fn walk(first: impl Fn(usize) -> String) -> Vec<String> {
+        let (mut pages, mut from) = (Vec::new(), 1usize);
+        loop {
+            let p = first(from);
+            assert!(p.chars().count() <= AGENT_CLI_PREVIEW_MAX, "{p}");
+            let last = p.lines().last().unwrap().to_owned();
+            pages.push(p);
+            match last.rsplit_once("--from ") {
+                Some((_, n)) if last.starts_with("… lines") && last.contains("; next:") => {
+                    from = n.trim().parse().unwrap();
+                }
+                _ => return pages,
+            }
+            assert!(pages.len() < 100, "no end");
+        }
+    }
+
+    #[test]
+    fn list_pages_show_every_operation_once_and_each_cut_page_names_the_next() {
+        let d = big_doc(&[]);
+        let pages = walk(|n| list_app(&d, n));
+        assert!(pages.len() > 1);
+        let first = &pages[0];
+        let last_line = first.lines().last().unwrap();
         assert!(
-            last.contains("`aurora-agent search <words> --in big`")
-                && last.contains("`aurora-agent describe big <name>`"),
-            "{last}"
+            last_line.starts_with("… lines 1–")
+                && last_line.contains("of 300; next: aurora-agent list big --from "),
+            "{last_line}"
         );
+        eprintln!("{first}");
+        // The header repeats on every page; the last page says it is the end.
+        for p in &pages {
+            assert!(p.starts_with("Big (big) · accounts: \n"), "{p}");
+        }
+        assert!(pages.last().unwrap().ends_with("of 300 (the end)\n"));
+        let all: Vec<&str> = pages
+            .iter()
+            .flat_map(|p| p.lines())
+            .filter_map(|l| l.split(' ').next())
+            .filter(|w| w.starts_with("op_"))
+            .collect();
+        let want: Vec<String> = (0..300).map(|i| format!("op_{i}")).collect();
+        assert_eq!(all, want.iter().map(String::as_str).collect::<Vec<_>>());
+        // Past the end it says how long the listing is.
+        assert_eq!(
+            list_app(&d, 999),
+            "nothing at --from 999: the listing has 300 lines\n"
+        );
+    }
+
+    #[test]
+    fn search_pages_walk_through_every_hit_up_to_the_limit() {
+        let d = big_doc(&[]);
+        let folders = vec![AppFolder {
+            id: "big".into(),
+            api: Ok(d),
+        }];
+        let words = vec!["thing".to_owned()];
+        let pages = walk(|n| search(&folders, &words, Some("big"), 200, n));
+        assert!(pages.len() > 1);
+        let last_line = pages[0].lines().last().unwrap();
+        assert!(
+            last_line.contains("next: aurora-agent search thing --in big --limit 200 --from "),
+            "{last_line}"
+        );
+        let ids: std::collections::BTreeSet<&str> = pages
+            .iter()
+            .flat_map(|p| p.lines())
+            .filter(|l| l.starts_with("big op_"))
+            .map(|l| l.split(' ').nth(1).unwrap())
+            .collect();
+        assert_eq!(ids.len(), 200);
+        let count = pages
+            .iter()
+            .flat_map(|p| p.lines())
+            .filter(|l| l.starts_with("big op_"))
+            .count();
+        assert_eq!(count, 200, "every hit exactly once");
+        assert!(
+            pages
+                .last()
+                .unwrap()
+                .contains("100 more hits are not listed"),
+            "{}",
+            pages.last().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_long_name_is_printed_whole_and_only_one_past_the_safety_bound_is_cut() {
+        let long = format!("operation_{}", "x".repeat(80)); // 90 characters
+        let huge = format!("huge_{}", "y".repeat(300));
+        let d = big_doc(&[(&long, "GET", "/long"), (&huge, "GET", "/huge")]);
+        assert_eq!(long.chars().count(), 90);
+        // Whole in list (a page of it), search and describe.
+        let l = list_app(&d, 301);
+        assert!(l.contains(&format!("{long} GET /long")), "{l}");
+        let folders = vec![AppFolder {
+            id: "big".into(),
+            api: Ok(d.clone()),
+        }];
+        let s = search(&folders, std::slice::from_ref(&long), None, 15, 1);
+        assert!(s.contains(&format!("big {long} GET /long")), "{s}");
+        assert!(
+            describe(&d, &[&long])
+                .unwrap()
+                .contains(&format!("big {long} ("))
+        );
+        // Past AGENT_CLI_NAME_MAX it is cut and the cut form (without the dots) names it.
+        let cut: String = huge.chars().take(AGENT_CLI_NAME_MAX).collect();
+        let l = list_app(&d, 302);
+        assert!(l.contains(&format!("{cut}… GET /huge")), "{l}");
+        assert!(!l.contains(&huge));
+        let desc = describe(&d, &[&cut]).unwrap();
+        assert!(desc.contains(&format!("big {cut}… (")), "{desc}");
+        assert!(describe(&d, &[&format!("{cut}…")]).is_ok());
+        // A line stays short when the summary and the path are long: they are cut, not the name.
+        let long_path = format!("/{}", "p".repeat(300));
+        let d2 = big_doc(&[(&long, "GET", &long_path)]);
+        let l = list_app(&d2, 301);
+        let line = l.lines().find(|l| l.starts_with(&long)).unwrap();
+        assert!(line.chars().count() <= LINE_MAX, "{line}");
+    }
+
+    #[test]
+    fn lookup_by_method_and_path_and_its_errors() {
+        let d = big_doc(&[
+            ("get_mr", "GET", "/projects/{id}/merge_requests"),
+            ("create_mr", "POST", "/projects/{id}/merge_requests"),
+            ("Get_Thing", "GET", "/things/{thing_id}"),
+        ]);
+        let by = |w: &[&str]| describe(&d, w);
+        for w in [
+            &["GET", "/projects/{id}/merge_requests"][..],
+            &["get", "/projects/{id}/merge_requests"],
+            &["GET", "/projects/{project}/merge_requests"],
+            &["GET", "/projects/42/merge_requests"],
+            &["GET", "/projects/42/merge_requests/"],
+            &["get_mr"],
+        ] {
+            let s = by(w).unwrap_or_else(|e| panic!("{w:?}: {e}"));
+            assert!(
+                s.starts_with("big get_mr (package operation)"),
+                "{w:?}: {s}"
+            );
+        }
+        // A path alone matches every method at it.
+        let e = by(&["/projects/{id}/merge_requests"]).unwrap_err();
+        assert!(e.contains("2 operations match"), "{e}");
+        assert!(
+            e.contains("get_mr GET /projects/{id}/merge_requests"),
+            "{e}"
+        );
+        assert!(
+            e.contains("create_mr POST /projects/{id}/merge_requests"),
+            "{e}"
+        );
+        // A unique case-insensitive name describes it.
+        assert!(by(&["GET_THING"]).unwrap().starts_with("big Get_Thing"));
+        // A catalogue entry's `*` matches one segment.
+        let json = serde_json::json!({
+            "format": "aurora.app-api/1", "app": {"id": "demo", "name": "Demo", "version": "1"},
+            "operations": [{"id": "make_note", "method": "POST", "path": "/v1/things/*/notes",
+                            "summary": "n", "source": "catalogue"}]
+        });
+        let c = ApiDoc::parse(json.to_string().as_bytes()).unwrap();
+        assert!(describe(&c, &["post", "/v1/things/7/notes"]).is_ok());
+        assert!(describe(&c, &["POST", "/v1/things/7/8/notes"]).is_err());
+        // Unknown: near names, the search command and the paging hint.
+        let e = by(&["get_m"]).unwrap_err();
+        assert!(e.contains("did you mean"), "{e}");
+        let e = by(&["GET", "/projects/1/nothing"]).unwrap_err();
+        assert!(
+            e.contains("no operation or skill matches \"GET /projects/1/nothing\""),
+            "{e}"
+        );
+        assert!(
+            e.contains("`aurora-agent search <words> --in big`")
+                && e.contains("`aurora-agent list big --from N` pages through all 303 lines"),
+            "{e}"
+        );
+        let e = by(&["GET", "/projects"]).unwrap_err();
+        assert!(e.contains("did you mean get_mr, create_mr?"), "{e}");
+    }
+
+    #[test]
+    fn find_marks_what_may_be_called() {
+        use super::super::api::Found;
+        let d = big_doc(&[("Get_Thing", "GET", "/things/{thing_id}")]);
+        assert!(matches!(
+            d.find(&["Get_Thing"]),
+            Found::One { exact: true, .. }
+        ));
+        assert!(matches!(
+            d.find(&["get_thing"]),
+            Found::One { exact: false, .. }
+        ));
+        assert!(matches!(
+            d.find(&["GET", "/things/9"]),
+            Found::One { exact: true, .. }
+        ));
+        assert!(matches!(d.find(&["PUT", "/things/9"]), Found::None));
     }
 
     #[test]
@@ -699,7 +1058,7 @@ mod tests {
             "operations": [{"id": "op", "method": "GET", "path": "/x", "summary": "s", "params": params, "source": "package"}]
         });
         let d = ApiDoc::parse(json.to_string().as_bytes()).unwrap();
-        let s = describe(&d, "op").unwrap();
+        let s = describe(&d, &["op"]).unwrap();
         assert!(
             s.chars().count() <= AGENT_CLI_PREVIEW_MAX,
             "{}",

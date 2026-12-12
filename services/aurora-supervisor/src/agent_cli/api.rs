@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use aurora_core::limits::AGENT_CLI_NAME_MAX;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -106,6 +107,15 @@ impl Operation {
     pub fn is_catalogue(&self) -> bool {
         self.source == "catalogue"
     }
+
+    /// (FIX-377) The operation takes this HTTP method (any case): its own, one of a catalogue
+    /// entry's `methods`, or any when the entry says `ANY`.
+    #[must_use]
+    pub fn has_method(&self, method: &str) -> bool {
+        self.method.eq_ignore_ascii_case(method)
+            || self.method.eq_ignore_ascii_case("ANY")
+            || self.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -174,6 +184,124 @@ impl ApiDoc {
         self.operations.iter().find(|o| o.id == id)
     }
 
+    /// (FIX-377) The one lookup `describe` and `call` share: `[name]` (an id, a unique
+    /// case-insensitive name, or the cut form of a long one), `[path]` (starts with `/`) or
+    /// `[method, path]`. `exact` is true only for an exact id or for a method and path that
+    /// matched one operation; `call` runs nothing else.
+    #[must_use]
+    pub fn find(&self, words: &[&str]) -> Found<'_> {
+        let ops: Vec<&Operation> = match words {
+            [method, path] => self
+                .operations
+                .iter()
+                .filter(|o| o.has_method(method) && path_matches(&o.path, path))
+                .collect(),
+            [w] => {
+                if let Some(o) = self.operation(w) {
+                    return Found::One { op: o, exact: true };
+                }
+                if w.starts_with('/') {
+                    let v: Vec<&Operation> = self
+                        .operations
+                        .iter()
+                        .filter(|o| path_matches(&o.path, w))
+                        .collect();
+                    return match v.as_slice() {
+                        [] => Found::None,
+                        [o] => Found::One {
+                            op: o,
+                            exact: false,
+                        },
+                        _ => Found::Many(v),
+                    };
+                }
+                let v: Vec<&Operation> = self
+                    .operations
+                    .iter()
+                    .filter(|o| o.id.eq_ignore_ascii_case(w))
+                    .collect();
+                let v = if v.is_empty() {
+                    self.operations
+                        .iter()
+                        .filter(|o| cut_form_of(&o.id, w))
+                        .collect()
+                } else {
+                    v
+                };
+                return match v.as_slice() {
+                    [] => Found::None,
+                    [o] => Found::One {
+                        op: o,
+                        exact: false,
+                    },
+                    _ => Found::Many(v),
+                };
+            }
+            _ => return Found::None,
+        };
+        match ops.as_slice() {
+            [] => Found::None,
+            [o] => Found::One { op: o, exact: true },
+            _ => Found::Many(ops),
+        }
+    }
+
+    /// (FIX-377) A skill by its exact name, else by a unique case-insensitive name, else by the
+    /// cut form of a long one.
+    #[must_use]
+    pub fn find_skill(&self, name: &str) -> Option<&Skill> {
+        fn unique(v: Vec<&Skill>) -> Option<&Skill> {
+            if let [s] = v.as_slice() {
+                Some(*s)
+            } else {
+                None
+            }
+        }
+        self.skills
+            .iter()
+            .find(|s| s.name == name)
+            .or_else(|| {
+                unique(
+                    self.skills
+                        .iter()
+                        .filter(|s| s.name.eq_ignore_ascii_case(name))
+                        .collect(),
+                )
+            })
+            .or_else(|| {
+                unique(
+                    self.skills
+                        .iter()
+                        .filter(|s| cut_form_of(&s.name, name))
+                        .collect(),
+                )
+            })
+    }
+
+    /// (FIX-377) Up to five operation ids near what was asked: an id and the name contain one
+    /// another (case-insensitively), or an operation's path contains the given path.
+    #[must_use]
+    pub fn near(&self, words: &[&str]) -> Vec<&str> {
+        let (name, path) = match words {
+            [_, p] => (None, Some(*p)),
+            [w] if w.starts_with('/') => (None, Some(*w)),
+            [w] => (Some(*w), None),
+            _ => (None, None),
+        };
+        let name = name.map(str::to_lowercase).filter(|n| !n.is_empty());
+        self.operations
+            .iter()
+            .filter(|o| {
+                let id = o.id.to_lowercase();
+                name.as_ref()
+                    .is_some_and(|n| id.contains(n.as_str()) || n.contains(id.as_str()))
+                    || path.is_some_and(|p| !p.is_empty() && o.path.contains(p))
+            })
+            .map(|o| o.id.as_str())
+            .take(5)
+            .collect()
+    }
+
     /// An account by letter (case-insensitive) or connection id.
     #[must_use]
     pub fn account(&self, key: &str) -> Option<&Account> {
@@ -181,6 +309,92 @@ impl ApiDoc {
             .iter()
             .find(|a| a.connection_id == key || a.letter.eq_ignore_ascii_case(key))
     }
+}
+
+/// (FIX-377) What [`ApiDoc::find`] found.
+#[derive(Debug)]
+pub enum Found<'a> {
+    One { op: &'a Operation, exact: bool },
+    Many(Vec<&'a Operation>),
+    None,
+}
+
+/// `name` is the cut form of `id`: an id longer than `AGENT_CLI_NAME_MAX` is printed cut to that
+/// many characters (and `…`), and the cut form without the `…` names it.
+fn cut_form_of(id: &str, name: &str) -> bool {
+    let name = name.trim_end_matches('…');
+    id.chars().count() > AGENT_CLI_NAME_MAX
+        && name.chars().count() == AGENT_CLI_NAME_MAX
+        && id.starts_with(name)
+}
+
+/// `{name}` of a path segment is one parameter whatever its name.
+fn normalize_params(seg: &str) -> String {
+    let mut out = String::new();
+    let mut open = false;
+    for c in seg.chars() {
+        match c {
+            '{' if !open => {
+                open = true;
+                out.push_str("{}");
+            }
+            '}' if open => open = false,
+            _ if open => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// One segment of an operation's path template against one segment of the given path: equal, a
+/// catalogue `*`, or a `{param}` (alone or between literals) standing for any text.
+fn segment_matches(template: &str, given: &str) -> bool {
+    if template == given || template == "*" && !given.is_empty() {
+        return true;
+    }
+    let t = normalize_params(template);
+    if t == normalize_params(given) {
+        return true;
+    }
+    if !t.contains("{}") {
+        return false;
+    }
+    // Literals between the parameters, in order; each parameter takes at least one character.
+    let parts: Vec<&str> = t.split("{}").collect();
+    let Some(inner) = given
+        .strip_prefix(parts[0])
+        .and_then(|r| r.strip_suffix(parts[parts.len() - 1]))
+    else {
+        return false;
+    };
+    let mut pos = 0usize;
+    for lit in &parts[1..parts.len() - 1] {
+        let Some(at) = inner.get(pos + 1..).and_then(|r| r.find(lit)) else {
+            return false;
+        };
+        pos += 1 + at + lit.len();
+    }
+    inner.len() > pos
+}
+
+/// (FIX-377) An operation's path template against a path the agent wrote: exact, or segment by
+/// segment with `{param}` and `*` matching any one segment.
+fn path_matches(template: &str, given: &str) -> bool {
+    let given = given.split(['?', '#']).next().unwrap_or_default();
+    let norm = |p: &str| {
+        let t = p.trim_end_matches('/');
+        if t.is_empty() {
+            "/".to_owned()
+        } else {
+            t.to_owned()
+        }
+    };
+    let (t, g) = (norm(template), norm(given));
+    if t == g {
+        return true;
+    }
+    let (ts, gs): (Vec<&str>, Vec<&str>) = (t.split('/').collect(), g.split('/').collect());
+    ts.len() == gs.len() && ts.iter().zip(&gs).all(|(a, b)| segment_matches(a, b))
 }
 
 /// One app folder: its id and, when it has one, the parsed `api.json`.

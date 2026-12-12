@@ -477,7 +477,7 @@ pub async fn call_app(
     env: &Env,
     apps_dir: &Path,
     target: &str,
-    name: Option<&str>,
+    target_op: Option<OpRef<'_>>,
     args: &[String],
     opts: &CallOpts,
 ) -> Outcome {
@@ -491,8 +491,37 @@ pub async fn call_app(
         Ok(d) => d,
         Err(e) => return Outcome::usage(format!("{target}: {e}")),
     };
-    match call_doc(env, doc, name, args, opts).await {
+    match call_doc(env, doc, target_op, args, opts).await {
         Ok(o) | Err(o) => o,
+    }
+}
+
+/// (FIX-377) How `call` was told which operation: its id, or an HTTP method and a path.
+#[derive(Debug, Clone, Copy)]
+pub enum OpRef<'a> {
+    Id(&'a str),
+    MethodPath(&'a str, &'a str),
+}
+
+/// (FIX-377) The operation `call` runs: only an exact id, or a method and path that match exactly
+/// one operation. A name that matches only in another case, or by its cut form, is refused with
+/// the id it may have meant; a wrong operation is never called by a fuzzy match.
+fn resolve<'a>(doc: &'a ApiDoc, r: OpRef<'_>) -> Result<&'a Operation, String> {
+    use super::api::Found;
+    let words: Vec<&str> = match r {
+        OpRef::Id(n) => vec![n],
+        OpRef::MethodPath(m, p) => vec![m, p],
+    };
+    match doc.find(&words) {
+        Found::One { op, exact: true } => Ok(op),
+        Found::One { op, exact: false } => Err(format!(
+            "{}: no operation {:?}; did you mean {}? (call needs the exact name)",
+            oneline(&doc.app.id, 48),
+            oneline(&words.join(" "), 200),
+            super::text::name(&op.id)
+        )),
+        Found::Many(ops) => Err(super::show::several(doc, &words, &ops)),
+        Found::None => Err(super::show::none_found(doc, &words, false)),
     }
 }
 
@@ -500,7 +529,7 @@ pub async fn call_app(
 async fn call_doc(
     env: &Env,
     doc: &ApiDoc,
-    name: Option<&str>,
+    target_op: Option<OpRef<'_>>,
     args: &[String],
     opts: &CallOpts,
 ) -> Result<Outcome, Outcome> {
@@ -515,17 +544,11 @@ async fn call_doc(
         return Err(usage("--max-pages needs --all".into()));
     }
     let (parsed, file_srcs) = request::parse_args_sourced(args, BODY_MAX).map_err(usage)?;
-    let op: Option<&Operation> = match name {
-        Some(n) => Some(doc.operation(n).ok_or_else(|| {
-            usage(format!(
-                "{}: no operation {:?}; `aurora-agent search <words> --in {}` finds it",
-                doc.app.id,
-                oneline(n, 64),
-                doc.app.id
-            ))
-        })?),
+    let op: Option<&Operation> = match target_op {
+        Some(r) => Some(resolve(doc, r).map_err(usage)?),
         None => None,
     };
+    let name = op.map(|o| o.id.as_str());
     if op.is_none() && opts.path.is_none() {
         return Err(usage(
             "call <app> <operation>, or call <app> --path <path>".into(),
