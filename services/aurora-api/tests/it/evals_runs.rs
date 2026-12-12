@@ -178,6 +178,44 @@ fn results(v: &Value) -> Vec<Value> {
     v["results"].as_array().unwrap().clone()
 }
 
+/// (FIX-378, D-599) An eval scores only the final answer: the text the agent wrote before a tool
+/// call (`interim`) is neither scored nor part of the stored answer.
+#[tokio::test]
+async fn an_eval_scores_only_the_final_answer_not_the_interim_text() {
+    let w = world().await;
+    w.numeric("What is 6 times 7?", 42.0).await;
+    let (s, run) = w.start().await;
+    assert_eq!(s, 202, "{run}");
+    let id = run["id"].as_str().unwrap().to_owned();
+    w.tick().await;
+    let (turn, conversation): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT id, conversation_id FROM turns WHERE source_event_id LIKE 'eval:%' ORDER BY created_at LIMIT 1",
+    )
+    .fetch_one(w.r.h.pool())
+    .await
+    .unwrap();
+    let mut conn = w.r.h.pool().acquire().await.unwrap();
+    conv::append_event(
+        &mut conn,
+        conversation,
+        Some(turn),
+        "text",
+        &json!({"turn_id": turn, "message_id": "m0", "interim": true,
+                "text": format!("Let me think.\nANSWER: 41 {CANARY}")}),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    w.answer(Some("It is 42.\nANSWER: 42"), "done", None).await;
+    w.tick().await;
+    w.settle(&id).await;
+    let v = w.run(&id).await;
+    let r = results(&v);
+    assert_eq!(r[0]["outcome"], "pass", "{v}");
+    assert_eq!(r[0]["extracted_value"], "42");
+    assert!(!r[0]["answer"].as_str().unwrap().contains(CANARY));
+}
+
 #[tokio::test]
 async fn a_run_makes_one_eval_conversation_and_turn_per_question_and_scores_them() {
     let w = world().await;

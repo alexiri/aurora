@@ -1284,7 +1284,8 @@ stays hidden until Q-UTOK-1 is answered.
   C-847 — no step list, one line with the outcome, the step count and the elapsed time. The closing
   update is never superseded or dropped (on `rate_limited` it waits for the retry hint like any
   channel op), and a collapsed card no longer counts toward `NARR_CARDS_PER_SPACE`. The card is not
-  deleted; the answer rule of `10 §Turns` is unchanged.
+  deleted; the answer rule of `10 §Turns` is unchanged (only the answer is posted; the turn's
+  `interim` text stays in the web chat and is never posted, D-599).
 - **Content.** The card carries no ping and no link. Step labels are sanitized data; the card is never
   an agent message body (§4.3). Who sees which fields: `10 §Live narration cards`, D-280.
 - **Failure never fails the turn.** `forbidden` (the bot is not in the channel) or `rate_limited` on a

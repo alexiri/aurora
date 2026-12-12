@@ -552,7 +552,7 @@ generically.
 | `text.delta`                                                 | **no**  | `{ turn_id, message_id, delta, reply_to? }`                                         |
 | `thinking.delta`                                             | **no**  | `{ turn_id, delta }`                                                                |
 | `activity`                                                   | **no**  | `{ turn_id, line }` (sanitized `one_line(…, 120)`)                                  |
-| `text`                                                       | yes     | `{ turn_id, message_id, text, reply_to? }` — the answer (see rule below)            |
+| `text`                                                       | yes     | `{ turn_id, message_id, text, reply_to?, interim? }` — the answer, or (`interim: true`) text written before a later tool call (see rule below) |
 | `tool.started`                                               | yes     | `{ turn_id, call_id, name, summary }` (summary sanitized ≤200; never raw arguments) |
 | `tool.finished`                                              | yes     | `{ turn_id, call_id, ok, summary? }`                                                |
 | `correction`                                                 | yes     | `{ turn_id, message_id, action: "retract"|"replace", text? }`                       |
@@ -571,12 +571,21 @@ generically.
 
 No vendor concept may appear in this vocabulary; adapters translate.
 
-**The answer rule**: a turn's durable `text` events contain *what the agent said
-after its last tool call*; narration between tools streams ephemerally. A tool
-call is a structural break; thinking is not. Within a tool-free stretch the
+**The answer rule** (FIX-378, D-599, C-1280): a turn's **answer** is its durable `text`
+events *without* `interim`: what the agent said after its last tool call. What it said
+*before* a later tool call is kept too, as durable `text` events with `interim: true`,
+written in front of that `tool.started` (so seq order is the order the agent wrote in),
+one per message, whitespace-only stretches written as nothing. Interim text is shown in
+the web chat, quieter than the answer, and is **never the answer**: connectors (chat
+apps, Jira and GitLab replies, email), peer-task reports, evals, the timeline and
+notifications read only the events without `interim`. Search may index it (the person saw
+it); redaction, retention scrubbing and exports treat it like any `text`. A harness
+`correction` is a durable event naming the `message_id`, whether that message is still
+buffered (applied before it is written) or already written as interim text. A tool call
+is a structural break; thinking is not. Within a tool-free stretch the
 harness's message framing decides message boundaries. (FIX-115) When a turn ends
 without a result (failed, stalled, cancelled, restarted), the text buffered since
-its last tool call is written as durable `text` events before the `error` event and
+its last tool call is written as durable `text` events (not interim) before the `error` event and
 `turn.finished`; nothing is discarded silently. (phase 5, P5-REFINE-7)
 - **Stop (C-1075).** A turn a person stopped (`abort_requested_at` set, ended `aborted` with no
   other code) keeps what it had written: those `text` events carry `partial: true`, followed by the

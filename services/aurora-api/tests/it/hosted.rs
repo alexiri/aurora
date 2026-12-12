@@ -474,6 +474,7 @@ async fn end_to_end_turn_with_steer_credential_and_replay() {
         [
             "turn.queued",
             "turn.started",
+            "text",
             "tool.started",
             "tool.finished",
             "turn.queued",
@@ -483,10 +484,15 @@ async fn end_to_end_turn_with_steer_credential_and_replay() {
             "turn.finished"
         ]
     );
-    let text = evs.iter().find(|e| e.0 == "text").unwrap();
-    assert_eq!(
-        text.1["text"], "Hello",
-        "only the post-tool answer is durable"
+    // (FIX-378, D-599) What was said before the tool call is kept as interim text, in front of
+    // the call; the answer is the text after the last call.
+    let texts: Vec<&Value> = evs.iter().filter(|e| e.0 == "text").map(|e| &e.1).collect();
+    assert_eq!(texts[0]["text"], "thinking aloud");
+    assert_eq!(texts[0]["interim"], true);
+    assert_eq!(texts[1]["text"], "Hello");
+    assert!(
+        texts[1].get("interim").is_none(),
+        "the answer is not interim"
     );
     // Context credential now expires within the grace window.
     let soon: bool = sqlx::query_scalar(
@@ -1678,6 +1684,208 @@ async fn a_failed_turn_shows_its_error_once() {
     assert_eq!(evs[ei].1["detail"], "overloaded");
 }
 
+/// (FIX-378, D-599) The text before a tool call is kept as interim `text`, in front of the call
+/// so the seq order is the order the agent wrote in; the answer is the text after the last call
+/// and the only thing `answer_texts` returns. A replay writes nothing twice; a stretch of only
+/// whitespace writes nothing.
+#[tokio::test]
+async fn text_before_a_tool_call_is_kept_as_interim_and_is_never_the_answer() {
+    let r = rig().await;
+    let lv = r.boot("interim").await;
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    let batch = json!({"kind": "turn.events", "turn_id": turn, "events": [
+        ev(1, "text.delta", json!({"message_id": "m1", "delta": "First I look "})),
+        ev(2, "text.delta", json!({"message_id": "m1", "delta": "at the log."})),
+        ev(3, "tool.started", json!({"call_id": "c1", "name": "Bash", "summary": "one"})),
+        ev(4, "tool.finished", json!({"call_id": "c1", "ok": true})),
+        ev(5, "text.delta", json!({"message_id": "m2", "delta": "   \n"})),
+        ev(6, "tool.started", json!({"call_id": "c2", "name": "Bash", "summary": "two"})),
+        ev(7, "tool.finished", json!({"call_id": "c2", "ok": true})),
+        ev(8, "text.delta", json!({"message_id": "m3", "delta": "Which one do you want?"})),
+        ev(9, "tool.started", json!({"call_id": "c3", "name": "Bash", "summary": "three"})),
+        ev(10, "tool.finished", json!({"call_id": "c3", "ok": true})),
+        ev(11, "text.delta", json!({"message_id": "m4", "delta": "Done: it is the second."})),
+    ]});
+    assert_eq!(r.report(&lv, batch.clone()).await, "applied");
+    // A replay of the same report writes nothing again.
+    assert_eq!(r.report(&lv, batch).await, "duplicate");
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": turn, "status": "done"}),
+    )
+    .await;
+    let evs = turn_events(&r, &turn).await;
+    let kinds: Vec<&str> = evs.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "turn.queued",
+            "turn.started",
+            "text",
+            "tool.started",
+            "tool.finished",
+            "tool.started",
+            "tool.finished",
+            "text",
+            "tool.started",
+            "tool.finished",
+            "text",
+            "turn.finished"
+        ],
+        "{evs:?}"
+    );
+    let texts: Vec<&Value> = evs.iter().filter(|e| e.0 == "text").map(|e| &e.1).collect();
+    assert_eq!(texts[0]["text"], "First I look at the log.");
+    assert_eq!(texts[0]["message_id"], "m1");
+    assert_eq!(texts[0]["interim"], true);
+    assert_eq!(texts[1]["text"], "Which one do you want?");
+    assert_eq!(texts[1]["interim"], true);
+    assert_eq!(texts[2]["text"], "Done: it is the second.");
+    assert!(texts[2].get("interim").is_none());
+    let tid: Uuid = turn.parse().unwrap();
+    let mut c = r.h.pool().acquire().await.unwrap();
+    let answer = aurora_db::repo::transcript::answer_texts(&mut *c, lv.conv, tid)
+        .await
+        .unwrap();
+    assert_eq!(answer, ["Done: it is the second."]);
+}
+
+/// (FIX-378) A turn that fails or is stopped after a tool call keeps its interim text and
+/// today's behaviour for the text since the last call (FIX-115, C-1075).
+#[tokio::test]
+async fn a_failed_or_stopped_turn_after_a_tool_call_keeps_interim_and_the_tail() {
+    let r = rig().await;
+    let lv = r.boot("interim-end").await;
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": [
+            ev(1, "text.delta", json!({"message_id": "m1", "delta": "Looking."})),
+            ev(2, "tool.started", json!({"call_id": "c1", "name": "Bash", "summary": "x"})),
+            ev(3, "tool.finished", json!({"call_id": "c1", "ok": true})),
+            ev(4, "text.delta", json!({"message_id": "m2", "delta": "Half an ans"}))]}),
+    )
+    .await;
+    let (s, v) = r
+        .user_call(Method::POST, &format!("/v1/turns/{turn}/abort"), None)
+        .await;
+    assert_eq!(s, 202, "{v}");
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": turn, "status": "aborted"}),
+    )
+    .await;
+    let evs = turn_events(&r, &turn).await;
+    let texts: Vec<&Value> = evs.iter().filter(|e| e.0 == "text").map(|e| &e.1).collect();
+    assert_eq!(texts.len(), 2, "{evs:?}");
+    assert_eq!(
+        (texts[0]["text"].as_str(), texts[0]["interim"].as_bool()),
+        (Some("Looking."), Some(true))
+    );
+    assert_eq!(texts[1]["text"], "Half an ans");
+    assert_eq!(texts[1]["partial"], true);
+    assert!(texts[1].get("interim").is_none());
+
+    // A failed turn: the interim text stays, the harness's own error line is the error detail.
+    let _ = r.say(lv.conv, "again").await;
+    let d = r.deliver().await;
+    let t2 = d["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": t2}))
+        .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": t2, "events": [
+            ev(1, "text.delta", json!({"message_id": "m1", "delta": "Checking first."})),
+            ev(2, "tool.started", json!({"call_id": "c1", "name": "Bash", "summary": "x"})),
+            ev(3, "tool.finished", json!({"call_id": "c1", "ok": true})),
+            ev(4, "text.delta", json!({"message_id": "m2", "delta": "API Error: 500 boom"}))]}),
+    )
+    .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": t2, "status": "failed",
+               "error_code": "harness_failed", "error_message": "boom"}),
+    )
+    .await;
+    let evs = turn_events(&r, &t2).await;
+    let texts: Vec<&Value> = evs.iter().filter(|e| e.0 == "text").map(|e| &e.1).collect();
+    assert_eq!(texts.len(), 1, "{evs:?}");
+    assert_eq!(texts[0]["text"], "Checking first.");
+    assert_eq!(texts[0]["interim"], true);
+    let err = evs.iter().find(|e| e.0 == "error").unwrap();
+    assert_eq!(err.1["detail"], "API Error: 500 boom");
+}
+
+/// (FIX-378) A correction of a message already written as interim text is not lost: its
+/// durable `correction` event names the message, as a correction always has, and the answer
+/// stays the text after the last call.
+#[tokio::test]
+async fn a_correction_of_an_interim_message_is_kept() {
+    let r = rig().await;
+    let lv = r.boot("interim-fix").await;
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": [
+            ev(1, "text.delta", json!({"message_id": "m1", "delta": "Wrong claim."})),
+            ev(2, "tool.started", json!({"call_id": "c1", "name": "Bash", "summary": "x"})),
+            ev(3, "tool.finished", json!({"call_id": "c1", "ok": true})),
+            ev(4, "correction", json!({"message_id": "m1", "action": "replace", "text": "Right claim."})),
+            ev(5, "text.delta", json!({"message_id": "m2", "delta": "Final."}))]}),
+    )
+    .await;
+    // A correction of a message still in the buffer is applied before it is written.
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": [
+            ev(6, "text.delta", json!({"message_id": "m3", "delta": "Oops."})),
+            ev(7, "correction", json!({"message_id": "m3", "action": "retract"})),
+            ev(8, "tool.started", json!({"call_id": "c2", "name": "Bash", "summary": "y"}))]}),
+    )
+    .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": turn, "status": "done"}),
+    )
+    .await;
+    let evs = turn_events(&r, &turn).await;
+    let texts: Vec<&Value> = evs.iter().filter(|e| e.0 == "text").map(|e| &e.1).collect();
+    // m1 interim (as said), m2 not written as the answer? m2 is cleared by the second call and
+    // becomes interim; m3 was retracted before it was written.
+    let said: Vec<(&str, bool)> = texts
+        .iter()
+        .map(|t| (t["message_id"].as_str().unwrap(), t["interim"] == true))
+        .collect();
+    assert_eq!(said, [("m1", true), ("m2", true)], "{evs:?}");
+    let fixes: Vec<&Value> = evs
+        .iter()
+        .filter(|e| e.0 == "correction")
+        .map(|e| &e.1)
+        .collect();
+    assert_eq!(fixes.len(), 2);
+    assert_eq!(fixes[0]["message_id"], "m1");
+    assert_eq!(fixes[0]["action"], "replace");
+    assert_eq!(fixes[0]["text"], "Right claim.");
+    assert_eq!(fixes[1]["message_id"], "m3");
+    let tid: Uuid = turn.parse().unwrap();
+    let mut c = r.h.pool().acquire().await.unwrap();
+    assert!(
+        aurora_db::repo::transcript::answer_texts(&mut *c, lv.conv, tid)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn never_started_is_revived_once_then_failed() {
     let r = rig().await;
@@ -1963,7 +2171,12 @@ async fn answer_text_survives_api_restart_between_events_and_result() {
         "applied"
     );
     let evs = r.events(lv.conv).await;
-    let texts: Vec<&Value> = evs.iter().filter(|e| e.0 == "text").map(|e| &e.1).collect();
+    // (FIX-378) "narration" before the call is interim text; the answer is the one without.
+    let texts: Vec<&Value> = evs
+        .iter()
+        .filter(|e| e.0 == "text" && e.1.get("interim").is_none())
+        .map(|e| &e.1)
+        .collect();
     assert_eq!(texts.len(), 1, "{evs:?}");
     assert_eq!(texts[0]["text"], "The full answer");
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM turn_answer_buffers")
