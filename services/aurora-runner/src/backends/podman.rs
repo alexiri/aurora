@@ -488,7 +488,15 @@ impl PodmanBackend {
     }
 
     async fn ensure_image(&self, image: &str) -> Result<(), BackendError> {
-        if self.docker.inspect_image(image).await.is_ok() {
+        if self
+            .docker
+            .inspect_image(
+                image,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+            .is_ok()
+        {
             return Ok(());
         }
         let opts = CreateImageOptionsBuilder::default()
@@ -654,7 +662,14 @@ impl Backend for PodmanBackend {
             tracing::warn!(error = %e, image, "cannot read image capabilities; reporting none");
             return Vec::new();
         }
-        match self.docker.inspect_image(image).await {
+        match self
+            .docker
+            .inspect_image(
+                image,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+        {
             Ok(i) => parse_capabilities(
                 i.config
                     .and_then(|c| c.labels)
@@ -670,7 +685,14 @@ impl Backend for PodmanBackend {
 
     async fn image_harnesses(&self, image: &str) -> Option<Vec<HarnessId>> {
         self.ensure_image(image).await.ok()?;
-        let i = self.docker.inspect_image(image).await.ok()?;
+        let i = self
+            .docker
+            .inspect_image(
+                image,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+            .ok()?;
         let label = i
             .config
             .and_then(|c| c.labels)
