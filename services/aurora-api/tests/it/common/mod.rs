@@ -34,7 +34,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use base64::Engine;
-use http::{HeaderMap, Method, Request, StatusCode};
+use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -339,7 +339,9 @@ impl Harness {
     ) -> (StatusCode, HeaderMap, Value) {
         let mut b = Request::builder().method(method).uri(uri);
         for (k, v) in headers {
-            b = b.header(*k, *v);
+            // `from_bytes` (not the `&str` conversion, which http 1.6 limits to ASCII) so a test
+            // can still send the raw non-ASCII bytes a client could put on the wire.
+            b = b.header(*k, HeaderValue::from_bytes(v.as_bytes()).unwrap());
         }
         let req = if let Some(body) = body {
             b.header("content-type", "application/json")
