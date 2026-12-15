@@ -115,7 +115,10 @@ Changing things is a separate permission and is held for approval:
   the issue, the comment, its current text and, for an edit, the new text, who may read it and any data sent with
   it; a deleted comment cannot be restored. The card of a comment being added now also shows who may read it. Jira
   itself would let an account with the permission to edit or delete all comments change anyone's; the extra check
-  is Aurora's. The newer `latest` form of the address and a `;` in the `issue` or `comment` part of it are refused.
+  is Aurora's. On Data Center, every write through the newer `latest` form of the address, and every write with a `;`
+  parameter in its path, is refused. On Jira Cloud nothing is added and comments are not covered by this rule; the only change
+  there is that the issue edit and the transition can no longer change or delete a comment through their `update` (adding
+  one stays allowed), and on Data Center the same.
   Install review: the two new write tools and the reads of the check and of the cards (the comment and the
   account, for each tool).)
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,

@@ -330,17 +330,17 @@ apps:
     # page-id writes take digits only (`number_segments`).
     grants:
       refuse_format_suffix: true
-    # Addresses Jira serves as the same comment edit or delete that no tool takes (checked on 10.3.28):
-    # the `latest` version of the API, and a `;x=1` parameter on the `issue` or `comment` segment. They
-    # are refused whoever wins, so a full grant cannot reach another account's comment through them.
-    # (A trailing slash, another case of `api`, a leading zero, a `+` or `;x=1` on the id, and a lower-case
-    # or numeric issue key are taken by the tools or refused as near misses.)
+      refuse_matrix_params: true
+    # Addresses Jira serves as the same write that no tool takes (checked on Jira Data Center 10.3.28): the
+    # `latest` version of the API (every write under it is refused: agents use /rest/api/2, and a read under
+    # `latest` stays as it is), and a `;x=1` parameter on any segment (`refuse_matrix_params`: no write with a
+    # `;` in its path). They are refused whoever wins, so no grant, a full one included, reaches an issue, a
+    # transition or another account's comment through an address no tool or body check sees. (A trailing slash,
+    # another case of `api`, a leading zero, a `+` on the id, and a lower-case or numeric issue key are taken by
+    # the tools or refused as near misses.)
     refuse:
       paths:
-        - { methods: [PUT, DELETE], path: "/rest/api/latest/issue/*/comment/*" }
-        - { methods: [PUT, DELETE], path: "/rest/api/*/issue;*/*/comment/*" }
-        - { methods: [PUT, DELETE], path: "/rest/api/*/issue/*/comment;*/*" }
-        - { methods: [PUT, DELETE], path: "/rest/api/*/issue;*/*/comment;*/*" }
+        - { methods: [PUT, POST, DELETE], path: "/rest/api/latest/**" }
     tools:
       read:
         items:
@@ -456,6 +456,9 @@ apps:
               id: { source: path, segment: 7, pattern: "^[0-9]{1,20}$" }
             get: "/rest/api/2/issue/{issue}/comment/{id}"
             take: { author: /author/key }
+            # the answer holds the whole text of the comment: a long one, or one in a script that takes
+            # several bytes a letter, must not stop its author from changing it
+            large_answer: true
           me:
             get: "/rest/api/2/myself"
             take: { key: /key }
