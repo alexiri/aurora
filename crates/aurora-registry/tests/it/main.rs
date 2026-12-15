@@ -6,6 +6,7 @@ mod agent_operations_routes;
 mod app_folder_render;
 mod app_skills_lint;
 mod app_skills_package;
+mod body_check_nested;
 mod builtin_versions;
 mod conditions;
 mod fallback_lint;

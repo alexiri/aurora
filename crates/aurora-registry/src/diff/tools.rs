@@ -492,6 +492,7 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             json_only: _,
             empty_ok: _,
             refuse_body: _,
+            nested_keys: _,
         } = check;
         let Approval {
             // `card`.

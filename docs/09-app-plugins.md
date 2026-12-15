@@ -314,7 +314,14 @@ a plain space, and no space at either end or two together (the card drops or fol
 the approver would read something other than what runs). With `optional`, only the last member may
 be absent. `entry_greater: { key: [{ at, member, key, than }] }` wants an object there whose
 `key` and `than` are whole numbers (0 or more) with `key` the larger (a time range in seconds
-before now that is neither empty nor inverted). Last, `one_of: [check, …]` (at most 4) declares further shapes: the body must pass
+before now that is neither empty nor inverted). `nested_keys: [{ at, allow_keys }]` (FIX-380; at most 8 rules of at most 16 plain key names) names the keys an
+object deeper in the body may carry: `at` is a path of object keys (`/update/comment/*`), and a last `*` stands for
+every element of the array there, each of which must be an object with only the listed keys (`allow_keys: [add]`
+lets Jira's `update.comment` add a comment and refuses its `edit` and `remove`, which change or delete any comment
+the account may). A path the body does not reach passes; a place of another kind (not an object, or, before a
+last `*`, not an array) is refused, as is a spelling of a key on the path or in the list that differs only in case
+(`body_check_nested_keys` for a path or list the linter cannot read). An upgrade that drops the rule, moves its path
+or lists another key is a widening (`body_check`). Last, `one_of: [check, …]` (at most 4) declares further shapes: the body must pass
 the check itself **and** at least one variant, each a check of the same parts without a
 `one_of` of its own (a variant never loosens the base), and a refusal names why each variant
 failed. A `kinds` rule checks a top-level key's JSON type when the body carries it — one of
@@ -1460,8 +1467,12 @@ conditions:
   characters, or with a control character).
 - **Upgrades.** A condition that is removed, or a `require` that is dropped or reads another lookup or take, widens
   access: `Widening::Condition` (kind `condition`), an instance admin's approval. A new or changed read is
-  `Widening::Lookup` as for a card (kind `lookup`). An older gateway does not know `conditions`: packages that
-  use them declare `min_core` of the release that brings them.
+  `Widening::Lookup` as for a card (kind `lookup`). A package that uses `conditions` declares `min_core` of the
+  release that brings them (0.3.0), so an older core refuses the package (`min_core_too_new`) and installs
+  nothing; the registry snapshot types refuse an unknown field (`deny_unknown_fields` on the snapshot, its apps,
+  hosts, packages and OAuth clients) from that release on, so a gateway of that release or later rejects a
+  snapshot that names a block it does not know and keeps the previous one. A gateway built before it ignored an
+  unknown block of an app: such a gateway must be upgraded before a snapshot that names `conditions` reaches it.
 - **Fixtures** (`12`, `scripts/plugins/check-builtin.sh`): `conditions: { comment: { status: 200, body: '…' }, me:
   { … } }` records each read's answer (as `lookups` does for a card), and `expect.conditions: passed |
   "<refusal>"` with `expect.condition_lookups` (the same keys as `expect.lookups`) says what the condition

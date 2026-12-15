@@ -1,0 +1,484 @@
+# (FIX-380) `update.comment` of an issue edit or a transition: only `add` goes through. Jira's `edit` and `remove` there
+# change or delete any comment the account may (checked on Jira Data Center 10.3.28; Cloud is documented the same), whatever the
+# own-comment rule of the comment tools says. Every spelling Jira accepted is refused, and an add stays allowed.
+
+- name: "dc edit_issue: an add passes (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"add\":{\"body\":\"hello\"}}]}}"
+  expect: { app: jira-dc, tool: edit_issue }
+- name: "dc edit_issue: an update with no comment passes (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"labels\":[{\"add\":\"x\"}]}}"
+  expect: { app: jira-dc, tool: edit_issue }
+- name: "dc edit_issue: an empty comment list passes (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[]}}"
+  expect: { app: jira-dc, tool: edit_issue }
+- name: "dc edit_issue: an edit of a comment is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: a remove of a comment is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: an add beside a remove is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"add\":{\"body\":\"a\"}},{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: an add and an edit in one entry is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"add\":{\"body\":\"a\"},\"edit\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: a set of the comments is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"set\":[{\"body\":\"x\"}]}]}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: an operation in another case is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"Edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: an operation in capitals is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"REMOVE\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: the comment field in another case is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"Comment\":[{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: the comment field in capitals is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"COMMENT\":[{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: a comment that is no list is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: an entry that is no object is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[\"edit\"]}}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "dc edit_issue: an update that is no object is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":[{\"comment\":[{\"edit\":{}}]}]}"
+  expect: { app: jira-dc, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: an add passes (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"add\":{\"body\":\"hello\"}}]}}"
+  expect: { app: jira, tool: edit_issue }
+- name: "cloud edit_issue: an update with no comment passes (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"labels\":[{\"add\":\"x\"}]}}"
+  expect: { app: jira, tool: edit_issue }
+- name: "cloud edit_issue: an empty comment list passes (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[]}}"
+  expect: { app: jira, tool: edit_issue }
+- name: "cloud edit_issue: an edit of a comment is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: a remove of a comment is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: an add beside a remove is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"add\":{\"body\":\"a\"}},{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: an add and an edit in one entry is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"add\":{\"body\":\"a\"},\"edit\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: a set of the comments is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"set\":[{\"body\":\"x\"}]}]}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: an operation in another case is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"Edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: an operation in capitals is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[{\"REMOVE\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: the comment field in another case is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"Comment\":[{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: the comment field in capitals is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"COMMENT\":[{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: a comment that is no list is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: an entry that is no object is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":{\"comment\":[\"edit\"]}}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "cloud edit_issue: an update that is no object is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1"
+    headers: { content-type: application/json }
+    body: "{\"update\":[{\"comment\":[{\"edit\":{}}]}]}"
+  expect: { app: jira, tool: edit_issue, refused: tool_body_refused }
+- name: "dc transition_issue: an add passes (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"add\":{\"body\":\"hello\"}}]}}"
+  expect: { app: jira-dc, tool: transition_issue }
+- name: "dc transition_issue: an update with no comment passes (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"labels\":[{\"add\":\"x\"}]}}"
+  expect: { app: jira-dc, tool: transition_issue }
+- name: "dc transition_issue: an empty comment list passes (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[]}}"
+  expect: { app: jira-dc, tool: transition_issue }
+- name: "dc transition_issue: an edit of a comment is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: a remove of a comment is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: an add beside a remove is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"add\":{\"body\":\"a\"}},{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: an add and an edit in one entry is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"add\":{\"body\":\"a\"},\"edit\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: a set of the comments is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"set\":[{\"body\":\"x\"}]}]}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: an operation in another case is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"Edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: an operation in capitals is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"REMOVE\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: the comment field in another case is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"Comment\":[{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: the comment field in capitals is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"COMMENT\":[{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: a comment that is no list is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: an entry that is no object is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[\"edit\"]}}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "dc transition_issue: an update that is no object is refused (update.comment)"
+  connection: {"instance_host": "jira.example.com", "instance_app": "jira-dc", "credentials": {"access_token": "pat-fixture-1"}}
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":[{\"comment\":[{\"edit\":{}}]}]}"
+  expect: { app: jira-dc, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: an add passes (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"add\":{\"body\":\"hello\"}}]}}"
+  expect: { app: jira, tool: transition_issue }
+- name: "cloud transition_issue: an update with no comment passes (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"labels\":[{\"add\":\"x\"}]}}"
+  expect: { app: jira, tool: transition_issue }
+- name: "cloud transition_issue: an empty comment list passes (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[]}}"
+  expect: { app: jira, tool: transition_issue }
+- name: "cloud transition_issue: an edit of a comment is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: a remove of a comment is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: an add beside a remove is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"add\":{\"body\":\"a\"}},{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: an add and an edit in one entry is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"add\":{\"body\":\"a\"},\"edit\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: a set of the comments is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"set\":[{\"body\":\"x\"}]}]}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: an operation in another case is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"Edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: an operation in capitals is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[{\"REMOVE\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: the comment field in another case is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"Comment\":[{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}]}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: the comment field in capitals is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"COMMENT\":[{\"remove\":{\"id\":\"10000\"}}]}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: a comment that is no list is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":{\"edit\":{\"id\":\"10000\",\"body\":\"x\"}}}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: an entry that is no object is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":{\"comment\":[\"edit\"]}}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }
+- name: "cloud transition_issue: an update that is no object is refused (update.comment)"
+  connection: {"credentials": {"access_token": "tok-fixture-1"}}
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-1/transitions"
+    headers: { content-type: application/json }
+    body: "{\"transition\":{\"id\":\"11\"},\"update\":[{\"comment\":[{\"edit\":{}}]}]}"
+  expect: { app: jira, tool: transition_issue, refused: tool_body_refused }

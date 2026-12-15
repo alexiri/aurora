@@ -716,13 +716,31 @@ fn atlassian_1_14_0_adds_own_comment_edit_and_delete_and_widens_nothing_else_of_
         [&write("delete_issue_comment"), &write("edit_issue_comment")],
         "the two new write tools and nothing else: {w:?}"
     );
-    // Cloud Jira and Confluence are untouched: the same apps but jira-dc, as they were.
+    // Cloud Jira and Confluence are unchanged, but that the issue edit and the transition of both
+    // Jira apps refuse `update.comment` entries other than `add`: the only difference, a tightening.
     let old = read("tests/fixtures/previous/atlassian-1.13.0.yaml");
     let new = read("../../plugins/builtin/atlassian/plugin.yaml");
     for (o, n) in old.apps.iter().zip(&new.apps) {
         let app = &o.about.id;
         if app == "jira-dc" {
             continue;
+        }
+        let mut n = n.clone();
+        if app == "jira" {
+            for t in n
+                .tools
+                .iter_mut()
+                .flat_map(|t| t.write.iter_mut())
+                .flat_map(|g| g.items.iter_mut())
+            {
+                if matches!(t.id.as_str(), "edit_issue" | "transition_issue") {
+                    let c = t.body_check.as_mut().unwrap();
+                    assert_eq!(c.nested_keys.len(), 1, "{app}/{}", t.id);
+                    assert_eq!(c.nested_keys[0].at, "/update/comment/*");
+                    assert_eq!(c.nested_keys[0].allow_keys, ["add"]);
+                    c.nested_keys.clear();
+                }
+            }
         }
         assert_eq!(
             format!("{o:?}"),

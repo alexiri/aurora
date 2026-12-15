@@ -105,7 +105,7 @@ comments the connected account wrote: another person's are refused.
 
 Post a comment with `add_issue_comment`, never inside `update` of a create, edit or move request. What such a request
 carries in `update` or `properties` (and, when moving an issue, `fields`) is shown whole on the approval card, so a long
-comment or value there cannot be approved. A query string on these requests is refused.
+comment or value there cannot be approved. A query string on these requests is refused. Inside `update`, a comment can only be added: `edit` and `remove` of a comment are refused (use `edit_issue_comment` and `delete_issue_comment`, for your own comments).
 
 ## Data on a comment
 

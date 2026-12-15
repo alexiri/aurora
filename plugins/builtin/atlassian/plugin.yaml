@@ -2,7 +2,7 @@ package:
   id: atlassian
   version: 1.14.0
   contract: 1
-  min_core: 0.2.0
+  min_core: 0.3.0
   publisher: aurora
   name: Atlassian
   description: Jira and Confluence on Atlassian Cloud (OAuth 2.0 3LO, one shared client) and on self-hosted Data Center (personal access token)
@@ -104,9 +104,9 @@ apps:
       write:
         items:
           - { id: create_issue, description: "Creates a Jira issue.", name: Create an issue, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue", methods: [POST], refuse_query: true, body_check: { allow_keys: [fields, update, properties, transition] } }
-          - { id: edit_issue, description: "Changes the fields of a Jira issue.", name: Edit an issue, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*", methods: [PUT], refuse_query: true, body_check: { allow_keys: [fields, update, properties] } }
+          - { id: edit_issue, description: "Changes the fields of a Jira issue.", name: Edit an issue, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*", methods: [PUT], refuse_query: true, body_check: { allow_keys: [fields, update, properties], nested_keys: [ { at: /update/comment/*, allow_keys: [add] } ] } }
           - { id: add_issue_comment, description: "Adds a comment to a Jira issue.", name: Comment on an issue, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*/comment", methods: [POST] }
-          - { id: transition_issue, description: "Moves a Jira issue to another workflow step, such as Done.", name: Move an issue through a workflow transition, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*/transitions", methods: [POST], refuse_query: true, body_check: { allow_keys: [transition, fields, update, properties] } }
+          - { id: transition_issue, description: "Moves a Jira issue to another workflow step, such as Done.", name: Move an issue through a workflow transition, host: api.atlassian.com, path: "/ex/jira/*/rest/api/3/issue/*/transitions", methods: [POST], refuse_query: true, body_check: { allow_keys: [transition, fields, update, properties], nested_keys: [ { at: /update/comment/*, allow_keys: [add] } ] } }
     approvals:
       create_issue:
         title: create a Jira issue
@@ -360,11 +360,11 @@ apps:
       write:
         items:
           - { id: create_issue, description: "Creates a Jira issue.", name: Create an issue, host: "{instance}", path: /rest/api/2/issue, methods: [POST], refuse_query: true, body_check: { allow_keys: [fields, update, properties] } }
-          - { id: edit_issue, description: "Changes the fields of a Jira issue.", name: Edit an issue, host: "{instance}", path: "/rest/api/2/issue/*", methods: [PUT], refuse_query: true, body_check: { allow_keys: [fields, update, properties] } }
+          - { id: edit_issue, description: "Changes the fields of a Jira issue.", name: Edit an issue, host: "{instance}", path: "/rest/api/2/issue/*", methods: [PUT], refuse_query: true, body_check: { allow_keys: [fields, update, properties], nested_keys: [ { at: /update/comment/*, allow_keys: [add] } ] } }
           - { id: add_issue_comment, description: "Adds a comment to a Jira issue.", name: Comment on an issue, host: "{instance}", path: "/rest/api/2/issue/*/comment", methods: [POST] }
           - { id: edit_issue_comment, description: "Changes the text of a comment the connected account wrote on a Jira issue.", name: Edit your comment, host: "{instance}", path: "/rest/api/2/issue/*/comment/*", number_segments: [7], methods: [PUT], refuse_query: true, body_check: { allow_keys: [body, visibility, properties], json_only: true } }
           - { id: delete_issue_comment, description: "Deletes a comment the connected account wrote on a Jira issue.", name: Delete your comment, host: "{instance}", path: "/rest/api/2/issue/*/comment/*", number_segments: [7], methods: [DELETE], refuse_query: true, body_check: { refuse_body: true } }
-          - { id: transition_issue, description: "Moves a Jira issue to another workflow step, such as Done.", name: Move an issue through a workflow transition, host: "{instance}", path: "/rest/api/2/issue/*/transitions", methods: [POST], refuse_query: true, body_check: { allow_keys: [transition, fields, update, properties] } }
+          - { id: transition_issue, description: "Moves a Jira issue to another workflow step, such as Done.", name: Move an issue through a workflow transition, host: "{instance}", path: "/rest/api/2/issue/*/transitions", methods: [POST], refuse_query: true, body_check: { allow_keys: [transition, fields, update, properties], nested_keys: [ { at: /update/comment/*, allow_keys: [add] } ] } }
           - { id: set_comment_property, description: "Stores data on a Jira comment (a comment property), hidden from the page but readable by anyone who can see the comment.", name: Set a comment property, host: "{instance}", path: "/rest/api/2/comment/*/properties/*", number_segments: [5], methods: [PUT] }
           - { id: delete_comment_property, description: "Removes data stored on a Jira comment (a comment property).", name: Delete a comment property, host: "{instance}", path: "/rest/api/2/comment/*/properties/*", number_segments: [5], methods: [DELETE] }
     approvals:

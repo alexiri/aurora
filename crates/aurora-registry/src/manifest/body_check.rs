@@ -104,6 +104,127 @@ pub struct BodyCheck {
     /// A request with any body at all is refused: a write whose card says nothing of a body.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refuse_body: bool,
+    /// (FIX-380) Keys a nested object may carry, at a path into the body: `at` is a JSON
+    /// pointer of object keys, and a last step `*` stands for every element of the array there
+    /// (`/update/comment/*`: each element is an object with only `allow_keys`). A path the body
+    /// does not reach is fine; a place that is not an object (or, before a last `*`, not an
+    /// array) is refused. A key that is another spelling of one on the path, in case, is
+    /// refused as everywhere else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nested_keys: Vec<NestedKeys>,
+}
+
+/// A rule of [`BodyCheck::nested_keys`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NestedKeys {
+    pub at: String,
+    pub allow_keys: Vec<String>,
+}
+
+impl NestedKeys {
+    /// The steps of `at`, or `None` when it is not `/name/name/…` with at most a last `*`.
+    #[must_use]
+    pub fn steps(&self) -> Option<Vec<&str>> {
+        if self.at.len() > 200 {
+            return None;
+        }
+        let steps: Vec<&str> = self.at.strip_prefix('/')?.split('/').collect();
+        let name = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        };
+        let (last, front) = steps.split_last()?;
+        let every = *last == "*";
+        (front.iter().all(|s| name(s)) && (every || name(last)) && (!every || !front.is_empty()))
+            .then_some(steps)
+    }
+
+    /// Why `body` breaks this rule, if it does.
+    fn violation(&self, body: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+        let Some(steps) = self.steps() else {
+            return Some(format!("`{}` is not a path this check can read", self.at));
+        };
+        let every = steps.last() == Some(&"*");
+        let walk = if every {
+            &steps[..steps.len() - 1]
+        } else {
+            &steps[..]
+        };
+        let mut place = String::new();
+        let mut cur = body;
+        let mut value: Option<&serde_json::Value> = None;
+        for (i, step) in walk.iter().enumerate() {
+            // The receiver's parser reads key names without case: another spelling of a step is
+            // that step to it, so it is refused before anything is read by name.
+            if let Some(same) = cur
+                .keys()
+                .find(|k| fold(k) == fold(step) && k.as_str() != *step)
+            {
+                return Some(format!(
+                    "{}carries `{same}`, which the receiver reads as `{step}` (key names match without case): spell it `{step}`",
+                    if place.is_empty() {
+                        "the body ".to_owned()
+                    } else {
+                        format!("`{place}` ")
+                    }
+                ));
+            }
+            place.push('/');
+            place.push_str(step);
+            let v = cur.get(*step)?;
+            if i + 1 == walk.len() {
+                value = Some(v);
+                break;
+            }
+            let Some(o) = v.as_object() else {
+                return Some(format!("`{place}` must be a JSON object"));
+            };
+            cur = o;
+        }
+        let v = value?;
+        let check = |o: &serde_json::Map<String, serde_json::Value>, at: &str| {
+            if let Some((extra, same)) = o.keys().find_map(|x| {
+                self.allow_keys
+                    .iter()
+                    .find(|a| fold(a) == fold(x) && *a != x)
+                    .map(|a| (x, a.as_str()))
+            }) {
+                return Some(format!(
+                    "`{at}` carries `{extra}`, which the receiver reads as `{same}` (key names match without case): spell it `{same}`"
+                ));
+            }
+            o.keys()
+                .find(|x| !self.allow_keys.contains(x))
+                .map(|extra| {
+                    format!(
+                        "`{at}` carries `{extra}`, which this tool never sets (allowed: {})",
+                        self.allow_keys.join(", ")
+                    )
+                })
+        };
+        if every {
+            let Some(a) = v.as_array() else {
+                return Some(format!("`{place}` must be a JSON array"));
+            };
+            for (i, e) in a.iter().enumerate() {
+                let at = format!("{place}[{i}]");
+                let Some(o) = e.as_object() else {
+                    return Some(format!("`{at}` must be a JSON object"));
+                };
+                if let Some(why) = check(o, &at) {
+                    return Some(why);
+                }
+            }
+            None
+        } else {
+            let Some(o) = v.as_object() else {
+                return Some(format!("`{place}` must be a JSON object"));
+            };
+            check(o, &place)
+        }
+    }
 }
 
 /// An entry rule of [`BodyCheck::entry_len`].
@@ -340,6 +461,11 @@ impl BodyCheck {
             || dropped(&was.entry_keys, &self.entry_keys, refuses, |t, n| {
                 within(n, t)
             })
+            // (FIX-380) A nested rule is kept, over the same path, with no new key.
+            || was.nested_keys.iter().any(|t| {
+                !self.nested_keys.iter().any(|n| n.at == t.at && within(&n.allow_keys, &t.allow_keys))
+                    && !t.steps().is_some_and(|s| refuses(&s[0].to_owned()))
+            })
             || dropped(&was.entry_value, &self.entry_value, refuses, |t, n| {
                 n.key == t.key && n.value == t.value && n.from <= t.from
             })
@@ -476,6 +602,11 @@ impl BodyCheck {
         known.extend(self.entry_len.keys().map(String::as_str));
         known.extend(self.entry_max_len.keys().map(String::as_str));
         known.extend(self.entry_greater.keys().map(String::as_str));
+        known.extend(
+            self.nested_keys
+                .iter()
+                .filter_map(|n| n.at.strip_prefix('/')?.split('/').next()),
+        );
         let mut hit: Option<(&String, &str)> = None;
         for k in obj.keys() {
             if let Some(same) = known.iter().find(|s| fold(s) == fold(k) && **s != *k) {
@@ -593,6 +724,11 @@ impl BodyCheck {
                     }
                 }
                 Some(_) => return Some(format!("`{k}` must be a JSON object")),
+            }
+        }
+        for n in &self.nested_keys {
+            if let Some(why) = n.violation(obj) {
+                return Some(why);
             }
         }
         for (k, members) in &self.entry_member {

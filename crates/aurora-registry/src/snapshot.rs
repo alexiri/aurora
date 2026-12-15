@@ -44,6 +44,7 @@ pub enum ClaimStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PackageEntry {
     pub package_id: String,
     pub version: String,
@@ -55,6 +56,7 @@ pub struct PackageEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OauthClientEntry {
     pub package_id: String,
     pub client_key: String,
@@ -236,6 +238,7 @@ fn agent_entry(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AppEntry {
     pub app_id: String,
     pub package_id: String,
@@ -278,6 +281,7 @@ pub struct AppEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HostEntry {
     pub host: String,
     pub path_prefix: Option<String>,
@@ -299,6 +303,7 @@ pub struct HostEntry {
 
 /// Typed view of the snapshot JSON.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Snapshot {
     pub format: u32,
     pub contract: u32,

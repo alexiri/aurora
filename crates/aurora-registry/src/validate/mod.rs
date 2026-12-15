@@ -2561,6 +2561,30 @@ fn method_rules(cx: &mut Ctx<'_>) {
                             );
                         }
                     }
+                    // (FIX-380) `nested_keys`: a path of object keys (a last `*` = every element
+                    // of the array there) and the plain key names it allows.
+                    if bc.nested_keys.len() > 8 {
+                        cx.v(
+                            "body_check_nested_keys",
+                            &format!("{bp}/nested_keys"),
+                            format!("tool `{}`: `nested_keys` holds at most 8 rules", it.id),
+                        );
+                    }
+                    for (n, rule) in bc.nested_keys.iter().enumerate() {
+                        if rule.steps().is_none()
+                            || rule.allow_keys.len() > 16
+                            || !rule.allow_keys.iter().all(|k| key_ok(k))
+                        {
+                            cx.v(
+                                "body_check_nested_keys",
+                                &format!("{bp}/nested_keys/{n}"),
+                                format!(
+                                    "tool `{}`: `nested_keys[{n}]` is `at`, a path `/name/name` that may end in `/*` (every element of the array), and `allow_keys`, at most 16 plain names",
+                                    it.id
+                                ),
+                            );
+                        }
+                    }
                     for (k, members) in &bc.entry_member {
                         name!("entry_member", k);
                         if members.len() > 8 {
