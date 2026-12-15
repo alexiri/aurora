@@ -56,9 +56,9 @@
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: GET, url: "https://jira.example.com/rest/api/2/issue/DEMO-7/comment/10001" }
   expect: { app: jira-dc, tool: get_issue_comment }
-- name: "negative get_issue_comment: DELETE selects no tool on the registered host"
+- name: "negative get_issue_comment: PATCH selects no tool on the registered host"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
-  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/DEMO-7/comment/10001" }
+  request: { method: PATCH, url: "https://jira.example.com/rest/api/2/issue/DEMO-7/comment/10001" }
   expect: { app: jira-dc }
 - name: "dc list_issue_remote_links"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }

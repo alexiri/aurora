@@ -435,10 +435,13 @@ def check_app(app, paired, err):
     def pattern_covers(pattern, path):
         p = [s for s in pattern.strip("/").split("/")]
         q = [s for s in path.strip("/").split("/")]
+        # A segment is a literal, `*`, or a prefix ending in `*` (`issue;*`), literals without case.
+        def seg(a, b):
+            return a == "*" or a == b or (a.endswith("*") and b.lower().startswith(a[:-1].lower()))
         if p and p[-1] == "**":
             p = p[:-1]
-            return len(q) >= len(p) and all(a in ("*", b) for a, b in zip(p, q))
-        return len(p) == len(q) and all(a in ("*", b) for a, b in zip(p, q))
+            return len(q) >= len(p) and all(seg(a, b) for a, b in zip(p, q))
+        return len(p) == len(q) and all(seg(a, b) for a, b in zip(p, q))
 
     for e in (app.get("refuse") or {}).get("paths") or []:
         if not any(r["status"] == "pass" and c.get("expect", {}).get("refused") == "app_path_refused"

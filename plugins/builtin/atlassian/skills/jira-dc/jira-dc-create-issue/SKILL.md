@@ -97,6 +97,12 @@ aurora-agent call jira-dc add_issue_comment issueIdOrKey=ABC-1 --body @comment.j
 The `.json` file is the whole body, so it goes with `--body @comment.json`; `body=@comment.json` would post the JSON itself as the comment.
 To pass the comment as a field instead, write plain wiki markup (`md2jira < comment.md > comment.txt`, then `body=@comment.txt`).
 
+To correct a comment you posted, edit it rather than posting a second one: write the whole new text as above, then
+`aurora-agent call jira-dc edit_issue_comment issueIdOrKey=ABC-1 id=<comment id> --body @comment.json --out /tmp/aurora-agent/comment.json`
+(the id is in the answer of `add_issue_comment` and in `list_issue_comments`). Delete one with `delete_issue_comment` (same
+arguments, no body) only when it should not exist at all; a deleted comment cannot be restored. You can change or delete only
+comments the connected account wrote: another person's are refused.
+
 Post a comment with `add_issue_comment`, never inside `update` of a create, edit or move request. What such a request
 carries in `update` or `properties` (and, when moving an issue, `fields`) is shown whole on the approval card, so a long
 comment or value there cannot be approved. A query string on these requests is refused.

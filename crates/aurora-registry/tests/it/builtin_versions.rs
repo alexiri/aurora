@@ -602,11 +602,16 @@ fn atlassian_1_12_0_changes_only_jira_cards_of_1_11_0() {
 /// grant or body shape, no other card, and every old row stays as it was.
 #[test]
 fn atlassian_1_13_0_changes_only_jira_cards_of_1_12_0() {
-    let w = check_upgrade("atlassian", "1.12.0");
+    let w = check_upgrade_to(
+        "atlassian",
+        "1.12.0",
+        "1.13.0",
+        "tests/fixtures/previous/atlassian-1.13.0.yaml",
+    );
     assert_eq!(w, [], "no tool, route or grant is added or widened");
     const CARDS: [&str; 2] = ["create_issue", "edit_issue"];
     let old = read("tests/fixtures/previous/atlassian-1.12.0.yaml");
-    let new = read("../../plugins/builtin/atlassian/plugin.yaml");
+    let new = read("tests/fixtures/previous/atlassian-1.13.0.yaml");
     assert_eq!(old.apps.len(), new.apps.len());
     for (o, n) in old.apps.iter().zip(&new.apps) {
         let app = &o.about.id;
@@ -664,6 +669,88 @@ fn atlassian_1_13_0_changes_only_jira_cards_of_1_12_0() {
             }
         }
     }
+}
+
+/// (FIX-380, D-600, C-1281) Atlassian 1.14.0 adds two Jira Data Center writes on the agent's own
+/// comments, with the reads their condition and their cards make, and an address refusal that only
+/// tightens. The upgrade review lists exactly the two new write tools and the reads: the condition's
+/// `comment` and `me` of each tool and the cards' `current` of each; nothing else is widened.
+#[test]
+fn atlassian_1_14_0_adds_own_comment_edit_and_delete_and_widens_nothing_else_of_1_13_0() {
+    let w = check_upgrade("atlassian", "1.13.0");
+    let write = |tool: &str| aurora_registry::diff::Widening::NewTool {
+        app: "jira-dc".to_owned(),
+        tool: tool.to_owned(),
+        write: true,
+    };
+    let reads: Vec<(String, String)> = w
+        .iter()
+        .filter_map(|x| match x {
+            aurora_registry::diff::Widening::Lookup {
+                app, tool, lookup, ..
+            } => {
+                assert_eq!(app, "jira-dc");
+                Some((tool.clone(), lookup.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut expected: Vec<(String, String)> = ["edit_issue_comment", "delete_issue_comment"]
+        .into_iter()
+        .flat_map(|t| {
+            ["comment", "me", "current"]
+                .into_iter()
+                .map(move |l| (t.to_owned(), l.to_owned()))
+        })
+        .collect();
+    expected.sort();
+    let mut have = reads;
+    have.sort();
+    assert_eq!(have, expected, "the reads: {w:?}");
+    let others: Vec<_> = w
+        .iter()
+        .filter(|x| !matches!(x, aurora_registry::diff::Widening::Lookup { .. }))
+        .collect();
+    assert_eq!(
+        others,
+        [&write("delete_issue_comment"), &write("edit_issue_comment")],
+        "the two new write tools and nothing else: {w:?}"
+    );
+    // Cloud Jira and Confluence are untouched: the same apps but jira-dc, as they were.
+    let old = read("tests/fixtures/previous/atlassian-1.13.0.yaml");
+    let new = read("../../plugins/builtin/atlassian/plugin.yaml");
+    for (o, n) in old.apps.iter().zip(&new.apps) {
+        let app = &o.about.id;
+        if app == "jira-dc" {
+            continue;
+        }
+        assert_eq!(
+            format!("{o:?}"),
+            format!("{n:?}"),
+            "{app}: unchanged by 1.14.0"
+        );
+    }
+    // Nothing is lost on jira-dc either: every tool, card and refusal of 1.13.0 is still there,
+    // and the only cards that differ are the ones named here.
+    let (o, n) = (
+        old.apps.iter().find(|a| a.about.id == "jira-dc").unwrap(),
+        new.apps.iter().find(|a| a.about.id == "jira-dc").unwrap(),
+    );
+    for tool in o.approvals.keys() {
+        assert!(n.approvals.contains_key(tool), "{tool}: card kept");
+        if tool != "add_issue_comment" {
+            assert_eq!(
+                format!("{:?}", o.approvals[tool]),
+                format!("{:?}", n.approvals[tool]),
+                "{tool}: card unchanged"
+            );
+        }
+    }
+    assert!(o.conditions.is_empty());
+    assert_eq!(
+        n.conditions.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["delete_issue_comment", "edit_issue_comment"]
+    );
 }
 
 /// (FIX-366, D-586) Each app with web pages says in its notes where an item's link comes from.

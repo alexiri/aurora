@@ -1,0 +1,376 @@
+# Jira Data Center: the agent's own comments, edited and deleted (FIX-380). Checked on Jira Data
+# Center 10.3.28: PUT and DELETE on /rest/api/2/issue/KEY/comment/ID; an account with the "all
+# comments" permissions changes anyone's comment, so a condition reads the comment's author and
+# the connected account on every request and refuses unless they are the same account (`key`, which
+# a rename leaves alone). Every other address Jira serves as the same edit is selected by the tools
+# or refused. All credentials and answers are fake.
+
+# ---- selection and the condition ------------------------------------------------------------
+- name: "dc edit_issue_comment: an own comment is passed, the card shows the current and the new text"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":"the corrected text"}'
+  conditions:
+    comment: { status: 200, body: '{"id":"10000","author":{"name":"alice","key":"JIRAUSER10100"},"body":"the old text"}' }
+    me: { status: 200, body: '{"name":"alice","key":"JIRAUSER10100"}' }
+  lookups:
+    current: { status: 200, body: '{"id":"10000","author":{"key":"JIRAUSER10100"},"body":"the old text"}' }
+  expect:
+    app: jira-dc
+    tool: edit_issue_comment
+    conditions: passed
+    condition_lookups:
+      comment: { url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000", headers: { authorization: "Bearer pat-fixture-1" }, answer: verified }
+      me: { url: "https://jira.example.com/rest/api/2/myself", headers: { authorization: "Bearer pat-fixture-1" }, answer: verified }
+    upstream: { url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000" }
+    summary:
+      title: "edit your Jira comment"
+      fields: { Issue: "DEMO-1", Comment: "10000", Current text: '"the old text"', New text: "the corrected text" }
+- name: "dc edit_issue_comment: visibility and properties are on the card whole"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":"x","visibility":{"type":"group","value":"jira-administrators"},"properties":[{"key":"agent.name","value":{"state":"done"}}]}'
+  conditions:
+    comment: { status: 200, body: '{"author":{"key":"JIRAUSER10100"}}' }
+    me: { status: 200, body: '{"key":"JIRAUSER10100"}' }
+  lookups:
+    current: { status: 200, body: '{"body":"old"}' }
+  expect:
+    app: jira-dc
+    tool: edit_issue_comment
+    conditions: passed
+    summary:
+      title: "edit your Jira comment"
+      fields:
+        Visibility: '{"type":"group","value":"jira-administrators"}'
+        Properties: '[{"key":"agent.name","value":{"state":"done"}}]'
+- name: "dc delete_issue_comment: an own comment is passed, the card shows the current text and the title says it cannot be restored"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000" }
+  conditions:
+    comment: { status: 200, body: '{"author":{"key":"JIRAUSER10100"}}' }
+    me: { status: 200, body: '{"key":"JIRAUSER10100"}' }
+  lookups:
+    current: { status: 200, body: '{"body":"to be removed"}' }
+  expect:
+    app: jira-dc
+    tool: delete_issue_comment
+    conditions: passed
+    summary:
+      title: "delete your Jira comment (it cannot be restored)"
+      fields: { Issue: "DEMO-1", Comment: "10000", Current text: '"to be removed"' }
+- name: "dc edit_issue_comment: another account's comment is refused with the package's words"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10001"
+    headers: { content-type: application/json }
+    body: '{"body":"rewritten"}'
+  conditions:
+    comment: { status: 200, body: '{"author":{"name":"bob","key":"JIRAUSER10101"},"body":"bob wrote this"}' }
+    me: { status: 200, body: '{"name":"alice","key":"JIRAUSER10100"}' }
+  expect:
+    app: jira-dc
+    tool: edit_issue_comment
+    refused: tool_condition_failed
+    conditions: "You can change only comments that the connected account wrote. This comment was written by someone else, or its author could not be checked."
+- name: "dc delete_issue_comment: another account's comment is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10001" }
+  conditions:
+    comment: { status: 200, body: '{"author":{"key":"JIRAUSER10101"}}' }
+    me: { status: 200, body: '{"key":"JIRAUSER10100"}' }
+  expect: { app: jira-dc, tool: delete_issue_comment, refused: tool_condition_failed }
+- name: "dc edit_issue_comment: the display name is no author (the account's name is the key's, not the name's)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10001"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  conditions:
+    comment: { status: 200, body: '{"author":{"name":"alice","key":"JIRAUSER10101"}}' }
+    me: { status: 200, body: '{"name":"alice","key":"JIRAUSER10100"}' }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_condition_failed }
+- name: "dc edit_issue_comment: the comment of another issue is read through the issue the request names"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/OTHER-9/comment/10002"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  conditions:
+    comment: { status: 404, body: '{"errorMessages":["No comment with given ID found for issue OTHER-9"]}' }
+    me: { status: 200, body: '{"key":"JIRAUSER10100"}' }
+  expect:
+    app: jira-dc
+    tool: edit_issue_comment
+    refused: tool_condition_failed
+    conditions: "You can change only comments that the connected account wrote. This comment was written by someone else, or its author could not be checked. (not verified: the app answered with an error)"
+    condition_lookups:
+      comment: { url: "https://jira.example.com/rest/api/2/issue/OTHER-9/comment/10002", answer: "the app answered with an error" }
+- name: "dc edit_issue_comment: the account itself cannot be read, so nothing is sent"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  conditions:
+    comment: { status: 200, body: '{"author":{"key":"JIRAUSER10100"}}' }
+    me: { timeout: true }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_condition_failed }
+- name: "dc edit_issue_comment: a comment with no author key is refused, and two absent values are never equal"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  conditions:
+    comment: { status: 200, body: '{"author":{"name":"alice"}}' }
+    me: { status: 200, body: '{"name":"alice"}' }
+  expect:
+    app: jira-dc
+    tool: edit_issue_comment
+    refused: tool_condition_failed
+    condition_lookups:
+      comment: { answer: "the answer did not contain the value" }
+- name: "dc edit_issue_comment: the key must be the same type (a number is not the same text)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  conditions:
+    comment: { status: 200, body: '{"author":{"key":12345}}' }
+    me: { status: 200, body: '{"key":"12345"}' }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_condition_failed }
+- name: "dc edit_issue_comment: a key that differs only in case is another account"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  conditions:
+    comment: { status: 200, body: '{"author":{"key":"jirauser10100"}}' }
+    me: { status: 200, body: '{"key":"JIRAUSER10100"}' }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_condition_failed }
+- name: "dc edit_issue_comment: an answer that is too large, or not JSON, refuses"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  conditions:
+    comment: { status: 200, body: "not json" }
+    me: { status: 200, body: '{"key":"JIRAUSER10100"}' }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_condition_failed }
+- name: "dc edit_issue_comment: an issue key outside its pattern reads nothing and sends nothing"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1;x=1/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  conditions:
+    me: { status: 200, body: '{"key":"JIRAUSER10100"}' }
+  expect:
+    app: jira-dc
+    tool: edit_issue_comment
+    refused: tool_condition_failed
+    condition_lookups:
+      comment: { not_sent: true }
+
+# ---- addresses --------------------------------------------------------------------------------
+- name: "dc edit_issue_comment: a trailing slash is the same address, and the comment is read without it"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000/"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  conditions:
+    comment: { status: 200, body: '{"author":{"key":"JIRAUSER10100"}}' }
+    me: { status: 200, body: '{"key":"JIRAUSER10100"}' }
+  lookups:
+    current: { status: 200, body: '{"body":"old"}' }
+  expect:
+    app: jira-dc
+    tool: edit_issue_comment
+    conditions: passed
+    condition_lookups:
+      comment: { url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000" }
+- name: "dc delete_issue_comment: the issue's numeric id and a lower-case key are read the way Jira reads them"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/demo-1/comment/10000" }
+  conditions:
+    comment: { status: 200, body: '{"author":{"key":"JIRAUSER10100"}}' }
+    me: { status: 200, body: '{"key":"JIRAUSER10100"}' }
+  lookups:
+    current: { status: 200, body: '{"body":"old"}' }
+  expect:
+    app: jira-dc
+    tool: delete_issue_comment
+    conditions: passed
+    condition_lookups:
+      comment: { url: "https://jira.example.com/rest/api/2/issue/demo-1/comment/10000" }
+- name: "dc edit_issue_comment: a percent-encoded id is the plain id"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/%31%30%30%30%30"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  conditions:
+    comment: { status: 200, body: '{"author":{"key":"JIRAUSER10100"}}' }
+    me: { status: 200, body: '{"key":"JIRAUSER10100"}' }
+  lookups:
+    current: { status: 200, body: '{"body":"old"}' }
+  expect:
+    app: jira-dc
+    tool: edit_issue_comment
+    conditions: passed
+    upstream: { url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000" }
+- name: "negative edit_issue_comment: the latest version of the API is refused (PUT)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/latest/issue/DEMO-1/comment/10000", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_path_refused }
+- name: "negative delete_issue_comment: the latest version of the API is refused (DELETE)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/latest/issue/DEMO-1/comment/10000" }
+  expect: { app: jira-dc, no_tool: true, refused: app_path_refused }
+- name: "negative edit_issue_comment: the latest version in capitals, with a slash or a suffix, is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/LATEST/issue/DEMO-1/comment/10000/", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_path_refused }
+- name: "negative edit_issue_comment: latest with a format suffix is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/latest/issue/DEMO-1/comment/10000.json", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_path_refused }
+- name: "negative edit_issue_comment: a parameter on the issue segment is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue;x=1/DEMO-1/comment/10000", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_path_refused }
+- name: "negative delete_issue_comment: a parameter on the comment segment is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment;x=1/10000" }
+  expect: { app: jira-dc, no_tool: true, refused: app_path_refused }
+- name: "negative edit_issue_comment: a parameter on both segments, on the latest version, is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/latest/issue;x=1/DEMO-1/comment;x=1/10000", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_path_refused }
+- name: "negative edit_issue_comment: a parameter on the comment segment in capitals and with a suffix is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/COMMENT;x=1/10000.json", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_path_refused }
+- name: "negative edit_issue_comment: a format suffix is refused (Jira drops it)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000.json", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "negative delete_issue_comment: a format suffix is refused (Jira drops it)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000.json" }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "negative edit_issue_comment: another case of api is refused (Jira serves /rest/API/2)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/API/2/issue/DEMO-1/comment/10000", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "negative delete_issue_comment: another case of api is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/aPi/2/issue/DEMO-1/comment/10000" }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "negative edit_issue_comment: another case of issue or comment is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/Issue/DEMO-1/Comment/10000", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "negative edit_issue_comment: an id with a leading zero is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/010000", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "negative delete_issue_comment: an id with a plus sign is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/+10000" }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "negative edit_issue_comment: an id with a parameter is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000;x=1", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "negative edit_issue_comment: the comment's own address is no edit (Jira answers 404), it selects no tool"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/comment/10000", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true }
+- name: "negative delete_issue_comment: the comment's own address selects no tool"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/comment/10000" }
+  expect: { app: jira-dc, no_tool: true }
+- name: "negative edit_issue_comment: POST and PATCH on a comment select no tool"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PATCH, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, no_tool: true }
+- name: "dc get_issue_comment: a read of the same address is still a read"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: GET, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000" }
+  expect: { app: jira-dc, tool: get_issue_comment }
+- name: "dc get_issue_comment: a read on the latest version is not refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: GET, url: "https://jira.example.com/rest/api/latest/issue/DEMO-1/comment/10000" }
+  expect: { app: jira-dc, no_tool: true }
+
+# ---- the request's own checks ------------------------------------------------------------------
+- name: "dc edit_issue_comment: a query string is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000?notifyUsers=false", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_query_refused }
+- name: "dc delete_issue_comment: a query string is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000?notifyUsers=false" }
+  expect: { app: jira-dc, tool: delete_issue_comment, refused: tool_query_refused }
+- name: "dc edit_issue_comment: a body key the tool does not send is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000", headers: { content-type: application/json }, body: '{"body":"x","author":{"name":"bob"}}' }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_body_refused }
+- name: "dc edit_issue_comment: a repeated key is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000", headers: { content-type: application/json }, body: '{"body":"x","body":"y"}' }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_body_refused }
+- name: "dc edit_issue_comment: a case variant of a key is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000", headers: { content-type: application/json }, body: '{"Body":"x"}' }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_body_refused }
+- name: "dc edit_issue_comment: a form body is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000", headers: { content-type: application/x-www-form-urlencoded }, body: "body=x" }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_body_refused }
+- name: "dc delete_issue_comment: a body is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000", headers: { content-type: application/json }, body: '{"body":"x"}' }
+  expect: { app: jira-dc, tool: delete_issue_comment, refused: tool_body_refused }
+- name: "dc edit_issue_comment: a body of the wrong shape is refused (an empty body)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: PUT, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000", headers: { content-type: application/json }, body: "" }
+  expect: { app: jira-dc, tool: edit_issue_comment, refused: tool_body_refused }
+
+# ---- the add card shows who may read the comment ------------------------------------------------
+- name: "dc add_issue_comment: a comment restricted to a group shows its visibility whole"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment"
+    headers: { content-type: application/json }
+    body: '{"body":"private words","visibility":{"type":"role","value":"Administrators"}}'
+  expect:
+    app: jira-dc
+    tool: add_issue_comment
+    summary:
+      title: "comment on a Jira issue"
+      fields: { Issue: "DEMO-1", Comment: "private words", Visibility: '{"type":"role","value":"Administrators"}' }

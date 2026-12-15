@@ -85,7 +85,8 @@ Reading is allowed by default:
 
 Changing things is a separate permission and is held for approval:
 
-- **Jira**: create an issue, edit an issue, comment, move an issue through a transition. The
+- **Jira**: create an issue, edit an issue, comment, move an issue through a transition; on Data Center
+  also change or delete a comment the connected account wrote. The
   approval shows the project, type and summary, or the issue key and the comment or transition.
   (1.9.1: on Data Center, the helper that turns an agent's Markdown into Jira markup also makes a link
   from Jira's own `[text|https://…]` form.)
@@ -106,6 +107,17 @@ Changing things is a separate permission and is held for approval:
   custom fields) in an Other fields row; on a new issue that includes the project and the issue type as sent, and on
   an edit a summary or description that is cleared. A request whose other fields are too long for the card is
   refused. Custom fields appear by their id, such as `customfield_10010`. No tool or grant changes.)
+  (1.14.0: on Data Center, two new writes change or delete a comment, and **only a comment the connected account
+  wrote**: before each request Aurora reads the comment's author and the account itself from Jira with the
+  connection, and refuses the request, sending nothing, unless they are the same account, under every grant (a full
+  grant and "Change without asking" included) and again when an approval is released. A write grant gets both
+  writes with the approvals you set; a custom grant has them blocked until someone allows them. The approval shows
+  the issue, the comment, its current text and, for an edit, the new text, who may read it and any data sent with
+  it; a deleted comment cannot be restored. The card of a comment being added now also shows who may read it. Jira
+  itself would let an account with the permission to edit or delete all comments change anyone's; the extra check
+  is Aurora's. The newer `latest` form of the address and a `;` in the `issue` or `comment` part of it are refused.
+  Install review: the two new write tools and the reads of the check and of the cards (the comment and the
+  account, for each tool).)
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,
   title and version, or the page and the comment.
   On **Confluence Data Center** the card of a page update also shows the page's **current title**,
@@ -118,7 +130,7 @@ Changing things is a separate permission and is held for approval:
   earlier "allow for a while" answer does not cover it. Confluence Cloud and Jira cards show the
   ids as before.
 
-Deleting issues, pages or comments, administration, attachments, webhooks and Jira Service
+Deleting issues, pages or comments (except, on Data Center, the connected account's own comments, above), administration, attachments, webhooks and Jira Service
 Management / Jira Software (boards, sprints) endpoints are not offered. The Jira JQL search via
 `POST /search/jql` is not offered either (it is a read over POST); long queries go in the `jql`
 query parameter of the GET form.

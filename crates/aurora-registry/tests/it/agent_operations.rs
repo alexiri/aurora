@@ -340,3 +340,63 @@ fn the_snapshot_records_the_operations_file_and_a_package_without_one_is_unchang
     let json = serde_json::to_string(&s2.apps[0].agent).unwrap();
     assert!(!json.contains("operations"), "{json}");
 }
+
+/// (FIX-380, D-600) The Jira Data Center operations for the agent's own comments: typed, on the
+/// tools that carry the condition, their path the one a tool takes, and their summaries say that
+/// only comments the connected account wrote can be changed and to edit in place for a slip.
+#[test]
+fn the_jira_dc_comment_operations_are_typed_and_say_own_comments_only() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/builtin/atlassian/agent/jira-dc/operations.json"
+    ))
+    .unwrap();
+    let file = aurora_registry::operations::parse(&bytes).unwrap();
+    let find = |id: &str| {
+        file.operations
+            .iter()
+            .find(|o| o.id == id)
+            .unwrap_or_else(|| panic!("{id} is documented"))
+    };
+    let (edit, delete) = (find("edit_issue_comment"), find("delete_issue_comment"));
+    assert_eq!(edit.method, "PUT");
+    assert_eq!(delete.method, "DELETE");
+    for o in [edit, delete] {
+        assert_eq!(o.path, "/rest/api/2/issue/{issueIdOrKey}/comment/{id}");
+        assert_eq!(o.tool.as_deref(), Some(o.id.as_str()));
+        assert!(
+            o.summary.contains("this account wrote"),
+            "{}: {}",
+            o.id,
+            o.summary
+        );
+        assert!(o.summary.len() <= 200, "{}", o.id);
+        let names: Vec<_> = o.params.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["issueIdOrKey", "id"],
+            "no query parameter: {}",
+            o.id
+        );
+    }
+    assert!(edit.summary.contains("edit in place"));
+    assert_eq!(
+        edit.body.as_ref().map(|b| b.content_type.as_str()),
+        Some("application/json")
+    );
+    assert!(
+        edit.body
+            .as_ref()
+            .unwrap()
+            .fields
+            .iter()
+            .any(|f| f.name == "body" && f.required == Some(true))
+    );
+    assert!(delete.body.is_none(), "a delete sends no body");
+    // No agent text of the package cites an internal id or a document.
+    for o in [edit, delete] {
+        for bad in ["FIX-", "SEC-", "D-6", "C-12", "docs/"] {
+            assert!(!o.summary.contains(bad), "{}: {}", o.id, o.summary);
+        }
+    }
+}
