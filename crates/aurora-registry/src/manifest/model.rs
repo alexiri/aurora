@@ -1134,6 +1134,13 @@ pub struct Grants {
     /// gateway that does not know this key refuses the snapshot.
     #[serde(default, skip_serializing_if = "is_false")]
     pub refuse_format_suffix: bool,
+    /// (FIX-380) The app's server reads a `;` parameter on a path segment as part of the address
+    /// (`…/issue;x=1/K` is `…/issue/K`): every request with a method other than `GET`, `HEAD` or
+    /// `OPTIONS` whose path has a `;` (or `%3B`) in any segment is refused, whatever tool, grant or
+    /// credential. Absent = no (and no change to the package's snapshot hash). A gateway that does
+    /// not know this key refuses the snapshot.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refuse_matrix_params: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

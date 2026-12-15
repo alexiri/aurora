@@ -226,14 +226,7 @@ fn every_refusal() {
             ),
             "condition_require_invalid",
         ),
-        // A `find`, `quoted` or `large_answer` read is no condition's.
-        (
-            with(
-                "take: { owner: /owner/key }",
-                "take: { owner: /owner/key }\n            large_answer: true",
-            ),
-            "condition_lookup_invalid",
-        ),
+        // A `quoted` read is no condition's (`large_answer` is: see the next test).
         (
             with(
                 "take: { owner: /owner/key }",
@@ -251,6 +244,15 @@ fn every_refusal() {
         let got = codes(y);
         assert!(got.contains(want), "expected {want}, got {got:?}\n{y}");
     }
+}
+
+#[test]
+fn a_long_answer_may_be_declared() {
+    let y = with(
+        "take: { owner: /owner/key }",
+        "take: { owner: /owner/key }\n            large_answer: true",
+    );
+    assert!(run(&y).is_empty(), "{:?}", run(&y));
 }
 
 #[test]

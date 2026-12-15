@@ -460,8 +460,22 @@ pub fn refused_path<'a>(
     port: u16,
     path: &str,
     method: &str,
-) -> Option<&'a RefusedPath> {
-    app.refuse.as_ref()?.paths.iter().find(|e| {
+) -> Option<std::borrow::Cow<'a, RefusedPath>> {
+    // (FIX-380) A `;` parameter on a segment: a server that reads it as part of the address
+    // serves `…/issue;x=1/K` as `…/issue/K`, which no tool takes. Writes only; reads stay.
+    if app.grants.refuse_matrix_params
+        && !["GET", "HEAD", "OPTIONS"]
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case(method))
+        && (path.contains(';') || path.to_ascii_lowercase().contains("%3b"))
+    {
+        return Some(std::borrow::Cow::Owned(RefusedPath {
+            methods: vec![method.to_ascii_uppercase()],
+            path: "a path with a `;` parameter".to_owned(),
+            host: None,
+        }));
+    }
+    let found = app.refuse.as_ref()?.paths.iter().find(|e| {
         e.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
             && e.host
                 .as_deref()
@@ -474,7 +488,8 @@ pub fn refused_path<'a>(
                     || (app.grants.refuse_format_suffix
                         && without_suffix(path).any(|bare| pat.matches_ignore_case(bare)))
             }
-    })
+    });
+    found.map(std::borrow::Cow::Borrowed)
 }
 
 /// A path a tool with `routes` covers (whatever its `except_path`) that a tool found by its

@@ -1145,12 +1145,12 @@ card's lookups:**
 entry is read by the same code as a card's lookups (`decide/card_lookups.rs`: the plan, the read tool of the same app on
 the same host entry, the connection's credential opened per read, no redirect, 64 KiB, the secret scan, the
 per-connection window, 3 s a read and 4 s in all), with these differences. It runs in `handle_with` right after
-`refuse_query`, before the rule decision, the grant lookup, parking and any card, so no grant, rule or approval
+`refuse_query` and the rule decision's blocks (a blocked or rate-limited verdict reads nothing), before the counter's charge, the grant lookup, parking and any card, so no grant, rule or approval
 decides whether it runs and a refusal asks nobody; the second pass of a released hold runs it again, and so does the
 repeat of a parked approval (a refusal does not consume its grant). The request-log row of a read is `condition:<name>`.
 Values are read with their JSON type kept (`string:`, `number:`, `boolean:` in front, never shown), so an equality
 needs the same type and the same text; a missing or blank value is not a value. With no winning connection, no
-registry or no runner, the reads are "not verified". The refusal is `403 tool_condition_failed` (decision `blocked`).
+registry or no runner, the reads are "not verified". A request of a tool with a condition is never resent with a renewed credential (the stale-credential retry and the re-read of a replaced pasted token): the condition was judged for the account that was used. The refusal is `403 tool_condition_failed` (decision `blocked`).
 
 **Release.** The second pass (`handle_with` with `released`) runs the same plan and reads once the
 policy is re-evaluated and still says `needs_approval`, before any injection of the request itself. What

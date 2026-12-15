@@ -1437,9 +1437,12 @@ conditions:
       - { equal: [comment.author, me.key], refusal: "only comments written by the connected account can be changed" }
 ```
 
-- **When.** After the tool is chosen and after `refuse`, `refuse_query` and `body_check`, before the rule
-  decision, any approval or the credential of the request itself, under every grant that can reach a write
-  (`write`, custom, `full`). A failed condition never asks anyone. It runs again when an approved request is
+- **When.** After the tool is chosen and after `refuse`, `refuse_query` and `body_check`, **after the rules' block
+  decisions and before any allow or ask**: a request whose verdict is already a block (a block rule, a custom grant
+  without the tool, a read-only connection, a rate limit) is refused as it was and reads nothing, so a blocked
+  agent cannot use the condition to learn whether a comment exists or who wrote it, nor spend the connection's
+  reads. Before any counter is charged, hold, approval, card, parking or the credential of the request itself, under every grant
+  that allows or asks (`write`, custom, `full`). A failed condition never asks anyone. It runs again when an approved request is
   released, and a *parked* approval also runs it at release (the request comes through the same steps again):
   who owns the target is a fact about the target, not something the person decided.
 - **Failure.** Any lookup that cannot be verified (every reason of the card's closed list: not readable, timed
@@ -1454,7 +1457,8 @@ conditions:
   absent values are never equal.
 - **Grammar.** A condition's lookups are card lookups (`vars` may be empty: the `me` read above has none) with
   these differences: variables read a **path segment** only (a header, the query or a body can be read two
-  ways), there is no `find`, `quoted` or `large_answer`, and the reads are not shown to anyone. Every lookup rule
+  ways), there is no `find` or `quoted`, `large_answer: true` reads an answer up to 2 MiB (a comment whose text is long
+  holds more than 64 KiB), and the reads are not shown to anyone. Every lookup rule
   above applies unchanged: a `GET` that a read tool of the same app serves for this connection on the same host
   entry, one pattern per variable, no redirect, 64 KiB, no answer holding the connection's secret,
   `CARD_LOOKUPS_MAX` reads. A variable that does not match its pattern is never used: the request is refused
@@ -1717,6 +1721,13 @@ last segment (`pulls/6/merge.json`, `pulls/1/files.json`, `issues.json`, `…/in
 not found), so the `github` apps do not set `refuse_format_suffix`. From 2.9.0 their writes whose path holds a
 number take `number_segments`; their reads do not (a suffixed number selects the same read tool, so no rule
 that names it is stepped around).
+
+(FIX-380) `grants.refuse_matrix_params: true` says the app's server reads a `;` parameter on a path segment as part of the address
+(Jira Data Center serves `…/issue;x=1/K` and `…/comment;x=1/10` as `…/issue/K` and `…/comment/10`, and `…/K/;x=1` as `…/K`): every request with a
+method other than `GET`, `HEAD` or `OPTIONS` whose path has a `;` (or `%3B`) in any segment, a segment of only `;…` included, is refused
+(`app_path_refused`, 403 `blocked_by_policy`) under every grant and whatever credential wins; a read is not. Absent = no change to the
+package's snapshot hash; a gateway that does not know the key refuses the snapshot; an upgrade that drops it is reported (`refusal`).
+Jira Data Center (Atlassian 1.14.0) sets it, with a `refuse.paths` entry for `PUT`, `POST` and `DELETE` on `/rest/api/latest/**`.
 
 (FIX-346) `grants.refuse_format_suffix: true` says the app's server drops a format suffix from the end of an
 address (`…/merge.json` merges as `…/merge` does). A request that selects no tool, but would with a suffix of

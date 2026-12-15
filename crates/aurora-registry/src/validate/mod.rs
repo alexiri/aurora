@@ -1869,11 +1869,11 @@ fn condition_rules(app: &App, cx: &mut Ctx<'_>) {
                     "a lookup name is `[a-z][a-z0-9_]{0,31}`",
                 );
             }
-            if l.find.is_some() || !l.quoted.is_empty() || l.large_answer {
+            if l.find.is_some() || !l.quoted.is_empty() {
                 cx.v(
                     "condition_lookup_invalid",
                     &lp,
-                    "a condition's lookup reads one small answer: no `find`, `quoted` or `large_answer`",
+                    "a condition's lookup reads one answer and shows nothing: no `find` or `quoted`",
                 );
             }
             if l.vars.len() > CARD_LOOKUP_VARS_MAX {

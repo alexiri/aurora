@@ -405,7 +405,8 @@ approval; none applies at `CONNECT` time). For a request whose winning credentia
    `tool_body_refused`, `request_input_refused`). An `except_path` hit is not a near miss. SEC-198.
 3. `block_untooled` (above), then the read-only connection check, then tool scopes: as before.
 4. **A tool's condition** (phase 6, FIX-380, D-600, C-1281, SEC-208; `09 §3.4 Tool conditions`): after the tool
-   is chosen and after `refuse`, `refuse_query` and `body_check`, before the rule decision and any approval.
+   is chosen and after `refuse`, `refuse_query` and `body_check` and the rules' blocks, before any allow or ask
+   (any counter charge, hold, approval, card or parking).
    A tool that has one reads what its package declares (with the connection's own credential, as a card's
    lookups do) and refuses the request when a read cannot be verified or two values differ: 403
    `tool_condition_failed`, nothing sent, nobody asked, whatever the grant (`write`, custom or `full`) or rule

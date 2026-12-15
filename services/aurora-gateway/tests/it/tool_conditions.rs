@@ -74,6 +74,8 @@ struct Upstream {
     /// The issue the comment really belongs to.
     issue: Mutex<String>,
     seen: Mutex<Vec<Seen>>,
+    /// A write that carries the first credential is answered 401 (the token was replaced).
+    reject_old_token: Mutex<bool>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,6 +88,8 @@ enum Grant {
     Custom,
     /// A full grant of the connection.
     Full,
+    /// No rule names the tools: the workspace blocks by default.
+    Blocked,
 }
 
 const ALL: [Grant; 4] = [
@@ -95,7 +99,7 @@ const ALL: [Grant; 4] = [
     Grant::Full,
 ];
 
-fn snapshot() -> Value {
+fn snapshot(reread: bool) -> Value {
     let comment_condition = json!({
         "lookups": {
             "comment": {
@@ -118,7 +122,9 @@ fn snapshot() -> Value {
         "apps": [{
             "app_id": "jira", "package_id": "pkg", "about": {"id": "jira", "name": "jira"},
             "credentials": [{"name": "tok", "secret": true, "optional": false}],
-            "metadata": [], "connect": [], "token": null,
+            "metadata": [],
+            "connect": if reread { json!([{"kind": "fields", "id": "pat", "fields": [], "probe": null}]) } else { json!([]) },
+            "token": null,
             "tools": {
                 "read": {"items": [
                     {"id": "get_myself", "name": "Get the connected user", "host": "127.0.0.1",
@@ -169,6 +175,7 @@ struct Env {
     app: Arc<Upstream>,
     log: Arc<RequestLog>,
     rows: Arc<crate::common::Capture>,
+    conn_id: Uuid,
 }
 
 impl Env {
@@ -193,6 +200,18 @@ impl Env {
             .filter(|s| s.method != "GET")
             .cloned()
             .collect()
+    }
+    /// The connection's token is replaced (the row moves to the next version, another credential).
+    async fn replace_token(&self) {
+        let r = SecretRef::ext("mem", "c2", None, "1").unwrap().to_column();
+        sqlx::query(
+            "UPDATE app_connections SET credentials_ref = $1, credentials_version = credentials_version + 1 WHERE id = $2",
+        )
+        .bind(r)
+        .bind(self.conn_id)
+        .execute(&self.pool)
+        .await
+        .unwrap();
     }
     fn clear(&self) {
         self.app.seen.lock().unwrap().clear();
@@ -233,6 +252,12 @@ impl CredentialResolver for Hosted {
 }
 
 async fn start(pool: sqlx::PgPool, grant: Grant, parking: bool) -> Env {
+    start_with(pool, grant, parking, false).await
+}
+
+/// `reread`: a pasted token (`fields` method) with its row in the database, as the gateway
+/// re-reads it when the app answers 401.
+async fn start_with(pool: sqlx::PgPool, grant: Grant, parking: bool, reread: bool) -> Env {
     let w = World {
         org: Uuid::now_v7(),
         ws: Uuid::now_v7(),
@@ -240,6 +265,8 @@ async fn start(pool: sqlx::PgPool, grant: Grant, parking: bool) -> Env {
     };
     let mem = Arc::new(MemoryStore::new("mem"));
     mem.preload("c1", None, br#"{"tok":"T0K-secret"}"#);
+    // The credential that replaces it (another account's token) for the re-read.
+    mem.preload("c2", None, br#"{"tok":"T0K-replaced"}"#);
     mem.allow_reference(w.org, "*");
     let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
     let keyring = Arc::new(aurora_crypto::Keyring::parse(&format!("k1:{key}"), "k1").unwrap());
@@ -257,10 +284,34 @@ async fn start(pool: sqlx::PgPool, grant: Grant, parking: bool) -> Env {
         metadata: json!({}),
         tenant_host: None,
         instance_id: None,
-        connect_method: None,
+        connect_method: reread.then(|| "pat".to_owned()),
         access: "write".into(),
         scopes: Vec::new(),
     };
+    if reread {
+        sqlx::query(
+            "INSERT INTO organizations (id, slug, name, external_id) VALUES ($1,'o','O','ext-42')",
+        )
+        .bind(w.org)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO workspaces (id, org_id, slug, name) VALUES ($1,$2,'w','W')")
+            .bind(w.ws)
+            .bind(w.org)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref) VALUES ($1,$2,$3,'jira','pkg','1','L','active',$4)")
+            .bind(conn.id)
+            .bind(w.org)
+            .bind(w.ws)
+            .bind(&conn.credentials_ref)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let conn_id = conn.id;
     let mut ws = ScopePolicyRows {
         default_action: "block".into(),
         ..ScopePolicyRows::default()
@@ -278,6 +329,7 @@ async fn start(pool: sqlx::PgPool, grant: Grant, parking: bool) -> Env {
         Grant::WriteAsk => rule("w", tools, true),
         Grant::WriteAllow | Grant::Custom => rule("w", tools, false),
         Grant::Full => rule("w", Value::Null, false),
+        Grant::Blocked => rule("other", json!(["get_issue_comment"]), false),
     });
     let src = Arc::new(Src {
         ws: Mutex::new(ws),
@@ -289,6 +341,7 @@ async fn start(pool: sqlx::PgPool, grant: Grant, parking: bool) -> Env {
         answer: Mutex::new(Answer::Normal),
         issue: Mutex::new("TST-1".into()),
         seen: Mutex::default(),
+        reject_old_token: Mutex::new(false),
     });
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let up = l.local_addr().unwrap();
@@ -316,6 +369,14 @@ async fn start(pool: sqlx::PgPool, grant: Grant, parking: bool) -> Env {
                             let path = parts.uri.path().to_owned();
                             let mut r = Response::new(Full::new(Bytes::from("{}")));
                             if parts.method != "GET" {
+                                let old = parts
+                                    .headers
+                                    .get("authorization")
+                                    .is_some_and(|v| v == "Bearer T0K-secret");
+                                if old && *app.reject_old_token.lock().unwrap() {
+                                    *r.status_mut() = http::StatusCode::UNAUTHORIZED;
+                                    return Ok(r);
+                                }
                                 *r.body_mut() = Full::new(Bytes::from("done"));
                                 return Ok::<_, Infallible>(r);
                             }
@@ -382,7 +443,7 @@ async fn start(pool: sqlx::PgPool, grant: Grant, parking: bool) -> Env {
         });
     }
     let store = SnapshotStore::new();
-    store.install(parse("h1", snapshot()).unwrap());
+    store.install(parse("h1", snapshot(reread)).unwrap());
     let llm = Arc::new(
         aurora_llm::ProviderRegistry::from_config(&LlmSection {
             enabled_providers: vec![],
@@ -430,7 +491,7 @@ async fn start(pool: sqlx::PgPool, grant: Grant, parking: bool) -> Env {
             log: log.clone(),
             external_url: "https://aurora.test/".into(),
             holds: Some(holds),
-            touch_pool: None,
+            touch_pool: reread.then(|| pool.clone()),
         })
         .with_insecure_loopback_injection(true)
         .with_card_lookups(runner),
@@ -453,6 +514,7 @@ async fn start(pool: sqlx::PgPool, grant: Grant, parking: bool) -> Env {
         app,
         log,
         rows,
+        conn_id,
     }
 }
 
@@ -780,4 +842,89 @@ async fn a_tool_without_a_condition_makes_no_condition_read() {
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(env.reads().len(), 1, "only the agent's own read");
     env.clear();
+}
+
+#[tokio::test]
+async fn a_blocked_agent_reads_nothing_and_learns_nothing() {
+    let db = TestDb::new().await;
+    let env = start(db.pool().clone(), Grant::Blocked, false).await;
+    // The comment exists and is another account's: the answer must not say so.
+    *env.app.author.lock().unwrap() = OTHER.into();
+    for (method, body) in CALLS {
+        let r = send(&env, method, COMMENT, body).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(!r.body.contains("tool_condition_failed"), "{}", r.body);
+        assert!(!r.body.contains(REFUSAL), "{}", r.body);
+    }
+    // And the same for a comment that does not exist: the same answer, no read at all.
+    let r = send(
+        &env,
+        "PUT",
+        "/rest/api/2/issue/NOPE-1/comment/99",
+        Some(EDIT),
+    )
+    .await;
+    assert!(!r.body.contains("tool_condition_failed"), "{}", r.body);
+    assert!(env.reads().is_empty(), "{:?}", env.reads());
+    assert!(env.writes().is_empty());
+    assert_eq!(env.approvals().await, 0);
+}
+
+#[tokio::test]
+async fn a_condition_still_runs_for_every_grant_that_allows_or_asks() {
+    // The same request under the grants that allow or ask is read (and refused for another's comment).
+    let db = TestDb::new().await;
+    for grant in ALL {
+        let env = start(db.pool().clone(), grant, false).await;
+        *env.app.author.lock().unwrap() = OTHER.into();
+        let r = send(&env, "PUT", COMMENT, Some(EDIT)).await;
+        refused_by_condition(&r);
+        assert_eq!(env.reads().len(), 2, "{grant:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_write_refused_with_a_replaced_token_is_not_sent_again_without_a_condition_for_the_new_account()
+ {
+    let db = TestDb::new().await;
+    let env = start_with(db.pool().clone(), Grant::Full, false, true).await;
+    *env.app.reject_old_token.lock().unwrap() = true;
+    // Account A wrote the comment and passes; the app answers 401 to the write; by then the
+    // token is another account's.
+    env.replace_token().await;
+    let r = send(&env, "PUT", COMMENT, Some(EDIT)).await;
+    assert_eq!(r.status, 401, "{}", r.body);
+    let w = env.writes();
+    assert_eq!(
+        w.len(),
+        1,
+        "sent once, never again with the new token: {w:?}"
+    );
+    assert_eq!(w[0].authorization.as_deref(), Some("Bearer T0K-secret"));
+    assert_eq!(
+        env.reads().len(),
+        2,
+        "the condition was judged once, for the first account"
+    );
+}
+
+#[tokio::test]
+async fn a_tool_without_a_condition_is_still_sent_again_with_the_replaced_token() {
+    // The control: the stale-token retry exists and works for a request with no condition.
+    let db = TestDb::new().await;
+    let env = start_with(db.pool().clone(), Grant::Full, false, true).await;
+    *env.app.reject_old_token.lock().unwrap() = true;
+    env.replace_token().await;
+    // A write of a tool of the same app that has no condition: the issue's own comment add.
+    let r = send(
+        &env,
+        "POST",
+        "/rest/api/2/issue/TST-1/comment",
+        Some(r#"{"body":"x"}"#),
+    )
+    .await;
+    let _ = r;
+    let w = env.writes();
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert_eq!(w[1].authorization.as_deref(), Some("Bearer T0K-replaced"));
 }

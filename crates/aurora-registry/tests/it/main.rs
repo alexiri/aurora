@@ -23,6 +23,7 @@ mod ldap;
 mod library;
 mod lookups;
 mod manifests;
+mod matrix_params;
 mod members;
 mod own_server;
 mod package_text;
