@@ -1825,6 +1825,98 @@ impl PolicyHandler {
         );
         ctx.secret_id = wsec.map(|c| c.id);
         ctx.rule = d.deciding_rule().map(|r| (r.logical_id, r.name.clone()));
+        // (FIX-380, C-1281) A tool's condition: reads the gateway makes with the connection the
+        // request would use, on every request the tool takes whose verdict is to allow or to ask
+        // (and again when an approved one is released, which comes through here a second time):
+        // after the rules' blocks, so a blocked agent learns nothing of the app and spends no
+        // read, and before any counter is charged, hold, approval, card, parking or injection.
+        // A failed condition never asks anyone.
+        if let (Some(t), Some(m)) = (tool, app_match.as_ref())
+            && matches!(d.verdict, Verdict::Allow | Verdict::NeedsApproval)
+            && let Some(cond) = m.app.conditions.get(&t.id)
+        {
+            let entry = cond.entry();
+            let red_path = crate::reqlog::redact_path(&app_path);
+            let no_header = |_: &str| None;
+            let planned = registry.as_deref().map_or_else(Vec::new, |l| {
+                crate::hold::plan_entry_lookups(
+                    l,
+                    m,
+                    &entry,
+                    &crate::hold::SummaryRequest {
+                        method: &ctx.method,
+                        host: &host,
+                        base_path: inst
+                            .filter(|_| m.instance)
+                            .and_then(|i| i.base_path.as_deref()),
+                        path: &red_path,
+                        query: query.as_deref(),
+                        content_type: None,
+                        header: &no_header,
+                        body_prefix: &[],
+                        truncated: false,
+                        headers: &[],
+                        raw_path: &app_path,
+                        lookups: aurora_summary::template::no_lookups(),
+                        hints: aurora_summary::template::no_hints(),
+                        push: None,
+                    },
+                )
+            });
+            let results = match (&winner, &registry) {
+                (Some(Cand::App(conn)), Some(l)) => {
+                    self.card_lookups(&card_lookups::CardLookups {
+                        approval: &entry,
+                        planned,
+                        registry: l,
+                        app: m,
+                        conn,
+                        identity: &identity,
+                        scheme,
+                        host: &host,
+                        port,
+                        serving: inst.filter(|_| m.instance),
+                        instances: &rv.instances,
+                        own_server,
+                        approval_id: released.and_then(|r| r.approval_id),
+                        condition: true,
+                    })
+                    .await
+                }
+                // No connection to read with: nothing is sent, and the request is refused.
+                _ => entry
+                    .lookups
+                    .keys()
+                    .map(|n| {
+                        (
+                            n.clone(),
+                            aurora_summary::template::LookupResult::NotVerified(
+                                aurora_summary::template::NotVerified::Unreadable,
+                            ),
+                        )
+                    })
+                    .collect(),
+            };
+            if let aurora_summary::template::ConditionOutcome::Refused {
+                refusal,
+                not_verified,
+            } = aurora_summary::template::check_condition(cond, &results)
+            {
+                // The package's words, and the reason when a read could not be verified: never
+                // anything the app answered.
+                let message = match not_verified {
+                    Some(why) => format!("{refusal} (not verified: {})", why.text()),
+                    None => refusal,
+                };
+                let err = ApiError::new(StatusCode::FORBIDDEN, "tool_condition_failed", message)
+                    .with_details(json!({
+                        "app_id": ctx.app_id,
+                        "tool_id": ctx.tool_id,
+                        "stage": if released.is_some() { "release" } else { "request" },
+                    }));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Blocked));
+            }
+        }
         // The consume is the authority (all-or-nothing, after an allow / needs-approval verdict;
         // a held request consumes now, once, and is not charged again on approval).
         if released.is_none() {
@@ -2058,6 +2150,7 @@ impl PolicyHandler {
                         instances: &rv.instances,
                         own_server,
                         approval_id: released.and_then(|r| r.approval_id),
+                        condition: false,
                     })
                     .await
                 }
@@ -2713,7 +2806,11 @@ impl PolicyHandler {
                 )),
                 _ => None,
             };
+            // (FIX-380) A tool with a condition is never sent again with a renewed credential: the
+            // condition was judged for the account that was used, not for the one that replaced it.
+            let conditioned = tool.is_some_and(|t| m.app.conditions.contains_key(&t.id));
             let retry = match (pre, renew, &registry) {
+                _ if conditioned => None,
                 (Some((h0, q0)), Some((renew, codes)), Some(l)) => Some(Box::new(StaleRetry {
                     renew,
                     body: held,

@@ -608,6 +608,33 @@ fn wanted_values(w: &LookupVar, inp: &Input<'_>) -> Option<Vec<String>> {
 /// answer it could not read as a whole). The values are as the answer has them; the card clamps.
 #[must_use]
 pub fn read_takes(l: &aurora_registry::manifest::Lookup, body: &[u8]) -> LookupResult {
+    read_takes_with(l, body, scalar_text)
+}
+
+/// (FIX-380, C-1281) What a condition's lookup takes: as [`read_takes`], but each value keeps its
+/// JSON type in front (`string:`, `number:`, `boolean:`), so that two values compare equal only
+/// when both type and text are the same (`5` is not `"5"`). The tag never leaves the gateway.
+#[must_use]
+pub fn read_typed_takes(l: &aurora_registry::manifest::Lookup, body: &[u8]) -> LookupResult {
+    read_takes_with(l, body, |v| {
+        let kind = match v {
+            serde_json::Value::String(_) => "string",
+            serde_json::Value::Number(_) => "number",
+            serde_json::Value::Bool(_) => "boolean",
+            _ => return None,
+        };
+        // An empty or blank text is no value at all (as for a card), never one that is "equal".
+        scalar_text(v)
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| format!("{kind}:{t}"))
+    })
+}
+
+fn read_takes_with(
+    l: &aurora_registry::manifest::Lookup,
+    body: &[u8],
+    text_of: fn(&serde_json::Value) -> Option<String>,
+) -> LookupResult {
     // A `find` lookup is read page by page ([`FindRead`]), never as one answer.
     if l.find.is_some() {
         return LookupResult::NotVerified(NotVerified::Unreadable);
@@ -623,7 +650,7 @@ pub fn read_takes(l: &aurora_registry::manifest::Lookup, body: &[u8]) -> LookupR
                 let value = nodes
                     .first()
                     .and_then(|n| n.value().ok())
-                    .and_then(|v| scalar_text(&v))
+                    .and_then(|v| text_of(&v))
                     .filter(|t| !t.trim().is_empty());
                 match value {
                     Some(v) => {
@@ -635,6 +662,77 @@ pub fn read_takes(l: &aurora_registry::manifest::Lookup, body: &[u8]) -> LookupR
         }
     }
     LookupResult::Verified(out)
+}
+
+/// (FIX-380, C-1281) What a tool's condition decided for one request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConditionOutcome {
+    Passed,
+    /// Refused: the package's `refusal` words, and, when a read that could not be verified is
+    /// the cause, why. Nothing read from the app is carried.
+    Refused {
+        refusal: String,
+        not_verified: Option<NotVerified>,
+    },
+}
+
+/// (FIX-380, C-1281) Judges a condition from what its lookups gave (read with
+/// [`read_typed_takes`]): every lookup must be verified, and in every `require` both sides must
+/// be present and exactly equal (same JSON type, same text). Two absent values are never equal.
+/// Anything else refuses, with the words of the first `require` that is not met.
+#[must_use]
+pub fn check_condition(
+    c: &aurora_registry::manifest::Condition,
+    results: &LookupResults,
+) -> ConditionOutcome {
+    let value = |side: &str| -> Option<&String> {
+        let (lookup, take) = side.split_once('.')?;
+        match results.get(lookup)? {
+            LookupResult::Verified(v) => v.get(take),
+            LookupResult::NotVerified(_) | LookupResult::Each(_) => None,
+        }
+    };
+    let why = |side: &str| -> Option<NotVerified> {
+        let (lookup, _) = side.split_once('.')?;
+        match results.get(lookup) {
+            Some(LookupResult::NotVerified(w)) => Some(*w),
+            Some(LookupResult::Each(_)) | None => Some(NotVerified::Unreadable),
+            Some(LookupResult::Verified(_)) => None,
+        }
+    };
+    // A condition that requires nothing is no condition the linter lets through; never "passed".
+    if c.require.is_empty() {
+        return ConditionOutcome::Refused {
+            refusal: String::new(),
+            not_verified: Some(NotVerified::Unreadable),
+        };
+    }
+    for r in &c.require {
+        let [a, b] = &r.equal;
+        let met = matches!((value(a), value(b)), (Some(x), Some(y)) if x == y);
+        if !met {
+            return ConditionOutcome::Refused {
+                refusal: r.refusal.clone(),
+                not_verified: why(a).or_else(|| why(b)),
+            };
+        }
+    }
+    // A lookup that failed but that no comparison used cannot happen in a linted package;
+    // still, nothing unverified is let through.
+    if let Some((_, w)) = results.iter().find_map(|(n, r)| match r {
+        LookupResult::NotVerified(w) => Some((n, *w)),
+        _ => None,
+    }) {
+        return ConditionOutcome::Refused {
+            refusal: c
+                .require
+                .first()
+                .map(|r| r.refusal.clone())
+                .unwrap_or_default(),
+            not_verified: Some(w),
+        };
+    }
+    ConditionOutcome::Passed
 }
 
 /// (P6-CARD-3) The reading of a `find` lookup, one page at a time: the gateway and the fixture

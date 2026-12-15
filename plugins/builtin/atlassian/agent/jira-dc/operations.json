@@ -212,6 +212,36 @@
       "tool": "add_issue_comment"
     },
     {
+      "id": "edit_issue_comment",
+      "method": "PUT",
+      "path": "/rest/api/2/issue/{issueIdOrKey}/comment/{id}",
+      "summary": "Change a comment's text (a write; only comments this account wrote, others are refused). To fix a slip, edit in place, not a second comment; wiki markup: md2jira --comment-json, --body @file",
+      "tags": ["comments"],
+      "params": [
+        { "name": "issueIdOrKey", "in": "path", "required": true, "type": "string", "description": "Issue key such as ABC-123, or its numeric id" },
+        { "name": "id", "in": "path", "required": true, "type": "string", "description": "Comment id (digits, no leading zero) from list_issue_comments or add_issue_comment" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "body", "required": true, "type": "string", "description": "The whole new text of the comment in Jira wiki markup" }
+        ]
+      },
+      "tool": "edit_issue_comment"
+    },
+    {
+      "id": "delete_issue_comment",
+      "method": "DELETE",
+      "path": "/rest/api/2/issue/{issueIdOrKey}/comment/{id}",
+      "summary": "Delete a comment for good (a write; only comments this account wrote, others are refused). To fix a slip use edit_issue_comment; delete only a comment that should not exist",
+      "tags": ["comments"],
+      "params": [
+        { "name": "issueIdOrKey", "in": "path", "required": true, "type": "string", "description": "Issue key such as ABC-123, or its numeric id" },
+        { "name": "id", "in": "path", "required": true, "type": "string", "description": "Comment id (digits, no leading zero) from list_issue_comments or add_issue_comment" }
+      ],
+      "tool": "delete_issue_comment"
+    },
+    {
       "id": "set_comment_property",
       "method": "PUT",
       "path": "/rest/api/2/comment/{commentId}/properties/{propertyKey}",

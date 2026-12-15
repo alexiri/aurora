@@ -308,6 +308,7 @@ pub const ABSENT_APP: aurora_registry::manifest::Grants = aurora_registry::manif
     custom_only: true,
     block_untooled: true,
     refuse_format_suffix: true,
+    refuse_matrix_params: true,
 };
 
 /// (P4-GRANTS, D-123) The manifest restrictions of an app in the active snapshot; both `false`

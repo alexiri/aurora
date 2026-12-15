@@ -492,6 +492,7 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             json_only: _,
             empty_ok: _,
             refuse_body: _,
+            nested_keys: _,
         } = check;
         let Approval {
             // `card`.
@@ -521,6 +522,7 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
             custom_only: _,
             block_untooled: _,
             refuse_format_suffix: _,
+            refuse_matrix_params: _,
         } = grants;
     };
 
@@ -832,6 +834,12 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
         out.push(Widening::Refusal {
             app: id.clone(),
             what: "addresses of its tools with a format suffix".to_owned(),
+        });
+    }
+    if old.grants.refuse_matrix_params && !new.grants.refuse_matrix_params {
+        out.push(Widening::Refusal {
+            app: id.clone(),
+            what: "write requests with a `;` parameter in a path segment".to_owned(),
         });
     }
     if let (Some(was), Some(now)) = (

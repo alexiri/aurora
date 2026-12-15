@@ -44,6 +44,7 @@ pub enum ClaimStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PackageEntry {
     pub package_id: String,
     pub version: String,
@@ -55,6 +56,7 @@ pub struct PackageEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OauthClientEntry {
     pub package_id: String,
     pub client_key: String,
@@ -236,6 +238,7 @@ fn agent_entry(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AppEntry {
     pub app_id: String,
     pub package_id: String,
@@ -249,6 +252,9 @@ pub struct AppEntry {
     pub token: Option<Token>,
     pub tools: Option<Tools>,
     pub approvals: BTreeMap<String, Approval>,
+    /// (FIX-380, C-1281) copied from the manifest; absent in older snapshots (hashes unchanged).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conditions: BTreeMap<String, crate::manifest::Condition>,
     pub agent: Option<AgentEntry>,
     pub database: Option<Database>,
     /// (D-251) the gateway LDAP lane; absent in older snapshots.
@@ -275,6 +281,7 @@ pub struct AppEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HostEntry {
     pub host: String,
     pub path_prefix: Option<String>,
@@ -296,6 +303,7 @@ pub struct HostEntry {
 
 /// Typed view of the snapshot JSON.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Snapshot {
     pub format: u32,
     pub contract: u32,
@@ -354,6 +362,7 @@ impl AppEntry {
             token: None,
             tools: a.tools.clone(),
             approvals: a.approvals.clone(),
+            conditions: BTreeMap::new(),
             agent: None,
             database: None,
             ldap: None,
@@ -571,6 +580,7 @@ pub fn compile_with_agent_files(
                 token: a.token.clone(),
                 tools: a.tools.clone(),
                 approvals: a.approvals.clone(),
+                conditions: a.conditions.clone(),
                 agent: a
                     .agent
                     .as_ref()

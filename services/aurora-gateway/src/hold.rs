@@ -69,6 +69,17 @@ pub fn plan_card_lookups(
     let Some(a) = tool_id.and_then(|t| m.app.approvals.get(t)) else {
         return Vec::new();
     };
+    plan_entry_lookups(l, m, a, r)
+}
+
+/// (FIX-380, C-1281) The reads of one entry's lookups, planned from the request: a card's, or a
+/// tool's condition's (`Condition::entry`).
+pub fn plan_entry_lookups(
+    l: &Loaded,
+    m: &AppMatch<'_>,
+    a: &aurora_registry::manifest::Approval,
+    r: &SummaryRequest<'_>,
+) -> Vec<template::PlannedLookup> {
     if a.lookups.is_empty() {
         return Vec::new();
     }

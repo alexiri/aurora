@@ -995,6 +995,7 @@ fn app_rules(cx: &mut Ctx<'_>, clients: &BTreeSet<&str>, used: &mut BTreeSet<Hoo
             used.insert(Hook::ApprovalSummarize);
         }
     }
+    condition_rules(app, cx);
     // agent
     if let Some(ag) = &app.agent {
         // (P5-GUIDE-1) the guide keys; the base path is the app's, without the `/agent` part.
@@ -1769,6 +1770,205 @@ fn lookup_rules(
     }
 }
 
+/// (FIX-380, C-1281) The conditions of an app: keyed by a write tool's id, with lookups of the
+/// card grammar over variables of the request's path, and at most `CONDITION_REQUIRE_MAX`
+/// comparisons of what they took, each with a refusal in words for the agent.
+fn condition_rules(app: &App, cx: &mut Ctx<'_>) {
+    use crate::manifest::lookup::{
+        GetError, Piece, VarPattern, parse_get, valid_name, valid_take_pointer,
+    };
+    use aurora_core::limits::{
+        CARD_LOOKUP_TAKES_MAX, CARD_LOOKUP_VARS_MAX, CARD_LOOKUPS_MAX, CONDITION_REFUSAL_MAX,
+        CONDITION_REQUIRE_MAX,
+    };
+    if app.conditions.is_empty() {
+        return;
+    }
+    let group = |g: &Option<crate::manifest::ToolGroup>| -> BTreeSet<String> {
+        g.iter()
+            .flat_map(|g| g.items.iter())
+            .map(|t| t.id.clone())
+            .collect()
+    };
+    let (reads, writes) = app
+        .tools
+        .as_ref()
+        .map_or((BTreeSet::new(), BTreeSet::new()), |t| {
+            (group(&t.read), group(&t.write))
+        });
+    for (tool, c) in &app.conditions {
+        let p = format!("/conditions/{tool}");
+        if reads.contains(tool) {
+            cx.v(
+                "condition_on_read_tool",
+                &p,
+                format!("`{tool}` is a read tool: a condition guards a write"),
+            );
+        } else if !writes.contains(tool) {
+            cx.v(
+                "condition_unknown_tool",
+                &p,
+                format!("`{tool}` is not a tool of this app"),
+            );
+        }
+        if c.lookups.is_empty() || c.lookups.len() > CARD_LOOKUPS_MAX {
+            cx.v(
+                "condition_lookup_invalid",
+                &format!("{p}/lookups"),
+                format!("a condition has between 1 and {CARD_LOOKUPS_MAX} lookups"),
+            );
+        }
+        let mut used: BTreeSet<(String, String)> = BTreeSet::new();
+        if c.require.is_empty() || c.require.len() > CONDITION_REQUIRE_MAX {
+            cx.v(
+                "condition_require_invalid",
+                &format!("{p}/require"),
+                format!("a condition has between 1 and {CONDITION_REQUIRE_MAX} `require` entries"),
+            );
+        }
+        for (j, r) in c.require.iter().enumerate() {
+            let rp = format!("{p}/require/{j}");
+            let said = r.refusal.trim();
+            if said.is_empty()
+                || r.refusal.chars().count() > CONDITION_REFUSAL_MAX
+                || r.refusal.chars().any(char::is_control)
+            {
+                cx.v(
+                    "condition_refusal_invalid",
+                    &format!("{rp}/refusal"),
+                    format!(
+                        "`refusal` is one line of words for the agent, 1 to {CONDITION_REFUSAL_MAX} characters"
+                    ),
+                );
+            }
+            for (k, side) in r.equal.iter().enumerate() {
+                let known = side.split_once('.').and_then(|(l, t)| {
+                    c.lookups
+                        .get(l)
+                        .filter(|lk| lk.take.contains_key(t))
+                        .map(|_| (l.to_owned(), t.to_owned()))
+                });
+                match known {
+                    Some(x) => {
+                        used.insert(x);
+                    }
+                    None => cx.v(
+                        "condition_equal_unknown",
+                        &format!("{rp}/equal/{k}"),
+                        format!("`{side}` is not `<lookup>.<take>` of a lookup of this condition"),
+                    ),
+                }
+            }
+        }
+        for (name, l) in &c.lookups {
+            let lp = format!("{p}/lookups/{name}");
+            if !valid_name(name) {
+                cx.v(
+                    "condition_lookup_invalid",
+                    &lp,
+                    "a lookup name is `[a-z][a-z0-9_]{0,31}`",
+                );
+            }
+            if l.find.is_some() || !l.quoted.is_empty() {
+                cx.v(
+                    "condition_lookup_invalid",
+                    &lp,
+                    "a condition's lookup reads one answer and shows nothing: no `find` or `quoted`",
+                );
+            }
+            if l.vars.len() > CARD_LOOKUP_VARS_MAX {
+                cx.v(
+                    "condition_lookup_invalid",
+                    &format!("{lp}/vars"),
+                    format!("at most {CARD_LOOKUP_VARS_MAX} variables per lookup"),
+                );
+            }
+            for (v, var) in &l.vars {
+                let vp = format!("{lp}/vars/{v}");
+                if !valid_name(v) {
+                    cx.v(
+                        "condition_lookup_invalid",
+                        &vp,
+                        "a variable name is `[a-z][a-z0-9_]{0,31}`",
+                    );
+                }
+                if VarPattern::parse(&var.pattern).is_none() {
+                    cx.v(
+                        "condition_var_pattern_invalid",
+                        &format!("{vp}/pattern"),
+                        "a pattern is `^[class]{min,max}$` over letters, digits, `_` and `-`, at most 128 long",
+                    );
+                }
+                // The address is what the request is judged by: a header, the query or a body
+                // can be read two ways, so a condition's variables come from the path only.
+                if !matches!(&var.source, Source::Path { segment } if *segment > 0) {
+                    cx.v(
+                        "condition_var_source",
+                        &format!("{vp}/source"),
+                        "a condition's variable reads a segment of the request's path (counted from 1)",
+                    );
+                }
+            }
+            let vars: Vec<&str> = l.vars.keys().map(String::as_str).collect();
+            match parse_get(&l.get, &vars, &[]) {
+                Ok(pieces) => {
+                    for v in &vars {
+                        if !pieces.iter().any(|x| matches!(x, Piece::Var(n) if n == v)) {
+                            cx.v(
+                                "condition_lookup_invalid",
+                                &format!("{lp}/vars/{v}"),
+                                format!("variable `{v}` is not used by `get`"),
+                            );
+                        }
+                    }
+                }
+                Err(e) => {
+                    let msg = match e {
+                        GetError::UnknownVar(n) => {
+                            format!("`get` names `{{{n}}}`, which the lookup does not declare")
+                        }
+                        GetError::TooLong => "`get` is too long".to_owned(),
+                        GetError::NotAPath => {
+                            "`get` is a path starting with a single `/`: never a host or a scheme"
+                                .to_owned()
+                        }
+                        GetError::Placeholder => {
+                            "`{` and `}` only as a whole `{name}` of a declared variable".to_owned()
+                        }
+                        GetError::Forbidden(w) => format!("`get` may not contain {w}"),
+                    };
+                    cx.v("condition_get_invalid", &format!("{lp}/get"), msg);
+                }
+            }
+            if l.take.is_empty() || l.take.len() > CARD_LOOKUP_TAKES_MAX {
+                cx.v(
+                    "condition_take_invalid",
+                    &format!("{lp}/take"),
+                    format!("a lookup takes between 1 and {CARD_LOOKUP_TAKES_MAX} values"),
+                );
+            }
+            for (t, ptr) in &l.take {
+                if !valid_name(t) || !valid_take_pointer(ptr) {
+                    cx.v(
+                        "condition_take_invalid",
+                        &format!("{lp}/take/{t}"),
+                        "a take is `name: /json/pointer` with no `*`",
+                    );
+                }
+                if !used.contains(&(name.clone(), t.clone())) {
+                    cx.v(
+                        "condition_take_unused",
+                        &format!("{lp}/take/{t}"),
+                        format!(
+                            "no `require` compares `{name}.{t}`: a read nobody uses is not declared"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// (P6-CARD-3) A lookup's `find`: one list with `*` steps, one pointer compared with a value (or
 /// the values of one list) of the held request that matches a bounded pattern, `require_true`
 /// pointers, and paging whose two parameters the `get` does not set itself.
@@ -2356,6 +2556,30 @@ fn method_rules(cx: &mut Ctx<'_>) {
                                 &format!("{bp}/entry_value/{k}/value"),
                                 format!(
                                     "tool `{}`: `entry_value.{k}.value` is at most 64 characters of JSON",
+                                    it.id
+                                ),
+                            );
+                        }
+                    }
+                    // (FIX-380) `nested_keys`: a path of object keys (a last `*` = every element
+                    // of the array there) and the plain key names it allows.
+                    if bc.nested_keys.len() > 8 {
+                        cx.v(
+                            "body_check_nested_keys",
+                            &format!("{bp}/nested_keys"),
+                            format!("tool `{}`: `nested_keys` holds at most 8 rules", it.id),
+                        );
+                    }
+                    for (n, rule) in bc.nested_keys.iter().enumerate() {
+                        if rule.steps().is_none()
+                            || rule.allow_keys.len() > 16
+                            || !rule.allow_keys.iter().all(|k| key_ok(k))
+                        {
+                            cx.v(
+                                "body_check_nested_keys",
+                                &format!("{bp}/nested_keys/{n}"),
+                                format!(
+                                    "tool `{}`: `nested_keys[{n}]` is `at`, a path `/name/name` that may end in `/*` (every element of the array), and `allow_keys`, at most 16 plain names",
                                     it.id
                                 ),
                             );

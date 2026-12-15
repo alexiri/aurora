@@ -80,6 +80,7 @@ const PLAIN_WIDENINGS = new Set([
   "card_row",
   "card_cut",
   "card_required",
+  "condition",
   "host_rule",
   "default_host",
   "blocklist",

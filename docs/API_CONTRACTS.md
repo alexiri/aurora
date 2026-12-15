@@ -5024,6 +5024,17 @@ not know a key refuses the package (`min_core`).
   `interim` (`transcript::answer_texts`); chat-app, Jira, GitLab and email posts, evals and every other
   "the agent answered" reader use only that. The web shows interim text in order, quieter. A `correction`
   stays a durable event naming `message_id`.
+- C-1281 **A tool's condition** (FIX-380, D-600, SEC-208; `09 §3.4 Tool conditions`, `07 §Identification`). No
+  migration, no route. A manifest app and its registry snapshot entry gain an optional `conditions`
+  (`{ <tool id>: { lookups: { <name>: <card lookup> }, require: [ { equal: [<lookup>.<take>, <lookup>.<take>],
+  refusal } ] } }`; absent = none, and no change to any hash; an older core or gateway refuses a package that
+  names it, so such a package declares `min_core`). The gateway reads the lookups with the request's own
+  connection on **every** request the tool takes, under every grant, before the rule decision and any approval,
+  and again when an approved request is released. Refusal: `403 tool_condition_failed`, `details`: `app_id`,
+  `tool_id`, `stage` (`request` | `release`); the message is the package's `refusal`, then ` (not verified:
+  <reason>)` when a read is the cause, and carries nothing the app answered. Logged `blocked` (no new decision
+  value), `error_code` `tool_condition_failed`, one row per read as `tool_id = condition:<name>`. The upgrade
+  review gains `{ kind: "condition", detail }` (a condition removed or loosened) beside `lookup` (each read). (Round 2) `body_check` gains `nested_keys: [{ at, allow_keys }]` (`09 §3.4 Body shape`); snapshot types refuse unknown fields; workspace version 0.3.0 and the Atlassian package's `min_core` 0.3.0.
 
 ## Shared schemas
 

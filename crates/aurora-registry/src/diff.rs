@@ -196,6 +196,13 @@ pub enum Widening {
         app: String,
         tool: String,
     },
+    /// (FIX-380, C-1281) A tool's condition is gone or weaker: a request it refused is sent
+    /// now. `what` says how (removed, a comparison dropped or changed, a read changed).
+    Condition {
+        app: String,
+        tool: String,
+        what: String,
+    },
 }
 
 /// Lowercase host of a static `https://` URL (no port, userinfo or path); `None` for templates
@@ -453,6 +460,62 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
                         take: l.take.values().cloned().collect(),
                     });
                 }
+            }
+        }
+    }
+    // (FIX-380, C-1281) A condition's lookups are reads the gateway makes with the connection,
+    // listed as a card's are. A condition that is gone, or no longer requires everything it did
+    // (the same comparison, over the same reads), widens access: requests it refused go through.
+    for a in &new.apps {
+        let old_app = old.apps.iter().find(|o| o.about.id == a.about.id);
+        for (tool, c) in &a.conditions {
+            let was = old_app.and_then(|o| o.conditions.get(tool));
+            for (name, l) in &c.lookups {
+                if was.and_then(|w| w.lookups.get(name)) != Some(l) {
+                    out.push(Widening::Lookup {
+                        app: a.about.id.clone(),
+                        tool: tool.clone(),
+                        lookup: name.clone(),
+                        get: l.get.clone(),
+                        take: l.take.values().cloned().collect(),
+                    });
+                }
+            }
+        }
+        let Some(o) = old_app else { continue };
+        let tool_kept = |tool: &str| {
+            a.tools.as_ref().is_some_and(|t| {
+                [&t.read, &t.write]
+                    .into_iter()
+                    .flatten()
+                    .any(|g| g.items.iter().any(|i| i.id == tool))
+            })
+        };
+        for (tool, was) in &o.conditions {
+            if !tool_kept(tool) {
+                continue;
+            }
+            let what = match a.conditions.get(tool) {
+                None => Some("the condition is removed".to_owned()),
+                Some(now) => was
+                    .require
+                    .iter()
+                    .find(|r| {
+                        // Kept: the same comparison, over reads that are exactly the old ones.
+                        !now.require.iter().any(|n| n.equal == r.equal)
+                            || r.equal.iter().any(|side| {
+                                let lookup = side.split_once('.').map(|(l, _)| l);
+                                lookup.is_some_and(|l| now.lookups.get(l) != was.lookups.get(l))
+                            })
+                    })
+                    .map(|r| format!("`{} = {}` is no longer required", r.equal[0], r.equal[1])),
+            };
+            if let Some(what) = what {
+                out.push(Widening::Condition {
+                    app: a.about.id.clone(),
+                    tool: tool.clone(),
+                    what,
+                });
             }
         }
     }

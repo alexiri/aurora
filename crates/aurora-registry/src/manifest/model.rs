@@ -185,6 +185,11 @@ pub struct App {
     pub tools: Option<Tools>,
     #[serde(default)]
     pub approvals: BTreeMap<String, Approval>,
+    /// (FIX-380, C-1281) Facts the gateway checks on every request a tool takes, keyed by tool
+    /// id. Absent = none, and no change to the package's snapshot hash. A core or gateway that
+    /// does not know this key refuses the package (`deny_unknown_fields`, `min_core`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conditions: BTreeMap<String, Condition>,
     pub agent: Option<Agent>,
     pub database: Option<Database>,
     /// (phase 5, D-251) the gateway LDAP lane.
@@ -1129,6 +1134,13 @@ pub struct Grants {
     /// gateway that does not know this key refuses the snapshot.
     #[serde(default, skip_serializing_if = "is_false")]
     pub refuse_format_suffix: bool,
+    /// (FIX-380) The app's server reads a `;` parameter on a path segment as part of the address
+    /// (`…/issue;x=1/K` is `…/issue/K`): every request with a method other than `GET`, `HEAD` or
+    /// `OPTIONS` whose path has a `;` (or `%3B`) in any segment is refused, whatever tool, grant or
+    /// credential. Absent = no (and no change to the package's snapshot hash). A gateway that does
+    /// not know this key refuses the snapshot.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refuse_matrix_params: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1163,6 +1175,46 @@ pub struct Approval {
     /// the decoded path, the query as sent and the body whole; it has no other keys.
     #[serde(default, skip_serializing_if = "is_false")]
     pub raw: bool,
+}
+
+/// (FIX-380, C-1281) A tool's condition: reads (the card lookup grammar, over variables of the
+/// request's path only) and comparisons of what they took. Every request the tool takes is
+/// refused unless every read is verified and every comparison holds, whatever grant or approval
+/// would otherwise let it through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Condition {
+    pub lookups: BTreeMap<String, Lookup>,
+    pub require: Vec<Require>,
+}
+
+/// (FIX-380, C-1281) One comparison of a condition: two values taken by its lookups
+/// (`<lookup>.<take>`) must be the same JSON type and the same text, or the request is refused
+/// with `refusal` (words for the agent).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Require {
+    pub equal: [String; 2],
+    pub refusal: String,
+}
+
+impl Condition {
+    /// The lookups as the one entry the card's planner and reader work on (no fields, no
+    /// hints): a condition is read exactly as a card's lookups are.
+    #[must_use]
+    pub fn entry(&self) -> Approval {
+        Approval {
+            title: String::new(),
+            fields: Vec::new(),
+            link: None,
+            summarize: None,
+            lookups: self.lookups.clone(),
+            lookup_required: false,
+            hints: BTreeMap::new(),
+            file_warnings: None,
+            raw: false,
+        }
+    }
 }
 
 /// (P6-CARD-3) One declared context hint.

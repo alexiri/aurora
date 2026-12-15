@@ -360,6 +360,7 @@ overridden by the named configuration key (`15`).
 | `HOOK_FETCH_MAX` | 16 calls, 1 MiB response each, 10 s each | — | 09 |
 | `SUMMARY_LIMITS` | title 120, ≤33 fields, of which a template declares ≤32 (20 before FIX-293, D-514(f)), value 200, text 1 000 chars | — | 09 |
 | `CARD_LOOKUPS_MAX` / `CARD_LOOKUP_VARS_MAX` / `CARD_LOOKUP_TAKES_MAX` / `CARD_LOOKUP_GET_MAX` / `CARD_LOOKUP_VAR_MAX` | (phase 6, P6-CARD-1, C-1242) 2 lookups per approval entry (and so at most 2 reads per card) / 4 variables per lookup / 8 `take`s per lookup / a `get` template of ≤ 300 characters / a variable's value ≤ 128 characters | — | 09, 06 |
+| `CONDITION_REQUIRE_MAX` / `CONDITION_REFUSAL_MAX` | (phase 6, FIX-380, C-1281) at most 4 `require` comparisons per tool condition / a `refusal` of ≤ 200 characters (its lookups are bounded by the card lookup limits above) | — | 09, 06 |
 | `CARD_LOOKUP_RESPONSE_MAX` | (P6-CARD-1) 64 KiB; a longer answer is "too large" (never cut and read) | — | 06 |
 | `CARD_LOOKUP_WALL_MS` / `CARD_LOOKUP_TOTAL_MS` | (P6-CARD-1) 3 s for one lookup (a place, the credential, the call and the answer), 4 s as the hard stop for all of a card's lookups, which run together | — | 06 |
 | `CARD_LOOKUP_CONCURRENCY` | (P6-CARD-1) 16 lookups in flight in one gateway; one more waits inside its own 3 s, then is "not verified" | — | 06 |

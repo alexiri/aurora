@@ -7,7 +7,7 @@
 //!
 //! It lives here because this crate can reach the gateway's runner and `aurora-supervisor`
 //! (dev-dependency) can build the request; `aurora-registry` can reach neither. A refusal by grant
-//! or approval, and by a card's lookup, is out of scope: only what the request itself is checked
+//! or approval, by a card's lookup and by a tool's condition is out of scope: only what the request itself is checked
 //! against counts.
 //!
 //! The example of a field follows its declared type: a string is `1`, an integer is `1`, a boolean
@@ -204,8 +204,11 @@ fn try_call(
             String::from_utf8_lossy(&b.bytes)
         ))
     );
+    // A refusal by a card's lookup, or by a tool's condition (FIX-380: it reads the app, and the
+    // case records no answer), is about what the app says, not about the request's own shape.
     if let Some(code) = observed["refused"]["code"].as_str()
         && !code.starts_with("card_")
+        && code != "tool_condition_failed"
     {
         return Err(format!(
             "{said} refused: {code}: {}",

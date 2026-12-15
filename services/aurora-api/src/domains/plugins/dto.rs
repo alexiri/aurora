@@ -452,6 +452,10 @@ fn widening(w: &Widening) -> PluginWidening {
             "scopes",
             format!("{app}: `{tool}` no longer needs the scopes it did"),
         ),
+        Widening::Condition { app, tool, what } => (
+            "condition",
+            format!("{app}: `{tool}` no longer refuses every request it did: {what}"),
+        ),
         Widening::CardRequired { app, tool } => (
             "card_required",
             format!(
