@@ -5034,7 +5034,7 @@ not know a key refuses the package (`min_core`).
   `tool_id`, `stage` (`request` | `release`); the message is the package's `refusal`, then ` (not verified:
   <reason>)` when a read is the cause, and carries nothing the app answered. Logged `blocked` (no new decision
   value), `error_code` `tool_condition_failed`, one row per read as `tool_id = condition:<name>`. The upgrade
-  review gains `{ kind: "condition", detail }` (a condition removed or loosened) beside `lookup` (each read).
+  review gains `{ kind: "condition", detail }` (a condition removed or loosened) beside `lookup` (each read). (Round 2) `body_check` gains `nested_keys: [{ at, allow_keys }]` (`09 §3.4 Body shape`); snapshot types refuse unknown fields; workspace version 0.3.0 and the Atlassian package's `min_core` 0.3.0.
 
 ## Shared schemas
 
