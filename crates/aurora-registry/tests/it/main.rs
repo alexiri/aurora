@@ -7,6 +7,7 @@ mod app_folder_render;
 mod app_skills_lint;
 mod app_skills_package;
 mod builtin_versions;
+mod conditions;
 mod fallback_lint;
 mod fallbacks;
 mod family;

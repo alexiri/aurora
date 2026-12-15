@@ -1408,6 +1408,65 @@ approvals:
   match, injection and answer reading as the gateway's run on the recorded answer, so a package tests its
   cards, a failing lookup and a hostile value offline.
 
+**Tool conditions** (phase 6, FIX-380, D-600, C-1281, SEC-208; additive in contract 1). A card's lookups run
+only when somebody is asked, so a package cannot use them to say "this write may only touch what the
+connected account owns": a grant that allows the write without asking builds no card. An app's `conditions`
+block, keyed by a **write** tool's id beside `approvals`, is read on **every** request the tool takes.
+
+```yaml
+conditions:
+  edit_issue_comment:
+    lookups:                                   # the lookup grammar of cards, above
+      comment:
+        vars:
+          issue: { source: path, segment: 5, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+          id:    { source: path, segment: 7, pattern: "^[0-9]{1,20}$" }
+        get: "/rest/api/2/issue/{issue}/comment/{id}"
+        take: { author: /author/key }
+      me:
+        get: "/rest/api/2/myself"
+        take: { key: /key }
+    require:
+      - { equal: [comment.author, me.key], refusal: "only comments written by the connected account can be changed" }
+```
+
+- **When.** After the tool is chosen and after `refuse`, `refuse_query` and `body_check`, before the rule
+  decision, any approval or the credential of the request itself, under every grant that can reach a write
+  (`write`, custom, `full`). A failed condition never asks anyone. It runs again when an approved request is
+  released, and a *parked* approval also runs it at release (the request comes through the same steps again):
+  who owns the target is a fact about the target, not something the person decided.
+- **Failure.** Any lookup that cannot be verified (every reason of the card's closed list: not readable, timed
+  out, not a 200, redirected, too large, value missing, a request value outside its pattern, the read not served
+  by a read tool of the same app on the same host entry, the connection's per-minute limit) or any `equal` that
+  differs refuses the request: 403 `tool_condition_failed`, nothing sent upstream. The body is the package's
+  `refusal`, then ` (not verified: <reason>)` when a read is the cause, and nothing the app answered. The request
+  log records the refusal (a row `blocked` with the code; each read is a `condition:<name>` row, as a card's
+  reads are `lookup:<name>` rows, with the reason of the one that failed).
+- **Comparing.** Both sides are `<lookup>.<take>`, verified scalars. They are equal only when the JSON type and the
+  text are the same (`5` is not `"5"`), case included; an empty text or a missing value is never a value, so two
+  absent values are never equal.
+- **Grammar.** A condition's lookups are card lookups (`vars` may be empty: the `me` read above has none) with
+  these differences: variables read a **path segment** only (a header, the query or a body can be read two
+  ways), there is no `find`, `quoted` or `large_answer`, and the reads are not shown to anyone. Every lookup rule
+  above applies unchanged: a `GET` that a read tool of the same app serves for this connection on the same host
+  entry, one pattern per variable, no redirect, 64 KiB, no answer holding the connection's secret,
+  `CARD_LOOKUPS_MAX` reads. A variable that does not match its pattern is never used: the request is refused
+  and nothing is read or sent.
+- **Linter** (`condition_*`): `condition_unknown_tool`, `condition_on_read_tool`, `condition_lookup_invalid`
+  (none, more than 2, a bad name, a `find`, a variable `get` does not use), `condition_var_source`,
+  `condition_var_pattern_invalid`, `condition_get_invalid`, `condition_take_invalid`, `condition_take_unused` (a
+  take no `equal` uses), `condition_equal_unknown` (an `equal` naming a lookup or take that does not exist),
+  `condition_require_invalid` (none, or more than 4) and `condition_refusal_invalid` (empty, over 200
+  characters, or with a control character).
+- **Upgrades.** A condition that is removed, or a `require` that is dropped or reads another lookup or take, widens
+  access: `Widening::Condition` (kind `condition`), an instance admin's approval. A new or changed read is
+  `Widening::Lookup` as for a card (kind `lookup`). An older gateway does not know `conditions`: packages that
+  use them declare `min_core` of the release that brings them.
+- **Fixtures** (`12`, `scripts/plugins/check-builtin.sh`): `conditions: { comment: { status: 200, body: '…' }, me:
+  { … } }` records each read's answer (as `lookups` does for a card), and `expect.conditions: passed |
+  "<refusal>"` with `expect.condition_lookups` (the same keys as `expect.lookups`) says what the condition
+  decided and which requests it made. A refused case reads `refused: tool_condition_failed`.
+
 **Context hints and list lookups** (phase 6, P6-CARD-3, D-546, D-547, C-1247; additive in contract 1;
 behaviour in `06 §Context hints and lists`). For a request that names a thing no read can fetch by
 itself:
@@ -2366,6 +2425,8 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
     `whole` row cut again (`card_cut`), `lookup_required` dropped (`card_required`), a file warning dropped
     or narrowed (FIX-342, `card_warning`, one per path: a path no warning of the same `kind` takes any more,
     or a place of `files` no longer read; new words are not one);
+  - a tool's condition (FIX-380, C-1281, kind `condition`): removed, or a comparison dropped or reading another
+    lookup or take (the refusal words are no change); a new or changed read of a condition is a `lookup` like a card's;
   A tightening of a tool or card reports nothing; a changed host rule is reported either way.
   Not compared, so a change in any of these is not reported:
   - an app's `about` (`web_hosts` included), `credentials`, `metadata` and `token`;

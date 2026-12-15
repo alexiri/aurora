@@ -542,6 +542,10 @@ pub const CARD_INPUTS_MAX: u32 = 25;
 /// (P6-CARD-1) Reads one approval entry may declare, and the gateway makes per card: two cover
 /// "the thing and what it sits in" and bound the work a held request can cause.
 pub const CARD_LOOKUPS_MAX: usize = 2;
+/// (FIX-380, C-1281) Comparisons a tool's condition may require, and the longest `refusal` of one
+/// (words the agent reads).
+pub const CONDITION_REQUIRE_MAX: usize = 4;
+pub const CONDITION_REFUSAL_MAX: usize = 200;
 /// (P6-CARD-1) Variables of one lookup, `take`s of one lookup, characters of a `get` template.
 pub const CARD_LOOKUP_VARS_MAX: usize = 4;
 pub const CARD_LOOKUP_TAKES_MAX: usize = 8;

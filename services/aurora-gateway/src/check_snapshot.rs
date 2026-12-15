@@ -41,6 +41,11 @@ struct Case {
     /// gateway reads one. A lookup the card asks for with no answer here fails the case.
     #[serde(default)]
     lookups: BTreeMap<String, MockAnswer>,
+    /// (FIX-380, C-1281) The recorded answer of each lookup of the tool's condition, by lookup
+    /// name, read as the gateway reads them (values keep their JSON type). A lookup the
+    /// condition makes with no answer here fails the case.
+    #[serde(default)]
+    conditions: BTreeMap<String, MockAnswer>,
 }
 
 /// (P6-CARD-1) One recorded answer of a lookup.
@@ -195,6 +200,12 @@ struct Expect {
     /// "not verified: <reason>" text.
     #[serde(default)]
     lookups: BTreeMap<String, ExpectLookup>,
+    /// (FIX-380, C-1281) What the tool's condition decided: `passed`, or the refusal the request
+    /// got (the package's words, then " (not verified: <reason>)" when a read is the cause).
+    conditions: Option<String>,
+    /// (FIX-380, C-1281) The request each condition lookup makes, as for `lookups`.
+    #[serde(default)]
+    condition_lookups: BTreeMap<String, ExpectLookup>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -757,6 +768,70 @@ fn execute(
     // (D-467) `{request.host}` in a link carries the registration's base path; `{path.N}` counts
     // from the app path (D-231).
     let none = template::LookupResults::new();
+    // (FIX-380, C-1281) The tool's condition comes before the card: a failed one asks nobody.
+    if let Some(cond) = tool.and_then(|t| m.app.conditions.get(&t.id)) {
+        let entry = cond.entry();
+        let no_header = |_: &str| None;
+        let planned = crate::hold::plan_entry_lookups(
+            l,
+            &m,
+            &entry,
+            &SummaryRequest {
+                method: method.as_str(),
+                host: &host,
+                base_path: base.filter(|_| m.instance),
+                path: &app_path,
+                query: query.as_deref(),
+                content_type: None,
+                header: &no_header,
+                body_prefix: &[],
+                truncated: false,
+                headers: &[],
+                raw_path: &app_path,
+                lookups: &none,
+                hints: template::no_hints(),
+                push: None,
+            },
+        );
+        let (results, cond_obs) = read_lookups(
+            l,
+            c,
+            &m,
+            &entry,
+            &c.conditions,
+            true,
+            &LookupSite {
+                planned,
+                vars: &vars,
+                scheme,
+                port,
+                host: &host,
+                base_path: base.filter(|_| m.instance).unwrap_or(""),
+            },
+            failures,
+        );
+        let said = match template::check_condition(cond, &results) {
+            template::ConditionOutcome::Passed => "passed".to_owned(),
+            template::ConditionOutcome::Refused {
+                refusal,
+                not_verified,
+            } => match not_verified {
+                Some(why) => format!("{refusal} (not verified: {})", why.text()),
+                None => refusal,
+            },
+        };
+        if let Some(o) = obs.as_object_mut() {
+            o.insert("condition".into(), json!(said));
+            o.insert("condition_lookups".into(), Value::Object(cond_obs));
+            if said != "passed" {
+                o.insert(
+                    "refused".into(),
+                    json!({ "code": "tool_condition_failed", "message": said }),
+                );
+                return Ok(obs);
+            }
+        }
+    }
     let planned = crate::hold::plan_card_lookups(
         Some(l),
         Some(&m),
@@ -899,12 +974,27 @@ fn fixture_lookups(
     s: &LookupSite<'_>,
     failures: &mut Vec<String>,
 ) -> (template::LookupResults, serde_json::Map<String, Value>) {
+    let Some(approval) = tool.and_then(|t| m.app.approvals.get(t)) else {
+        return (template::LookupResults::new(), serde_json::Map::new());
+    };
+    read_lookups(l, c, m, approval, &c.lookups, false, s, failures)
+}
+
+/// The lookups of one entry (a card's, or a condition's: `typed`) read from the recorded answers.
+#[allow(clippy::too_many_arguments)]
+fn read_lookups(
+    l: &Loaded,
+    c: &Case,
+    m: &crate::apps::AppMatch<'_>,
+    approval: &aurora_registry::manifest::Approval,
+    answers: &BTreeMap<String, MockAnswer>,
+    typed: bool,
+    s: &LookupSite<'_>,
+    failures: &mut Vec<String>,
+) -> (template::LookupResults, serde_json::Map<String, Value>) {
     use template::{LookupResult, NotVerified};
     let mut results = template::LookupResults::new();
     let mut obs = serde_json::Map::new();
-    let Some(approval) = tool.and_then(|t| m.app.approvals.get(t)) else {
-        return (results, obs);
-    };
     let _ = l;
     let answer = |r: &LookupResult| match r {
         LookupResult::Verified(_) => "verified".to_owned(),
@@ -1050,16 +1140,18 @@ fn fixture_lookups(
             })
             .collect();
         let mut pages_read = 1;
-        let r = match c.lookups.get(&p.name) {
+        let r = match answers.get(&p.name) {
             None => {
+                let at = if typed { "conditions" } else { "lookups" };
                 failures.push(format!(
-                    "lookup `{}`: the case records no answer for it (`lookups.{}`)",
+                    "lookup `{}`: the case records no answer for it (`{at}.{}`)",
                     p.name, p.name
                 ));
                 LookupResult::NotVerified(NotVerified::Unreadable)
             }
             Some(a) => match template::FindRead::new(decl, &p.wanted) {
                 None => match recorded(a, decl.response_max()) {
+                    Ok(body) if typed => template::read_typed_takes(decl, body),
                     Ok(body) => template::read_takes(decl, body),
                     Err(why) => LookupResult::NotVerified(why),
                 },
@@ -1497,6 +1589,57 @@ fn token_lifecycle(
     }
 }
 
+/// `expect.lookups` and `expect.condition_lookups` against what each lookup did.
+fn compare_lookups(
+    f: &mut Vec<String>,
+    key: &str,
+    expected: &BTreeMap<String, ExpectLookup>,
+    seen: &Value,
+    who: &str,
+) {
+    for (name, want) in expected {
+        let have = &seen[name];
+        if have.is_null() {
+            f.push(format!("{key}.{name}: {who} made no such lookup"));
+            continue;
+        }
+        if want.not_sent && have["sent"] != json!(false) {
+            f.push(format!("{key}.{name}: expected no request, one was made"));
+        }
+        if let Some(url) = &want.url
+            && have["url"].as_str() != Some(url)
+        {
+            f.push(format!(
+                "{key}.{name}.url: expected `{url}`, got {}",
+                have["url"]
+            ));
+        }
+        for (k, v) in &want.headers {
+            let h = have["headers"][k.to_ascii_lowercase()].as_str();
+            if h != Some(v) {
+                f.push(format!(
+                    "{key}.{name}.headers.{k}: expected `{v}`, got {h:?}"
+                ));
+            }
+        }
+        for k in &want.headers_absent {
+            if have["headers"][k.to_ascii_lowercase()].is_string() {
+                f.push(format!(
+                    "{key}.{name}.headers_absent.{k}: the lookup request carried `{k}`"
+                ));
+            }
+        }
+        if let Some(a) = &want.answer
+            && have["answer"].as_str() != Some(a)
+        {
+            f.push(format!(
+                "{key}.{name}.answer: expected `{a}`, got {}",
+                have["answer"]
+            ));
+        }
+    }
+}
+
 fn compare(e: &Expect, o: &Value) -> Vec<String> {
     let mut f = Vec::new();
     let got = |k: &str| o.get(k).and_then(Value::as_str);
@@ -1531,10 +1674,9 @@ fn compare(e: &Expect, o: &Value) -> Vec<String> {
     }
     // A refusal for the card itself comes after the match and the lookups, which the case may
     // still check.
-    if e.refused
-        .as_deref()
-        .is_some_and(|r| r != "card_lookup_unverified" && r != "card_text_not_whole")
-    {
+    if e.refused.as_deref().is_some_and(|r| {
+        r != "card_lookup_unverified" && r != "card_text_not_whole" && r != "tool_condition_failed"
+    }) {
         return f;
     }
     if e.unmatched {
@@ -1585,46 +1727,21 @@ fn compare(e: &Expect, o: &Value) -> Vec<String> {
             }
         }
     }
-    for (name, want) in &e.lookups {
-        let have = &o["lookups"][name];
-        if have.is_null() {
-            f.push(format!("lookups.{name}: the card made no such lookup"));
-            continue;
-        }
-        if want.not_sent && have["sent"] != json!(false) {
-            f.push(format!("lookups.{name}: expected no request, one was made"));
-        }
-        if let Some(url) = &want.url
-            && have["url"].as_str() != Some(url)
-        {
-            f.push(format!(
-                "lookups.{name}.url: expected `{url}`, got {}",
-                have["url"]
-            ));
-        }
-        for (k, v) in &want.headers {
-            let h = have["headers"][k.to_ascii_lowercase()].as_str();
-            if h != Some(v) {
-                f.push(format!(
-                    "lookups.{name}.headers.{k}: expected `{v}`, got {h:?}"
-                ));
-            }
-        }
-        for k in &want.headers_absent {
-            if have["headers"][k.to_ascii_lowercase()].is_string() {
-                f.push(format!(
-                    "lookups.{name}.headers_absent.{k}: the lookup request carried `{k}`"
-                ));
-            }
-        }
-        if let Some(a) = &want.answer
-            && have["answer"].as_str() != Some(a)
-        {
-            f.push(format!(
-                "lookups.{name}.answer: expected `{a}`, got {}",
-                have["answer"]
-            ));
-        }
+    compare_lookups(&mut f, "lookups", &e.lookups, &o["lookups"], "the card");
+    compare_lookups(
+        &mut f,
+        "condition_lookups",
+        &e.condition_lookups,
+        &o["condition_lookups"],
+        "the condition",
+    );
+    if let Some(want) = &e.conditions
+        && o["condition"].as_str() != Some(want)
+    {
+        f.push(format!(
+            "conditions: expected `{want}`, got {}",
+            o["condition"]
+        ));
     }
     if let Some(s) = &e.summary {
         let sm = &o["summary"];

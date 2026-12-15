@@ -46,6 +46,9 @@ pub(super) struct CardLookups<'a> {
     pub own_server: bool,
     /// The approval, once there is one (the re-read at release).
     pub approval_id: Option<Uuid>,
+    /// (FIX-380, C-1281) These are a tool's condition's reads: the values taken keep their JSON
+    /// type in front, and the log names them `condition:<name>`.
+    pub condition: bool,
 }
 
 impl CardLookups<'_> {
@@ -517,7 +520,12 @@ impl PolicyHandler {
             .unwrap_or(Err(NotVerified::TimedOut))
             .map_err(|why| (why, true))?;
             let Some(read) = find.as_mut() else {
-                return match aurora_summary::template::read_takes(decl, &body) {
+                let read = if c.condition {
+                    aurora_summary::template::read_typed_takes(decl, &body)
+                } else {
+                    aurora_summary::template::read_takes(decl, &body)
+                };
+                return match read {
                     LookupResult::NotVerified(why) => Err((why, true)),
                     verified => Ok(verified),
                 };
@@ -565,7 +573,10 @@ impl PolicyHandler {
             rule: None,
             injected: i16::from(sent),
             app_id: Some(c.app.entry.app_id.clone()),
-            tool_id: Some(format!("lookup:{name}")),
+            tool_id: Some(format!(
+                "{}:{name}",
+                if c.condition { "condition" } else { "lookup" }
+            )),
             route_id: None,
             llm_model: None,
             connection_id: Some(c.conn.id),

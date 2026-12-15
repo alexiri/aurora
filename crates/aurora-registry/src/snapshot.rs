@@ -249,6 +249,9 @@ pub struct AppEntry {
     pub token: Option<Token>,
     pub tools: Option<Tools>,
     pub approvals: BTreeMap<String, Approval>,
+    /// (FIX-380, C-1281) copied from the manifest; absent in older snapshots (hashes unchanged).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conditions: BTreeMap<String, crate::manifest::Condition>,
     pub agent: Option<AgentEntry>,
     pub database: Option<Database>,
     /// (D-251) the gateway LDAP lane; absent in older snapshots.
@@ -354,6 +357,7 @@ impl AppEntry {
             token: None,
             tools: a.tools.clone(),
             approvals: a.approvals.clone(),
+            conditions: BTreeMap::new(),
             agent: None,
             database: None,
             ldap: None,
@@ -571,6 +575,7 @@ pub fn compile_with_agent_files(
                 token: a.token.clone(),
                 tools: a.tools.clone(),
                 approvals: a.approvals.clone(),
+                conditions: a.conditions.clone(),
                 agent: a
                     .agent
                     .as_ref()
