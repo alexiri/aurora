@@ -386,6 +386,15 @@ text, belongs to its own conversation.
   `info` line per receipt names the outcome (`moved`, `not_assigned`, `already_started`, `done`,
   `no_transition`, `needs_fields`, `refused <status>`), never the issue's text. At the end of the turn the
   status is left as it is. Moving an issue runs whatever its workflow attaches to the step (§Risks).
+  **For administrators:** this move is made by the platform, not by the agent's tools, so the agent's
+  tool grants and approvals for issue transitions do not apply to it: an administrator who denies the agent
+  transitions still sees it move issues assigned to it from not started to In Progress when it begins work.
+  Only Jira itself (the account's permission to transition, the workflow) can stop it, and then the
+  "Working…" comment is posted instead. Round 2 (SEC-209): a retried receipt first looks for the comment an
+  earlier try made (by its mark) and never also moves the issue; a move whose answer was lost is checked in
+  the issue's history (a status change by this account made since the operation began) and, when that cannot
+  be told, the operation is tried again instead of commenting; any `2xx` counts as the move; accounts are
+  compared by key when both sides have one.
 - **One conversation per visibility** (as GitLab's internal notes, `26 §History`; P6-PING-3). The core
   keeps one conversation per `thread_ref`, so restricted context and the agent's restricted answer
   must never share one with a public tag:
