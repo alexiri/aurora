@@ -1594,11 +1594,23 @@ async fn a_move_that_may_have_been_made_is_retried_not_commented() {
             1,
         );
     }
-    let post = receipt(&t, THREAD);
-    let r = t.op("message.post", post.clone()).await;
+    // The core retries the same operation (same id, so the same creation time) with a higher
+    // attempt; a fresh id made about 30 s later would put the move outside its time window.
+    let id = Uuid::now_v7();
+    let mut post = receipt(&t, THREAD);
+    post["op_marker"] = json!(id.to_string());
+    let r = t
+        .op_with("message.post", post.clone(), |o| o.op_id = id)
+        .await;
     assert_eq!(failed(&r), ErrorCode::Unavailable);
     assert!(t.comments(ISSUE).is_empty());
-    let again = data(&t.op_with("message.post", post, |o| o.attempt = 2).await);
+    let again = data(
+        &t.op_with("message.post", post, |o| {
+            o.op_id = id;
+            o.attempt = 2;
+        })
+        .await,
+    );
     assert_eq!(again["shown_as"], "status");
     assert_eq!(moves(&t).len(), 1);
     assert!(t.comments(ISSUE).is_empty());
