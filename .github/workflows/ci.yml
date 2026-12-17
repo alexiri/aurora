@@ -926,7 +926,8 @@ jobs:
           (cd dist && sha256sum aurora-linux-x86_64 > aurora-linux-x86_64.sha256 \
             && sha256sum aurora-gateway-linux-x86_64 > aurora-gateway-linux-x86_64.sha256)
           flags=""
-          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
+          # A pre-release is a version with a suffix (cli-v0.4.0-rc1); the cli-v prefix itself is not one.
+          case "${GITHUB_REF_NAME#cli-v}" in *-*) flags="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" \
             dist/aurora-linux-x86_64 dist/aurora-linux-x86_64.sha256 \
             dist/aurora-gateway-linux-x86_64 dist/aurora-gateway-linux-x86_64.sha256 \
