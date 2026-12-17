@@ -175,6 +175,8 @@ pub struct Post {
     pub dedupe: String,
     /// (C-1181) Set on a turn's answer, failure line and frozen line.
     pub reply: Option<ReplyTo>,
+    /// (C-1282) Set only on a turn's seen-receipt placeholder.
+    pub receipt: bool,
 }
 
 /// (C-1181) The message a post answers: the event that started the turn in the same thread link
@@ -204,6 +206,7 @@ fn post_payload(p: &Post) -> Result<Value, ApiError> {
     to_value(&MessagePostOp {
         reply_to,
         mention_speaker,
+        receipt: p.receipt,
         target: p.target.clone(),
         sender: p.sender.clone(),
         content: to_value(&p.content)?,
@@ -288,6 +291,7 @@ pub async fn say(
             ephemeral_to: None,
             dedupe,
             reply: None,
+            receipt: false,
         },
     )
     .await
@@ -353,6 +357,7 @@ pub async fn private(
             ephemeral_to,
             dedupe,
             reply: None,
+            receipt: false,
         },
     )
     .await
@@ -381,6 +386,7 @@ pub async fn direct(
             ephemeral_to: None,
             dedupe,
             reply: None,
+            receipt: false,
         },
     )
     .await

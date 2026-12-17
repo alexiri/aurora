@@ -151,6 +151,10 @@
     "op_marker": {
       "type": "string"
     },
+    "receipt": {
+      "description": "(C-1282) This post is a turn's seen-receipt placeholder. A connector that can show the\nwork another way may do that instead of posting, and then answers\n`MessagePostResult { message_ref: \"\", shown_as: Some(\"status\") }`.",
+      "type": "boolean"
+    },
     "reply_to": {
       "description": "(phase 6, C-1181) Set by the core on a turn's answer, failure line and frozen line: the\nmessage that started the turn, in the same thread. A connector refuses one outside\n`target.thread_ref` with `invalid`.",
       "type": [

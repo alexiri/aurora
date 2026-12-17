@@ -1971,6 +1971,200 @@ async fn mirror_clears_placeholder_and_status() {
     assert_eq!(del[0]["message_ref"], "PH2");
 }
 
+/// (C-1282) Only the placeholder is marked as the turn's seen-receipt; where it was shown as a
+/// status change there is no message to edit into the answer and none to delete.
+#[tokio::test]
+async fn a_receipt_shown_as_a_status_leaves_nothing_to_edit_or_delete() {
+    let w = world().await;
+    let a = w.agent("rex").await;
+    let i = w
+        .integration(
+            json!({"_capabilities": {"reactions": false, "native_status": false}}),
+            true,
+        )
+        .await;
+    w.presence(i, a, "shared", None).await;
+    w.link(i, "U1", w.member).await;
+    let endings = [
+        ("done", Some("the answer"), None),
+        ("failed", None, Some("harness_failed")),
+        ("aborted", None, None),
+        ("done", None, None),
+    ];
+    for (n, (status, answer, code)) in endings.into_iter().enumerate() {
+        let mut p = dm("U1", &format!("q{n}"), "B1");
+        p["message_ref"] = json!(format!("m{n}"));
+        w.post(i, &format!("s{n}"), p).await;
+        w.serve(1, |_| {
+            (
+                None,
+                json!({"outcome": "ok", "data": {"message_ref": "", "thread_ref": "", "shown_as": "status"}}),
+            )
+        })
+        .await;
+        let posts = w.ops("message.post").await;
+        let placeholder = posts.last().unwrap();
+        assert_eq!(placeholder["content"]["text"], "Working…");
+        assert_eq!(placeholder["receipt"], true, "{placeholder}");
+        w.finish(status, answer, code).await;
+        let posts = w.ops("message.post").await;
+        // Whatever the turn then says is an ordinary post, never an edit, and never a receipt.
+        assert!(
+            posts
+                .iter()
+                .filter(|p| p["content"]["text"] != "Working…")
+                .all(|p| p.get("receipt").is_none()),
+            "{posts:?}"
+        );
+        // Deliver what the turn said, so the next turn starts clean.
+        let queued = w
+            .count("SELECT count(*) FROM channel_ops WHERE status = 'pending'")
+            .await;
+        w.serve(usize::try_from(queued).unwrap(), |_| {
+            (
+                None,
+                json!({"outcome": "ok", "data": {"message_ref": "A1", "thread_ref": ""}}),
+            )
+        })
+        .await;
+        assert!(w.ops("message.update").await.is_empty(), "{status}");
+        assert!(w.ops("message.delete").await.is_empty(), "{status}");
+    }
+    // The answer of the first turn was posted as a new message.
+    let posts = w.ops("message.post").await;
+    assert!(
+        posts.iter().any(|p| p["content"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("the answer"))),
+        "{posts:?}"
+    );
+}
+
+const SHOWN: &str =
+    r#"{"outcome": "ok", "data": {"message_ref": "", "thread_ref": "", "shown_as": "status"}}"#;
+
+async fn status_world() -> (W, Uuid) {
+    let w = world().await;
+    let a = w.agent("rex").await;
+    let i = w
+        .integration(
+            json!({"_capabilities": {"reactions": false, "native_status": false}}),
+            true,
+        )
+        .await;
+    w.presence(i, a, "shared", None).await;
+    w.link(i, "U1", w.member).await;
+    (w, i)
+}
+
+/// (C-1282) A receipt shown as a status is not an open receipt for the orphan sweep either: it
+/// is neither listed nor cleared, and nothing is deleted.
+#[tokio::test]
+async fn the_sweep_leaves_a_receipt_shown_as_a_status_alone() {
+    let (w, i) = status_world().await;
+    w.post(i, "e1", dm("U1", "q1", "B1")).await;
+    w.serve(1, |_| (None, serde_json::from_str(SHOWN).unwrap()))
+        .await;
+    let turn = w.turns().await[0];
+    sqlx::query("UPDATE turns SET status='failed', finished_at = now() WHERE id=$1")
+        .bind(turn)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE channel_ops SET created_at = now() - interval '1 hour'")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE turns SET finished_at = now() - interval '1 hour', created_at = now() - interval '1 hour'")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    let open = aurora_db::repo::channel_ops::open_receipts(w.h.pool(), None, Some(60.0), 100)
+        .await
+        .unwrap();
+    assert!(open.is_empty(), "{open:?}");
+    let n = aurora_api::domains::channels::mirror::sweep_orphan_receipts(w.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    assert!(w.ops("message.delete").await.is_empty());
+}
+
+/// (C-1282) The answer that follows a status-shown receipt goes to the same, restricted thread.
+#[tokio::test]
+async fn the_answer_after_a_status_receipt_keeps_the_threads_restriction() {
+    let (w, i) = status_world().await;
+    let restricted = "issue:1#visibility:role:Developers";
+    let mut p = dm("U1", "q1", "B1");
+    p["thread_ref"] = json!(restricted);
+    p["message_ref"] = json!("m1");
+    w.post(i, "e1", p).await;
+    w.serve(1, |_| (None, serde_json::from_str(SHOWN).unwrap()))
+        .await;
+    w.finish("done", Some("the answer"), None).await;
+    let posts = w.ops("message.post").await;
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    for p in &posts {
+        assert_eq!(p["target"]["thread_ref"], restricted, "{p}");
+    }
+    assert!(posts[1].get("receipt").is_none());
+    assert!(w.ops("message.update").await.is_empty());
+}
+
+/// (C-1282) `shown_as` means something only on a receipt post; any other post that says it made
+/// no message failed.
+#[tokio::test]
+async fn a_post_that_is_not_a_receipt_cannot_be_shown_as_a_status() {
+    let (w, i) = status_world().await;
+    w.post(i, "e1", dm("U1", "q1", "B1")).await;
+    w.serve(1, |_| {
+        (
+            None,
+            json!({"outcome": "ok", "data": {"message_ref": "PH", "thread_ref": ""}}),
+        )
+    })
+    .await;
+    // Without `edits` the answer is a post of its own.
+    sqlx::query(
+        "UPDATE channel_integrations SET config = jsonb_set(config, '{_capabilities,edits}', 'false') WHERE id=$1",
+    )
+    .bind(i)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    w.finish("done", Some("the answer"), None).await;
+    let n: i64 = w
+        .count("SELECT count(*) FROM channel_ops WHERE status = 'pending'")
+        .await;
+    assert!(n >= 1);
+    w.serve(usize::try_from(n).unwrap(), |_| {
+        (None, serde_json::from_str(SHOWN).unwrap())
+    })
+    .await;
+    let statuses: Vec<(String, String, Option<Value>)> = sqlx::query_as(
+        "SELECT kind, status, result FROM channel_ops WHERE dedupe_key NOT LIKE 'placeholder%' AND kind IN ('message.post','message.update') ORDER BY created_at",
+    )
+    .fetch_all(w.h.pool())
+    .await
+    .unwrap();
+    // A post answering `shown_as` with no message: failed, nothing stored as shown.
+    assert!(
+        statuses.iter().any(|s| s.0 == "message.post"),
+        "{statuses:?}"
+    );
+    for (kind, status, result) in &statuses {
+        if kind == "message.post" {
+            assert_eq!(status, "failed", "{statuses:?}");
+            assert!(
+                result
+                    .as_ref()
+                    .is_none_or(|r| r.get("shown_as").is_none_or(Value::is_null)),
+                "{result:?}"
+            );
+        }
+    }
+}
+
 // ------------------------------------------- FIX-158: the receipt lives until the answer posts
 
 impl W {

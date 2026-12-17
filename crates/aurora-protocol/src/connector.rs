@@ -1396,6 +1396,11 @@ pub struct MessagePostOp {
     /// reply inside a discussion (set with `reply_to` in a group thread).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mention_speaker: Option<MentionSpeaker>,
+    /// (C-1282) This post is a turn's seen-receipt placeholder. A connector that can show the
+    /// work another way may do that instead of posting, and then answers
+    /// `MessagePostResult { message_ref: "", shown_as: Some("status") }`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub receipt: bool,
 }
 
 /// (C-1181) The platform handle (with sigil) of the person a reply is for.
@@ -1416,6 +1421,11 @@ pub struct MessagePostResult {
     pub message_ref: String,
     #[serde(default)]
     pub thread_ref: String,
+    /// (C-1282) Set when a `receipt` post was shown another way and no message was made (the
+    /// only value: `"status"`). An empty `message_ref` is allowed only with this, and only for
+    /// a `receipt` post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_as: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

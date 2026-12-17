@@ -4,6 +4,13 @@
     "message_ref": {
       "type": "string"
     },
+    "shown_as": {
+      "description": "(C-1282) Set when a `receipt` post was shown another way and no message was made (the\nonly value: `\"status\"`). An empty `message_ref` is allowed only with this, and only for\na `receipt` post.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "thread_ref": {
       "default": "",
       "type": "string"

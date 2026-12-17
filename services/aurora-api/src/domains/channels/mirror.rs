@@ -205,6 +205,7 @@ async fn mirror(
                     ephemeral_to: None,
                     dedupe: format!("answer:{}", t.id),
                     reply: reply.clone(),
+                    receipt: false,
                 },
             )
             .await?;
@@ -391,6 +392,7 @@ async fn access_request_line(
             files: Vec::new(),
             ephemeral_to: None,
             reply: None,
+            receipt: false,
             dedupe: format!("access-request:{request_id}"),
         },
     )
@@ -460,6 +462,7 @@ async fn platform_note(
             files: Vec::new(),
             ephemeral_to: None,
             reply: None,
+            receipt: false,
             dedupe: dedupe.to_owned(),
         },
     )
@@ -728,6 +731,7 @@ async fn post_answer(
             files: Vec::new(),
             ephemeral_to: None,
             reply: reply.cloned(),
+            receipt: false,
             dedupe: if n == 0 {
                 format!("answer:{}", t.id)
             } else {
@@ -776,11 +780,25 @@ async fn post_answer(
             files: out,
             ephemeral_to: None,
             reply: reply.cloned(),
+            receipt: false,
             dedupe: format!("answer-files:{}", t.id),
         },
     )
     .await?;
     Ok(true)
+}
+
+/// The message a delivered placeholder made. `None` when it made none (C-1282): the connector
+/// showed the receipt another way (`shown_as`), or the result names no message.
+fn placeholder_message(op: &channel_ops::OpRow) -> Option<&str> {
+    let result = op.result.as_ref()?;
+    if result.get("shown_as").is_some_and(|v| !v.is_null()) {
+        return None;
+    }
+    result
+        .get("message_ref")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty())
 }
 
 /// The first thing a turn says in its thread, the answer's first part or the failure line
@@ -801,11 +819,7 @@ async fn first_post(
             channel_ops::by_dedupe_key(&mut *conn, &format!("placeholder:{event_id}")).await?
         && op.status == "done"
         && op.integration_id == Some(ctx.id())
-        && let Some(message) = op
-            .result
-            .as_ref()
-            .and_then(|r| r.get("message_ref"))
-            .and_then(Value::as_str)
+        && let Some(message) = placeholder_message(&op)
         && let Some(space) = op
             .payload
             .pointer("/target/space_ref")
@@ -899,12 +913,7 @@ async fn clear_receipt(
                     .pointer("/target/space_ref")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                let msg = op
-                    .result
-                    .as_ref()
-                    .and_then(|r| r.get("message_ref"))
-                    .and_then(Value::as_str);
-                if let Some(msg) = msg {
+                if let Some(msg) = placeholder_message(&op) {
                     send::delete(
                         conn,
                         ctx,
@@ -915,6 +924,13 @@ async fn clear_receipt(
                     )
                     .await?;
                     log("placeholder deleted");
+                } else if op
+                    .result
+                    .as_ref()
+                    .is_some_and(|r| r.get("shown_as").is_some_and(|v| !v.is_null()))
+                {
+                    // (C-1282) The connector showed the receipt as a status change: no message.
+                    log("shown as status, nothing to clear");
                 }
             }
             _ => {}

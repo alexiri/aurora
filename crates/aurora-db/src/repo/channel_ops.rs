@@ -735,6 +735,8 @@ pub async fn open_receipts<'e, E: PgExecutor<'e>>(
                FROM channel_ops
               WHERE (dedupe_key LIKE 'receipt:%' OR dedupe_key LIKE 'placeholder:%')
                 AND status IN ('pending', 'claimed', 'done')
+                AND NOT (dedupe_key LIKE 'placeholder:%' AND status = 'done'
+                         AND result->>'shown_as' IS NOT NULL)
                 AND created_at > now() - interval '3 days'
                 AND ($2::float8 IS NULL OR created_at < now() - make_interval(secs => $2))),
          r AS (

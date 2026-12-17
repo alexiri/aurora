@@ -946,6 +946,7 @@ async fn post_message(
             ephemeral_to: None,
             dedupe: post_key(conversation, key),
             reply: None,
+            receipt: false,
         },
     )
     .await?;
@@ -1747,7 +1748,7 @@ async fn load_own(
         .as_ref()
         .and_then(|r| r.get("message_ref"))
         .and_then(Value::as_str)
-        .filter(|_| row.status == "done");
+        .filter(|m| row.status == "done" && !m.is_empty());
     let Some(message_ref) = message_ref else {
         return denied("That message has not been delivered yet; try again shortly.");
     };

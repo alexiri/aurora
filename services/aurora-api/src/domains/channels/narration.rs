@@ -316,6 +316,7 @@ pub async fn start(conn: &mut PgConnection, t: &TurnRow) -> Result<(), ApiError>
             ephemeral_to: None,
             dedupe: post_key(t.id),
             reply: None,
+            receipt: false,
         },
     )
     .await?;

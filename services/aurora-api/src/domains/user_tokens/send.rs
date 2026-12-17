@@ -424,6 +424,7 @@ impl ActionHandler for SendAsMe {
             }),
             reply_to: None,
             mention_speaker: None,
+            receipt: false,
         })
         .map_err(|_| failed("Internal error."))?;
         if let Some(o) = payload.as_object_mut() {

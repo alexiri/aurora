@@ -227,6 +227,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
                 files: Vec::new(),
                 ephemeral_to: None,
                 dedupe: format!("not-served:{}", row.event_id),
+                receipt: false,
                 reply: has_message.then(|| send::ReplyTo {
                     message_ref: m.message_ref.clone(),
                     speaker_handle: m.author.handle.clone().filter(|_| !is_dm),
@@ -319,6 +320,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
                             message_ref: m.message_ref.clone(),
                             speaker_handle: m.author.handle.clone().filter(|_| !is_dm),
                         }),
+                        receipt: false,
                     },
                 )
                 .await
@@ -1517,6 +1519,7 @@ async fn receipt(
                     ephemeral_to: None,
                     dedupe: format!("placeholder:{event_id}"),
                     reply,
+                    receipt: true,
                 },
             )
             .await

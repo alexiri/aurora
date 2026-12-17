@@ -584,7 +584,7 @@ pub async fn on_credential_dead(
     .await
 }
 
-async fn apply_result(s: &AppState, c: &ConnectorCtx, r: OpResult) -> Result<(), ApiError> {
+async fn apply_result(s: &AppState, c: &ConnectorCtx, mut r: OpResult) -> Result<(), ApiError> {
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
     let op = ops::lock(&mut tx, r.op_id, &c.connector.id)
         .await?
@@ -596,6 +596,26 @@ async fn apply_result(s: &AppState, c: &ConnectorCtx, r: OpResult) -> Result<(),
     }
     if !matches!(op.status.as_str(), "claimed" | "pending") {
         return Ok(()); // already finished: idempotent retry
+    }
+    // (C-1282) `shown_as` is for a `receipt` post only; an empty `message_ref` is valid only with
+    // it. Anything else that says it made no message is a failed post.
+    if op.kind == "message.post"
+        && r.outcome == Outcome::Ok
+        && let Some(data) = r.data.as_mut().and_then(Value::as_object_mut)
+    {
+        let receipt = op.payload.get("receipt").and_then(Value::as_bool) == Some(true);
+        if !receipt {
+            data.remove("shown_as");
+        }
+        let shown = data.get("shown_as").is_some_and(|v| !v.is_null());
+        if !shown && data.get("message_ref").and_then(Value::as_str) == Some("") {
+            r.outcome = Outcome::Error;
+            r.data = None;
+            r.error = Some(aurora_protocol::connector::OpError::new(
+                aurora_protocol::connector::ErrorCode::Invalid,
+                "the connector made no message",
+            ));
+        }
     }
     let fail = |code: &str, message: &str| json!({"error": {"code": code, "message": message}});
     let deprovision = op.kind == "presence.deprovision";
