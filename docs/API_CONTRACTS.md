@@ -5035,6 +5035,15 @@ not know a key refuses the package (`min_core`).
   <reason>)` when a read is the cause, and carries nothing the app answered. Logged `blocked` (no new decision
   value), `error_code` `tool_condition_failed`, one row per read as `tool_id = condition:<name>`. The upgrade
   review gains `{ kind: "condition", detail }` (a condition removed or loosened) beside `lookup` (each read). (Round 2) `body_check` gains `nested_keys: [{ at, allow_keys }]` (`09 §3.4 Body shape`); snapshot types refuse unknown fields; workspace version 0.3.0 and the Atlassian package's `min_core` 0.3.0.
+- C-1282 **A seen-receipt shown as a status** (FIX-381, D-601, SEC-209; `13 §4.5 Receipt lifetime`, `27 §Posting`).
+  No migration, no route. `MessagePostOp` gains `receipt: bool` (default false, omitted when false): set by the
+  core only on a turn's "Working…" placeholder post. `MessagePostResult` gains `shown_as: string?` (only value
+  `"status"`): a connector that showed a `receipt` post another way answers `{ message_ref: "", thread_ref,
+  shown_as: "status" }` and posts nothing. An empty `message_ref` is valid only then. The core treats such a
+  placeholder as absent: the answer or failure line is an ordinary post, and clearing the receipt deletes
+  nothing. Connectors that do not know `receipt` ignore it and post as before. Jira DC uses it (D-601): an issue
+  assigned to the presence's account with status category `new` is moved through a transition to an
+  `indeterminate` status that asks for no fields; anything else, or any failure, posts the comment as before.
 
 ## Shared schemas
 
