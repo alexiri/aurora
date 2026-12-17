@@ -350,6 +350,11 @@ async fn each_organizations_agents_attach_bind_and_answer() {
         .await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["items"][0]["served"], true, "{v}");
+    // The attach audit row is written by a spawned task after the answer: wait for both
+    // organizations' rows before counting B's.
+    t.w.h
+        .wait_audit_rows("channel_presence.attach", None, 2)
+        .await;
     assert_eq!(
         t.w.count(&format!(
             "SELECT count(*) FROM audit_log WHERE action='channel_presence.attach' AND org_id='{}'",
