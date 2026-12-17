@@ -1598,12 +1598,63 @@ async fn a_move_that_may_have_been_made_is_retried_not_commented() {
     let r = t.op("message.post", post.clone()).await;
     assert_eq!(failed(&r), ErrorCode::Unavailable);
     assert!(t.comments(ISSUE).is_empty());
-    let again = data(
-        &t.op_with("message.post", post, |o| o.maybe_sent = true)
-            .await,
-    );
+    let again = data(&t.op_with("message.post", post, |o| o.attempt = 2).await);
     assert_eq!(again["shown_as"], "status");
     assert_eq!(moves(&t).len(), 1);
+    assert!(t.comments(ISSUE).is_empty());
+    t.finish().await;
+}
+
+/// The core reschedules an `unavailable` op with a higher `attempt` and no `maybe_sent`: a
+/// fallback comment whose POST timed out is found again and the issue is not moved after it.
+#[tokio::test]
+async fn a_timed_out_fallback_comment_is_not_followed_by_a_move_on_the_retry() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    {
+        let mut st = t.jira.state();
+        // The issue cannot be read, so the first try comments; that POST then times out.
+        st.fail(
+            "GET",
+            "fields=assignee,status",
+            500,
+            errors(&["no"], json!({})),
+            1,
+        );
+        st.delays.push((
+            "POST".into(),
+            "/comment".into(),
+            std::time::Duration::from_secs(33),
+        ));
+    }
+    let marker = Uuid::now_v7().to_string();
+    let mut post = receipt(&t, THREAD);
+    post["op_marker"] = json!(marker);
+    let r = t.op("message.post", post.clone()).await;
+    assert_eq!(failed(&r), ErrorCode::Unavailable);
+    assert_eq!(t.comments(ISSUE).len(), 1, "Jira made the comment");
+    let again = data(&t.op_with("message.post", post, |o| o.attempt = 2).await);
+    assert!(again.get("shown_as").is_none(), "{again}");
+    assert!(moves(&t).is_empty());
+    assert_eq!(status_of(&t).1, "new");
+    assert_eq!(t.comments(ISSUE).len(), 1);
+    t.finish().await;
+}
+
+/// Any success status is a move, not only `204`.
+#[tokio::test]
+async fn a_200_answer_to_the_move_is_a_move() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    t.jira.state().transition_ok = Some(200);
+    let r = data(&t.op("message.post", receipt(&t, THREAD)).await);
+    assert_eq!(r["shown_as"], "status");
     assert!(t.comments(ISSUE).is_empty());
     t.finish().await;
 }

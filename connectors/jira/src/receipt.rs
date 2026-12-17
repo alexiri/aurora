@@ -88,7 +88,7 @@ pub async fn show(
         }
     };
     let since = started(op.op_id);
-    if op.maybe_sent
+    if crate::ops::may_have_sent(op)
         && let Some(since) = since
         && moved_by(s, &me, issue, since).await.unwrap_or(false)
     {

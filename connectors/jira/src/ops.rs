@@ -392,6 +392,13 @@ async fn check_reply(s: &Session<'_>, thread: &Thread, reply: &str) -> R<()> {
     }
 }
 
+/// Whether an earlier try of `op` may have got through. A try whose answer was lost is claimed
+/// again with `maybe_sent`; one the connector answered `unavailable` is rescheduled by the core
+/// with no such flag, only a higher `attempt`.
+pub fn may_have_sent(op: &Operation) -> bool {
+    op.maybe_sent || op.attempt > 1
+}
+
 async fn post(
     integ: &Integ,
     s: &Session<'_>,
@@ -451,7 +458,7 @@ async fn post(
         };
         Ok(json!({"message_ref": reference.to_string(), "thread_ref": thread_ref}))
     };
-    if op.maybe_sent {
+    if may_have_sent(op) {
         let me = account.me(s).await?;
         if let Some(made) = already_made(s, &me, thread.issue, &body, &m.op_marker, wanted).await? {
             keep_restriction(integ, account, s, thread.issue, &made, wanted).await?;

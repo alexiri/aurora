@@ -148,6 +148,8 @@ pub struct JiraState {
     pub ignores_visibility: bool,
     /// Comment properties are not supported (the route answers 404).
     pub no_properties: bool,
+    /// A made transition is answered with this success status instead of `204`.
+    pub transition_ok: Option<u16>,
     pub deployment_type: Option<String>,
     /// Names whose lookup fails with 500.
     pub lookup_broken: bool,
@@ -749,7 +751,10 @@ fn route(
                 let b = body(r);
                 let id = b.pointer("/transition/id").and_then(Value::as_str).unwrap_or("");
                 if st.transition(i.id, user, id) {
-                    no_content()
+                    match st.transition_ok {
+                        Some(status) => ResponseTemplate::new(status).set_body_json(json!({})),
+                        None => no_content(),
+                    }
                 } else {
                     refused(400, &["Transition is not valid"], json!({}))
                 }
