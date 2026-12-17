@@ -275,7 +275,7 @@
 - name: "negative git_fetch: a plain web page is not a git operation"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/group/demo/-/issues" }
-  expect: { app: gitlab }
+  expect: { app: gitlab, refused: app_untooled_blocked }
 - name: "negative git_fetch: another GitLab host is not claimed"
   request: { method: GET, url: "https://registry.gitlab.com/v2/" }
   expect: { unmatched: true }
@@ -427,7 +427,7 @@
 - name: "negative get_project: the old API version is not the API host"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v3/projects/42" }
-  expect: { app: gitlab }
+  expect: { app: gitlab, refused: app_untooled_blocked }
 # GitLab lets a token with the sudo scope act as another user: no request carries the Sudo header
 # or a sudo parameter, whatever it asks for.
 - name: "sudo: the Sudo header is refused on a read"

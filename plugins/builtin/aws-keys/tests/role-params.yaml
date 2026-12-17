@@ -92,14 +92,14 @@
     upstream:
       url: "https://sts.eu-west-1.amazonaws.com/"
       headers: { x-amz-security-token: "fixture-session-token-1" }
-- name: "assume role: negative sts_get_caller_identity: AssumeRole (other value) matches no tool"
+- name: "assume role: negative sts_get_caller_identity: AssumeRole (other value) is refused"
   connection: *conn
   request:
     method: POST
     url: "https://sts.eu-west-1.amazonaws.com/"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "Action=AssumeRole&RoleArn=arn%3Aaws%3Aiam%3A%3A123456789012%3Arole%2Fx&RoleSessionName=s&Version=2011-06-15"
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: missing Action"
   connection: *conn
   request:
@@ -107,7 +107,7 @@
     url: "https://sts.eu-west-1.amazonaws.com/"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "Version=2011-06-15"
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: repeated Action"
   connection: *conn
   request:
@@ -115,7 +115,7 @@
     url: "https://sts.eu-west-1.amazonaws.com/"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "Action=GetCallerIdentity&Action=AssumeRole"
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: AssumeRole in the query, GetCallerIdentity in the body"
   connection: *conn
   request:
@@ -123,11 +123,11 @@
     url: "https://sts.eu-west-1.amazonaws.com/?Action=AssumeRole"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "Action=GetCallerIdentity"
-  expect: { app: aws-keys, no_tool: true }
-- name: "assume role: negative sts_get_caller_identity: a GET query request matches no tool"
+  expect: { app: aws-keys, refused: app_untooled_blocked }
+- name: "assume role: negative sts_get_caller_identity: a GET query request is refused"
   connection: *conn
   request: { method: GET, url: "https://sts.eu-west-1.amazonaws.com/?Action=GetCallerIdentity&Version=2011-06-15" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: wrong content type"
   connection: *conn
   request:
@@ -135,7 +135,7 @@
     url: "https://sts.eu-west-1.amazonaws.com/"
     headers: { content-type: text/plain }
     body: "Action=GetCallerIdentity"
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: compressed body"
   connection: *conn
   request:
@@ -143,7 +143,7 @@
     url: "https://sts.eu-west-1.amazonaws.com/"
     headers: { content-type: application/x-www-form-urlencoded, content-encoding: br }
     body: "Action=GetCallerIdentity"
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: truncated body"
   connection: *conn
   request:
@@ -152,49 +152,49 @@
     headers: { content-type: application/x-www-form-urlencoded }
     body: "Action=GetCallerIdentity"
     body_truncated: true
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 # Credential-minting STS actions match no tool, so `grants.block_untooled` blocks them before any
 # rule (proved end to end by gw/it/apps.rs::sts_credential_minting_actions_are_blocked_and_never_signed).
 - name: "assume role: negative sts_get_caller_identity: AssumeRoleWithWebIdentity"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { content-type: application/x-www-form-urlencoded }, body: "Action=AssumeRoleWithWebIdentity&Version=2011-06-15" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: AssumeRoleWithSAML"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { content-type: application/x-www-form-urlencoded }, body: "Action=AssumeRoleWithSAML&Version=2011-06-15" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: GetSessionToken"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { content-type: application/x-www-form-urlencoded }, body: "Action=GetSessionToken&Version=2011-06-15" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: GetFederationToken"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { content-type: application/x-www-form-urlencoded }, body: "Action=GetFederationToken&Name=x" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: GetAccessKeyInfo"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { content-type: application/x-www-form-urlencoded }, body: "Action=GetAccessKeyInfo&AccessKeyId=AKIDEXAMPLE" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: lowercase action"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { content-type: application/x-www-form-urlencoded }, body: "Action=getcalleridentity" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: odd-cased action"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { content-type: application/x-www-form-urlencoded }, body: "Action=GetCallerIDentity" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: odd-cased parameter name"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { content-type: application/x-www-form-urlencoded }, body: "ACTION=GetCallerIdentity" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: Action in the query and the body with different values"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/?Action=GetCallerIdentity", headers: { content-type: application/x-www-form-urlencoded }, body: "Action=AssumeRole" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: X-Amz-Target variant"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { x-amz-target: "AWSSecurityTokenServiceV20110615.GetCallerIdentity", content-type: application/x-amz-json-1.1 }, body: "{}" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 # FIX-085 (SEC-68): a raw `;` may separate pairs for the upstream, and parameter names may be
 # read without case. One `Action` for us can be two for it, so none of these is a tool.
 - name: "assume role: negative ec2_describe: a semicolon may start a second Action"
@@ -216,8 +216,8 @@
 - name: "assume role: negative sts_get_caller_identity: a semicolon may start a second Action"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { content-type: application/x-www-form-urlencoded }, body: "Action=GetCallerIdentity;Action=AssumeRole&Version=2011-06-15" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }
 - name: "assume role: negative sts_get_caller_identity: ACTION=AssumeRole beside Action=GetCallerIdentity"
   connection: *conn
   request: { method: POST, url: "https://sts.eu-west-1.amazonaws.com/", headers: { content-type: application/x-www-form-urlencoded }, body: "ACTION=AssumeRole&Action=GetCallerIdentity&Version=2011-06-15" }
-  expect: { app: aws-keys, no_tool: true }
+  expect: { app: aws-keys, refused: app_untooled_blocked }

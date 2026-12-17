@@ -517,6 +517,32 @@ fn execute(
         }
         return Ok(obs);
     }
+    // (FIX-339) What the app is never sent, the gateway's own functions. (FIX-385) Before the
+    // untooled refusals below, as in the live gateway, which checks the app's `refuse` rules
+    // before it evaluates any policy.
+    if let Some(rules) = &m.app.refuse
+        && let Some(err) = crate::decide::refuse::check_head(rules, &headers, query.as_deref())
+            .or_else(|| {
+                crate::decide::refuse::needs_body(rules, &headers)
+                    .then(|| {
+                        crate::decide::refuse::check_body(
+                            rules,
+                            &headers,
+                            body,
+                            c.request.body_truncated,
+                        )
+                    })
+                    .flatten()
+            })
+    {
+        if let Some(o) = obs.as_object_mut() {
+            o.insert(
+                "refused".into(),
+                json!({ "code": err.code(), "message": err.message() }),
+            );
+        }
+        return Ok(obs);
+    }
     // A request two tools could be, or a named route nearly takes, is refused under every grant
     // (the evaluator's own rule).
     if tool.is_none()
@@ -544,43 +570,16 @@ fn execute(
         }
         return Ok(obs);
     }
-    // (FIX-382, C-1283) A request no tool takes whose method the app's `grants.block_untooled:
-    // writes` blocks (all but `GET`, `HEAD` and `OPTIONS`) is refused under every grant. The method
-    // is the request line's. (An app with `block_untooled: true` is still reported as "no tool":
-    // the recorded cases of the packages that set it say so.)
-    if tool.is_none()
-        && m.app.grants.block_untooled == aurora_registry::manifest::BlockUntooled::Writes
-        && m.app.grants.block_untooled.blocks_method(method.as_str())
-    {
+    // (FIX-382, C-1283; FIX-385) A request no tool takes whose method the app's
+    // `grants.block_untooled` blocks (`true`: every method; `writes`: all but `GET`, `HEAD` and
+    // `OPTIONS`) is refused under every grant, as the live gateway does. The method is the request
+    // line's.
+    if tool.is_none() && m.app.grants.block_untooled.blocks_method(method.as_str()) {
         if let Some(o) = obs.as_object_mut() {
             o.insert(
                 "refused".into(),
                 json!({ "code": "app_untooled_blocked",
-                        "message": "This app only allows the operations in its tool list, and this request matches none of them." }),
-            );
-        }
-        return Ok(obs);
-    }
-    // (FIX-339) What the app is never sent, the gateway's own functions.
-    if let Some(rules) = &m.app.refuse
-        && let Some(err) = crate::decide::refuse::check_head(rules, &headers, query.as_deref())
-            .or_else(|| {
-                crate::decide::refuse::needs_body(rules, &headers)
-                    .then(|| {
-                        crate::decide::refuse::check_body(
-                            rules,
-                            &headers,
-                            body,
-                            c.request.body_truncated,
-                        )
-                    })
-                    .flatten()
-            })
-    {
-        if let Some(o) = obs.as_object_mut() {
-            o.insert(
-                "refused".into(),
-                json!({ "code": err.code(), "message": err.message() }),
+                        "message": format!("This app only allows the operations in its tool list, and this {} request matches none of them.", method.as_str()) }),
             );
         }
         return Ok(obs);

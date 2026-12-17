@@ -206,3 +206,46 @@ fn ambiguous_path_expected_but_not_refused_fails() {
     assert!(!r.ok);
     assert_eq!(r.json["failed"], 2);
 }
+
+fn untooled_snapshot(value: &str) -> Vec<u8> {
+    let manifest = MANIFEST.replace(
+        "    hosts:\n",
+        &format!("    grants: {{ block_untooled: {value} }}\n    hosts:\n"),
+    );
+    let p = ActivePackage {
+        manifest: Manifest::parse(&manifest, "0.1.0").unwrap(),
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    compile(&[p], &[], &[], 1).unwrap().json
+}
+
+#[test]
+fn untooled_requests_are_refused_as_in_production_for_each_block_untooled_value() {
+    // (FIX-385) `true` refuses every untooled request, `writes` the non-safe ones, `false` none.
+    let case = |name: &str, method: &str, refused: bool| {
+        let expect = if refused {
+            "refused: app_untooled_blocked"
+        } else {
+            "app: todoist"
+        };
+        format!(
+            "- name: {name}\n  connection: {{ credentials: {{ api_token: tok }} }}\n  request: {{ method: {method}, url: \"https://api.todoist.com/rest/v2/nothing\" }}\n  expect: {{ {expect} }}\n"
+        )
+    };
+    for (value, get_refused, patch_refused) in [
+        ("true", true, true),
+        ("writes", false, true),
+        ("false", false, false),
+    ] {
+        let y = format!(
+            "{}{}",
+            case("get", "GET", get_refused),
+            case("patch", "PATCH", patch_refused)
+        );
+        let r = run(&untooled_snapshot(value), &files(&y)).unwrap();
+        assert!(r.ok, "{value}: {}", r.json);
+        assert_eq!(r.json["passed"], 2, "{value}: {}", r.json);
+    }
+}
