@@ -19,9 +19,13 @@ pub struct User {
 }
 
 impl User {
-    /// Whether this is the account `own`: its name (Jira's names ignore case) or its key.
+    /// Whether this is the account `own`: when both name a key, the key (a renamed account's old
+    /// name may be given to another user); else the name (Jira's names ignore case).
     pub fn is(&self, own: &User) -> bool {
-        self.name.eq_ignore_ascii_case(&own.name) || (!own.key.is_empty() && self.key == own.key)
+        if !self.key.is_empty() && !own.key.is_empty() {
+            return self.key == own.key;
+        }
+        self.name.eq_ignore_ascii_case(&own.name)
     }
 
     pub fn shown(&self) -> &str {
@@ -246,5 +250,31 @@ mod tests {
             assert_eq!(rfc3339(time(s).unwrap()), "2026-11-28T22:52:19.885Z", "{s}");
         }
         assert!(time("yesterday").is_none());
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    fn user(name: &str, key: &str) -> User {
+        User {
+            name: name.into(),
+            key: key.into(),
+            display_name: String::new(),
+            time_zone: None,
+            active: None,
+        }
+    }
+
+    /// After a rename Jira may give the old name to another user: with keys on both sides only
+    /// the key says who it is.
+    #[test]
+    fn keys_decide_when_both_sides_have_one() {
+        let me = user("nm", "JIRAUSER1");
+        assert!(!user("nm", "JIRAUSER2").is(&me), "same name, other key");
+        assert!(user("renamed", "JIRAUSER1").is(&me), "same key, other name");
+        assert!(user("NM", "").is(&me), "no key: the name, ignoring case");
+        assert!(!user("other", "").is(&me));
     }
 }

@@ -9,8 +9,11 @@
 //! returns `None` and the caller posts the "Working…" comment as it always did.
 
 use chrono::{DateTime, Utc};
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use serde_json::{Value, json};
+
+use aurora_protocol::connector::{ErrorCode, OpError, Operation};
+use uuid::Uuid;
 
 use crate::api::{R, Session};
 use crate::integ::Account;
@@ -21,7 +24,7 @@ const NEW: &str = "new";
 const UNDER_WAY: &str = "indeterminate";
 
 /// Why a receipt was not shown as a status (logged, never the issue's text).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum Why {
     NotAssigned,
     AlreadyStarted,
@@ -30,6 +33,8 @@ enum Why {
     NeedsFields,
     Refused(u16),
     Unreadable,
+    /// The move was sent and no answer came: it may have been made.
+    Unknown(OpError),
 }
 
 impl Why {
@@ -42,6 +47,7 @@ impl Why {
             Why::NeedsFields => "needs_fields".to_owned(),
             Why::Refused(status) => format!("refused {status}"),
             Why::Unreadable => "unreadable".to_owned(),
+            Why::Unknown(_) => "unknown".to_owned(),
         }
     }
 }
@@ -52,39 +58,73 @@ fn category(issue: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+/// The earliest a status change may be dated to count as this operation's own: the operation's
+/// creation (its id is a UUIDv7) less a little clock skew between the core and Jira.
+const SKEW: i64 = 30;
+
+fn started(op_id: Uuid) -> Option<DateTime<Utc>> {
+    let (secs, nanos) = op_id.get_timestamp()?.to_unix();
+    DateTime::from_timestamp(i64::try_from(secs).ok()?, nanos)
+        .map(|t| t - chrono::Duration::seconds(SKEW))
+}
+
 /// Tries to show the receipt of `issue` as a status change. `Some(answer)` when the issue is
-/// (already, after an earlier try of this operation) moved; `None`: post the comment.
+/// (already, after an earlier try of this operation) moved; `None`: post the comment. An error
+/// is returned only when it is not known whether the move was made: the operation is tried again
+/// rather than commented.
 pub async fn show(
     s: &Session<'_>,
     account: &Account,
     issue: u64,
-    maybe_sent: bool,
+    op: &Operation,
     thread_ref: &str,
-) -> Option<Value> {
+) -> R<Option<Value>> {
     let shown = || json!({"message_ref": "", "thread_ref": thread_ref, "shown_as": "status"});
     let me = match account.me(s).await {
         Ok(me) => me,
         Err(e) => {
             log(&Why::Unreadable, Some(e.code.as_str()));
-            return None;
+            return Ok(None);
         }
     };
-    if maybe_sent && moved_by(s, &me, issue).await.unwrap_or(false) {
+    let since = started(op.op_id);
+    if op.maybe_sent
+        && let Some(since) = since
+        && moved_by(s, &me, issue, since).await.unwrap_or(false)
+    {
         tracing::info!(
             outcome = "moved",
             retry = true,
             "receipt shown as a status change"
         );
-        return Some(shown());
+        return Ok(Some(shown()));
     }
     match attempt(s, &me, issue).await {
         Ok(()) => {
             tracing::info!(outcome = "moved", "receipt shown as a status change");
-            Some(shown())
+            Ok(Some(shown()))
+        }
+        Err(Why::Unknown(e)) => {
+            // The move may have been made and its answer lost: ask, and when that is not
+            // known either, leave it to the retry.
+            if let Some(since) = since
+                && moved_by(s, &me, issue, since).await.unwrap_or(false)
+            {
+                tracing::info!(
+                    outcome = "moved",
+                    "receipt shown as a status change (answer lost)"
+                );
+                return Ok(Some(shown()));
+            }
+            log(&Why::Unknown(e.clone()), Some(e.code.as_str()));
+            Err(OpError::new(
+                ErrorCode::Unavailable,
+                "the answer to the status change was lost",
+            ))
         }
         Err(why) => {
             log(&why, None);
-            None
+            Ok(None)
         }
     }
 }
@@ -97,9 +137,9 @@ fn log(why: &Why, code: Option<&str>) {
     );
 }
 
-/// An earlier try of this operation moved the issue: the latest status change in its history
-/// is this account's and the issue is under way now.
-async fn moved_by(s: &Session<'_>, me: &User, issue: u64) -> R<bool> {
+/// This operation moved the issue: a status change of this account in its history dated at or
+/// after the operation began. What was changed before, or after by anyone else, is not it.
+async fn moved_by(s: &Session<'_>, me: &User, issue: u64, since: DateTime<Utc>) -> R<bool> {
     let reply = s
         .get_q(
             &format!("/rest/api/2/issue/{issue}"),
@@ -110,9 +150,6 @@ async fn moved_by(s: &Session<'_>, me: &User, issue: u64) -> R<bool> {
         return Ok(false);
     }
     let body = reply.body;
-    if category(&body) != Some(UNDER_WAY) {
-        return Ok(false);
-    }
     let histories = body
         .pointer("/changelog/histories")
         .and_then(Value::as_array)
@@ -126,28 +163,23 @@ async fn moved_by(s: &Session<'_>, me: &User, issue: u64) -> R<bool> {
     {
         return Ok(false);
     }
-    let mut latest: Option<(Option<DateTime<Utc>>, usize, &Value)> = None;
-    for (n, h) in histories.iter().enumerate() {
-        let changes_status = h.get("items").and_then(Value::as_array).is_some_and(|i| {
+    Ok(histories.iter().any(|h| {
+        let status_change = h.get("items").and_then(Value::as_array).is_some_and(|i| {
             i.iter()
                 .any(|c| c.get("field").and_then(Value::as_str) == Some("status"))
         });
-        if !changes_status {
-            continue;
-        }
-        let at = h.get("created").and_then(Value::as_str).and_then(time);
-        if latest.is_none_or(|(t, i, _)| (at, n) > (t, i)) {
-            latest = Some((at, n, h));
-        }
-    }
-    let Some((_, _, history)) = latest else {
-        return Ok(false);
-    };
-    let author = history
-        .get("author")
-        .cloned()
-        .and_then(|a| serde_json::from_value::<User>(a).ok());
-    Ok(author.is_some_and(|a| a.is(me)))
+        let recent = h
+            .get("created")
+            .and_then(Value::as_str)
+            .and_then(time)
+            .is_some_and(|at| at >= since);
+        let mine = h
+            .get("author")
+            .cloned()
+            .and_then(|a| serde_json::from_value::<User>(a).ok())
+            .is_some_and(|a| a.is(me));
+        status_change && recent && mine
+    }))
 }
 
 /// Makes the move, or says why it was not made.
@@ -195,8 +227,8 @@ async fn attempt(s: &Session<'_>, me: &User, issue: u64) -> Result<(), Why> {
             Some(&json!({"transition": {"id": id}})),
         )
         .await
-        .map_err(|_| Why::Unreadable)?;
-    if reply.status == StatusCode::NO_CONTENT.as_u16() {
+        .map_err(Why::Unknown)?;
+    if reply.ok() {
         Ok(())
     } else {
         Err(Why::Refused(reply.status))
@@ -275,7 +307,7 @@ mod tests {
             {"id": "1", "name": "Start", "to": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
              "fields": {"resolution": {"required": true, "hasDefaultValue": false}}},
         ]));
-        assert_eq!(choose(&o).unwrap_err(), Why::NeedsFields);
+        assert!(matches!(choose(&o).unwrap_err(), Why::NeedsFields));
     }
 
     #[test]
@@ -292,6 +324,6 @@ mod tests {
         let o = offered(json!([
             {"id": "1", "name": "Done", "to": {"name": "Done", "statusCategory": {"key": "done"}}},
         ]));
-        assert_eq!(choose(&o).unwrap_err(), Why::NoTransition);
+        assert!(matches!(choose(&o).unwrap_err(), Why::NoTransition));
     }
 }

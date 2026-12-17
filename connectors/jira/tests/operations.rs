@@ -1512,3 +1512,151 @@ async fn a_post_that_is_not_a_receipt_never_moves_anything() {
     assert_eq!(t.comments(ISSUE).len(), 1);
     t.finish().await;
 }
+
+// ------------------------------------------------------------ the receipt, round 2 (SEC-209)
+
+/// A fallback comment whose answer was lost is found again by its mark: the redelivery answers
+/// that comment and never also moves the issue, whatever Jira allows by then.
+#[tokio::test]
+async fn a_redelivered_receipt_that_commented_is_answered_by_its_comment_and_not_moved() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    // The issue could not be read, so the first try commented.
+    t.jira.state().fail(
+        "GET",
+        "fields=assignee,status",
+        500,
+        errors(&["no"], json!({})),
+        1,
+    );
+    let marker = Uuid::now_v7().to_string();
+    let mut post = receipt(&t, THREAD);
+    post["op_marker"] = json!(marker);
+    let first = data(&t.op("message.post", post.clone()).await);
+    assert!(first.get("shown_as").is_none(), "{first}");
+    assert_eq!(t.comments(ISSUE).len(), 1);
+    // Delivered again, the issue now readable and movable.
+    let again = data(
+        &t.op_with("message.post", post, |o| o.maybe_sent = true)
+            .await,
+    );
+    assert_eq!(again, first);
+    assert!(moves(&t).is_empty());
+    assert_eq!(status_of(&t).1, "new");
+    assert_eq!(t.comments(ISSUE).len(), 1);
+    t.finish().await;
+}
+
+/// The move was made and its answer lost (longer than Jira's timeout): the receipt is shown,
+/// not commented as well.
+#[tokio::test]
+async fn a_move_whose_answer_was_lost_is_found_and_not_commented() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    t.jira.state().delays.push((
+        "POST".into(),
+        "/transitions".into(),
+        std::time::Duration::from_secs(33),
+    ));
+    let r = data(&t.op("message.post", receipt(&t, THREAD)).await);
+    assert_eq!(r["shown_as"], "status");
+    assert_eq!(moves(&t).len(), 1);
+    assert!(t.comments(ISSUE).is_empty());
+    t.finish().await;
+}
+
+/// When it cannot be told either, the operation is tried again, not commented: the retry decides.
+#[tokio::test]
+async fn a_move_that_may_have_been_made_is_retried_not_commented() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    {
+        let mut st = t.jira.state();
+        st.delays.push((
+            "POST".into(),
+            "/transitions".into(),
+            std::time::Duration::from_secs(33),
+        ));
+        st.fail(
+            "GET",
+            "expand=changelog",
+            500,
+            errors(&["no"], json!({})),
+            1,
+        );
+    }
+    let post = receipt(&t, THREAD);
+    let r = t.op("message.post", post.clone()).await;
+    assert_eq!(failed(&r), ErrorCode::Unavailable);
+    assert!(t.comments(ISSUE).is_empty());
+    let again = data(
+        &t.op_with("message.post", post, |o| o.maybe_sent = true)
+            .await,
+    );
+    assert_eq!(again["shown_as"], "status");
+    assert_eq!(moves(&t).len(), 1);
+    assert!(t.comments(ISSUE).is_empty());
+    t.finish().await;
+}
+
+/// A move an earlier turn made is not this operation's: the redelivery posts the comment.
+#[tokio::test]
+async fn an_earlier_turns_move_is_not_taken_for_this_ones() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    {
+        let mut st = t.jira.state();
+        st.transition(ISSUE, NM, "21");
+        st.issue_mut(ISSUE).unwrap().histories[0].created -= chrono::Duration::minutes(10);
+    }
+    let r = data(
+        &t.op_with("message.post", receipt(&t, THREAD), |o| o.maybe_sent = true)
+            .await,
+    );
+    assert!(r.get("shown_as").is_none(), "{r}");
+    assert!(moves(&t).is_empty());
+    assert_eq!(t.comments(ISSUE).len(), 1);
+    t.finish().await;
+}
+
+/// Another change of status after ours (an automation) does not make a retry comment as well.
+#[tokio::test]
+async fn a_later_status_change_does_not_hide_our_move() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    let post = receipt(&t, THREAD);
+    data(&t.op("message.post", post.clone()).await);
+    {
+        let mut st = t.jira.state();
+        st.workflow(
+            ISSUE,
+            "In Progress",
+            "indeterminate",
+            vec![step("99", "Finish", "Done", "done", json!({}))],
+        );
+        st.transition(ISSUE, ANN, "99");
+    }
+    let again = data(
+        &t.op_with("message.post", post, |o| o.maybe_sent = true)
+            .await,
+    );
+    assert_eq!(again["shown_as"], "status");
+    assert_eq!(moves(&t).len(), 1);
+    assert!(t.comments(ISSUE).is_empty());
+    t.finish().await;
+}
