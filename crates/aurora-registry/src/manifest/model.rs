@@ -1146,7 +1146,7 @@ impl BlockUntooled {
     }
 
     /// An untooled request of this method is blocked by the flag, whatever the grant. The method
-    /// is the request line's, compared case-insensitively; anything but a safe method counts as a
+    /// is the request line's, compared exactly in upper case; anything but a safe method counts as a
     /// write.
     #[must_use]
     pub fn blocks_method(self, method: &str) -> bool {

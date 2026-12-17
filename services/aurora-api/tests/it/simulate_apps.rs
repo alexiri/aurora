@@ -568,3 +568,77 @@ async fn simulate_an_own_server_origin_matches_the_gateway() {
         .await;
     assert_eq!(v["winning_credential"], Value::Null, "{v}");
 }
+
+/// (FIX-382, C-1283) An app with `grants.block_untooled: writes`: the grant response carries
+/// `block_untooled_writes` (and `block_untooled: false`), and the dry run decides by method under
+/// a full grant as the gateway does: an untooled change is blocked before any rule, an untooled
+/// read and a tooled change are allowed.
+#[tokio::test]
+async fn block_untooled_writes_is_reported_and_simulated_by_method() {
+    let h = Harness::new().await;
+    let a = setup(&h).await;
+    let manifest = r#"package: { id: forge, version: 1.0.0, contract: 1, min_core: 0.1.0, publisher: acme, name: F }
+apps:
+  - about: { id: forge_app, name: Forge }
+    credentials: [ { name: api_token, secret: true } ]
+    connect:
+      - id: keys
+        kind: fields
+        fields: [ { name: api_token, label: T, type: secret, required: true } ]
+    grants: { block_untooled: writes }
+    tools:
+      read:
+        items:
+          - { id: get_contents, name: Contents, host: forge.test.example, path: "/contents/*", methods: [GET] }
+      write:
+        items:
+          - { id: put_contents, name: Put contents, host: forge.test.example, path: "/contents/*", methods: [PUT] }
+    hosts:
+      - match: { host: forge.test.example }
+        inject:
+          - bearer: "{credentials.api_token}"
+"#;
+    let v = a.upload_with(manifest, &[]).await;
+    let v = if v["status"] == "pending_approval" {
+        a.act(&v["id"], "approve").await.1
+    } else {
+        v
+    };
+    assert_eq!(v["status"], "active", "{v}");
+    let w = world(&h).await;
+    let conn = Uuid::now_v7();
+    sqlx::query("INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref, access) VALUES ($1,$2,NULL,'forge_app','forge','1.0.0','forge','active','x','write')")
+        .bind(conn).bind(w.org).execute(h.pool()).await.unwrap();
+    let (s, v) = w
+        .call(
+            Method::PUT,
+            &format!("/v1/agents/{}/grants/connections/{conn}", w.agent),
+            Some(json!({"mode": "full"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        v["app_restrictions"],
+        json!({"custom_only": false, "block_untooled": false, "block_untooled_writes": true}),
+        "{v}"
+    );
+    for (method, url, verdict) in [
+        ("PUT", "https://forge.test.example/contents/a", "allow"),
+        ("GET", "https://forge.test.example/contents/a", "allow"),
+        ("GET", "https://forge.test.example/other", "allow"),
+        ("DELETE", "https://forge.test.example/contents/a", "block"),
+        ("POST", "https://forge.test.example/other", "block"),
+        ("PUT", "https://forge.test.example/other", "block"),
+    ] {
+        let v = w.sim(method, url, None).await;
+        assert_eq!(v["verdict"], verdict, "{method} {url}: {v}");
+        if verdict == "block" {
+            assert_eq!(v["app"]["tool_id"], Value::Null, "{v}");
+            let t = &v["trace"]["workspace"];
+            assert_eq!(
+                t["considered"][0]["reason"], "block_untooled",
+                "{method} {url}: {v}"
+            );
+        }
+    }
+}

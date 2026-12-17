@@ -1681,7 +1681,7 @@ must change. For apps whose credential is far broader than their catalogue (Indi
   under every grant, before any rule, with the same `app_untooled_blocked`; an untooled **read** keeps the rule
   of `false` (a `full` grant allows it; a custom grant does not). The method is the request line's, never a
   header (the gateway refuses `X-HTTP-Method-Override` and `_method` on every request). A manifest that
-  sets `writes` is refused by a core older than 0.3.1 (a snapshot with a string there does not load), and
+  sets `writes` is not taken by a core older than 0.3.1: the gateway refuses the new snapshot (the string does not load) and keeps serving its previous one, so the change reaches it only when it is upgraded, and
   `writes` does not satisfy `fallback_needs_block_untooled` or `custom_only_needs_block_untooled`, which keep
   requiring `true`. Another value is refused by the linter naming `grants.block_untooled`. An upgrade that
   goes from `true` to `writes`, or `writes` to `false`, is the `untooled` widening of §9. Built-in `atlassian` sets

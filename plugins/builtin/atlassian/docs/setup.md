@@ -126,8 +126,16 @@ Changing things is a separate permission and is held for approval:
   `POST`, `PUT`, `PATCH` or `DELETE` of any other address is refused and nothing is sent. A full grant still
   reads anything the connected account can read. This closes what a full grant allowed before: on Jira Cloud,
   changing or deleting another account's comment, and on both, every change no action covers (an assignee, a
-  watcher, a link, a board). A search sent as a `POST` is such a change: use the `jql` query parameter of the `GET`
-  form. Needs Aurora 0.3.1; an older Aurora does not take this version. The package's actions and cards
+  watcher, a link, a board). Jira also offers a few reads that exist only as a `POST`; they are changes to
+  Aurora and are refused under every grant: on Jira Cloud `POST /issue/bulkfetch` (read several issues at once),
+  `POST /expression/eval`, `POST /jql/parse` and `POST /jql/match`, `POST /comment/list` (comments by id),
+  `POST /issue/{issue}/changelog/list` and `POST /changelog/bulkfetch` (change history), `POST /worklog/list`,
+  `POST /search/approximate-count` and the old `POST /search`; on Jira Data Center `POST /search` and
+  `POST /expression/eval`. (The list is of what the Jira documentation shows; any other `POST` is refused the
+  same way.) Use instead: `GET /search/jql` (Cloud) or `GET /search` (Data Center) with the `jql` query parameter,
+  and `GET` of one issue, one comment, `…/comment` for all the comments of an issue, and the change history with
+  `expand=changelog` on the issue read; for several issues, search with `key in (A-1, A-2)`. The rest (parsing or
+  evaluating JQL, counting results, worklog lists) has no `GET` form and is not available to agents. Needs Aurora 0.3.1; an older Aurora does not take this version. The package's actions and cards
   do not change (the two Jira skills say so in one line), and no grant widens.)
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,
   title and version, or the page and the comment.

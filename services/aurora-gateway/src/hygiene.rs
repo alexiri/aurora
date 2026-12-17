@@ -218,7 +218,16 @@ pub fn normalize_path(raw: &str) -> Result<String, PathError> {
     let mut res = String::with_capacity(out.len());
     let trailing = out.ends_with('/');
     for seg in out.split('/').filter(|s| !s.is_empty()) {
-        if seg == "." || seg == ".." {
+        // (FIX-382) A servlet container drops `;params` of a segment before it resolves `.` and
+        // `..` (`/rest/..;/secure/X` is `/secure/X`), so `..;x=1` is a dot segment too (also with
+        // the `;` written `%3B`, which `out` keeps encoded).
+        let cut = [seg.find(';'), seg.find("%3B")]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(seg.len());
+        let name = &seg[..cut];
+        if name == "." || name == ".." {
             return Err(PathError::Ambiguous);
         }
         res.push('/');
@@ -252,6 +261,12 @@ mod tests {
             "x",
             "/a\\b",
             "/%zz",
+            "/rest/..;/secure/x",
+            "/rest/..;x=1/secure/x",
+            "/rest/.;/x",
+            "/rest/%2e%2e;/x",
+            "/rest/..%3B/x",
+            "/rest/..%3bx=1/x",
         ] {
             assert_eq!(normalize_path(bad), Err(PathError::Ambiguous), "{bad}");
         }

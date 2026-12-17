@@ -183,11 +183,27 @@ impl RequestFacts {
     }
 }
 
-/// (FIX-382, C-1283) `GET`, `HEAD` and `OPTIONS`, in any case: the methods `grants.block_untooled:
-/// writes` lets through. Anything else, an unknown method included, counts as a write.
+/// (FIX-382, C-1283) Exactly `GET`, `HEAD` and `OPTIONS`: the methods `grants.block_untooled:
+/// writes` lets through. Anything else (a lower-case spelling, an unknown method) counts as a write.
 #[must_use]
 pub fn is_safe_method(method: &str) -> bool {
-    ["GET", "HEAD", "OPTIONS"]
-        .iter()
-        .any(|m| method.eq_ignore_ascii_case(m))
+    matches!(method, "GET" | "HEAD" | "OPTIONS")
+}
+
+#[cfg(test)]
+mod safe_method_tests {
+    use super::is_safe_method;
+
+    #[test]
+    fn only_the_three_upper_case_methods_are_safe() {
+        for m in ["GET", "HEAD", "OPTIONS"] {
+            assert!(is_safe_method(m), "{m}");
+        }
+        for m in [
+            "get", "Get", "head", "options", "POST", "PUT", "PATCH", "DELETE", "TRACE", "CONNECT",
+            "PROPFIND", "", "GET ",
+        ] {
+            assert!(!is_safe_method(m), "{m:?}");
+        }
+    }
 }

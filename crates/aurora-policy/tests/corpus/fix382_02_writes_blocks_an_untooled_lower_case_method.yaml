@@ -1,4 +1,4 @@
-description: FIX-382 (C-1283) block_untooled writes - a lower-case post is a write too
+description: FIX-382 (C-1283) block_untooled writes - a lower-case method is no read (only exactly GET, HEAD, OPTIONS are)
 workspace: {ordered_rules: [{logical_id: 00000000-0000-0000-0000-0000000000a1, name: hand-allow, action: allow, targets: [{type: connection, id: 00000000-0000-0000-0000-0000000000c1}]}]}
 facts:
   host: jira.example.org
