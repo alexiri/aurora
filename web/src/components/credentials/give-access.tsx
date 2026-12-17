@@ -339,6 +339,7 @@ export function GiveAccessPanel({
             unavailable={split.unavailable}
             customOnly={customOnly}
             blockUntooled={restrictions.block_untooled}
+            blockUntooledWrites={restrictions.block_untooled_writes}
             value={grantValue}
             onChange={setEdited}
             disabled={add.isPending}

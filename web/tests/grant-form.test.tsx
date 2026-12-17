@@ -30,7 +30,7 @@ const tools: Tool[] = [
 ];
 
 /** The real form in a tiny harness that holds the value, as a caller does. */
-function Harness({ customOnly = false, blockUntooled = false, onValue }: { customOnly?: boolean; blockUntooled?: boolean; onValue?: (v: GrantValue) => void }) {
+function Harness({ customOnly = false, blockUntooled = false, blockUntooledWrites = false, onValue }: { customOnly?: boolean; blockUntooled?: boolean; blockUntooledWrites?: boolean; onValue?: (v: GrantValue) => void }) {
   const [value, setValue] = useState(() => initialGrantValue(tools, null, customOnly));
   return (
     <GrantForm
@@ -39,6 +39,7 @@ function Harness({ customOnly = false, blockUntooled = false, onValue }: { custo
       inert={["removed_tool"]}
       customOnly={customOnly}
       blockUntooled={blockUntooled}
+      blockUntooledWrites={blockUntooledWrites}
       value={value}
       onChange={(v) => {
         setValue(v);
@@ -144,6 +145,20 @@ describe("GrantForm (controlled)", () => {
     expect(screen.queryByRole("radiogroup", { name: "Access mode" })).toBeNull();
     expect(radio("Access for Read an event", "Block").checked).toBe(true);
     expect(screen.getByText("Requests that are not in the tool list are always blocked.")).toBeTruthy();
+  });
+
+  it("block_untooled: writes (C-1283): Full access says reads only outside the tools, and a note says changes are blocked", () => {
+    render(<Harness blockUntooledWrites />);
+    expect(screen.getByText(/reads of anything else the account can see\. It changes things only through the tools/)).toBeTruthy();
+    expect(screen.getByText(/Requests that change something and are not in the tool list are always blocked/)).toBeTruthy();
+    expect(screen.queryByText("Requests that are not in the tool list are always blocked.")).toBeNull();
+    expect(screen.getByRole("radio", { name: "Full access" })).toBeTruthy();
+  });
+
+  it("without writes the Full access text is the one it always was", () => {
+    render(<Harness />);
+    expect(screen.getByText("Every tool of the app, including tools added by later updates.")).toBeTruthy();
+    expect(screen.queryByText(/Requests that change something/)).toBeNull();
   });
 
   it("group controls are reachable by keyboard semantics: native radios sharing a name", () => {

@@ -178,6 +178,45 @@ fn block_untooled_blocks_the_last_section_even_for_full() {
     assert!(cu.tools_md.ends_with("[blocked]\n"));
 }
 
+/// (FIX-382, C-1283) `block_untooled: writes`: the last section says what a full grant still
+/// allows (reads) and what it never does (changes); a custom grant allows neither.
+#[test]
+fn writes_says_reads_allowed_and_changes_blocked_for_full() {
+    let (a, _) = app(&yaml(
+        TOOLS,
+        AGENT,
+        "    grants: { block_untooled: writes }\n",
+    ));
+    let full = render(
+        &a,
+        &[],
+        &[acct("c", "L", None, GrantAccess::Full)],
+        "1",
+        &AppSkills::default(),
+    );
+    assert!(
+        full.tools_md.ends_with(
+            "## Requests that match no operation above\nReads (`GET`, `HEAD`, `OPTIONS`): [allowed]\nChanges (any other method): [blocked]\n"
+        ),
+        "{}",
+        full.tools_md
+    );
+    let cu = render(
+        &a,
+        &[],
+        &[acct("c", "L", None, custom(&["list_things"], &[]))],
+        "1",
+        &AppSkills::default(),
+    );
+    assert!(
+        cu.tools_md.ends_with(
+            "Reads (`GET`, `HEAD`, `OPTIONS`): [blocked]\nChanges (any other method): [blocked]\n"
+        ),
+        "{}",
+        cu.tools_md
+    );
+}
+
 #[test]
 fn instance_tenant_and_database_accounts_show_where_requests_go() {
     let (a, _) = app(&yaml(TOOLS, AGENT, ""));

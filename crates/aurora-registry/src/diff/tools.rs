@@ -824,7 +824,7 @@ fn card(
 /// What `new` loosens of the app both versions call by the same id.
 pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
     let id = &new.about.id;
-    if old.grants.block_untooled && !new.grants.block_untooled {
+    if old.grants.block_untooled > new.grants.block_untooled {
         out.push(Widening::Untooled { app: id.clone() });
     }
     if old.grants.custom_only && !new.grants.custom_only {
@@ -955,7 +955,7 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
                 continue;
             }
         }
-        if !new.grants.block_untooled || caught(t, was.item, now, &after, &connect) {
+        if !new.grants.block_untooled.blocks_all() || caught(t, was.item, now, &after, &connect) {
             out.push(Widening::ToolEscape {
                 app: id.clone(),
                 tool: (*t).to_owned(),

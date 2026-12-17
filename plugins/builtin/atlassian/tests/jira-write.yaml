@@ -30,7 +30,7 @@
 - name: "negative edit_issue: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "add_issue_comment: summary shows the issue and the comment text"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -45,7 +45,7 @@
 - name: "negative add_issue_comment: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/comment" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "transition_issue: summary shows the issue and the transition id"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -60,7 +60,7 @@
 - name: "negative transition_issue: DELETE selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/transitions" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 # Jira drops a format suffix from the end of an address (checked on Jira Data Center, whose
 # framework Jira Cloud shares): one a tool would take without it is refused (`refuse_format_suffix`).
 - name: "refused format suffix: an issue created at issue.json selects no tool"

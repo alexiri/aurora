@@ -1099,7 +1099,9 @@ impl PolicyHandler {
                     {
                         "This address could be a git operation or another of the app's tools, so it is refused. No rule can allow it.".to_owned()
                     } else {
-                        "This app only allows the operations in its tool list, and this request matches none of them. No rule can allow it.".to_owned()
+                        format!(
+                            "This app only allows the operations in its tool list, and this {method} request matches none of them. No rule can allow it."
+                        )
                     },
                 )
                 .with_details(json!({

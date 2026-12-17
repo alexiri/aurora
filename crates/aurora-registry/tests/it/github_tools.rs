@@ -42,7 +42,7 @@ fn both_github_apps_refuse_requests_no_tool_covers() {
     let m = manifest();
     assert_eq!(m.apps.len(), 2);
     for a in &m.apps {
-        assert!(a.grants.block_untooled, "{}", a.about.id);
+        assert!(a.grants.block_untooled.blocks_all(), "{}", a.about.id);
     }
 }
 

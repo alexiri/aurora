@@ -9,6 +9,8 @@ Use this for "file a bug in project ABC". `$J` is
 `https://api.atlassian.com/ex/jira/<cloudid>/rest/api/3` (`<cloudid>` is the `id` of the site from
 `GET https://api.atlassian.com/oauth/token/accessible-resources`). Send no token, no `-k`. Creating an
 issue is a write: it may wait for approval (see `tools.md`: `create_issue`).
+Jira changes only through the actions listed in `tools.md`; a request that is not one of them and is not a read is refused,
+so tell the person what you cannot do instead of trying another address.
 
 ## 1. Find the project
 

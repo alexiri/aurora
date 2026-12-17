@@ -11,7 +11,7 @@
 - name: "negative list_accessible_sites: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.atlassian.com/oauth/token/accessible-resources" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "get_myself: bearer is injected on the site API prefix"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/myself" }
@@ -22,7 +22,7 @@
 - name: "negative get_myself: DELETE selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/myself" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "list_projects"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/project/search?query=demo" }
@@ -30,7 +30,7 @@
 - name: "negative list_projects: the project search is not the single-project tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/project/search" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "get_project"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/project/DEMO" }
@@ -38,7 +38,7 @@
 - name: "negative get_project: DELETE (project removal) selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/project/DEMO" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "search_issues: JQL in the query string"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/search/jql?jql=project%20%3D%20DEMO%20ORDER%20BY%20created&maxResults=20" }
@@ -50,7 +50,7 @@
     url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/search/jql"
     headers: { content-type: application/json }
     body: '{"jql":"project = DEMO"}'
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "get_issue"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7?fields=summary,status" }
@@ -58,7 +58,7 @@
 - name: "negative get_issue: DELETE (issue removal) selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "list_issue_comments"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/comment" }
@@ -66,7 +66,7 @@
 - name: "negative list_issue_comments: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/comment" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "get_issue_comment"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/comment/10001" }
@@ -74,7 +74,7 @@
 - name: "negative get_issue_comment: DELETE (comment removal) selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/comment/10001" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "list_issue_transitions"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/transitions" }
@@ -82,7 +82,7 @@
 - name: "negative list_issue_transitions: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/transitions" }
-  expect: { app: jira }
+  expect: { app: jira, refused: app_untooled_blocked }
 - name: "negative host: the token is not injected on a host the app does not declare"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://example.atlassian.net/rest/api/3/myself" }

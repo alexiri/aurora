@@ -1,0 +1,116 @@
+# Jira Cloud and Jira Data Center under any grant, a full one included: a request no tool takes is
+# sent only when it is a read (`GET`, `HEAD`, `OPTIONS`); every other method is refused and
+# nothing is sent (`grants.block_untooled: writes`). The method is the request line's. All
+# credentials and answers are fake.
+
+# ---- Jira Cloud ----------------------------------------------------------------------------------
+- name: "cloud: editing a comment is refused, no tool changes a comment"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"rewritten"}]}]}}'
+  expect: { app: jira, no_tool: true, refused: app_untooled_blocked }
+- name: "cloud: deleting a comment is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/comment/10000" }
+  expect: { app: jira, no_tool: true, refused: app_untooled_blocked }
+- name: "cloud: deleting an issue is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7" }
+  expect: { app: jira, no_tool: true, refused: app_untooled_blocked }
+- name: "cloud: the latest version of the API is no way around the tools"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/latest/issue/DEMO-7/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  expect: { app: jira, no_tool: true, refused: app_untooled_blocked }
+- name: "cloud: a matrix parameter on a segment is no way around the tools"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue;x=1/DEMO-7/comment/10000"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  expect: { app: jira, no_tool: true, refused: app_untooled_blocked }
+- name: "cloud: a search sent with POST is refused (the search tool is a GET)"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/search/jql"
+    headers: { content-type: application/json }
+    body: '{"jql":"project = DEMO"}'
+  expect: { app: jira, no_tool: true, refused: app_untooled_blocked }
+- name: "cloud: an assignee change is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/assignee"
+    headers: { content-type: application/json }
+    body: '{"accountId":"5b10ac8d82e05b22cc7d4ef5"}'
+  expect: { app: jira, no_tool: true, refused: app_untooled_blocked }
+- name: "cloud: a read no tool takes is not refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/watchers" }
+  expect: { app: jira, no_tool: true }
+- name: "cloud: a tooled change is still passed"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://api.atlassian.com/ex/jira/site-fixture-1/rest/api/3/issue/DEMO-7/comment"
+    headers: { content-type: application/json }
+    body: '{"body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Deployed."}]}]}}'
+  expect: { app: jira, tool: add_issue_comment }
+
+# ---- Jira Data Center ---------------------------------------------------------------------------
+- name: "dc: an assignee change is refused, no tool takes it"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/assignee"
+    headers: { content-type: application/json }
+    body: '{"name":"alice"}'
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "dc: removing a watcher is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: DELETE, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/watchers?username=alice" }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "dc: a search sent with POST is refused (the search tool is a GET)"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/search"
+    headers: { content-type: application/json }
+    body: '{"jql":"project = DEMO"}'
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "dc: an issue link created through the API is refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issueLink"
+    headers: { content-type: application/json }
+    body: '{"type":{"name":"Relates"},"inwardIssue":{"key":"DEMO-1"},"outwardIssue":{"key":"DEMO-2"}}'
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "dc: a module Jira Data Center adds (Agile, a board) is refused for a change"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/agile/1.0/sprint"
+    headers: { content-type: application/json }
+    body: '{"name":"s"}'
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
+- name: "dc: a read no tool takes is not refused"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request: { method: GET, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/watchers" }
+  expect: { app: jira-dc, no_tool: true }
+- name: "dc: a tooled change is still passed"
+  connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: POST
+    url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment"
+    headers: { content-type: application/json }
+    body: '{"body":"Deployed."}'
+  expect: { app: jira-dc, tool: add_issue_comment }

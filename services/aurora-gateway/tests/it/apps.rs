@@ -2336,7 +2336,10 @@ async fn grafana_full_grant_blocks_untooled_proxy_requests() {
     );
     let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
         .unwrap();
-    assert!(m.apps[0].grants.block_untooled, "grafana blocks untooled");
+    assert!(
+        m.apps[0].grants.block_untooled.blocks_all(),
+        "grafana blocks untooled"
+    );
     // The agent files are digested from the stored archive; the gateway never reads them.
     m.apps[0].agent = None;
     let p = aurora_registry::snapshot::ActivePackage {
@@ -4006,4 +4009,109 @@ async fn refresh_targets_the_registrations_base_path() {
             "https://desk.acme.test/jira/oauth/token".to_owned()
         )]
     );
+}
+
+/// The shipped atlassian package, compiled as the API does, with the Jira Cloud host moved to the
+/// loopback test host (the tests' upstream is an echo that prints what it received).
+fn atlassian_snapshot_on_localhost() -> Value {
+    let path = format!(
+        "{}/../../plugins/builtin/atlassian/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
+        .unwrap();
+    for a in &mut m.apps {
+        a.agent = None;
+    }
+    let p = aurora_registry::snapshot::ActivePackage {
+        manifest: m,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
+    let text = String::from_utf8(compiled.json).unwrap();
+    serde_json::from_str(&text.replace("api.atlassian.com", "localhost")).unwrap()
+}
+
+fn untooled_refused(r: &Reply, what: &str) {
+    assert_eq!(r.status, 403, "{what}: {}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(
+        v["error"]["details"]["reason"], "app_untooled_blocked",
+        "{what}: {}",
+        r.body
+    );
+    assert!(!r.body.contains("JIRACLOUDTOKEN"), "{what}: {}", r.body);
+}
+
+/// (FIX-382, SEC-210) The real Jira Cloud package under a `full` grant, through the real gateway:
+/// another account's comment cannot be edited or deleted, nothing is sent; an untooled read is.
+#[tokio::test]
+async fn jira_cloud_full_grant_refuses_untooled_changes_and_sends_untooled_reads() {
+    let snap = atlassian_snapshot_on_localhost();
+    let (env, ..) = start(
+        snap,
+        &[("j1", r#"{"access_token":"JIRACLOUDTOKEN"}"#)],
+        move |w| granted(conn(w, "jira", "j1", None))(w),
+    )
+    .await;
+    let c = "/ex/jira/site-1/rest/api/3/issue/DEMO-1/comment/10000";
+    for (method, p) in [
+        ("PUT", c),
+        ("DELETE", c),
+        ("DELETE", "/ex/jira/site-1/rest/api/3/issue/DEMO-1"),
+        (
+            "PUT",
+            "/ex/jira/site-1/rest/api/latest/issue/DEMO-1/comment/10000",
+        ),
+        ("POST", "/ex/jira/site-1/rest/api/3/issue/bulkfetch"),
+    ] {
+        let r = send_host(&env, method, "localhost", p).await;
+        untooled_refused(&r, &format!("{method} {p}"));
+    }
+    // A tooled read and an untooled read are sent with the token.
+    for p in [
+        "/ex/jira/site-1/rest/api/3/issue/DEMO-1/comment/10000",
+        "/ex/jira/site-1/rest/api/3/issue/DEMO-1/watchers",
+    ] {
+        let r = get_host(&env, "localhost", p).await;
+        assert_eq!(r.status, 200, "{p}: {}", r.body);
+        assert!(has_token(&r, "JIRACLOUDTOKEN"), "{p}: {}", r.body);
+    }
+}
+
+/// (FIX-382, SEC-210) A `;` parameter on a dot segment: a servlet container drops it before it
+/// resolves `..`, so `/rest/..;/secure/X.jspa` would reach a page outside the REST API with the
+/// agent's token. Refused for every method and nothing is sent.
+#[tokio::test]
+async fn a_dot_segment_with_a_parameter_is_refused_and_nothing_is_sent() {
+    let snap = atlassian_snapshot_on_localhost();
+    let (env, ..) = start(
+        snap,
+        &[("j1", r#"{"access_token":"JIRACLOUDTOKEN"}"#)],
+        move |w| granted(conn(w, "jira", "j1", None))(w),
+    )
+    .await;
+    for p in [
+        "/ex/jira/site-1/rest/api/3/..;/secure/WorkflowUIDispatcher.jspa",
+        "/ex/jira/site-1/rest/api/3/..;x=1/secure/x",
+        "/ex/jira/site-1/rest/api/3/%2e%2e;/secure/x",
+        "/ex/jira/site-1/rest/api/3/..%3B/secure/x",
+    ] {
+        for method in ["GET", "POST"] {
+            let r = send_host(&env, method, "localhost", p).await;
+            assert_ne!(r.status, 200, "{method} {p}: {}", r.body);
+            assert!(
+                !r.body.contains("JIRACLOUDTOKEN"),
+                "{method} {p}: {}",
+                r.body
+            );
+            assert!(
+                !r.body.contains("authorization"),
+                "{method} {p}: {}",
+                r.body
+            );
+        }
+    }
 }

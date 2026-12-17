@@ -9494,10 +9494,15 @@ export interface components {
         /**
          * @description (phase 4, P4-GRANTS, D-123, C-410) The app's manifest restrictions, so clients can explain
          *     them: `custom_only` (no `full` grants) and `block_untooled` (requests matching no catalogue
-         *     tool are blocked). Both `false` for an app without `grants`.
+         *     tool are blocked). Both `false` for an app without `grants`. (FIX-382, C-1283)
+         *     `block_untooled_writes`: only the requests that match no tool and are not reads
+         *     (`GET`, `HEAD`, `OPTIONS`) are blocked; a `full` grant still allows untooled reads. It is
+         *     `false` when `block_untooled` is `true`.
          */
         AppRestrictions: {
             block_untooled: boolean;
+            /** @description Absent (not `false`) when the app does not set `writes`, so older clients see the shape they know. */
+            block_untooled_writes?: boolean;
             custom_only: boolean;
         };
         /** @description (P6-GL2-4C, C-1259) A role of an app (09 §3.4): a named set of tools, narrowest first. */

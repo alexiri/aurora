@@ -110,7 +110,11 @@ const GITHUB_NEW_WRITES: &[&str] = &[
 fn github_2_9_0_blocks_untooled_requests_and_reports_only_new_tools_over_2_8_0() {
     check_github("2.8.0");
     let new = read(GITHUB_2_9_0);
-    assert!(new.apps.iter().all(|a| a.grants.block_untooled));
+    assert!(
+        new.apps
+            .iter()
+            .all(|a| a.grants.block_untooled.blocks_all())
+    );
     // `full` stays a grant: it means every tool.
     assert!(new.apps.iter().all(|a| !a.grants.custom_only));
     let old = read("tests/fixtures/previous/github-2.8.0.yaml");
@@ -419,7 +423,7 @@ fn atlassian_1_9_0_refuses_format_suffixes_and_widens_nothing_of_1_8_0() {
             new.apps
                 .iter()
                 .find(|a| a.about.id == app)
-                .is_some_and(|a| !a.grants.block_untooled),
+                .is_some_and(|a| !a.grants.block_untooled.blocks_all()),
             "{app} must not block untooled requests"
         );
     }
@@ -677,7 +681,12 @@ fn atlassian_1_13_0_changes_only_jira_cards_of_1_12_0() {
 /// `comment` and `me` of each tool and the cards' `current` of each; nothing else is widened.
 #[test]
 fn atlassian_1_14_0_adds_own_comment_edit_and_delete_and_widens_nothing_else_of_1_13_0() {
-    let w = check_upgrade("atlassian", "1.13.0");
+    let w = check_upgrade_to(
+        "atlassian",
+        "1.13.0",
+        "1.14.0",
+        "tests/fixtures/previous/atlassian-1.14.0.yaml",
+    );
     let write = |tool: &str| aurora_registry::diff::Widening::NewTool {
         app: "jira-dc".to_owned(),
         tool: tool.to_owned(),
@@ -719,7 +728,7 @@ fn atlassian_1_14_0_adds_own_comment_edit_and_delete_and_widens_nothing_else_of_
     // Cloud Jira and Confluence are unchanged, but that the issue edit and the transition of both
     // Jira apps refuse `update.comment` entries other than `add`: the only difference, a tightening.
     let old = read("tests/fixtures/previous/atlassian-1.13.0.yaml");
-    let new = read("../../plugins/builtin/atlassian/plugin.yaml");
+    let new = read("tests/fixtures/previous/atlassian-1.14.0.yaml");
     for (o, n) in old.apps.iter().zip(&new.apps) {
         let app = &o.about.id;
         if app == "jira-dc" {
@@ -769,6 +778,43 @@ fn atlassian_1_14_0_adds_own_comment_edit_and_delete_and_widens_nothing_else_of_
         n.conditions.keys().map(String::as_str).collect::<Vec<_>>(),
         ["delete_issue_comment", "edit_issue_comment"]
     );
+}
+
+/// (FIX-382, D-602, C-1283) Atlassian 1.15.0 sets `grants.block_untooled: writes` on both Jira apps and
+/// changes nothing else: no tool, route, card or body check, Confluence untouched. A tightening only, so the upgrade widens nothing.
+#[test]
+fn atlassian_1_15_0_blocks_untooled_jira_writes_and_widens_nothing_of_1_14_0() {
+    use aurora_registry::manifest::BlockUntooled;
+    let w = check_upgrade("atlassian", "1.14.0");
+    assert_eq!(w, [], "a tightening: {w:?}");
+    let old = read("tests/fixtures/previous/atlassian-1.14.0.yaml");
+    let new = read("../../plugins/builtin/atlassian/plugin.yaml");
+    assert_eq!(
+        new.package.min_core, "0.3.1",
+        "a 0.3.0 core refuses `writes`"
+    );
+    for (o, n) in old.apps.iter().zip(&new.apps) {
+        let app = &o.about.id;
+        assert_eq!(app, &n.about.id);
+        let jira = app.starts_with("jira");
+        assert_eq!(o.grants.block_untooled, BlockUntooled::No, "{app}: was off");
+        assert_eq!(
+            n.grants.block_untooled,
+            if jira {
+                BlockUntooled::Writes
+            } else {
+                BlockUntooled::No
+            },
+            "{app}"
+        );
+        let mut n = n.clone();
+        n.grants.block_untooled = BlockUntooled::No;
+        assert_eq!(
+            format!("{o:?}"),
+            format!("{n:?}"),
+            "{app}: unchanged by 1.15.0 but for what is named"
+        );
+    }
 }
 
 /// (FIX-366, D-586) Each app with web pages says in its notes where an item's link comes from.
@@ -1119,7 +1165,11 @@ fn microsoft_365_1_8_0_is_tools_only_and_replaces_1_7_0_without_widening() {
     // Later versions supersede 1.8.0; an install still on 1.7.0 takes the shipped one the same way.
     check("microsoft-365", "1.7.0");
     let new = read("../../plugins/builtin/microsoft-365/plugin.yaml");
-    assert!(new.apps.iter().all(|a| a.grants.block_untooled));
+    assert!(
+        new.apps
+            .iter()
+            .all(|a| a.grants.block_untooled.blocks_all())
+    );
     // `full` stays a grant: it means every tool.
     assert!(new.apps.iter().all(|a| !a.grants.custom_only));
 }
@@ -1146,7 +1196,11 @@ fn gitlab_1_12_0_shows_whole_writes_and_replaces_1_11_0_without_widening() {
 fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening() {
     adds_only_git_lfs("1.13.0");
     let new = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
-    assert!(new.apps.iter().all(|a| a.grants.block_untooled));
+    assert!(
+        new.apps
+            .iter()
+            .all(|a| a.grants.block_untooled.blocks_all())
+    );
     // `full` stays a grant: it means every tool.
     assert!(new.apps.iter().all(|a| !a.grants.custom_only));
 }

@@ -11,6 +11,9 @@ it may wait for approval (see `tools.md`: `create_issue`, `add_issue_comment`). 
 `<address>/rest/api/2/...`, with the address shown with the account in `app.md`, also works, without
 `aurora-agent`'s conveniences.)
 
+Jira changes only through the actions listed in `tools.md`; a request that is not one of them and is not a read is refused,
+so tell the person what you cannot do instead of trying another address.
+
 ## 0. Search first
 
 Look for an existing issue before you file: read `jira-dc-search` and run

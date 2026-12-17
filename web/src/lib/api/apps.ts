@@ -147,6 +147,7 @@ export function appRestrictions(...sources: (HasAppRestrictions | null | undefin
   for (const s of sources) {
     if (s?.app_restrictions?.custom_only === true) out.custom_only = true;
     if (s?.app_restrictions?.block_untooled === true) out.block_untooled = true;
+    if (s?.app_restrictions?.block_untooled_writes === true) out.block_untooled_writes = true;
   }
   return out;
 }

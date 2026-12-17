@@ -35,6 +35,11 @@ pub enum Credential {
         /// which this connection wins and that matches no catalogue tool is blocked.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         block_untooled: bool,
+        /// (FIX-382, D-602, C-1283) The app's manifest says `grants.block_untooled: writes`: a
+        /// request on which this connection wins, that matches no catalogue tool and whose method
+        /// is not `GET`, `HEAD` or `OPTIONS` is blocked. Untooled reads follow the grant.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        block_untooled_writes: bool,
         /// (FIX-133, D-240) The connection is `access = read`: only read tools pass; a write
         /// tool or a request that matches no catalogue tool is blocked before any rule.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -174,6 +179,31 @@ impl RequestFacts {
             crate::git::classify(&self.path, self.query.as_deref())
         } else {
             None
+        }
+    }
+}
+
+/// (FIX-382, C-1283) Exactly `GET`, `HEAD` and `OPTIONS`: the methods `grants.block_untooled:
+/// writes` lets through. Anything else (a lower-case spelling, an unknown method) counts as a write.
+#[must_use]
+pub fn is_safe_method(method: &str) -> bool {
+    matches!(method, "GET" | "HEAD" | "OPTIONS")
+}
+
+#[cfg(test)]
+mod safe_method_tests {
+    use super::is_safe_method;
+
+    #[test]
+    fn only_the_three_upper_case_methods_are_safe() {
+        for m in ["GET", "HEAD", "OPTIONS"] {
+            assert!(is_safe_method(m), "{m}");
+        }
+        for m in [
+            "get", "Get", "head", "options", "POST", "PUT", "PATCH", "DELETE", "TRACE", "CONNECT",
+            "PROPFIND", "", "GET ",
+        ] {
+            assert!(!is_safe_method(m), "{m:?}");
         }
     }
 }

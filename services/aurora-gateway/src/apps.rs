@@ -52,6 +52,8 @@ pub struct ConnCand {
     /// both `false` until then, which only matters for lanes that never evaluate policy).
     pub custom_only: bool,
     pub block_untooled: bool,
+    /// (FIX-382, C-1283) The app says `grants.block_untooled: writes`.
+    pub block_untooled_writes: bool,
     /// (FIX-133, D-240) `access = read`: only the app's read tools pass through this connection.
     pub read_only: bool,
     /// (FIX-136, D-241) The scopes the connection has; empty = unknown (a tool's scope
@@ -102,6 +104,7 @@ impl ConnCand {
             reauth_required: r.status == "reauth_required",
             custom_only: false,
             block_untooled: false,
+            block_untooled_writes: false,
             // Fail closed: anything but the known `write` reads as read-only.
             read_only: r.access != "write",
             scopes: r.scopes,
@@ -112,11 +115,16 @@ impl ConnCand {
     /// the snapshot is `custom_only` with `block_untooled`: no manifest says otherwise, and
     /// "no restrictions" is never the reading of a missing app.
     pub fn with_app_restrictions(mut self, app: Option<&AppEntry>) -> Self {
-        let (custom_only, block_untooled) = app.map_or((true, true), |a| {
-            (a.grants.custom_only, a.grants.block_untooled)
+        let (custom_only, block_untooled, writes) = app.map_or((true, true, false), |a| {
+            (
+                a.grants.custom_only,
+                a.grants.block_untooled.blocks_all(),
+                a.grants.block_untooled == aurora_registry::manifest::BlockUntooled::Writes,
+            )
         });
         self.custom_only = custom_only;
         self.block_untooled = block_untooled;
+        self.block_untooled_writes = writes;
         self
     }
 
@@ -127,6 +135,7 @@ impl ConnCand {
             scope: self.scope,
             custom_only: self.custom_only,
             block_untooled: self.block_untooled,
+            block_untooled_writes: self.block_untooled_writes,
             read_only: self.read_only,
         }
     }

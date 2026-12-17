@@ -586,6 +586,9 @@ facts of the approved manifest, copied into the snapshot, and apply **below** th
   override it, and it applies under every grant mode and to hand-written rules alike. It
   does not apply at CONNECT time (no credential is injected there) and does not affect
   requests to the same host without that connection as the winning credential.
+  (FIX-382, D-602, C-1283) With `block_untooled: writes` the same block applies only when the request line's
+  method is not `GET`, `HEAD` or `OPTIONS`; an untooled read is decided as without the flag (a `full` grant
+  allows it). The credential carries it as `block_untooled_writes`.
   (phase 6, P6-GITLAB2, D-572, D-573) An app with **fallback tools** (`09 §3.4`) leaves
   few requests with no tool on its API host: what is neither a named route, nor a fallback's, nor refused by
   name (`refuse.paths`) does not exist there. The flag stays set (the app's web pages and other hosts are still

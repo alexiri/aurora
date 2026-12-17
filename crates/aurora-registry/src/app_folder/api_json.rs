@@ -31,7 +31,13 @@ struct Doc {
     skills: Vec<SkillOut>,
     /// Kept one release so an older `aurora-agent` parses the file; always `[]` (C-1135).
     recipes: Vec<()>,
+    /// What a request that matches no operation meets, per account; for an app with
+    /// `block_untooled: writes` this is the answer for a change (`POST` and the like).
     untooled: BTreeMap<String, &'static str>,
+    /// (FIX-382) Only for an app that blocks untooled changes but not reads: the answer for a
+    /// `GET`, `HEAD` or `OPTIONS`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    untooled_reads: Option<BTreeMap<String, &'static str>>,
     /// (P6-GL2-5, `24 §3.5`) For an app whose tools have route ids: what a request that no named
     /// route describes would meet, per fallback tool and account (`blocked` = switched off,
     /// `approval` = held every time). Absent for any other app.
@@ -607,8 +613,18 @@ pub(super) fn render(
         accounts
             .iter()
             .zip(&letters)
-            .map(|(a, l)| (l.clone(), untooled_access(app, &a.access))),
+            .map(|(a, l)| (l.clone(), untooled_access(app, &a.access, "POST"))),
     );
+    // (FIX-382) Only for `block_untooled: writes`: what a read that matches no operation meets.
+    let untooled_reads = (app.grants.block_untooled == crate::manifest::BlockUntooled::Writes)
+        .then(|| {
+            access_map(
+                accounts
+                    .iter()
+                    .zip(&letters)
+                    .map(|(a, l)| (l.clone(), untooled_access(app, &a.access, "GET"))),
+            )
+        });
     let routed = uses_route_ids(app);
     let mut ops: Vec<OpOut> = Vec::new();
     let mut mapped: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -629,7 +645,13 @@ pub(super) fn render(
         }
         let access = match &tool {
             Some(t) => access_of(t),
-            None => untooled.clone(),
+            // An operation no tool covers: the answer for its own method.
+            None => access_map(
+                accounts
+                    .iter()
+                    .zip(&letters)
+                    .map(|(a, l)| (l.clone(), untooled_access(app, &a.access, &op.method))),
+            ),
         };
         ops.push(OpOut {
             id: inline(&op.id, 64),
@@ -808,6 +830,7 @@ pub(super) fn render(
         },
         recipes,
         untooled,
+        untooled_reads,
         fallbacks,
         truncated: false,
     };

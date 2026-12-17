@@ -158,11 +158,12 @@ pub fn tool_access(grant: &GrantAccess, tool_id: &str, lost: bool) -> Access {
     }
 }
 
-/// Access to a request that matches no catalogue operation: `allowed` only for a `full` grant of an
-/// app without `grants.block_untooled`.
+/// Access to a request of `method` that matches no catalogue operation: `allowed` only for a
+/// `full` grant of an app whose `grants.block_untooled` does not block that method (`writes`
+/// blocks every method but `GET`, `HEAD` and `OPTIONS`).
 #[must_use]
-pub fn untooled_access(app: &AppEntry, grant: &GrantAccess) -> Access {
-    if matches!(grant, GrantAccess::Full) && !app.grants.block_untooled {
+pub fn untooled_access(app: &AppEntry, grant: &GrantAccess, method: &str) -> Access {
+    if matches!(grant, GrantAccess::Full) && !app.grants.block_untooled.blocks_method(method) {
         Access::Allowed
     } else {
         Access::Blocked
@@ -514,15 +515,31 @@ fn tools_md(app: &AppEntry, lost_hosts: &[&HostEntry], accounts: &[AppAccount]) 
         }
     }
     o.push_str("\n## Requests that match no operation above\n");
-    let states: Vec<Access> = accounts
-        .iter()
-        .map(|a| untooled_access(app, &a.access))
-        .collect();
-    match access_cell(&states) {
-        Some(c) => {
-            let _ = writeln!(o, "[{c}]");
+    let states_for = |method: &str| -> Vec<Access> {
+        accounts
+            .iter()
+            .map(|a| untooled_access(app, &a.access, method))
+            .collect()
+    };
+    if app.grants.block_untooled == crate::manifest::BlockUntooled::Writes {
+        // (FIX-382) Reads and changes differ: say both.
+        match (
+            access_cell(&states_for("GET")),
+            access_cell(&states_for("POST")),
+        ) {
+            (Some(r), Some(w)) => {
+                let _ = writeln!(o, "Reads (`GET`, `HEAD`, `OPTIONS`): [{r}]");
+                let _ = writeln!(o, "Changes (any other method): [{w}]");
+            }
+            _ => o.push_str("No account is granted.\n"),
         }
-        None => o.push_str("No account is granted.\n"),
+    } else {
+        match access_cell(&states_for("GET")) {
+            Some(c) => {
+                let _ = writeln!(o, "[{c}]");
+            }
+            None => o.push_str("No account is granted.\n"),
+        }
     }
     o
 }

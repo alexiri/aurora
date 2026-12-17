@@ -306,7 +306,7 @@ pub async fn list_secret_grants(
 /// manifest to say otherwise, the restrictive reading is the safe one.
 pub const ABSENT_APP: aurora_registry::manifest::Grants = aurora_registry::manifest::Grants {
     custom_only: true,
-    block_untooled: true,
+    block_untooled: aurora_registry::manifest::BlockUntooled::All,
     refuse_format_suffix: true,
     refuse_matrix_params: true,
 };

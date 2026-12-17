@@ -281,7 +281,9 @@ fn connection_credential(
         app_id: c.app_id.clone(),
         scope: level,
         custom_only: restrictions.custom_only,
-        block_untooled: restrictions.block_untooled,
+        block_untooled: restrictions.block_untooled.blocks_all(),
+        block_untooled_writes: restrictions.block_untooled
+            == aurora_registry::manifest::BlockUntooled::Writes,
         read_only: c.access != "write",
     };
     (cred, level)

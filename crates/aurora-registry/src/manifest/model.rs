@@ -1118,6 +1118,85 @@ pub struct Role {
     pub tools: Vec<String>,
 }
 
+/// (FIX-382, D-602, C-1283) The values of `grants.block_untooled`, ordered from the loosest to the
+/// strictest. The YAML/JSON form of `No` and `All` stays the boolean the field always was.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BlockUntooled {
+    /// `false`: a request that matches no tool follows the grant (`full` allows it).
+    #[default]
+    No,
+    /// `writes`: such a request whose method is not `GET`, `HEAD` or `OPTIONS` is blocked under
+    /// every grant; a read keeps the rule of `No`.
+    Writes,
+    /// `true`: every such request is blocked.
+    All,
+}
+
+impl BlockUntooled {
+    /// Every request that matches no tool is blocked.
+    #[must_use]
+    pub fn blocks_all(self) -> bool {
+        self == Self::All
+    }
+
+    /// Any untooled request is blocked (`writes` or `true`).
+    #[must_use]
+    pub fn is_set(self) -> bool {
+        self != Self::No
+    }
+
+    /// An untooled request of this method is blocked by the flag, whatever the grant. The method
+    /// is the request line's, compared exactly in upper case; anything but a safe method counts as a
+    /// write.
+    #[must_use]
+    pub fn blocks_method(self, method: &str) -> bool {
+        match self {
+            Self::No => false,
+            Self::All => true,
+            Self::Writes => !aurora_policy::facts::is_safe_method(method),
+        }
+    }
+}
+
+impl Serialize for BlockUntooled {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::No => s.serialize_bool(false),
+            Self::All => s.serialize_bool(true),
+            Self::Writes => s.serialize_str("writes"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for BlockUntooled {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = BlockUntooled;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("`grants.block_untooled` is `true`, `false` or `writes`")
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(if v {
+                    BlockUntooled::All
+                } else {
+                    BlockUntooled::No
+                })
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                if v == "writes" {
+                    Ok(BlockUntooled::Writes)
+                } else {
+                    Err(E::custom(format!(
+                        "`grants.block_untooled` is `true`, `false` or `writes`, not `{v}`"
+                    )))
+                }
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
 /// `apps[].grants` (phase 4, P4-GRANTS, D-123, SEC-67): restrictions that only tighten.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1125,9 +1204,12 @@ pub struct Grants {
     /// `full` grants are refused for the app; the evaluator never lets a toolless target allow it.
     #[serde(default)]
     pub custom_only: bool,
-    /// A request on the app's winning connection that matches no catalogue tool is blocked.
+    /// A request on the app's winning connection that matches no catalogue tool is blocked:
+    /// `true` every such request, `writes` (FIX-382, C-1283) only one whose method is not `GET`,
+    /// `HEAD` or `OPTIONS`, `false` none (the default). A gateway that does not know `writes`
+    /// refuses the snapshot.
     #[serde(default)]
-    pub block_untooled: bool,
+    pub block_untooled: BlockUntooled,
     /// (FIX-346) The app's server drops a format suffix from the end of an address
     /// (`…/merge.json` acts on `…/merge`): an address a tool would take without one is refused,
     /// whatever credential wins. Absent = no (and no change to the package's snapshot hash). A
