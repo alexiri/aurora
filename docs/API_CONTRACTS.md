@@ -5044,6 +5044,20 @@ not know a key refuses the package (`min_core`).
   nothing. Connectors that do not know `receipt` ignore it and post as before. Jira DC uses it (D-601): an issue
   assigned to the presence's account with status category `new` is moved through a transition to an
   `indeterminate` status that asks for no fields; anything else, or any failure, posts the comment as before.
+- C-1283 **`grants.block_untooled: writes`** (FIX-382, D-602, SEC-210; `09 §grants`). An app's `grants.block_untooled`
+  is `false` (default), `true` (every request that matches no tool is refused under every grant) or `writes` (an
+  untooled request with a method other than GET, HEAD or OPTIONS is refused under every grant; untooled reads are
+  allowed under `full` only, as with `false`). The refusal is `403 app_untooled_blocked`. `writes` does not satisfy
+  `fallback_needs_block_untooled`. A core older than 0.3.1 refuses a package that uses it. Jira Cloud and Jira DC
+  (Atlassian 1.15.0) use it.
+- C-1284 **A held git push talks on the sideband** (FIX-384, D-603, SEC-211; `09 §3.4`). For a `POST
+  …/git-receive-pack` that the gateway holds for approval, when the client's capabilities include `side-band-64k`
+  or `side-band`: `200`, `content-type: application/x-git-receive-pack-result`, band-2 progress lines from Aurora
+  (waiting, then a keep-alive every 30 s). On approval upstream's 2xx body follows unchanged; any other outcome
+  (denied, expired, parked, upstream non-2xx, gateway shutdown) is one band-3 line with the refusal's human message,
+  then the end. Refusals decided before the hold on such a request are answered the same way (or `text/plain` if
+  git prints that; see the brief). Without a sideband, and for every other request, nothing changes. The request
+  log and audit carry the real decision.
 
 ## Shared schemas
 
