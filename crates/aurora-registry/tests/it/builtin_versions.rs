@@ -863,7 +863,7 @@ fn web_link_notes_bump_ten_packages_and_widen_nothing() {
 fn gitlab_2_0_0_converts_from_1_20_0() {
     let old = read("tests/fixtures/previous/gitlab-1.20.0.yaml");
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
-    // 2.0.1 (FIX-361), 2.0.2 (FIX-362) and 2.0.3 (FIX-366) change only skill files, the
+    // 2.0.1 (FIX-361), 2.0.2 (FIX-362), 2.0.3 (FIX-366), 2.0.4 (FIX-383) and 2.0.5 (FIX-384) change only skill files, the
     // operations index and the notes: the same tools, routes and roles as 2.0.0.
     // The shipped package, whatever its patch release; a new major needs a new look here.
     assert!(
@@ -1330,7 +1330,7 @@ fn github_3_0_0_converts_from_2_9_0() {
     let old = read(GITHUB_2_9_0);
     let new = read("../../plugins/builtin/github/plugin.yaml");
     assert_eq!(old.package.version, "2.9.0");
-    // 3.0.1 (FIX-362) changes only the operations index, 3.0.2 (FIX-366) only the notes.
+    // 3.0.1 (FIX-362) changes only the operations index, 3.0.2 (FIX-366) only the notes, 3.0.3 (FIX-384) only a skill.
     assert!(
         new.package.version.starts_with("3."),
         "{}",

@@ -1158,6 +1158,12 @@ for push.
   lists every ref or none is cut, as `CARD_COMMIT_ACTIONS_MAX` works. An allowed push of many refs that is not
   held goes through. (A list that is not read for certain is not counted: it is the stricter route, whose card says it
   could not be read.)
+- **A held push says so on the sideband** (FIX-384, C-1284). A push whose first command lists `side-band-64k` or
+  `side-band` (git always does) is answered while it is held: git prints that the push is waiting for a person,
+  that nothing has been sent, a line every 30 s, and then upstream's own answer once approved, or the reason it
+  ended (denied, nobody answered in time, upstream refused with its status). A refusal before the hold (a
+  block, `push_too_many_refs`) is printed by git the same way. A list the gateway cannot read, and a client
+  without a sideband, get the plain 403 as before. The wording is in `06 §Approval holds`.
 - **The card source `push_updates`** (`approvals.<route id>.fields`, `{ label: Branches and tags, source:
   push_updates }`): one line per command in the list's order, "created `<name>`", "updated `<name>`",
   "deleted `<name>`" or, for a tag that is updated, "moved `<name>` to another commit" (the name written out, `whole`: any character that could mislead is written as an

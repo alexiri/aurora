@@ -192,6 +192,8 @@ impl Default for Opts {
 }
 
 pub(crate) struct Env {
+    /// The proxy itself, for the few settings tests change.
+    pub gateway: Arc<Proxy>,
     pub w: World,
     pub proxy: SocketAddr,
     pub up: SocketAddr,
@@ -408,8 +410,9 @@ pub(crate) async fn start(pool: sqlx::PgPool, o: Opts) -> Env {
         egress_proxy: None,
     })
     .unwrap();
-    tokio::spawn(p.run(pl, std::future::pending()));
+    tokio::spawn(p.clone().run(pl, std::future::pending()));
     Env {
+        gateway: p,
         w,
         proxy,
         up,

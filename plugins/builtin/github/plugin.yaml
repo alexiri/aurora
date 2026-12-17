@@ -1,6 +1,6 @@
 package:
   id: github
-  version: 3.0.2
+  version: 3.0.3
   contract: 1
   min_core: 0.1.0
   publisher: aurora
