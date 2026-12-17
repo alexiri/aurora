@@ -1646,6 +1646,7 @@ printed in `tools.md`.
 grants:
   custom_only: true      # default false: `full` grants are not offered and are refused for this app
   block_untooled: true   # default false: a request that matches no catalogue tool is blocked under every grant
+  # block_untooled: writes   # (FIX-382, C-1283) only an untooled request that is not GET, HEAD or OPTIONS is blocked
 ```
 Optional, per app; **absent = both `false` = today's behaviour**, so no existing package
 must change. For apps whose credential is far broader than their catalogue (Indico's
@@ -1668,7 +1669,19 @@ must change. For apps whose credential is far broader than their catalogue (Indi
   no hand-written rule can allow it. With `custom_only` it is implied; the flag matters
   for packages that keep `full` available but want it to cover
   *catalogued* tools only (a `full` grant then means "every tool the catalogue names,
-  including future ones", never "anything the token can do"). Built-in `gitlab` sets it (1.14.0,
+  including future ones", never "anything the token can do").
+  (FIX-382, D-602, C-1283) **`block_untooled: writes`** is the middle value (`false` | `writes` | `true`; the
+  booleans stay booleans): an untooled request whose **method is not `GET`, `HEAD` or `OPTIONS`** is blocked
+  under every grant, before any rule, with the same `app_untooled_blocked`; an untooled **read** keeps the rule
+  of `false` (a `full` grant allows it; a custom grant does not). The method is the request line's, never a
+  header (the gateway refuses `X-HTTP-Method-Override` and `_method` on every request). A manifest that
+  sets `writes` is refused by a core older than 0.3.1 (a snapshot with a string there does not load), and
+  `writes` does not satisfy `fallback_needs_block_untooled` or `custom_only_needs_block_untooled`, which keep
+  requiring `true`. Another value is refused by the linter naming `grants.block_untooled`. An upgrade that
+  goes from `true` to `writes`, or `writes` to `false`, is the `untooled` widening of §9. Built-in `atlassian` sets
+  it on `jira` and `jira-dc` (1.15.0): under any grant a Jira agent changes Jira only through the listed
+  tools; another account's comment on Cloud, an assignee, a watcher, a link or a board is refused, and a read
+  under `full` stays. Built-in `gitlab` sets it (1.14.0,
   FIX-341), so no path, a `.json` suffix included, skips a write's card, and so do `github` and
   `github-ghes` (2.9.0, D-565): what no tool names, GitHub's web pages, dumb-HTTP git and `HEAD`
   requests included, is refused under every grant. Built-in `microsoft-365` sets it

@@ -99,7 +99,7 @@ const ALL: [Grant; 4] = [
     Grant::Full,
 ];
 
-fn snapshot(reread: bool) -> Value {
+fn snapshot(reread: bool, block_untooled: Value) -> Value {
     let comment_condition = json!({
         "lookups": {
             "comment": {
@@ -143,7 +143,7 @@ fn snapshot(reread: bool) -> Value {
                      "body_check": {"refuse_body": true}}
                 ]}
             },
-            "grants": {"custom_only": false, "block_untooled": false},
+            "grants": {"custom_only": false, "block_untooled": block_untooled},
             "approvals": {
                 "edit_issue_comment": {"title": "edit your Jira comment", "fields": [
                     {"label": "Issue", "source": "path", "segment": 5},
@@ -258,6 +258,18 @@ async fn start(pool: sqlx::PgPool, grant: Grant, parking: bool) -> Env {
 /// `reread`: a pasted token (`fields` method) with its row in the database, as the gateway
 /// re-reads it when the app answers 401.
 async fn start_with(pool: sqlx::PgPool, grant: Grant, parking: bool, reread: bool) -> Env {
+    start_blocking(pool, grant, parking, reread, json!(false)).await
+}
+
+/// The same, with the app's `grants.block_untooled` as the manifest writes it (`false`, `true` or
+/// `"writes"`).
+async fn start_blocking(
+    pool: sqlx::PgPool,
+    grant: Grant,
+    parking: bool,
+    reread: bool,
+    block_untooled: Value,
+) -> Env {
     let w = World {
         org: Uuid::now_v7(),
         ws: Uuid::now_v7(),
@@ -443,7 +455,7 @@ async fn start_with(pool: sqlx::PgPool, grant: Grant, parking: bool, reread: boo
         });
     }
     let store = SnapshotStore::new();
-    store.install(parse("h1", snapshot(reread)).unwrap());
+    store.install(parse("h1", snapshot(reread, block_untooled)).unwrap());
     let llm = Arc::new(
         aurora_llm::ProviderRegistry::from_config(&LlmSection {
             enabled_providers: vec![],
@@ -927,4 +939,136 @@ async fn a_tool_without_a_condition_is_still_sent_again_with_the_replaced_token(
     let w = env.writes();
     assert_eq!(w.len(), 2, "{w:?}");
     assert_eq!(w[1].authorization.as_deref(), Some("Bearer T0K-replaced"));
+}
+
+// ---- FIX-382 (D-602, C-1283, SEC-210): `grants.block_untooled: writes` ----
+
+/// Requests of the app's host that no tool of the snapshot takes, one per method that changes
+/// something (and a read made with `POST`).
+const UNTOOLED_WRITES: [(&str, &str, Option<&str>); 5] = [
+    (
+        "PUT",
+        "/rest/api/2/issue/TST-1/assignee",
+        Some(r#"{"name":"x"}"#),
+    ),
+    ("DELETE", "/rest/api/2/issue/TST-1/watchers", None),
+    (
+        "POST",
+        "/rest/api/2/search",
+        Some(r#"{"jql":"project = TST"}"#),
+    ),
+    ("PATCH", "/rest/api/2/issue/TST-1", Some(r#"{"x":1}"#)),
+    ("PUT", "/rest/api/2/comment/10000/properties/x", Some("{}")),
+];
+
+fn refused_untooled(r: &Reply) {
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains("app_untooled_blocked"), "{}", r.body);
+}
+
+#[tokio::test]
+async fn writes_refuses_an_untooled_change_under_every_grant_and_sends_nothing() {
+    let db = TestDb::new().await;
+    for grant in ALL {
+        let env = start_blocking(db.pool().clone(), grant, false, false, json!("writes")).await;
+        for (method, path, body) in UNTOOLED_WRITES {
+            let r = send(&env, method, path, body).await;
+            refused_untooled(&r);
+            assert!(
+                r.body.to_lowercase().contains(&method.to_lowercase()),
+                "the refusal names the method: {}",
+                r.body
+            );
+        }
+        assert!(
+            env.app.seen.lock().unwrap().is_empty(),
+            "{grant:?}: nothing reached the app: {:?}",
+            env.app.seen.lock().unwrap()
+        );
+        assert_eq!(env.approvals().await, 0, "{grant:?}: nobody was asked");
+    }
+}
+
+#[tokio::test]
+async fn writes_sends_an_untooled_read_under_full_only() {
+    let db = TestDb::new().await;
+    let env = start_blocking(
+        db.pool().clone(),
+        Grant::Full,
+        false,
+        false,
+        json!("writes"),
+    )
+    .await;
+    for method in ["GET", "HEAD", "OPTIONS"] {
+        let r = send(&env, method, "/rest/api/2/serverInfo", None).await;
+        // (The scripted app answers an address it does not know with 404: it was sent.)
+        assert_ne!(r.status, 403, "{method}: {}", r.body);
+        assert!(!r.body.contains("app_untooled_blocked"), "{}", r.body);
+    }
+    assert_eq!(env.app.seen.lock().unwrap().len(), 3);
+    // Under a grant that is not `full` the untooled read keeps today's rule: no rule allows it.
+    let env = start_blocking(
+        db.pool().clone(),
+        Grant::Custom,
+        false,
+        false,
+        json!("writes"),
+    )
+    .await;
+    let r = send(&env, "GET", "/rest/api/2/serverInfo", None).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(env.app.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn writes_leaves_a_tooled_write_alone() {
+    let db = TestDb::new().await;
+    for grant in ALL {
+        let env = start_blocking(db.pool().clone(), grant, false, false, json!("writes")).await;
+        let env = Arc::new(env);
+        let r = run(&env, grant, "PUT", Some(EDIT)).await;
+        assert_eq!(r.status, 200, "{grant:?}: {}", r.body);
+        assert_eq!(env.writes().len(), 1, "{grant:?}");
+    }
+}
+
+#[tokio::test]
+async fn writes_ignores_a_method_override_header_the_request_line_decides() {
+    // The gateway refuses a method override header on every request, and the method it decides
+    // on is the request line's, so a `POST` that says "GET" is neither sent nor read as a read.
+    let db = TestDb::new().await;
+    let env = start_blocking(
+        db.pool().clone(),
+        Grant::Full,
+        false,
+        false,
+        json!("writes"),
+    )
+    .await;
+    let mut s = crate::common::connect(env.proxy).await;
+    let auth = base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"));
+    let req = format!(
+        "POST http://{up}/rest/api/2/issue/TST-1/assignee HTTP/1.1\r\nHost: {up}\r\nProxy-Authorization: Basic {auth}\r\nX-HTTP-Method-Override: GET\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        up = env.up
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(30), s.read_to_end(&mut out)).await;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    assert!(text.contains("method_override_refused"), "{text}");
+    assert!(env.app.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn true_still_refuses_an_untooled_read_and_false_still_sends_an_untooled_change() {
+    let db = TestDb::new().await;
+    let env = start_blocking(db.pool().clone(), Grant::Full, false, false, json!(true)).await;
+    refused_untooled(&send(&env, "GET", "/rest/api/2/serverInfo", None).await);
+    refused_untooled(&send(&env, "PUT", "/rest/api/2/issue/TST-1/assignee", Some("{}")).await);
+    assert!(env.app.seen.lock().unwrap().is_empty());
+    let env = start_blocking(db.pool().clone(), Grant::Full, false, false, json!(false)).await;
+    let r = send(&env, "PUT", "/rest/api/2/issue/TST-1/assignee", Some("{}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(env.writes().len(), 1);
 }

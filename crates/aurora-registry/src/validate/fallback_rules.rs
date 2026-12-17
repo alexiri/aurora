@@ -216,7 +216,7 @@ pub fn app_rules(app: &App, base: &str, out: &mut Vec<Violation>) {
                 ),
             );
         }
-        if !app.grants.block_untooled {
+        if !app.grants.block_untooled.blocks_all() {
             v(
                 "fallback_needs_block_untooled",
                 format!("{base}/grants/block_untooled"),

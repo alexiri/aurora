@@ -108,7 +108,7 @@ function EditorForm({
   /** (FIX-136) Tools the connection's token cannot serve. */
   unavailable: Tool[];
   appName: string;
-  restrictions: { custom_only: boolean; block_untooled: boolean };
+  restrictions: { custom_only: boolean; block_untooled: boolean; block_untooled_writes?: boolean };
   onClose: () => void;
 }) {
   const put = usePutAgentConnectionGrant(agentId);
@@ -165,6 +165,7 @@ function EditorForm({
         unavailable={unavailable}
         customOnly={customOnly}
         blockUntooled={restrictions.block_untooled}
+        blockUntooledWrites={restrictions.block_untooled_writes}
         value={value}
         onChange={change}
         errors={errors}

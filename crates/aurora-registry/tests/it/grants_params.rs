@@ -60,14 +60,69 @@ fn tools(read: &[&str], write: &[&str]) -> String {
 #[test]
 fn grants_default_false_and_parse() {
     let m = Manifest::parse(&with(&tools(&[DESCRIBE], &[GENERIC])), "0.1.0").unwrap();
-    assert!(!m.apps[0].grants.custom_only && !m.apps[0].grants.block_untooled);
+    assert!(!m.apps[0].grants.custom_only && !m.apps[0].grants.block_untooled.blocks_all());
     let y = with(&format!(
         "    grants: {{ custom_only: true, block_untooled: true }}\n{}",
         tools(&[DESCRIBE], &[GENERIC])
     ));
     let m = Manifest::parse(&y, "0.1.0").unwrap();
-    assert!(m.apps[0].grants.custom_only && m.apps[0].grants.block_untooled);
+    assert!(m.apps[0].grants.custom_only && m.apps[0].grants.block_untooled.blocks_all());
     assert!(codes(&y).is_empty(), "{:?}", violations(&y));
+}
+
+/// (FIX-382, C-1283) `block_untooled` is `false`, `true` or `writes`: each parses, validates and
+/// round-trips (the booleans stay booleans); any other string is refused naming the field.
+#[test]
+fn block_untooled_takes_false_true_or_writes_and_round_trips() {
+    use aurora_registry::manifest::{BlockUntooled, Grants};
+    let t = tools(&[DESCRIBE], &[GENERIC]);
+    for (text, want, json) in [
+        ("false", BlockUntooled::No, serde_json::json!(false)),
+        ("true", BlockUntooled::All, serde_json::json!(true)),
+        ("writes", BlockUntooled::Writes, serde_json::json!("writes")),
+    ] {
+        let y = with(&format!("    grants: {{ block_untooled: {text} }}\n{t}"));
+        let m = Manifest::parse(&y, "0.1.0").unwrap();
+        assert_eq!(m.apps[0].grants.block_untooled, want, "{text}");
+        assert!(codes(&y).is_empty(), "{text}: {:?}", violations(&y));
+        let g: Grants =
+            serde_json::from_value(serde_json::to_value(m.apps[0].grants).unwrap()).unwrap();
+        assert_eq!(g.block_untooled, want);
+        assert_eq!(serde_json::to_value(want).unwrap(), json);
+    }
+    // The default and an absent key are `false`, written as a boolean as before.
+    assert_eq!(
+        serde_json::to_value(Grants::default()).unwrap()["block_untooled"],
+        serde_json::json!(false)
+    );
+    for bad in ["\"all\"", "\"Writes\"", "\"\"", "\"true\"", "\"reads\""] {
+        let y = with(&format!("    grants: {{ block_untooled: {bad} }}\n{t}"));
+        let v = violations(&y);
+        assert_eq!(
+            v.iter().map(|x| x.code).collect::<Vec<_>>(),
+            ["schema"],
+            "{bad}"
+        );
+        assert!(
+            v[0].message.contains("grants.block_untooled"),
+            "{bad}: {}",
+            v[0].message
+        );
+    }
+}
+
+/// An old reader knows only a boolean: the new value is a string it refuses (so a gateway that
+/// predates `writes` fails closed on the snapshot instead of reading it as `false`).
+#[test]
+fn a_boolean_only_reader_refuses_writes() {
+    #[derive(serde::Deserialize, Debug)]
+    #[serde(deny_unknown_fields)]
+    struct OldGrants {
+        #[serde(default, rename = "block_untooled")]
+        _b: bool,
+    }
+    assert!(serde_json::from_str::<OldGrants>(r#"{"block_untooled": "writes"}"#).is_err());
+    assert!(serde_json::from_str::<OldGrants>(r#"{"block_untooled": true}"#).is_ok());
 }
 
 #[test]
@@ -436,7 +491,7 @@ fn old_snapshot_without_grants_parses_as_both_false() {
     let mut j = compile_json(&with(&tools(&[GENERIC], &[])));
     j["apps"][0].as_object_mut().unwrap().remove("grants");
     let s = aurora_registry::index::Snapshot::from_slice(j.to_string().as_bytes()).unwrap();
-    assert!(!s.apps[0].grants.custom_only && !s.apps[0].grants.block_untooled);
+    assert!(!s.apps[0].grants.custom_only && !s.apps[0].grants.block_untooled.blocks_all());
 }
 
 #[test]

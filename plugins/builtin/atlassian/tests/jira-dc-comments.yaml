@@ -308,15 +308,15 @@
 - name: "negative edit_issue_comment: the comment's own address is no edit (Jira answers 404), it selects no tool"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: PUT, url: "https://jira.example.com/rest/api/2/comment/10000", headers: { content-type: application/json }, body: '{"body":"x"}' }
-  expect: { app: jira-dc, no_tool: true }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
 - name: "negative delete_issue_comment: the comment's own address selects no tool"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: DELETE, url: "https://jira.example.com/rest/api/2/comment/10000" }
-  expect: { app: jira-dc, no_tool: true }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
 - name: "negative edit_issue_comment: POST and PATCH on a comment select no tool"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: PATCH, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000", headers: { content-type: application/json }, body: '{"body":"x"}' }
-  expect: { app: jira-dc, no_tool: true }
+  expect: { app: jira-dc, no_tool: true, refused: app_untooled_blocked }
 - name: "dc get_issue_comment: a read of the same address is still a read"
   connection: { instance_host: jira.example.com, instance_app: jira-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: GET, url: "https://jira.example.com/rest/api/2/issue/DEMO-1/comment/10000" }

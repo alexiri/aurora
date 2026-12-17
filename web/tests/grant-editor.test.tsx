@@ -378,6 +378,12 @@ describe("pure rules", () => {
     expect(
       appRestrictions({ app_restrictions: { custom_only: true, block_untooled: false } }, { app_restrictions: { custom_only: false, block_untooled: true } }),
     ).toEqual({ custom_only: true, block_untooled: true });
+    // (C-1283) `writes` is carried only when an app sets it.
+    expect(appRestrictions({ app_restrictions: { custom_only: false, block_untooled: false, block_untooled_writes: true } })).toEqual({
+      custom_only: false,
+      block_untooled: false,
+      block_untooled_writes: true,
+    });
   });
 
   it("appIsCustomOnly reads the real app_restrictions field", () => {

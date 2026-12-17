@@ -48,6 +48,7 @@ export function GrantForm({
   unavailable = [],
   customOnly,
   blockUntooled,
+  blockUntooledWrites = false,
   value,
   onChange,
   errors = { tools: {} },
@@ -64,6 +65,8 @@ export function GrantForm({
   /** The app allows only custom grants (`app_restrictions.custom_only`, or learned from a 422). */
   customOnly: boolean;
   blockUntooled: boolean;
+  /** (C-1283) The app blocks requests outside the tool list that change something: `full` still reads anything the account can. */
+  blockUntooledWrites?: boolean;
   value: GrantValue;
   onChange: (next: GrantValue) => void;
   errors?: GrantErrors;
@@ -124,12 +127,17 @@ export function GrantForm({
             ]}
           />
           {value.mode === "full" ? (
-            <p className="text-xs text-muted">Every tool of the app, including tools added by later updates.</p>
+            <p className="text-xs text-muted">
+              {blockUntooledWrites && !blockUntooled
+                ? "Every tool of the app, including tools added by later updates, and reads of anything else the account can see. It changes things only through the tools."
+                : "Every tool of the app, including tools added by later updates."}
+            </p>
           ) : null}
         </div>
       )}
       {/* An app with fallback tools has two lines for what no named tool covers (Other reads, Other changes): the note is dropped. */}
       {blockUntooled && !tools.some((t) => t.fallback === true) ? <Notice role="status">Requests that are not in the tool list are always blocked.</Notice> : null}
+      {blockUntooledWrites && !blockUntooled && !tools.some((t) => t.fallback === true) ? <Notice role="status">Requests that change something and are not in the tool list are always blocked. Reads outside the list follow the access you give.</Notice> : null}
 
       {effectiveMode === "custom" ? (
         <div className="space-y-4">

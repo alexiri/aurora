@@ -7,7 +7,7 @@
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
     },
-    "version": "0.3.0"
+    "version": "0.3.1"
   },
   "paths": {
     "/v1/access-requests/{id}/dismiss": {
@@ -54497,7 +54497,7 @@
       },
       "AppRestrictions": {
         "type": "object",
-        "description": "(phase 4, P4-GRANTS, D-123, C-410) The app's manifest restrictions, so clients can explain\nthem: `custom_only` (no `full` grants) and `block_untooled` (requests matching no catalogue\ntool are blocked). Both `false` for an app without `grants`.",
+        "description": "(phase 4, P4-GRANTS, D-123, C-410) The app's manifest restrictions, so clients can explain\nthem: `custom_only` (no `full` grants) and `block_untooled` (requests matching no catalogue\ntool are blocked). Both `false` for an app without `grants`. (FIX-382, C-1283)\n`block_untooled_writes`: only the requests that match no tool and are not reads\n(`GET`, `HEAD`, `OPTIONS`) are blocked; a `full` grant still allows untooled reads. It is\n`false` when `block_untooled` is `true`.",
         "required": [
           "custom_only",
           "block_untooled"
@@ -54505,6 +54505,10 @@
         "properties": {
           "block_untooled": {
             "type": "boolean"
+          },
+          "block_untooled_writes": {
+            "type": "boolean",
+            "description": "Absent (not `false`) when the app does not set `writes`, so older clients see the shape they know."
           },
           "custom_only": {
             "type": "boolean"

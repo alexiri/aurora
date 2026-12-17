@@ -2193,7 +2193,11 @@ structure for every level". Members don't see Manage, D-508(e).)
     form has no "Full access" option, shows "This app only supports custom access: choose
     the tools the agent may use" and starts with every tool on *block*; an app with
     `block_untooled` shows the note "Requests that are not in the tool list are always
-    blocked" in the grant and in the effective view; the app catalogue and connection cards
+    blocked" in the grant and in the effective view; (FIX-382, C-1283) an app with
+    `block_untooled: writes` (`app_restrictions.block_untooled_writes`) says instead "Requests that change
+    something and are not in the tool list are always blocked. Reads outside the list follow the access you
+    give", and its "Full access" line says the grant reads anything else the account can see and changes
+    things only through the tools; the app catalogue and connection cards
     carry a "Custom access only" badge; a conversion by an upgrade appears as a notice on the
     affected agent's Access tab ("Access for <app> was converted from full to custom by an
     app update"), and the plugin approval screen shows the "N agent grants will be converted"

@@ -135,6 +135,12 @@ fn fallback_rules() {
         "grants: { block_untooled: true }",
         "grants: { }",
     );
+    // (FIX-382) `writes` lets an untooled read through: it does not satisfy the rule.
+    only(
+        "fallback_needs_block_untooled",
+        "grants: { block_untooled: true }",
+        "grants: { block_untooled: writes }",
+    );
     only(
         "fallback_write_needs_raw_card",
         "other_changes: { title: A request with no description, raw: true }",

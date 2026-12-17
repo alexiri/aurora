@@ -507,7 +507,9 @@ pub async fn run(
                             app_id: c.app_id.clone(),
                             scope,
                             custom_only: restrictions.custom_only,
-                            block_untooled: restrictions.block_untooled,
+                            block_untooled: restrictions.block_untooled.blocks_all(),
+                            block_untooled_writes: restrictions.block_untooled
+                                == aurora_registry::manifest::BlockUntooled::Writes,
                             // Fail closed: anything but the known `write` reads as read-only.
                             read_only: c.access != "write",
                         },

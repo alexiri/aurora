@@ -382,9 +382,13 @@ fn blocks_untooled(f: &RequestFacts) -> bool {
             f.winning_credential,
             Some(crate::facts::Credential::Connection {
                 block_untooled,
+                block_untooled_writes,
                 custom_only,
                 ..
-            }) if block_untooled || custom_only
+            }) if block_untooled
+                || custom_only
+                // (FIX-382, C-1283) `writes`: the request line's method decides, never a header.
+                || (block_untooled_writes && !crate::facts::is_safe_method(&f.method))
         )
 }
 

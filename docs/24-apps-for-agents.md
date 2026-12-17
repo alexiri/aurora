@@ -490,7 +490,10 @@ workspace and organization policy can be stricter than this list, never looser.
 - **Access is read from the grant row** the home sync already uses to list accounts
   (`grants.mode`, `allow_tools`, `ask_tools`): `full` → every tool `allowed`; `custom` → `allowed`
   if in `allow_tools`, `approval` if in `ask_tools`, else `blocked`. The last section is
-  `allowed` only for a `full` grant of an app without `grants.block_untooled` (`09 §3.4 grants`).
+  `allowed` only for a `full` grant of an app without `grants.block_untooled` (`09 §3.4 grants`). (FIX-382) For
+  `block_untooled: writes` the section has two lines, `Reads (`GET`, `HEAD`, `OPTIONS`): [allowed]` for a `full` grant and
+  `Changes (any other method): [blocked]` for every grant; `api.json` carries the change answer in `untooled` and the
+  read answer in `untooled_reads`, and an operation no tool covers is answered for its own method.
   Built-in `microsoft-365` has it (D-504), so its agents see that section as `blocked` under every
   grant, and its skills say that mail goes out only through `send_mail`.
 - (phase 6, P6-GITLAB2, D-572, D-573) **An app whose tools have routes** (§3.6) lists **one line per tool**

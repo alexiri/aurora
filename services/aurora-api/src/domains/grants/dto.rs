@@ -69,18 +69,26 @@ pub struct CompiledAccess {
 
 /// (phase 4, P4-GRANTS, D-123, C-410) The app's manifest restrictions, so clients can explain
 /// them: `custom_only` (no `full` grants) and `block_untooled` (requests matching no catalogue
-/// tool are blocked). Both `false` for an app without `grants`.
+/// tool are blocked). Both `false` for an app without `grants`. (FIX-382, C-1283)
+/// `block_untooled_writes`: only the requests that match no tool and are not reads
+/// (`GET`, `HEAD`, `OPTIONS`) are blocked; a `full` grant still allows untooled reads. It is
+/// `false` when `block_untooled` is `true`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AppRestrictions {
     pub custom_only: bool,
     pub block_untooled: bool,
+    /// Absent (not `false`) when the app does not set `writes`, so older clients see the shape they know.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub block_untooled_writes: bool,
 }
 
 impl From<aurora_registry::manifest::Grants> for AppRestrictions {
     fn from(g: aurora_registry::manifest::Grants) -> Self {
         Self {
             custom_only: g.custom_only,
-            block_untooled: g.block_untooled,
+            block_untooled: g.block_untooled.blocks_all(),
+            block_untooled_writes: g.block_untooled
+                == aurora_registry::manifest::BlockUntooled::Writes,
         }
     }
 }

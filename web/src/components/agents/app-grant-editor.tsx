@@ -74,7 +74,7 @@ function Form({
   app: AppSummary;
   appName: string;
   tools: Tool[];
-  restrictions: { custom_only: boolean; block_untooled: boolean };
+  restrictions: { custom_only: boolean; block_untooled: boolean; block_untooled_writes?: boolean };
   onClose: () => void;
 }) {
   const put = useGrantApp(agentId);
@@ -121,6 +121,7 @@ function Form({
         tools={tools}
         customOnly={customOnly}
         blockUntooled={restrictions.block_untooled}
+        blockUntooledWrites={restrictions.block_untooled_writes}
         value={value}
         onChange={change}
         errors={errors}

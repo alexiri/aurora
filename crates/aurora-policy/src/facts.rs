@@ -35,6 +35,11 @@ pub enum Credential {
         /// which this connection wins and that matches no catalogue tool is blocked.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         block_untooled: bool,
+        /// (FIX-382, D-602, C-1283) The app's manifest says `grants.block_untooled: writes`: a
+        /// request on which this connection wins, that matches no catalogue tool and whose method
+        /// is not `GET`, `HEAD` or `OPTIONS` is blocked. Untooled reads follow the grant.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        block_untooled_writes: bool,
         /// (FIX-133, D-240) The connection is `access = read`: only read tools pass; a write
         /// tool or a request that matches no catalogue tool is blocked before any rule.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -176,4 +181,13 @@ impl RequestFacts {
             None
         }
     }
+}
+
+/// (FIX-382, C-1283) `GET`, `HEAD` and `OPTIONS`, in any case: the methods `grants.block_untooled:
+/// writes` lets through. Anything else, an unknown method included, counts as a write.
+#[must_use]
+pub fn is_safe_method(method: &str) -> bool {
+    ["GET", "HEAD", "OPTIONS"]
+        .iter()
+        .any(|m| method.eq_ignore_ascii_case(m))
 }

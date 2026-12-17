@@ -142,7 +142,7 @@ pub fn app_rules(app: &App, base: &str, out: &mut Vec<Violation>) {
     }
     // (FIX-085, SEC-67) The tools of a `custom_only` app are the only way to use it: a request
     // that matches none must be blocked, so the manifest says so.
-    if app.grants.custom_only && !app.grants.block_untooled {
+    if app.grants.custom_only && !app.grants.block_untooled.blocks_all() {
         out.push(Violation::new(
             "custom_only_needs_block_untooled",
             format!("{base}/grants/block_untooled"),

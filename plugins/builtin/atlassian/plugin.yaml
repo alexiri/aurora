@@ -1,8 +1,8 @@
 package:
   id: atlassian
-  version: 1.14.0
+  version: 1.15.0
   contract: 1
-  min_core: 0.3.0
+  min_core: 0.3.1
   publisher: aurora
   name: Atlassian
   description: Jira and Confluence on Atlassian Cloud (OAuth 2.0 3LO, one shared client) and on self-hosted Data Center (personal access token)
@@ -87,8 +87,14 @@ apps:
     # Jira drops a format suffix from the end of an address (checked on Jira Data Center 10.3,
     # whose REST framework Jira Cloud shares): one a tool would take without it is refused whoever
     # wins (`refuse_format_suffix`). On a server that keeps the suffix such an address is a 404.
+    #
+    # Under any grant, including a full one, Jira changes only through the listed actions
+    # (`block_untooled: writes`): a request no tool takes is sent only when it is a read (`GET`,
+    # `HEAD`, `OPTIONS`); a change to a comment of another account, an assignee, a watcher or a link is not.
+    # The method is the request line's: the gateway refuses a method override header or parameter on every request.
     grants:
       refuse_format_suffix: true
+      block_untooled: writes
     tools:
       read:
         items:
@@ -328,9 +334,14 @@ apps:
     # address that one tool takes as it is while another would take it without the suffix
     # (`project/search.json` reading as get_project) is not checked; both are reads. The Confluence
     # page-id writes take digits only (`number_segments`).
+    #
+    # Under any grant, including a full one, Jira changes only through the listed actions
+    # (`block_untooled: writes`): a request no tool takes is sent only when it is a read (`GET`, `HEAD`,
+    # `OPTIONS`); a change to an assignee, a watcher, a link, a version or another module's data is not.
     grants:
       refuse_format_suffix: true
       refuse_matrix_params: true
+      block_untooled: writes
     # Addresses Jira serves as the same write that no tool takes (checked on Jira Data Center 10.3.28): the
     # `latest` version of the API (every write under it is refused: agents use /rest/api/2, and a read under
     # `latest` stays as it is), and a `;x=1` parameter on any segment (`refuse_matrix_params`: no write with a

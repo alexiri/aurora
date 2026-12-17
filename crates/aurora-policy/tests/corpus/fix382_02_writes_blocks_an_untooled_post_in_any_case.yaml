@@ -1,0 +1,14 @@
+description: FIX-382 (C-1283) block_untooled writes - a lower-case post is a write too
+workspace: {ordered_rules: [{logical_id: 00000000-0000-0000-0000-0000000000a1, name: hand-allow, action: allow, targets: [{type: connection, id: 00000000-0000-0000-0000-0000000000c1}]}]}
+facts:
+  host: jira.example.org
+  port: 443
+  path: /rest/api/2/issue/TST-1/assignee
+  method: post
+  app_id: jira
+  winning_credential: {type: connection, id: 00000000-0000-0000-0000-0000000000c1, app_id: jira, scope: workspace, block_untooled_writes: true}
+  identity: {agent_id: 00000000-0000-0000-0000-000000000001}
+expect:
+  verdict: block
+  reason: app_untooled_blocked
+  trace_via: {workspace: app_untooled_blocked}
