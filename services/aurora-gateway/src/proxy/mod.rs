@@ -505,8 +505,9 @@ impl Proxy {
                 o = &mut job.0 => match o {
                     Ok(o) => o,
                     Err(e) => {
-                        tracing::error!(error = %e, "the decision of a push ended abnormally");
-                        return guidance::response(&guidance::bad_gateway());
+                        let r = self.decision_failed(t, &method_name, &e);
+                        wire.response(r.status());
+                        return r;
                     }
                 },
             }
@@ -532,6 +533,8 @@ impl Proxy {
                 if signal.as_ref().is_some_and(|s| s.sideband())
                     && (r.status().is_client_error() || r.status().is_server_error()) =>
             {
+                // The wire log gets the refusal the gateway made, not the 200 it is carried in.
+                wire.response(r.status());
                 return sideband_refusal(&r);
             }
             Outcome::Respond(r) => return r,

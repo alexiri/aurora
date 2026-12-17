@@ -2382,16 +2382,18 @@ impl PolicyHandler {
                     return Outcome::Respond(self.park_refusal(ctx, &rv, &park_cfg, answer));
                 }
             }
-            // (FIX-384, C-1284) A push whose client asked for a sideband is told it waits.
-            if let Some(sig) = &push_signal {
-                sig.held(crate::pipeline::PushHeld {
+            // (FIX-384, C-1284) A push whose client asked for a sideband is told it waits, once
+            // the approval is stored (a store that is down never shows "waiting").
+            let notify: Option<Box<dyn FnOnce() + Send + '_>> = push_signal.as_ref().map(|sig| {
+                let held = crate::pipeline::PushHeld {
                     timeout: holds.effective_timeout(d.approval_timeout_secs),
                     app: app_match
                         .as_ref()
                         .map_or_else(String::new, |m| m.app.about.name.clone()),
-                });
-            }
-            let (recorded, outcome) = holds.hold_with_id(mk_hold()).await;
+                };
+                Box::new(move || sig.held(held)) as Box<dyn FnOnce() + Send + '_>
+            });
+            let (recorded, outcome) = holds.hold_notified(mk_hold(), notify).await;
             ctx.approval_id = recorded;
             match outcome {
                 // (FIX-084) Not forwarded on the strength of the pre-hold decision: the second
@@ -3283,6 +3285,17 @@ impl RequestHandler for PolicyHandler {
         let _ = reason;
         self.log
             .record(ctx.row(err.status().as_u16(), None, Some(err.code())));
+    }
+
+    fn decision_failed(
+        &self,
+        identity: &Arc<Ident>,
+        lane: &'static str,
+        method: &str,
+        host: &str,
+        err: &ApiError,
+    ) {
+        self.body_stalled(identity, lane, method, host, err);
     }
 
     fn body_stalled(

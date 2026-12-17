@@ -743,13 +743,30 @@ impl Holds {
     /// [`Holds::hold`], also returning the id of the approval row once one was recorded (the
     /// request-log row of every hold carries it, C-827); `None` when nothing was stored.
     pub async fn hold_with_id(&self, r: HoldRequest<'_>) -> (Option<Uuid>, HoldOutcome) {
+        self.hold_notified(r, None).await
+    }
+
+    /// [`Holds::hold_with_id`], calling `on_recorded` once the approval row is stored (and
+    /// never when it could not be): a git push tells its client that it waits only then.
+    pub async fn hold_notified(
+        &self,
+        r: HoldRequest<'_>,
+        on_recorded: Option<Box<dyn FnOnce() + Send + '_>>,
+    ) -> (Option<Uuid>, HoldOutcome) {
         let span = tracing::info_span!("approval_hold", otel.name = "approval hold");
         let mut recorded = None;
-        let out = tracing::Instrument::instrument(self.hold_inner(r, &mut recorded), span).await;
+        let out =
+            tracing::Instrument::instrument(self.hold_inner(r, &mut recorded, on_recorded), span)
+                .await;
         (recorded, out)
     }
 
-    async fn hold_inner(&self, r: HoldRequest<'_>, recorded: &mut Option<Uuid>) -> HoldOutcome {
+    async fn hold_inner(
+        &self,
+        r: HoldRequest<'_>,
+        recorded: &mut Option<Uuid>,
+        on_recorded: Option<Box<dyn FnOnce() + Send + '_>>,
+    ) -> HoldOutcome {
         // (RFE-014) A new hold cannot be persisted while the database is unreachable.
         if self.db_down() {
             return HoldOutcome::StoreUnavailable;
@@ -802,6 +819,9 @@ impl Holds {
             }
         }
         *recorded = Some(id);
+        if let Some(f) = on_recorded {
+            f();
+        }
         self.emit(id, ws, "created").await;
 
         let deadline = Instant::now() + timeout;

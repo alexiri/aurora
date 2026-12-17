@@ -139,6 +139,8 @@ pub(crate) struct Wire {
     sent: Option<Instant>,
     up: Option<Upstream>,
     replaced: Option<&'static str>,
+    /// (FIX-384) The `response` event went out already (a held push answers in two steps).
+    answered: std::sync::atomic::AtomicBool,
 }
 
 struct Upstream {
@@ -160,6 +162,7 @@ impl Wire {
             sent: None,
             up: None,
             replaced: None,
+            answered: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -200,6 +203,7 @@ impl Wire {
             sent: None,
             up: None,
             replaced: None,
+            answered: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -292,7 +296,11 @@ impl Wire {
 
     /// Logs `response` once the answer to the agent is known.
     pub(crate) fn response(&self, answered: StatusCode) {
-        if !self.on {
+        if !self.on
+            || self
+                .answered
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
             return;
         }
         match &self.up {

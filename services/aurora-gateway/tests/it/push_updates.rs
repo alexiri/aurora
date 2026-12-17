@@ -810,6 +810,11 @@ async fn a_held_push_keeps_the_connection_alive() {
     let mut rest = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(20), s.read_to_end(&mut rest)).await;
     assert_eq!(r.pushes().len(), 2);
+    let rest_text = String::from_utf8_lossy(&rest).into_owned();
+    assert!(
+        rest_text.contains("unpack"),
+        "upstream's report-status follows the gateway's packets: {rest_text:?}"
+    );
     assert_eq!(
         r.pushes().pop().unwrap().body,
         body,
@@ -868,8 +873,191 @@ async fn a_refusal_before_any_hold_is_printed_by_git() {
     assert!(!ok, "{said}");
     assert!(!said.contains("HTTP 403"), "{said}");
     assert!(said.contains("remote:"), "{said}");
+    assert!(
+        said.contains("No rule allows this credentialed request"),
+        "the reason is printed: {said}"
+    );
     assert!(!said.contains(WAITING), "{said}");
     assert_eq!(r.pushes().len(), 1, "nothing was sent");
     let logged = r.logged().await;
     assert_ne!(logged.last().unwrap().1, "allow", "{logged:?}");
+}
+
+// ---- round 2 ----
+
+/// An upstream of its own: answers every request `200` as a git server would, compressed or
+/// not, and records whether the request asked for a compressed answer.
+async fn stub_upstream(compress: bool) -> (SocketAddr, Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::AsyncWriteExt;
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let heads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = heads.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut c, _) = l.accept().await.unwrap();
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                // The head, then the body by its length.
+                let (head_end, len) = loop {
+                    let n = c.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..p]).to_ascii_lowercase();
+                        let len = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length: "))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        seen.lock().unwrap().push(head);
+                        break (p + 4, len);
+                    }
+                };
+                while buf.len() < head_end + len {
+                    let n = c.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                use std::io::Write as _;
+                let report = b"000eunpack ok\n0000".to_vec();
+                let (enc, body) = if compress {
+                    let mut e =
+                        flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                    e.write_all(&report).unwrap();
+                    ("Content-Encoding: gzip\r\n", e.finish().unwrap())
+                } else {
+                    ("", report)
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-receive-pack-result\r\n{enc}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = c.write_all(head.as_bytes()).await;
+                let _ = c.write_all(&body).await;
+                let _ = c.shutdown().await;
+            });
+        }
+    });
+    (addr, heads)
+}
+
+/// A held push to `host`, approved once it waits: everything the client read.
+async fn held_raw_push(r: &Rig, host: &str, decision: &str) -> String {
+    let body = delete_list("report-status side-band-64k");
+    let mut s = crate::common::connect(r.env.proxy).await;
+    let auth = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("agent:{TOKEN}"),
+    );
+    let head = format!(
+        "POST http://{host}/o/r.git/git-receive-pack HTTP/1.1\r\nHost: {host}\r\nProxy-Authorization: Basic {auth}\r\nContent-Type: application/x-git-receive-pack-request\r\nAccept-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let mut req = head.into_bytes();
+    req.extend_from_slice(&body);
+    crate::common::write_flushed(&mut s, &req).await;
+    let (id, _, _) = r.card().await;
+    decide_row(r.db.pool(), id, decision, r.env.w.ws).await;
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(20), s.read_to_end(&mut out)).await;
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The gateway asks for no compressed answer on a held push, and an answer that is compressed
+/// anyway is not appended to its packets: one fatal line says so.
+#[tokio::test]
+async fn a_held_push_never_appends_a_compressed_answer() {
+    let r = Rig::with_branch(Strict::Ask, 7200).await;
+    let (addr, heads) = stub_upstream(true).await;
+    let text = held_raw_push(&r, &addr.to_string(), "approved").await;
+    assert!(text.contains(WAITING), "{text}");
+    assert!(
+        text.contains("answered in a form Aurora cannot pass on"),
+        "{text:?}"
+    );
+    assert!(!text.contains("unpack"), "{text:?}");
+    let heads = heads.lock().unwrap().clone();
+    assert_eq!(heads.len(), 1);
+    assert!(!heads[0].contains("accept-encoding"), "{}", heads[0]);
+
+    // An answer that is not compressed follows the packets as it is.
+    let r = Rig::with_branch(Strict::Ask, 7200).await;
+    let (addr, _) = stub_upstream(false).await;
+    let text = held_raw_push(&r, &addr.to_string(), "approved").await;
+    assert!(text.contains("unpack ok"), "{text:?}");
+}
+
+/// A client that goes away while the push is held: the approval is abandoned as before, a
+/// later approval reaches nothing, and the answer task ends with the connection.
+#[tokio::test]
+async fn a_client_that_leaves_a_held_push_abandons_it() {
+    let r = Rig::with_branch(Strict::Ask, 7200).await;
+    r.env.gateway.set_push_keepalive(Duration::from_millis(100));
+    let body = delete_list("report-status side-band-64k");
+    let mut s = crate::common::connect(r.env.proxy).await;
+    let auth = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("agent:{TOKEN}"),
+    );
+    let host = r.server.base().trim_start_matches("http://").to_owned();
+    let head = format!(
+        "POST http://{host}/o/r.git/git-receive-pack HTTP/1.1\r\nHost: {host}\r\nProxy-Authorization: Basic {auth}\r\nContent-Type: application/x-git-receive-pack-request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let mut req = head.into_bytes();
+    req.extend_from_slice(&body);
+    crate::common::write_flushed(&mut s, &req).await;
+    let (id, _, _) = r.card().await;
+    let mut buf = [0u8; 4096];
+    let n = s.read(&mut buf).await.unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).contains(WAITING));
+    drop(s);
+    let mut status = String::new();
+    for _ in 0..100 {
+        status = sqlx::query_scalar("SELECT status FROM approvals WHERE id=$1")
+            .bind(id)
+            .fetch_one(r.db.pool())
+            .await
+            .unwrap();
+        if status != "pending" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(status, "abandoned");
+    decide_row(r.db.pool(), id, "approved", r.env.w.ws).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(r.pushes().len(), 1, "nothing reached upstream");
+    let status: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id=$1")
+        .bind(id)
+        .fetch_one(r.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(status, "abandoned");
+}
+
+/// A pack larger than the buffered prefix, sent chunked: the answer starts while the body is
+/// still being read, and on approval upstream gets all of it.
+#[tokio::test]
+async fn a_held_push_with_a_large_pack_reaches_upstream_whole() {
+    let r = rig_with(true, Strict::Ask, Some(1024), 7200).await;
+    let big: String = (0..40_000u32)
+        .map(|i| format!("{:08x}", i.wrapping_mul(2_654_435_761)))
+        .collect();
+    let head = r.client.commit("big", &big).await;
+    let (ok, said) = r
+        .push_deciding(&["push", "origin", "b"], Some("approved"))
+        .await;
+    assert!(ok, "{said}");
+    assert!(said.contains(WAITING), "{said}");
+    let sent = r.pushes().into_iter().map(|p| p.body.len()).max().unwrap();
+    assert!(sent > 100_000, "the pack reached upstream: {sent}");
+    assert_eq!(r.server.head("o/r.git", "b"), head, "the branch moved");
 }

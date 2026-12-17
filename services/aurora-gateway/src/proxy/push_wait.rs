@@ -43,9 +43,10 @@ impl<T> Drop for AbortOnDrop<T> {
 /// One sideband packet: `band` and one line of text, without control characters (git prints it
 /// on the person's terminal).
 fn packet(band: u8, text: &str) -> Bytes {
+    // Printable ASCII only: an app's name can carry a bidirectional override or an escape.
     let mut line: String = text
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
         .collect();
     while line.len() > LINE_MAX {
         line.pop();
@@ -182,12 +183,12 @@ impl Proxy {
                 () = tx.closed() => return,
                 c = crate::byo::closed_by(&mut closed_by) => {
                     let r = self.answer_closed(&t, &c, &method_name, http1);
-                    let _ = tx.send(fatal(&refusal_text(&r))).await;
+                    end_with(&tx, &wire, r).await;
                     return;
                 }
                 () = stall.tripped() => {
                     let r = self.answer_stalled(&t, None, &method_name, http1);
-                    let _ = tx.send(fatal(&refusal_text(&r))).await;
+                    end_with(&tx, &wire, r).await;
                     return;
                 }
                 _ = tick.tick() => {
@@ -209,27 +210,26 @@ impl Proxy {
         let outcome = match outcome {
             Ok(o) => o,
             Err(e) => {
-                tracing::error!(error = %e, "the decision of a push ended abnormally");
-                let _ = tx
-                    .send(fatal(&refusal_text(&guidance::response(
-                        &guidance::bad_gateway(),
-                    ))))
-                    .await;
+                let r = self.decision_failed(&t, &method_name, &e);
+                end_with(&tx, &wire, r).await;
                 return;
             }
         };
         if stall.is_set() {
             let r = self.answer_stalled(&t, None, &method_name, http1);
-            let _ = tx.send(fatal(&refusal_text(&r))).await;
+            end_with(&tx, &wire, r).await;
             return;
         }
-        let prepared = match outcome {
+        let mut prepared = match outcome {
             Outcome::Respond(r) => {
-                let _ = tx.send(fatal(&refusal_text(&r))).await;
+                end_with(&tx, &wire, r).await;
                 return;
             }
             Outcome::Forward(p) => p,
         };
+        // The answer is appended to the gateway's own packets as it comes: it must arrive
+        // readable, so no compressed form is asked for.
+        prepared.headers.remove(http::header::ACCEPT_ENCODING);
         let mut resp = tokio::select! {
             biased;
             () = tx.closed() => return,
@@ -244,6 +244,20 @@ impl Proxy {
                 |x| x.message.clone(),
             );
             let _ = tx.send(fatal(&text)).await;
+            return;
+        }
+        // An answer in a form the client cannot read after the gateway's packets is not passed on.
+        let encoded = resp
+            .headers()
+            .get_all(header::CONTENT_ENCODING)
+            .iter()
+            .any(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"));
+        if encoded {
+            let _ = tx
+                .send(fatal(&format!(
+                    "{app} answered in a form Aurora cannot pass on; the push may have been applied, check the branch before pushing again."
+                )))
+                .await;
             return;
         }
         // Upstream took the request: its answer goes on unchanged after the gateway's packets
@@ -265,5 +279,38 @@ impl Proxy {
                 },
             }
         }
+    }
+}
+
+/// Ends a held push with a fatal line: the wire log first gets the answer the gateway made.
+async fn end_with(tx: &mpsc::Sender<Bytes>, wire: &crate::wire::Wire, r: Response<Body>) {
+    let text = refusal_text(&r);
+    wire.response(r.status());
+    drop(r);
+    let _ = tx.send(fatal(&text)).await;
+}
+
+impl Proxy {
+    /// (FIX-384) The decision of a push ended abnormally: 502, with its request-log row.
+    pub(super) fn decision_failed(
+        &self,
+        t: &Target,
+        method: &str,
+        e: &tokio::task::JoinError,
+    ) -> Response<Body> {
+        tracing::error!(error = %e, "the decision of a push ended abnormally");
+        let err = guidance::bad_gateway();
+        self.handler.decision_failed(
+            &t.identity,
+            if t.lane == crate::auth::Lane::Mitm {
+                "mitm"
+            } else {
+                "open"
+            },
+            method,
+            &t.host,
+            &err,
+        );
+        guidance::response(&err)
     }
 }
