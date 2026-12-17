@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 2.0.3
+  version: 2.0.4
   contract: 1
   min_core: 0.1.0
   publisher: aurora
