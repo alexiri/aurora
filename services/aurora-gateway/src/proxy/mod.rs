@@ -5,7 +5,10 @@ mod body_idle;
 mod connect;
 mod database;
 mod listener;
+mod push_wait;
 mod tunnel;
+
+use push_wait::{AbortOnDrop, sideband_refusal};
 
 use crate::auth::{CredentialResolver, Lane, RequestIdentity, parse_proxy_authorization};
 use crate::ca::Ca;
@@ -96,6 +99,8 @@ pub struct Proxy {
     /// (FIX-180) Idle limit of a request body, milliseconds (`GATEWAY_BODY_IDLE_TIMEOUT`;
     /// overridden by tests only).
     body_idle_ms: std::sync::atomic::AtomicU64,
+    /// (FIX-384) How often a held push's line goes out, milliseconds (overridden by tests only).
+    push_keepalive_ms: std::sync::atomic::AtomicU64,
 }
 
 /// Per-connection routing context.
@@ -160,7 +165,18 @@ impl Proxy {
                 u64::try_from(aurora_core::limits::GATEWAY_BODY_IDLE_TIMEOUT.as_millis())
                     .unwrap_or(u64::MAX),
             ),
+            push_keepalive_ms: std::sync::atomic::AtomicU64::new(
+                u64::try_from(push_wait::KEEPALIVE.as_millis()).unwrap_or(u64::MAX),
+            ),
         }))
+    }
+
+    /// (FIX-384) Replace how often a held push's keep-alive line goes out; for tests.
+    pub fn set_push_keepalive(&self, d: Duration) {
+        self.push_keepalive_ms.store(
+            u64::try_from(d.as_millis()).unwrap_or(u64::MAX).max(1),
+            Ordering::Relaxed,
+        );
     }
 
     /// (FIX-180) Replace the request-body idle limit; for tests, which cannot wait 60 s.
@@ -340,7 +356,7 @@ impl Proxy {
     /// `RequestLog::record`. The sandbox's own `traceparent` is neither adopted nor stripped, and
     /// no Aurora `traceparent` is injected upstream. No model or token attributes: the gateway
     /// does not parse them today.
-    async fn process(&self, t: &Target, req: Request<Incoming>) -> Response<Body> {
+    async fn process(self: &Arc<Self>, t: &Target, req: Request<Incoming>) -> Response<Body> {
         let span = tracing::info_span!(
             "gateway",
             otel.name = %format!("gateway {}", t.host),
@@ -370,7 +386,11 @@ impl Proxy {
     }
 
     /// Pipeline steps 1-3, handler, forwarding (step 13).
-    async fn process_request(&self, t: &Target, req: Request<Incoming>) -> Response<Body> {
+    async fn process_request(
+        self: &Arc<Self>,
+        t: &Target,
+        req: Request<Incoming>,
+    ) -> Response<Body> {
         let mut wire = Wire::off();
         let resp = self.process_request_inner(t, req, &mut wire).await;
         // (FIX-166, D-368) The wire log's third event, once the answer to the agent is known.
@@ -379,7 +399,7 @@ impl Proxy {
     }
 
     async fn process_request_inner(
-        &self,
+        self: &Arc<Self>,
         t: &Target,
         mut req: Request<Incoming>,
         wire: &mut Wire,
@@ -432,39 +452,111 @@ impl Proxy {
         let method_name = parts.method.as_str().to_owned();
         let http1 = parts.version <= http::Version::HTTP_11;
         let mut closed_by = t.closed_by.clone();
+        // (FIX-384, C-1284) A git push (a receive-pack `POST`) is decided on its own task, so
+        // that the answer can start (on the sideband) while the decision is still held.
+        let is_push = parts.method == http::Method::POST && path.ends_with("/git-receive-pack");
+        let (signal, held_rx) = match is_push.then(crate::pipeline::PushSignal::new) {
+            Some((s, r)) => (Some(s), Some(r)),
+            None => (None, None),
+        };
+        let request = PipelineRequest {
+            identity: t.identity.clone(),
+            lane: t.lane,
+            scheme: t.scheme,
+            host: t.host.clone(),
+            port: t.port,
+            method: parts.method,
+            path,
+            query: parts.uri.query().map(str::to_owned),
+            headers,
+            aurora_headers,
+            upgrade,
+            body,
+            push: signal.clone(),
+        };
         // (P2-FU-2) A freeze or BYO tightening that arrives while the request is in the pipeline
         // (held for approval, among others) refuses it with the admission answer. Dropping the
         // pipeline future abandons its approval and never releases it upstream.
-        let outcome = tokio::select! {
-            biased;
-            c = crate::byo::closed_by(&mut closed_by) => {
-                return self.answer_closed(t, &c, &method_name, http1);
+        let outcome = if let Some(mut held_rx) = held_rx {
+            let handler = self.handler.clone();
+            let mut job = AbortOnDrop(tokio::spawn(tracing::Instrument::in_current_span(
+                async move { handler.handle(request).await },
+            )));
+            tokio::select! {
+                biased;
+                c = crate::byo::closed_by(&mut closed_by) => {
+                    return self.answer_closed(t, &c, &method_name, http1);
+                }
+                () = stall.tripped() => {
+                    return self.answer_stalled(t, None, &method_name, http1);
+                }
+                Ok(held) = &mut held_rx => {
+                    return self.answer_held_push(
+                        t.clone(),
+                        held,
+                        job,
+                        stall.clone(),
+                        upgrade_fut,
+                        std::mem::replace(wire, Wire::off()),
+                        method_name,
+                        http1,
+                    );
+                }
+                o = &mut job.0 => match o {
+                    Ok(o) => o,
+                    Err(e) => {
+                        let r = self.decision_failed(t, &method_name, &e);
+                        wire.response(r.status());
+                        return r;
+                    }
+                },
             }
-            () = stall.tripped() => {
-                return self.answer_stalled(t, None, &method_name, http1);
+        } else {
+            tokio::select! {
+                biased;
+                c = crate::byo::closed_by(&mut closed_by) => {
+                    return self.answer_closed(t, &c, &method_name, http1);
+                }
+                () = stall.tripped() => {
+                    return self.answer_stalled(t, None, &method_name, http1);
+                }
+                o = self.handler.handle(request) => o,
             }
-            o = self.handler.handle(PipelineRequest {
-                identity: t.identity.clone(),
-                lane: t.lane,
-                scheme: t.scheme,
-                host: t.host.clone(),
-                port: t.port,
-                method: parts.method,
-                path,
-                query: parts.uri.query().map(str::to_owned),
-                headers,
-                aurora_headers,
-                upgrade,
-                body,
-            }) => o,
         };
         if stall.is_set() {
             return self.answer_stalled(t, None, &method_name, http1);
         }
         let prepared = match outcome {
+            // (FIX-384) A refusal decided before any hold, to a client that asked for a
+            // sideband: git prints nothing of a 403's body, so it is said on the sideband.
+            Outcome::Respond(r)
+                if signal.as_ref().is_some_and(|s| s.sideband())
+                    && (r.status().is_client_error() || r.status().is_server_error()) =>
+            {
+                // The wire log gets the refusal the gateway made, not the 200 it is carried in.
+                wire.response(r.status());
+                return sideband_refusal(&r);
+            }
             Outcome::Respond(r) => return r,
             Outcome::Forward(p) => p,
         };
+        self.forward_prepared(t, prepared, &stall, upgrade_fut, wire, &method_name, http1)
+            .await
+    }
+
+    /// 13-15 for a prepared request: the special lanes, the upstream exchange, the stale-token
+    /// retry and the one response path.
+    #[allow(clippy::too_many_arguments)]
+    async fn forward_prepared(
+        &self,
+        t: &Target,
+        prepared: crate::pipeline::PreparedRequest,
+        stall: &Arc<body_idle::Stall>,
+        upgrade_fut: Option<hyper::upgrade::OnUpgrade>,
+        wire: &mut Wire,
+        method_name: &str,
+        http1: bool,
+    ) -> Response<Body> {
         let mut prepared = prepared;
         let hook = prepared.hook.take();
         let response_headers = std::mem::take(&mut prepared.response_headers);
@@ -509,11 +601,11 @@ impl Proxy {
         let resp = match sent {
             None => {
                 wire.replaced("request_body_timeout");
-                return self.answer_stalled(t, hook, &method_name, http1);
+                return self.answer_stalled(t, hook, method_name, http1);
             }
             Some(Err(_)) if stall.is_set() => {
                 wire.replaced("request_body_timeout");
-                return self.answer_stalled(t, hook, &method_name, http1);
+                return self.answer_stalled(t, hook, method_name, http1);
             }
             Some(Ok(r)) => r,
             Some(Err(e)) => {

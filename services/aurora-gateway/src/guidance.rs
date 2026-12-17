@@ -5,6 +5,13 @@ use aurora_core::ApiError;
 use http::{HeaderValue, Response, StatusCode, header};
 use serde_json::json;
 
+/// (FIX-384, C-1284) Marks a response the gateway made from a refusal; the sentence its JSON
+/// envelope carries.
+#[derive(Clone, Debug)]
+pub struct Refusal {
+    pub message: String,
+}
+
 pub fn proxy_auth_required() -> ApiError {
     ApiError::new(
         StatusCode::PROXY_AUTHENTICATION_REQUIRED,
@@ -178,6 +185,11 @@ fn is_degraded_refusal(err: &ApiError) -> bool {
 pub fn response(err: &ApiError) -> Response<Body> {
     let mut res = Response::new(full_body(err.to_json_vec()));
     *res.status_mut() = err.status();
+    // (FIX-384) What the gateway itself says, for an answer that is not sent as this JSON (a
+    // git push on the sideband). An upstream's answer never carries it.
+    res.extensions_mut().insert(Refusal {
+        message: err.message().to_owned(),
+    });
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,

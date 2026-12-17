@@ -1275,6 +1275,7 @@ impl PolicyHandler {
             aurora_headers,
             upgrade,
             body,
+            push: push_signal,
         } = req;
         let bodyless =
             released.map_or_else(|| hyper::body::Body::is_end_stream(&body), |r| r.bodyless);
@@ -1632,6 +1633,34 @@ impl PolicyHandler {
                     truncated,
                 )
             });
+        // (FIX-384, C-1284) A push whose client asked for a sideband (read the way the list is
+        // read, from the same buffered prefix) is answered on it: what the proxy is told here
+        // changes how a refusal or a hold is sent, never whether it is.
+        if let Some(sig) = &push_signal
+            && push_updates.is_some()
+        {
+            let content_type_once = {
+                let mut all = headers.get_all(http::header::CONTENT_TYPE).iter();
+                match (all.next(), all.next()) {
+                    (Some(v), None) => v.to_str().ok().map(str::to_owned),
+                    _ => None,
+                }
+            };
+            let encodings: Vec<&str> = headers
+                .get_all(http::header::CONTENT_ENCODING)
+                .iter()
+                .map(|v| v.to_str().unwrap_or("\u{fffd}"))
+                .collect();
+            let joined = (!encodings.is_empty()).then(|| encodings.join(","));
+            if aurora_policy::push::wants_sideband(
+                content_type_once.as_deref(),
+                joined.as_deref(),
+                &body_prefix,
+                truncated,
+            ) {
+                sig.set_sideband();
+            }
+        }
         let tool = identified.map(|i| i.tool);
         ctx.tool_id = tool.map(|t| t.id.clone());
         ctx.route_id = identified.map(|i| i.route_id.to_owned());
@@ -2353,7 +2382,18 @@ impl PolicyHandler {
                     return Outcome::Respond(self.park_refusal(ctx, &rv, &park_cfg, answer));
                 }
             }
-            let (recorded, outcome) = holds.hold_with_id(mk_hold()).await;
+            // (FIX-384, C-1284) A push whose client asked for a sideband is told it waits, once
+            // the approval is stored (a store that is down never shows "waiting").
+            let notify: Option<Box<dyn FnOnce() + Send + '_>> = push_signal.as_ref().map(|sig| {
+                let held = crate::pipeline::PushHeld {
+                    timeout: holds.effective_timeout(d.approval_timeout_secs),
+                    app: app_match
+                        .as_ref()
+                        .map_or_else(String::new, |m| m.app.about.name.clone()),
+                };
+                Box::new(move || sig.held(held)) as Box<dyn FnOnce() + Send + '_>
+            });
+            let (recorded, outcome) = holds.hold_notified(mk_hold(), notify).await;
             ctx.approval_id = recorded;
             match outcome {
                 // (FIX-084) Not forwarded on the strength of the pre-hold decision: the second
@@ -2373,6 +2413,7 @@ impl PolicyHandler {
                         aurora_headers,
                         upgrade,
                         body,
+                        push: push_signal,
                     };
                     // What the approver was shown, to read again at release (P6-CARD-1).
                     let shown: Option<Vec<Option<String>>> = tool_approval
@@ -3035,6 +3076,42 @@ impl PolicyHandler {
     }
 }
 
+impl PolicyHandler {
+    /// One request-log row for an answer the proxy made without a decision.
+    fn log_answer(
+        &self,
+        identity: &Arc<Ident>,
+        lane: &'static str,
+        method: &str,
+        host: &str,
+        err: &ApiError,
+        decision: RequestDecision,
+    ) {
+        let ctx = Ctx {
+            identity: identity.clone(),
+            lane,
+            method: method.to_owned(),
+            host: host.to_owned(),
+            path: "/".into(),
+            started: Instant::now(),
+            secret_id: None,
+            decision,
+            rule: None,
+            injected: 0,
+            app_id: None,
+            tool_id: None,
+            route_id: None,
+            llm_model: None,
+            connection_id: None,
+            counter_fallback: false,
+            approval_id: None,
+            resumed: false,
+        };
+        self.log
+            .record(ctx.row(err.status().as_u16(), None, Some(err.code())));
+    }
+}
+
 #[async_trait::async_trait]
 impl RequestHandler for PolicyHandler {
     async fn handle(&self, req: PipelineRequest) -> Outcome {
@@ -3246,6 +3323,18 @@ impl RequestHandler for PolicyHandler {
             .record(ctx.row(err.status().as_u16(), None, Some(err.code())));
     }
 
+    fn decision_failed(
+        &self,
+        identity: &Arc<Ident>,
+        lane: &'static str,
+        method: &str,
+        host: &str,
+        err: &ApiError,
+    ) {
+        // A fault of the gateway's own, not a policy block.
+        self.log_answer(identity, lane, method, host, err, RequestDecision::Error);
+    }
+
     fn body_stalled(
         &self,
         identity: &Arc<Ident>,
@@ -3254,28 +3343,7 @@ impl RequestHandler for PolicyHandler {
         host: &str,
         err: &ApiError,
     ) {
-        let ctx = Ctx {
-            identity: identity.clone(),
-            lane,
-            method: method.to_owned(),
-            host: host.to_owned(),
-            path: "/".into(),
-            started: Instant::now(),
-            secret_id: None,
-            decision: RequestDecision::Blocked,
-            rule: None,
-            injected: 0,
-            app_id: None,
-            tool_id: None,
-            route_id: None,
-            llm_model: None,
-            connection_id: None,
-            counter_fallback: false,
-            approval_id: None,
-            resumed: false,
-        };
-        self.log
-            .record(ctx.row(err.status().as_u16(), None, Some(err.code())));
+        self.log_answer(identity, lane, method, host, err, RequestDecision::Blocked);
     }
 
     async fn open_lane_check(&self, identity: &Ident, host: &str, port: u16) -> OpenLaneDecision {

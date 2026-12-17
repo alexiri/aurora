@@ -96,6 +96,12 @@ requests to the `href` as given, with the headers the answer does give. Aurora a
 `href` on another host (a server's object storage) is a request like any other to that host, with no GitLab
 credential; if it is refused, tell the person that host has to be allowed.
 
+## Pushing with git
+
+A `git push` may wait for a person to approve it: git prints `remote:` lines saying it is waiting, and nothing has
+been sent yet. If the push ends without approval (a person said no, or nobody answered in time), git prints why and
+stops: tell the person, ask them to approve it, and push again once they have. Do not retry in a loop.
+
 ## Commit and write files
 
 For anything larger than a few small files, use git: clone over HTTPS, commit and push. Over the API, a commit
