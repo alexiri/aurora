@@ -21,7 +21,9 @@ proxy with no credential and no `-k`. Several accounts: add the header
 List endpoints return 20 items by default. Ask for more with `per_page=100` (the maximum) and walk the
 pages with `page=<n>`; the response headers `x-next-page` (empty on the last page), `x-total-pages` and
 `x-total` say where you are. Stop when `x-next-page` is empty. Large lists can be sampled with
-`per_page=100&page=1` before walking them all.
+`per_page=100&page=1` before walking them all. Before you conclude that something is missing, check every
+page (`x-next-page`, or the `more` line of `aurora-agent call`) and read the saved answer file, not only the
+printed preview.
 
 ## Request bodies and errors
 
@@ -40,11 +42,16 @@ pages with `page=<n>`; the response headers `x-next-page` (empty on the last pag
 |---|---|
 | Find a project | `GET /api/v4/projects?search=<words>&membership=true` |
 | Merge requests | `GET /api/v4/projects/$P/merge_requests?state=opened` |
+| Is there already a merge request for a branch | `GET /api/v4/projects/$P/merge_requests?state=all&source_branch=<branch>` (or `iids[]=<iid>`) |
 | One merge request's diffs | `GET /api/v4/projects/$P/merge_requests/<iid>/diffs` |
 | Issues | `GET /api/v4/projects/$P/issues?state=opened&labels=<l>` |
 | A file at the repository root, by name | `GET /api/v4/projects/$P/repository/files/<name>/raw?ref=<branch>` |
 | A file in a folder, by its blob id | `GET /api/v4/projects/$P/repository/blobs/<id>/raw` (see below) |
 | Pipelines and jobs | see the `gitlab-pipeline-failed` skill |
+
+`state=opened` hides merged and closed merge requests. To find a particular one, filter by branch or iid with
+`state=all`. A merge request opened from a fork targets this project and is in its list; one opened into another
+project is in that project's list.
 
 `iid` is the number shown in the web UI (per project); `id` is the global id. `tools.md` lists the operations
 the catalogue covers and what you are allowed to do with each; a request that matches none is refused, with any
