@@ -50,10 +50,10 @@
   connection: { instance_host: monit.example.org, instance_base_path: /grafana, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://monit.example.org/grafana/api/alertmanager/grafana/api/v2/silence/silence-fixture-2" }
   expect: { app: grafana, tool: delete_silence, summary: { title: "end a silence", fields: { Silence: "silence-fixture-2" } } }
-- name: "base path: the admin API under /grafana still selects no tool"
+- name: "base path: the admin API under /grafana still is refused"
   connection: { instance_host: monit.example.org, instance_base_path: /grafana, credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://monit.example.org/grafana/api/datasources/proxy/uid/prom-main/api/v1/admin/tsdb/delete_series" }
-  expect: { app: grafana, no_tool: true }
+  expect: { app: grafana, refused: app_untooled_blocked }
 - name: "negative base path: the same request without the base path matches nothing"
   connection: { instance_host: monit.example.org, instance_base_path: /grafana, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://monit.example.org/api/user" }

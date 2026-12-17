@@ -81,10 +81,10 @@
     tool: read_code
     route: git_fetch
     upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } }
-- name: "ghes negative get_repo: the SaaS path layout selects no tool on a registered host"
+- name: "ghes negative get_repo: the SaaS path layout is refused on a registered host"
   connection: { instance_host: github.example.com, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://github.example.com/repos/example/demo" }
-  expect: { app: github-ghes }
+  expect: { app: github-ghes, refused: app_untooled_blocked }
 - name: "negative ghes host: a connection of the instance is refused on github.com"
   connection: { instance_host: github.example.com, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://github.com/example/demo.git/info/refs?service=git-upload-pack" }

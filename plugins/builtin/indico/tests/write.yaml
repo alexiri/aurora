@@ -32,10 +32,10 @@
     summary:
       title: "book a room"
       fields: { Room ID: "57", From (f): "2026-11-10T11:00", To (t): "2026-11-10T12:00", Booked for: "jdoe", Reason: "Review" }
-- name: "negative book_room: GET selects no tool"
+- name: "negative book_room: GET is refused"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://indico.example.org/api/roomBooking/bookRoom.json" }
-  expect: { app: indico }
+  expect: { app: indico, refused: app_untooled_blocked }
 
 - name: "create_booking: JSON body with every summary field"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
@@ -116,10 +116,10 @@
     body: "room_id=57&reason=Weekly+sync"
   lookups: {}
   expect: { tool: create_booking, summary: { title: "book a room", fields: { Room: "not verified: could not be read" } }, lookups: { room: { not_sent: true } } }
-- name: "negative create_booking: GET selects no tool"
+- name: "negative create_booking: GET is refused"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://indico.example.org/rooms/api/booking/create" }
-  expect: { app: indico }
+  expect: { app: indico, refused: app_untooled_blocked }
 
 - name: "cancel_booking: summary shows the room number, the dates and whose booking it is, beside the id"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
@@ -133,10 +133,10 @@
     summary:
       title: "cancel a room booking"
       fields: { Room ID: "57", Starts: "2026-12-03T10:00:00", Ends: "2026-12-03T11:00:00", Booked for: "Jane Doe", Booking: "42" }
-- name: "negative cancel_booking: GET selects no tool"
+- name: "negative cancel_booking: GET is refused"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://indico.example.org/rooms/api/bookings/42/cancel" }
-  expect: { app: indico }
+  expect: { app: indico, refused: app_untooled_blocked }
 
 - name: "cancel_booking_occurrence: summary shows the series dates, the date to cancel and whose booking it is"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
@@ -150,10 +150,10 @@
     summary:
       title: "cancel one date of a room booking"
       fields: { Room ID: "57", Booking starts: "2026-11-03T10:00:00", Booking ends: "2026-12-15T11:00:00", Booked for: "Jane Doe", Booking: "42", Date: "2026-11-10" }
-- name: "negative cancel_booking_occurrence: GET selects no tool"
+- name: "negative cancel_booking_occurrence: GET is refused"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://indico.example.org/rooms/api/bookings/42/2026-11-10/cancel" }
-  expect: { app: indico }
+  expect: { app: indico, refused: app_untooled_blocked }
 
 - name: "add_favorite_user: PUT"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
@@ -249,7 +249,7 @@
     summary:
       title: "prepare to create an event"
       fields: { Title: "Planning meeting", Start: "2026-11-12T14:00:00", Time zone: "Europe/Zurich", Duration: "60", Type: "meeting" }
-- name: "negative prepare_event: GET selects no tool"
+- name: "negative prepare_event: GET is refused"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://indico.example.org/event/create/prepare" }
-  expect: { app: indico }
+  expect: { app: indico, refused: app_untooled_blocked }

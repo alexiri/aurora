@@ -154,7 +154,7 @@
 - name: "github app: negative git_fetch: a web page on github.com is not a git operation"
   connection: { method: github_app, credentials: { access_token: "tok-git-1" } }
   request: { method: GET, url: "https://github.com/example/demo/issues" }
-  expect: { app: github }
+  expect: { app: github, refused: app_untooled_blocked }
 - name: "github app: negative: the token is not injected on a lookalike host"
   connection: { method: github_app, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://api.github.com.evil.example/installation/repositories" }

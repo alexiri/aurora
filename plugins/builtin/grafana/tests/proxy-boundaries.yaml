@@ -10,25 +10,24 @@
 # Since FIX-216 this offline runner applies the same step, so those cases expect the refusal; the
 # normalization cases show a normalized path matches exactly what its plain form matches. All
 # credentials are fake.
-- name: "proxy boundary: an unlisted backend GET (Prometheus configuration) selects no tool"
+- name: "proxy boundary: an unlisted backend GET (Prometheus configuration) is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/status/config" }
   expect:
     app: grafana
-    no_tool: true
-    upstream: { url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/status/config", headers: { authorization: "Bearer tok-fixture-1" } }
-- name: "proxy boundary: the command-line flags status selects no tool"
+    refused: app_untooled_blocked
+- name: "proxy boundary: the command-line flags status is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/status/flags" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: scrape targets select no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: scrape targets are refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/targets" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: a GET to the admin API selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: a GET to the admin API is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/admin/tsdb/snapshot" }
-  expect: { app: grafana, no_tool: true }
+  expect: { app: grafana, refused: app_untooled_blocked }
 - name: "proxy boundary: a dot-dot segment after a tool path is refused before matching (ambiguous_path)"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/query/../admin/tsdb/snapshot" }
@@ -45,10 +44,10 @@
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/query/./admin" }
   expect: { refused: ambiguous_path }
-- name: "proxy boundary: a double-encoded dot-dot (%252e%252e) selects no tool"
+- name: "proxy boundary: a double-encoded dot-dot (%252e%252e) is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/query/%252e%252e/admin/tsdb/snapshot" }
-  expect: { app: grafana, no_tool: true }
+  expect: { app: grafana, refused: app_untooled_blocked }
 - name: "proxy boundary: encoded slashes (%2F) in the backend path are refused (ambiguous_path)"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/admin%2Ftsdb%2Fsnapshot" }
@@ -76,27 +75,27 @@
 - name: "proxy boundary: an encoded unreserved character cannot spell an untooled path into a tool (adm%69n)"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/adm%69n/tsdb/snapshot" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: a doubled slash before the admin API selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: a doubled slash before the admin API is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main//api/v1/admin/tsdb/snapshot" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: a segment after a tool path selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: a segment after a tool path is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/query/admin" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: a suffix on the last segment (query.json) selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: a suffix on the last segment (query.json) is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/query.json" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: a matrix parameter (;x) on the last segment selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: a matrix parameter (;x) on the last segment is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/query;x=1" }
-  expect: { app: grafana, no_tool: true }
+  expect: { app: grafana, refused: app_untooled_blocked }
 - name: "proxy boundary: an encoded question mark in the path is not a query string"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/admin/tsdb/snapshot%3F/api/v1/query" }
-  expect: { app: grafana, no_tool: true }
+  expect: { app: grafana, refused: app_untooled_blocked }
 - name: "proxy boundary: an upper-case variant of a tool path selects no tool and is refused as a near miss (paths are case-sensitive; another case of a named route never reaches anything else)"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/API/V1/QUERY" }
@@ -109,38 +108,38 @@
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/query?query=up&x=/../admin/tsdb/snapshot" }
   expect: { app: grafana, tool: prometheus_query }
-- name: "proxy boundary: the legacy numeric-id proxy route selects no tool"
+- name: "proxy boundary: the legacy numeric-id proxy route is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/7/api/v1/query?query=up" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: the proxy root of a data source selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: the proxy root of a data source is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: a DELETE on a tool path selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: a DELETE on a tool path is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://grafana.example.org/api/datasources/proxy/uid/prom-main/api/v1/series?match%5B%5D=up" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: Mimir's cardinality API selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: Mimir's cardinality API is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/mimir-prod/api/v1/cardinality/label_names" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: an Elasticsearch data source's index API through the proxy selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: an Elasticsearch data source's index API through the proxy is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/proxy/uid/es-logs/_cat/indices" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: the data source resource route (another proxy) selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: the data source resource route (another proxy) is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/datasources/uid/prom-main/resources/api/v1/status/config" }
-  expect: { app: grafana, no_tool: true }
-- name: "proxy boundary: an app plugin's proxy route selects no tool"
+  expect: { app: grafana, refused: app_untooled_blocked }
+- name: "proxy boundary: an app plugin's proxy route is refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/plugin-proxy/example-app/anything" }
-  expect: { app: grafana, no_tool: true }
+  expect: { app: grafana, refused: app_untooled_blocked }
 # Not a tool (P5-GRAFANA-2 checked Grafana v13.3.1 pkg/api/bootdata.go getFSDataSources lines 272-309):
 # for a data source with direct (browser) access the answer carries the decrypted basic-auth header and
 # an InfluxDB password, and `jsonData` is sent whole. list_datasources and a dashboard's panels give UIDs.
-- name: "proxy boundary: the frontend settings (data source settings, passwords of direct-access sources) select no tool"
+- name: "proxy boundary: the frontend settings (data source settings, passwords of direct-access sources) are refused"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://grafana.example.org/api/frontend/settings" }
-  expect: { app: grafana, no_tool: true }
+  expect: { app: grafana, refused: app_untooled_blocked }

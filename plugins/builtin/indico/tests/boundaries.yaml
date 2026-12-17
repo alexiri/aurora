@@ -34,26 +34,26 @@
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://indico.example.org/oauth/revoke" }
   expect: { unmatched: true }
-- name: "boundary: approving a booking is an indico request but selects no tool"
+- name: "boundary: approving a booking is an indico request but is refused"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://indico.example.org/rooms/api/bookings/42/approve" }
-  expect: { app: indico }
-- name: "boundary: admin room endpoints are an indico request but select no tool"
+  expect: { app: indico, refused: app_untooled_blocked }
+- name: "boundary: admin room endpoints are an indico request but are refused"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://indico.example.org/rooms/api/admin/locations" }
-  expect: { app: indico }
-- name: "boundary: the POST form of the calendar is an indico request but selects no tool"
+  expect: { app: indico, refused: app_untooled_blocked }
+- name: "boundary: the POST form of the calendar is an indico request but is refused"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://indico.example.org/rooms/api/calendar" }
-  expect: { app: indico }
-- name: "boundary: an unlisted HTTP API hook is an indico request but selects no tool"
+  expect: { app: indico, refused: app_untooled_blocked }
+- name: "boundary: an unlisted HTTP API hook is an indico request but is refused"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://indico.example.org/api/other/x.json" }
-  expect: { app: indico }
-- name: "boundary: the legacy API key parameters are not special (still no tool for an unknown export)"
+  expect: { app: indico, refused: app_untooled_blocked }
+- name: "boundary: the legacy API key parameters are not special (still refused for an unknown export)"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://indico.example.org/export/user/101.json" }
-  expect: { app: indico }
+  expect: { app: indico, refused: app_untooled_blocked }
 - name: "boundary (H8): preparing an event is an indico request and sends no authorization header (the connection holds a token that must not be sent)"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request:

@@ -180,10 +180,10 @@
     tool: change_code
     route: git_push
     summary: { title: "push code", fields: { Owner: example, Repository: demo.git, "Branches and tags": "No branch or tag is changed.\nA forced update looks like any update; no file is shown." } }
-- name: "github app: ghes negative get_repo: the SaaS path layout selects no tool on a registered host"
+- name: "github app: ghes negative get_repo: the SaaS path layout is refused on a registered host"
   connection: { method: github_app, instance_host: github.example.com, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://github.example.com/repos/example/demo" }
-  expect: { app: github-ghes }
+  expect: { app: github-ghes, refused: app_untooled_blocked }
 - name: "github app: negative ghes host: a connection of the instance is refused on github.com"
   connection: { method: github_app, instance_host: github.example.com, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://github.com/example/demo.git/info/refs?service=git-upload-pack" }

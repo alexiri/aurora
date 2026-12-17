@@ -126,7 +126,11 @@ unencrypted.
 - `aurora-gateway check-snapshot --snapshot <file> --fixtures <dir>` — offline
   mode used by `aurora plugin test`: loads a snapshot, runs fixture requests
   through the real matcher, injection and summary code against recorded
-  upstreams; prints results as JSON.
+  upstreams; prints results as JSON. (FIX-385) It decides a request that matches no tool as the
+  live gateway does: for an app with `grants.block_untooled: true` (every method) or `writes`
+  (all but `GET`, `HEAD`, `OPTIONS`) the result is `refused: app_untooled_blocked`, not "no tool";
+  the order is the live one (`app_path_refused`, the app's `refuse` rules, the ambiguous-tool
+  refusal, then this). A case for such a request expects `refused: app_untooled_blocked`.
 
 ## Credential authentication
 
