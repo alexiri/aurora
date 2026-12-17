@@ -9,7 +9,7 @@ use hyper::body::Incoming;
 
 impl Proxy {
     pub(super) async fn handle_absolute(
-        &self,
+        self: &std::sync::Arc<Self>,
         req: Request<Incoming>,
         client: std::net::IpAddr,
     ) -> Response<Body> {

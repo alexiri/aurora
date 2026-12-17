@@ -89,28 +89,49 @@ pub fn read_push_updates(
     prefix: &[u8],
     truncated: bool,
 ) -> PushUpdates {
+    match read_list(content_type, content_encoding, prefix, truncated) {
+        Some((commands, _)) => PushUpdates::Read { commands },
+        None => PushUpdates::Unreadable,
+    }
+}
+
+/// (FIX-384, C-1284) Whether the client of a receive-pack `POST` asked for the sideband
+/// (`side-band-64k` or `side-band` in the capabilities of the first command), so that the
+/// server may talk to it between the request and the answer. Only a list that is read for
+/// certain says so: every doubt is `false`, which is the behaviour without a sideband.
+pub fn wants_sideband(
+    content_type: Option<&str>,
+    content_encoding: Option<&str>,
+    prefix: &[u8],
+    truncated: bool,
+) -> bool {
+    read_list(content_type, content_encoding, prefix, truncated).is_some_and(|(_, caps)| {
+        caps.split(|b| *b == b' ')
+            .any(|c| c == b"side-band-64k" || c == b"side-band")
+    })
+}
+
+/// The commands and the capability bytes of the first command, `None` unless read for certain.
+fn read_list(
+    content_type: Option<&str>,
+    content_encoding: Option<&str>,
+    prefix: &[u8],
+    truncated: bool,
+) -> Option<(Vec<RefCommand>, Vec<u8>)> {
     if !content_type.is_some_and(|t| t.eq_ignore_ascii_case(RECEIVE_PACK_REQUEST)) {
-        return PushUpdates::Unreadable;
+        return None;
     }
     let decoded;
     let data: &[u8] = match content_encoding.map(str::trim) {
         None => bounded(prefix),
         Some(e) if e.eq_ignore_ascii_case("identity") => bounded(prefix),
         Some(e) if e.eq_ignore_ascii_case("gzip") || e.eq_ignore_ascii_case("x-gzip") => {
-            match inflate(prefix, truncated) {
-                Some(v) => {
-                    decoded = v;
-                    &decoded
-                }
-                None => return PushUpdates::Unreadable,
-            }
+            decoded = inflate(prefix, truncated)?;
+            &decoded
         }
-        Some(_) => return PushUpdates::Unreadable,
+        Some(_) => return None,
     };
-    match parse(data) {
-        Some(commands) => PushUpdates::Read { commands },
-        None => PushUpdates::Unreadable,
-    }
+    parse(data)
 }
 
 fn bounded(prefix: &[u8]) -> &[u8] {
@@ -151,15 +172,17 @@ fn is_zero(s: &[u8]) -> bool {
     s.iter().all(|b| *b == b'0')
 }
 
-/// The commands of the list, `None` unless it is read for certain.
-fn parse(data: &[u8]) -> Option<Vec<RefCommand>> {
+/// The commands of the list and the capability bytes of its first command, `None` unless it is
+/// read for certain.
+fn parse(data: &[u8]) -> Option<(Vec<RefCommand>, Vec<u8>)> {
     let mut pos = 0usize;
     let mut idlen: Option<usize> = None;
     let mut commands: Vec<RefCommand> = Vec::new();
+    let mut capabilities: Vec<u8> = Vec::new();
     loop {
         let n = hex_len(data.get(pos..pos.checked_add(4)?)?)?;
         if n == 0 {
-            return Some(commands);
+            return Some((commands, capabilities));
         }
         if !(4..=PKT_MAX).contains(&n) {
             return None;
@@ -184,6 +207,9 @@ fn parse(data: &[u8]) -> Option<Vec<RefCommand>> {
             c.len() > CAPABILITIES_MAX || !c.iter().all(|b| (0x20..=0x7e).contains(b))
         }) {
             return None;
+        }
+        if let Some(c) = caps {
+            capabilities = c.to_vec();
         }
         let len = match idlen {
             Some(l) => l,
@@ -614,6 +640,50 @@ mod tests {
         let mut b = cmd_line(Z40, A40, "refs/heads/a", None);
         b.extend_from_slice(b"0000");
         assert!(matches!(read(&b), PushUpdates::Read { .. }));
+    }
+
+    /// (FIX-384) The sideband is asked for by one whole capability word of the first command of
+    /// a list read for certain, in the plain body or the inflated one; anything else is no.
+    #[test]
+    fn the_sideband_is_asked_for_by_a_whole_capability() {
+        let with = |caps: &str| {
+            let mut b = cmd_line(Z40, A40, "refs/heads/a", Some(caps));
+            b.extend_from_slice(b"0000");
+            b
+        };
+        let side = |b: &[u8]| wants_sideband(Some(RECEIVE_PACK_REQUEST), None, b, false);
+        assert!(side(&with("report-status side-band-64k agent=git/2")));
+        assert!(side(&with("side-band")));
+        assert!(side(&with("report-status-v2 side-band quiet")));
+        assert!(!side(&with("report-status")));
+        assert!(!side(&with("side-band-128k")));
+        assert!(!side(&with("x-side-band-64k")));
+        assert!(!side(&with("agent=side-band-64k")));
+        // no capabilities, no list, a second command's capabilities, a list that is not read
+        let mut none = cmd_line(Z40, A40, "refs/heads/a", None);
+        none.extend_from_slice(b"0000");
+        assert!(!side(&none));
+        assert!(!side(b"0000"));
+        assert!(!side(&with("side-band-64k")[..20]));
+        assert!(!wants_sideband(
+            Some("text/plain"),
+            None,
+            &with("side-band-64k"),
+            false
+        ));
+        let gzipped = gz(&with("report-status side-band-64k"));
+        assert!(wants_sideband(
+            Some(RECEIVE_PACK_REQUEST),
+            Some("gzip"),
+            &gzipped,
+            false
+        ));
+        assert!(!wants_sideband(
+            Some(RECEIVE_PACK_REQUEST),
+            Some("br"),
+            &gzipped,
+            false
+        ));
     }
 
     #[test]

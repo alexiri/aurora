@@ -1036,7 +1036,26 @@ upstreams on random ports keep working.
    503 `approval_store_unavailable` (fail closed).
 3. Wait on the instance's LISTEN connection for `decided` of that id, with a
    2 s poll fallback reading the row. Keep the client connection open; do not
-   read further body bytes.
+   read further body bytes. (FIX-384, C-1284) **A git push talks on the sideband while it
+   waits.** A `POST …/git-receive-pack` is decided on its own task. When it is about to be held
+   and the update list (read as in `09 §3.4`) shows `side-band-64k` or `side-band` among the first
+   command's capabilities, the proxy answers `200` at once (`application/x-git-receive-pack-result`,
+   `cache-control: no-cache`) with a band-2 line ("this push is waiting for a person to approve it (up
+   to N minutes). Nothing has been sent to <App> yet."), a band-2 line every 30 s while the hold lasts
+   ("still waiting for approval, M minutes left"), and then the end of the hold as one band-3 line
+   followed by a flush: the sentence of the refusal's JSON envelope for denied, expired, parked and
+   restarting, or "<App> refused the push (HTTP n)." when approved and upstream answered anything but
+   2xx (the gateway's own sentence when the gateway made that answer, never upstream's body).
+   When approved and upstream answers 2xx, its body follows the gateway's packets unchanged (the
+   client reads the report-status from band 1); the response headers of upstream other than what the
+   gateway sets (`content-type`, `cache-control`) are not sent, since the status line has gone out; no
+   header the gateway adds to a response (`x-aurora-connections`) is sent either. A client that went
+   away ends the task and the hold as before (the request is dropped, its approval abandoned). The same
+   `200` + one band-3 line answers a refusal decided before any hold (policy block, cooldown, `push_too_many_refs`,
+   `approval_parked`) to such a client, because git prints only `HTTP 403` for a 403 whatever its body
+   or `content-type`. A `200` never says the push was applied. A client without a sideband, an unreadable
+   list, and every other request are answered exactly as before. The request log and audit hold the real decision
+   (approved, denied, expired, the upstream status), never the `200`.
 4. `approved` → **re-resolve and re-evaluate, then continue at step 9** (FIX-084,
    `07 §Lifecycle`): candidate selection and policy run again against the current
    snapshot and rules with the same request facts (the buffered body is the one

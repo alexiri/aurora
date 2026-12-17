@@ -110,6 +110,12 @@ request, so keep lists short.
 A branch name goes into an operation as one segment: a name with a slash, and a tag, are sent with
 `aurora-agent call github-ghes --method <METHOD> --path /api/v3/repos/<owner>/<repo>/git/refs/tags/<tag>`.
 
+## Pushing with git
+
+A `git push` may wait for a person to approve it: git prints `remote:` lines saying it is waiting, and nothing has
+been sent yet. If the push ends without approval (a person said no, or nobody answered in time), git prints why and
+stops: tell the person, ask them to approve it, and push again once they have. Do not retry in a loop.
+
 ## Git LFS
 
 A repository that stores large files with Git LFS works with a normal `git clone` and `git pull`:

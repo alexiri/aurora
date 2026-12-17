@@ -29,6 +29,57 @@ impl Scheme {
     }
 }
 
+/// (FIX-384, C-1284) What the decision tells the proxy about a git push (a receive-pack `POST`)
+/// while it runs, so the proxy can talk to git on the sideband: that the client asked for a
+/// sideband, and that the push is about to be held for approval.
+pub struct PushSignal {
+    sideband: std::sync::atomic::AtomicBool,
+    held: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<PushHeld>>>,
+}
+
+/// A push that is held for approval.
+pub struct PushHeld {
+    /// How long the hold lasts at most.
+    pub timeout: Duration,
+    /// The app's name, for the sentence that says it refused the push.
+    pub app: String,
+}
+
+impl PushSignal {
+    pub fn new() -> (Arc<Self>, tokio::sync::oneshot::Receiver<PushHeld>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        (
+            Arc::new(Self {
+                sideband: std::sync::atomic::AtomicBool::new(false),
+                held: std::sync::Mutex::new(Some(tx)),
+            }),
+            rx,
+        )
+    }
+
+    /// The decision read the update list and the client asked for a sideband.
+    pub fn set_sideband(&self) {
+        self.sideband
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn sideband(&self) -> bool {
+        self.sideband.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The push is about to be held; told once, and only to a client that asked for a sideband.
+    pub fn held(&self, h: PushHeld) {
+        if !self.sideband() {
+            return;
+        }
+        if let Ok(mut g) = self.held.lock()
+            && let Some(tx) = g.take()
+        {
+            let _ = tx.send(h);
+        }
+    }
+}
+
 /// A request after steps 1-3, as seen by the handler.
 pub struct PipelineRequest {
     pub identity: Arc<RequestIdentity>,
@@ -46,6 +97,8 @@ pub struct PipelineRequest {
     /// `Upgrade` value when the client asked for a protocol upgrade.
     pub upgrade: Option<HeaderValue>,
     pub body: Body,
+    /// (FIX-384) Set for a receive-pack `POST` only.
+    pub push: Option<Arc<PushSignal>>,
 }
 
 /// What is sent upstream.

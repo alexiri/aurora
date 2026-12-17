@@ -5055,9 +5055,12 @@ not know a key refuses the package (`min_core`).
   or `side-band`: `200`, `content-type: application/x-git-receive-pack-result`, band-2 progress lines from Aurora
   (waiting, then a keep-alive every 30 s). On approval upstream's 2xx body follows unchanged; any other outcome
   (denied, expired, parked, upstream non-2xx, gateway shutdown) is one band-3 line with the refusal's human message,
-  then the end. Refusals decided before the hold on such a request are answered the same way (or `text/plain` if
-  git prints that; see the brief). Without a sideband, and for every other request, nothing changes. The request
-  log and audit carry the real decision.
+  then the end. Refusals decided before the hold on such a request are answered the same way: checked with git
+  2.56, a JSON 403 and a `text/plain` 403 on this `POST` both print only `error: RPC failed; HTTP 403`, so the
+  `text/plain` option does not exist; a band-3 line prints as `remote: <message>` and git exits non-zero. Without a
+  sideband (or a list not read for certain), and for every other request, nothing changes. The request
+  log and audit carry the real decision. Built: `aurora_policy::push::wants_sideband`, `PushSignal` in the
+  gateway pipeline, `proxy/push_wait.rs`; the keep-alive interval is `Proxy::set_push_keepalive` (tests).
 
 ## Shared schemas
 

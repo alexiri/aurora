@@ -1,0 +1,269 @@
+//! (FIX-384, C-1284) A git push that is held for approval talks to git on the sideband: the
+//! answer starts at once (`200`, `application/x-git-receive-pack-result`) with a progress line
+//! (git prints it as `remote: ...`), a keep-alive line goes out while the hold lasts, and what
+//! ends it is said in a fatal line git prints before it exits non-zero: upstream's own answer
+//! when the push was approved and upstream took it, otherwise a sentence of the gateway's.
+//!
+//! Nothing here decides anything: the decision, the hold and the forwarding are the ones of
+//! every request; this only carries their result to a client that asked for a sideband. A `200`
+//! on the wire never says the push was applied: only upstream's own report-status, in the band
+//! git reads it from, does.
+
+use super::{Proxy, Target, body_idle};
+use crate::pipeline::{Outcome, PushHeld};
+use crate::{Body, BoxError, full_body, guidance};
+use bytes::Bytes;
+use http::{HeaderValue, Response, StatusCode, header};
+use http_body_util::{BodyExt, StreamBody};
+use hyper::body::Frame;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+/// How often a line goes out while the hold lasts, so no proxy cuts an idle connection.
+pub(super) const KEEPALIVE: Duration = Duration::from_secs(30);
+
+/// The media type of a receive-pack answer.
+const RESULT_TYPE: &str = "application/x-git-receive-pack-result";
+
+/// The most bytes of one line (a plain `side-band` packet carries at most 1000).
+const LINE_MAX: usize = 900;
+
+/// Aborts the task when dropped: a client that goes away ends the decision the way it does for
+/// any request.
+pub(super) struct AbortOnDrop<T>(pub(super) tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// One sideband packet: `band` and one line of text, without control characters (git prints it
+/// on the person's terminal).
+fn packet(band: u8, text: &str) -> Bytes {
+    let mut line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    while line.len() > LINE_MAX {
+        line.pop();
+    }
+    line.push('\n');
+    let mut out = format!("{:04x}", 4 + 1 + line.len()).into_bytes();
+    out.push(band);
+    out.extend_from_slice(line.as_bytes());
+    Bytes::from(out)
+}
+
+fn progress(text: &str) -> Bytes {
+    packet(2, text)
+}
+
+/// A fatal line (git prints it and exits non-zero), then the flush that ends the packets.
+fn fatal(text: &str) -> Bytes {
+    let mut out = packet(3, text).to_vec();
+    out.extend_from_slice(b"0000");
+    Bytes::from(out)
+}
+
+fn result_response(body: Body) -> Response<Body> {
+    let mut res = Response::new(body);
+    *res.status_mut() = StatusCode::OK;
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(RESULT_TYPE));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    res
+}
+
+/// The sentence a gateway answer carries, for the fatal line.
+fn refusal_text(r: &Response<Body>) -> String {
+    r.extensions().get::<guidance::Refusal>().map_or_else(
+        || "Aurora did not send this push.".to_owned(),
+        |x| x.message.clone(),
+    )
+}
+
+/// (FIX-384) A refusal decided before any hold, to a client that asked for a sideband: `200`
+/// and one fatal line with the sentence the JSON envelope carries.
+pub(super) fn sideband_refusal(r: &Response<Body>) -> Response<Body> {
+    result_response(full_body(fatal(&refusal_text(r))))
+}
+
+fn minutes(d: Duration) -> String {
+    let m = d.as_secs().div_ceil(60).max(1);
+    if m == 1 {
+        "1 minute".to_owned()
+    } else {
+        format!("{m} minutes")
+    }
+}
+
+impl Proxy {
+    /// The answer to a push that is held: starts at once and is fed by a task that lives as long
+    /// as the hold does.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn answer_held_push(
+        self: &Arc<Self>,
+        t: Target,
+        held: PushHeld,
+        job: AbortOnDrop<Outcome>,
+        stall: Arc<body_idle::Stall>,
+        upgrade_fut: Option<hyper::upgrade::OnUpgrade>,
+        wire: crate::wire::Wire,
+        method_name: String,
+        http1: bool,
+    ) -> Response<Body> {
+        let (tx, mut rx) = mpsc::channel::<Bytes>(8);
+        let this = self.clone();
+        let live = self.track();
+        tokio::spawn(tracing::Instrument::in_current_span(async move {
+            let _live = live;
+            this.run_held_push(
+                tx,
+                t,
+                held,
+                job,
+                stall,
+                upgrade_fut,
+                wire,
+                method_name,
+                http1,
+            )
+            .await;
+        }));
+        // The body ends when the task drops its sender; a client that goes away drops the body,
+        // which the task sees as a closed channel.
+        let stream = futures::stream::poll_fn(move |cx| {
+            rx.poll_recv(cx)
+                .map(|o| o.map(|b| Ok::<_, BoxError>(Frame::data(b))))
+        });
+        result_response(StreamBody::new(stream).boxed_unsync())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_held_push(
+        self: Arc<Self>,
+        tx: mpsc::Sender<Bytes>,
+        t: Target,
+        held: PushHeld,
+        mut job: AbortOnDrop<Outcome>,
+        stall: Arc<body_idle::Stall>,
+        upgrade_fut: Option<hyper::upgrade::OnUpgrade>,
+        mut wire: crate::wire::Wire,
+        method_name: String,
+        http1: bool,
+    ) {
+        let started = Instant::now();
+        let total = held.timeout;
+        let app = if held.app.is_empty() {
+            "the app".to_owned()
+        } else {
+            held.app.clone()
+        };
+        if tx
+            .send(progress(&format!(
+                "Aurora: this push is waiting for a person to approve it (up to {}). Nothing has been sent to {app} yet.",
+                minutes(total)
+            )))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let every = Duration::from_millis(self.push_keepalive_ms.load(Ordering::Relaxed));
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut closed_by = t.closed_by.clone();
+        let outcome = loop {
+            tokio::select! {
+                biased;
+                () = tx.closed() => return,
+                c = crate::byo::closed_by(&mut closed_by) => {
+                    let r = self.answer_closed(&t, &c, &method_name, http1);
+                    let _ = tx.send(fatal(&refusal_text(&r))).await;
+                    return;
+                }
+                () = stall.tripped() => {
+                    let r = self.answer_stalled(&t, None, &method_name, http1);
+                    let _ = tx.send(fatal(&refusal_text(&r))).await;
+                    return;
+                }
+                _ = tick.tick() => {
+                    let left = total.saturating_sub(started.elapsed());
+                    if tx
+                        .send(progress(&format!(
+                            "Aurora: still waiting for approval, {} left.",
+                            minutes(left)
+                        )))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                o = &mut job.0 => break o,
+            }
+        };
+        let outcome = match outcome {
+            Ok(o) => o,
+            Err(e) => {
+                tracing::error!(error = %e, "the decision of a push ended abnormally");
+                let _ = tx
+                    .send(fatal(&refusal_text(&guidance::response(
+                        &guidance::bad_gateway(),
+                    ))))
+                    .await;
+                return;
+            }
+        };
+        if stall.is_set() {
+            let r = self.answer_stalled(&t, None, &method_name, http1);
+            let _ = tx.send(fatal(&refusal_text(&r))).await;
+            return;
+        }
+        let prepared = match outcome {
+            Outcome::Respond(r) => {
+                let _ = tx.send(fatal(&refusal_text(&r))).await;
+                return;
+            }
+            Outcome::Forward(p) => p,
+        };
+        let mut resp = tokio::select! {
+            biased;
+            () = tx.closed() => return,
+            r = self.forward_prepared(&t, prepared, &stall, upgrade_fut, &mut wire, &method_name, http1) => r,
+        };
+        wire.response(resp.status());
+        if !resp.status().is_success() {
+            // The gateway's own sentence when it made the answer (a credential that upstream
+            // refused, say); otherwise the status, never upstream's body.
+            let text = resp.extensions().get::<guidance::Refusal>().map_or_else(
+                || format!("{app} refused the push (HTTP {}).", resp.status().as_u16()),
+                |x| x.message.clone(),
+            );
+            let _ = tx.send(fatal(&text)).await;
+            return;
+        }
+        // Upstream took the request: its answer goes on unchanged after the gateway's packets
+        // (they concatenate; the client reads the report-status from the band it is in).
+        let body = resp.body_mut();
+        loop {
+            tokio::select! {
+                biased;
+                () = tx.closed() => return,
+                f = body.frame() => match f {
+                    Some(Ok(frame)) => {
+                        if let Ok(data) = frame.into_data()
+                            && tx.send(data).await.is_err()
+                        {
+                            return;
+                        }
+                    }
+                    Some(Err(_)) | None => return,
+                },
+            }
+        }
+    }
+}

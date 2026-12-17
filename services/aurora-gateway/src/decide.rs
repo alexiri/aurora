@@ -1275,6 +1275,7 @@ impl PolicyHandler {
             aurora_headers,
             upgrade,
             body,
+            push: push_signal,
         } = req;
         let bodyless =
             released.map_or_else(|| hyper::body::Body::is_end_stream(&body), |r| r.bodyless);
@@ -1632,6 +1633,34 @@ impl PolicyHandler {
                     truncated,
                 )
             });
+        // (FIX-384, C-1284) A push whose client asked for a sideband (read the way the list is
+        // read, from the same buffered prefix) is answered on it: what the proxy is told here
+        // changes how a refusal or a hold is sent, never whether it is.
+        if let Some(sig) = &push_signal
+            && push_updates.is_some()
+        {
+            let content_type_once = {
+                let mut all = headers.get_all(http::header::CONTENT_TYPE).iter();
+                match (all.next(), all.next()) {
+                    (Some(v), None) => v.to_str().ok().map(str::to_owned),
+                    _ => None,
+                }
+            };
+            let encodings: Vec<&str> = headers
+                .get_all(http::header::CONTENT_ENCODING)
+                .iter()
+                .map(|v| v.to_str().unwrap_or("\u{fffd}"))
+                .collect();
+            let joined = (!encodings.is_empty()).then(|| encodings.join(","));
+            if aurora_policy::push::wants_sideband(
+                content_type_once.as_deref(),
+                joined.as_deref(),
+                &body_prefix,
+                truncated,
+            ) {
+                sig.set_sideband();
+            }
+        }
         let tool = identified.map(|i| i.tool);
         ctx.tool_id = tool.map(|t| t.id.clone());
         ctx.route_id = identified.map(|i| i.route_id.to_owned());
@@ -2353,6 +2382,15 @@ impl PolicyHandler {
                     return Outcome::Respond(self.park_refusal(ctx, &rv, &park_cfg, answer));
                 }
             }
+            // (FIX-384, C-1284) A push whose client asked for a sideband is told it waits.
+            if let Some(sig) = &push_signal {
+                sig.held(crate::pipeline::PushHeld {
+                    timeout: holds.effective_timeout(d.approval_timeout_secs),
+                    app: app_match
+                        .as_ref()
+                        .map_or_else(String::new, |m| m.app.about.name.clone()),
+                });
+            }
             let (recorded, outcome) = holds.hold_with_id(mk_hold()).await;
             ctx.approval_id = recorded;
             match outcome {
@@ -2373,6 +2411,7 @@ impl PolicyHandler {
                         aurora_headers,
                         upgrade,
                         body,
+                        push: push_signal,
                     };
                     // What the approver was shown, to read again at release (P6-CARD-1).
                     let shown: Option<Vec<Option<String>>> = tool_approval
