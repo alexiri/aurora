@@ -3076,6 +3076,42 @@ impl PolicyHandler {
     }
 }
 
+impl PolicyHandler {
+    /// One request-log row for an answer the proxy made without a decision.
+    fn log_answer(
+        &self,
+        identity: &Arc<Ident>,
+        lane: &'static str,
+        method: &str,
+        host: &str,
+        err: &ApiError,
+        decision: RequestDecision,
+    ) {
+        let ctx = Ctx {
+            identity: identity.clone(),
+            lane,
+            method: method.to_owned(),
+            host: host.to_owned(),
+            path: "/".into(),
+            started: Instant::now(),
+            secret_id: None,
+            decision,
+            rule: None,
+            injected: 0,
+            app_id: None,
+            tool_id: None,
+            route_id: None,
+            llm_model: None,
+            connection_id: None,
+            counter_fallback: false,
+            approval_id: None,
+            resumed: false,
+        };
+        self.log
+            .record(ctx.row(err.status().as_u16(), None, Some(err.code())));
+    }
+}
+
 #[async_trait::async_trait]
 impl RequestHandler for PolicyHandler {
     async fn handle(&self, req: PipelineRequest) -> Outcome {
@@ -3295,7 +3331,8 @@ impl RequestHandler for PolicyHandler {
         host: &str,
         err: &ApiError,
     ) {
-        self.body_stalled(identity, lane, method, host, err);
+        // A fault of the gateway's own, not a policy block.
+        self.log_answer(identity, lane, method, host, err, RequestDecision::Error);
     }
 
     fn body_stalled(
@@ -3306,28 +3343,7 @@ impl RequestHandler for PolicyHandler {
         host: &str,
         err: &ApiError,
     ) {
-        let ctx = Ctx {
-            identity: identity.clone(),
-            lane,
-            method: method.to_owned(),
-            host: host.to_owned(),
-            path: "/".into(),
-            started: Instant::now(),
-            secret_id: None,
-            decision: RequestDecision::Blocked,
-            rule: None,
-            injected: 0,
-            app_id: None,
-            tool_id: None,
-            route_id: None,
-            llm_model: None,
-            connection_id: None,
-            counter_fallback: false,
-            approval_id: None,
-            resumed: false,
-        };
-        self.log
-            .record(ctx.row(err.status().as_u16(), None, Some(err.code())));
+        self.log_answer(identity, lane, method, host, err, RequestDecision::Blocked);
     }
 
     async fn open_lane_check(&self, identity: &Ident, host: &str, port: u16) -> OpenLaneDecision {

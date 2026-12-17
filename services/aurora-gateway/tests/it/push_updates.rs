@@ -1048,7 +1048,7 @@ async fn a_client_that_leaves_a_held_push_abandons_it() {
 #[tokio::test]
 async fn a_held_push_with_a_large_pack_reaches_upstream_whole() {
     let r = rig_with(true, Strict::Ask, Some(1024), 7200).await;
-    let big: String = (0..40_000u32)
+    let big: String = (0..90_000u32)
         .map(|i| format!("{:08x}", i.wrapping_mul(2_654_435_761)))
         .collect();
     let head = r.client.commit("big", &big).await;
@@ -1058,6 +1058,11 @@ async fn a_held_push_with_a_large_pack_reaches_upstream_whole() {
     assert!(ok, "{said}");
     assert!(said.contains(WAITING), "{said}");
     let sent = r.pushes().into_iter().map(|p| p.body.len()).max().unwrap();
-    assert!(sent > 100_000, "the pack reached upstream: {sent}");
+    // More than the largest prefix the gateway buffers before it decides (conditions: 256 KiB;
+    // this route buffers 64 KiB), so the body was still streaming when the answer began.
+    assert!(
+        sent > aurora_core::limits::CONDITION_BODY_BUFFER,
+        "the pack reached upstream: {sent}"
+    );
     assert_eq!(r.server.head("o/r.git", "b"), head, "the branch moved");
 }

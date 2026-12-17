@@ -298,8 +298,12 @@ impl Proxy {
         method: &str,
         e: &tokio::task::JoinError,
     ) -> Response<Body> {
-        tracing::error!(error = %e, "the decision of a push ended abnormally");
         let err = guidance::bad_gateway();
+        // A decision cancelled by the runtime shutting down is no fault: no row, no error line.
+        if e.is_cancelled() {
+            return guidance::response(&err);
+        }
+        tracing::error!(error = %e, "the decision of a push ended abnormally");
         self.handler.decision_failed(
             &t.identity,
             if t.lane == crate::auth::Lane::Mitm {
