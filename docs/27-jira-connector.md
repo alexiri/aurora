@@ -60,7 +60,10 @@ the owner's server; what it finds is recorded here with the date and the server 
   restricted comment's tag has a thread of its own, §Posting). The answer is a new comment that
   starts with `[~<speaker>]` (`13 §4.5`).
 - **`reactions: false`**: Data Center has no reactions on comments. The seen-receipt is a "Working…"
-  comment edited into the answer (`13 §4.5`), and the 🙊 refusal becomes plain silence.
+  comment edited into the answer (`13 §4.5`), and the 🙊 refusal becomes plain silence. (FIX-381, D-601,
+  C-1282) When the issue is assigned to the agent's account and has not started, the receipt is instead the
+  issue moving to In Progress, with no comment (§Posting *The receipt as a status change*); on any other issue,
+  or when it cannot be moved, it is the "Working…" comment as above.
 - **`addressed: ["assigned"]`**: Jira has no review or approver requests; assignment is the only tag
   besides a mention.
 - **`dm: false`**: Jira has no direct messages, so no sign-in link is sent and strangers get silence
@@ -346,6 +349,7 @@ text, belongs to its own conversation.
 | Op | Jira API |
 |---|---|
 | `message.post` (answer) | `POST /rest/api/2/issue/<id>/comment { body, visibility? }`, the body starting with `[~<speaker>]` on a line of its own (when the core sends `mention_speaker`); when a "Working…" placeholder exists for the turn, `PUT /rest/api/2/issue/<id>/comment/<placeholder id>` instead (the first part of the answer; further parts are new comments). The issue must be in the `space_ref` project |
+| `message.post` with `receipt: true` (the "Working…" placeholder, C-1282) | when the issue is assigned to the agent's account and has not started: `GET /rest/api/2/issue/<id>?fields=assignee,status`, `GET /rest/api/2/issue/<id>/transitions?expand=transitions.fields`, `POST /rest/api/2/issue/<id>/transitions { "transition": { "id": "<id Jira offered>" } }` and the answer `{ message_ref: "", thread_ref, shown_as: "status" }`; on a retry first `GET /rest/api/2/issue/<id>?fields=status&expand=changelog`. Otherwise, and on any failure, the comment above |
 | `message.update` / `message.delete` | `PUT …/comment/<id>` / `DELETE …/comment/<id>`, only on the agent's own comments; an edit keeps the comment's opening `[~name]` line |
 | `reaction.add` / `reaction.remove` | `unsupported` (the core never sends them: no `reactions`) |
 | `file.fetch` | `GET /rest/api/2/attachment/<id>`, then its `content` URL **path** on the configured server (never another host) with the token (size-capped) |
@@ -363,6 +367,25 @@ text, belongs to its own conversation.
   again, read from the comment if it does not hold it). When that edit fails (the placeholder was deleted),
   the core posts the same content anew with the same `reply_to`: the connector reads the visibility from that
   comment again, and when the comment is gone it answers `invalid` and posts nothing.
+- **The receipt as a status change** (FIX-381, D-601, C-1282, SEC-209). The core marks the placeholder
+  post `receipt: true` (no other post). The connector first checks the issue is in the `space_ref` project,
+  then, with the presence's own token: reads the issue's assignee and status; it goes on only when the
+  assignee is this account (by key, as elsewhere) and the status category is `new` (an issue already under
+  way, or done, is never touched, and a done issue is never reopened). From the transitions Jira offers it
+  keeps those whose target status category is `indeterminate` and whose screen has no field that is
+  `required` without a default (a screen that asks for something is not the agent's to fill); it takes the
+  one whose target is named "In Progress" (case-insensitive), else the one named "Start Progress", else the
+  first. The request body is exactly `{"transition":{"id":"<id>"}}`: nothing from the message, the person or
+  the thread. `204` is the answer `shown_as: "status"` with an empty `message_ref`; **any** other outcome (an
+  error status, a timeout, an unreadable answer, no usable step) posts the "Working…" comment as before,
+  with the thread's visibility. A restricted thread moves the same way: a status change is seen by everyone
+  who sees the issue, the answer stays restricted. On a retry (`maybe_sent`) the connector first reads the
+  issue's changelog: when the latest status change is this account's and the issue is under way, it answers
+  `shown_as: "status"` without a second move. The core then has no placeholder to edit or delete: the
+  answer is a new comment. The move counts as one write of the space's `writes_per_space_per_minute`. One
+  `info` line per receipt names the outcome (`moved`, `not_assigned`, `already_started`, `done`,
+  `no_transition`, `needs_fields`, `refused <status>`), never the issue's text. At the end of the turn the
+  status is left as it is. Moving an issue runs whatever its workflow attaches to the step (§Risks).
 - **One conversation per visibility** (as GitLab's internal notes, `26 §History`; P6-PING-3). The core
   keeps one conversation per `thread_ref`, so restricted context and the agent's restricted answer
   must never share one with a public tag:
@@ -560,6 +583,8 @@ leave the agent's token anywhere new.
 | Comment properties | the body-equality check is enough for `maybe_sent` | `operations.rs::{a_reclaimed_post_is_not_posted_twice, another_operations_comment_is_not_taken_for_this_one}` |
 | Webhook signing | not used: the doorbell's secret is in its path | `receiving.rs::{the_doorbell_takes_only_its_secret_and_never_reads_the_body, a_doorbell_without_a_long_enough_secret_refuses_everything}` |
 | `[~name]` resolution | a name that cannot be looked up is not mentioned: nobody is notified who was not named | `operations.rs::a_name_jira_cannot_resolve_stays_words` |
+| A workflow step has side effects (FIX-381) | the move to In Progress runs the step's post-functions, as any person's move would (notifications, an assignee change, a resolution cleared). Only an issue assigned to the agent's account and not started is moved, only through a step that asks for no fields, never to or from a done status; any refusal posts the "Working…" comment | `operations.rs::{an_assigned_issue_that_has_not_started_is_moved_to_in_progress, an_issue_of_someone_else_or_nobody_gets_the_working_comment, an_issue_already_started_or_done_is_never_moved, no_usable_step_gets_the_working_comment, a_refused_move_gets_the_working_comment, the_step_into_in_progress_is_chosen_among_several}` |
+| A retried receipt (FIX-381) | the move is not made twice: the latest status change must be this account's and the issue under way; another account's change falls through | `operations.rs::{a_reclaimed_receipt_does_not_move_the_issue_twice, a_status_change_of_another_account_is_not_taken_for_ours}` |
 
 One residual: a host restart before an owed delete forgets it; that token stays valid until its own
 expiry, and the account then has two tokens (so the expiry is no longer readable, which is reported).

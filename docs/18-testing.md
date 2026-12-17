@@ -1143,7 +1143,14 @@ published REST docs; the conformance suite with the Jira capabilities.)
 - **Assignments**: a person's changelog assignment → `item.addressed` `assigned`; the account's own change ignored.
 - **Posting**: the "Working…" placeholder edited into the answer; long answers in several comments; `[~speaker]`
   first; restricted visibility copied to the placeholder, answer and failure line, and a refused visibility posts
-  nothing unrestricted (SEC-178).
+  nothing unrestricted (SEC-178). (FIX-381, C-1282) The receipt as a status change: an issue assigned to the
+  agent and not started moves to In Progress with exactly the transition id Jira offered and no comment;
+  someone else's, unassigned, started, done, no usable step, a step with a required field and a refused move
+  (`400`/`403`/`500`) all post "Working…"; the step into "In Progress" is chosen among several; a restricted
+  thread moves, or keeps its restriction when it falls back; a retried receipt does not move twice, and another
+  account's status change is not ours; a post without `receipt` never moves anything. Core: only the
+  placeholder carries `receipt`; shown as a status, nothing is edited or deleted for an answer, a failure,
+  an abort or a silent turn.
 - **Rendering** (SEC-178): the shared `md2jira` vectors; every macro-escaping fixture of `27 §Rendering`; mentions of
   strangers as text; the output re-check.
 - **Token and rotation**: `myself`; the token list's expiry; create-first rotation (old deleted only after the

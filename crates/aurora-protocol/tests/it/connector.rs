@@ -403,6 +403,22 @@ fn reply_history_after_and_connection_targets_serialize() -> R {
     }))?;
     let wire = serde_json::to_value(&plain)?;
     assert!(wire.get("reply_to").is_none() && wire.get("mention_speaker").is_none());
+    // (C-1282) The receipt flag and the status result are left out unless set.
+    assert!(wire.get("receipt").is_none());
+    let seen: MessagePostOp = serde_json::from_value(json!({
+        "target": {"space_ref": "C1"}, "sender": "shared", "content": {}, "op_marker": "m",
+        "receipt": true
+    }))?;
+    assert!(seen.receipt);
+    assert_eq!(serde_json::to_value(&seen)?["receipt"], json!(true));
+    let shown: MessagePostResult =
+        serde_json::from_value(json!({"message_ref": "", "shown_as": "status"}))?;
+    assert_eq!(shown.shown_as.as_deref(), Some("status"));
+    let made: MessagePostResult = serde_json::from_value(json!({"message_ref": "m1"}))?;
+    assert!(
+        serde_json::to_value(&made)?.get("shown_as").is_none(),
+        "left out when not set"
+    );
     let conn = CredentialsRequest {
         target: CredentialTarget {
             integration_id: None,

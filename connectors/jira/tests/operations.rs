@@ -6,7 +6,7 @@
 
 mod support;
 
-use aurora_conformance_connector::jira_platform::{SERVER, errors};
+use aurora_conformance_connector::jira_platform::{FakeJira, JiraTransition, SERVER, errors};
 use aurora_connector_jira::connector::JiraConnector;
 use aurora_connector_jira::integ::Settings;
 use aurora_connector_sdk::Connector;
@@ -1198,4 +1198,317 @@ fn the_manifest_declares_a_tracker_with_flat_comments() {
     .expect("the core reads the presence fields");
     assert!(fields.iter().any(|f| f.name == "projects"));
     assert!(!m.about.setup_guide_md.unwrap().contains('§'));
+}
+
+// ------------------------------------------------------------ the receipt as a status change
+
+fn step(id: &str, name: &str, to: &str, category: &str, fields: Value) -> JiraTransition {
+    JiraTransition {
+        id: id.into(),
+        name: name.into(),
+        to_name: to.into(),
+        to_category: category.into(),
+        fields,
+    }
+}
+
+fn start_progress() -> JiraTransition {
+    step(
+        "21",
+        "Start Progress",
+        "In Progress",
+        "indeterminate",
+        json!({}),
+    )
+}
+
+/// The issue as a workflow holds it: assigned, in a status of `category`, offering `steps`.
+fn workflow(
+    assignee: Option<&'static str>,
+    status: &'static str,
+    category: &'static str,
+    steps: Vec<JiraTransition>,
+) -> impl FnOnce(&FakeJira) {
+    move |j| {
+        let mut st = j.state();
+        if let Some(i) = st.issue_mut(ISSUE) {
+            i.assignee = assignee.map(str::to_owned);
+        }
+        st.workflow(ISSUE, status, category, steps);
+    }
+}
+
+fn receipt(t: &T, thread: &str) -> Value {
+    t.post(
+        thread,
+        json!({"receipt": true, "mention_speaker": {"handle": "@ann"},
+            "content": {"text": "Working…"}}),
+    )
+}
+
+/// The bodies of every transition request made, and how many were made.
+fn moves(t: &T) -> Vec<Value> {
+    t.jira
+        .state()
+        .requests
+        .iter()
+        .filter(|(m, p, _, _)| m == "POST" && p.ends_with("/transitions"))
+        .map(|(_, _, _, b)| serde_json::from_str(b).unwrap_or(Value::Null))
+        .collect()
+}
+
+fn status_of(t: &T) -> (String, String) {
+    let st = t.jira.state();
+    let i = st.issue(ISSUE).unwrap();
+    (i.status.clone(), i.status_category.clone())
+}
+
+/// The receipt was a comment, as before, and nothing was moved.
+async fn assert_comment(t: &T, thread: &str) {
+    let r = data(&t.op("message.post", receipt(t, thread)).await);
+    assert!(!r["message_ref"].as_str().unwrap().is_empty(), "{r}");
+    assert!(r.get("shown_as").is_none(), "{r}");
+    assert_eq!(t.comments(ISSUE).len(), 1);
+    assert!(t.comments(ISSUE)[0].1.ends_with("Working…"));
+}
+
+#[tokio::test]
+async fn an_assigned_issue_that_has_not_started_is_moved_to_in_progress() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    let r = data(&t.op("message.post", receipt(&t, THREAD)).await);
+    assert_eq!(r["message_ref"], "");
+    assert_eq!(r["shown_as"], "status");
+    assert_eq!(r["thread_ref"], THREAD);
+    // Exactly the transition Jira offered, nothing else, and no comment.
+    assert_eq!(moves(&t), vec![json!({"transition": {"id": "21"}})]);
+    assert_eq!(
+        status_of(&t),
+        ("In Progress".into(), "indeterminate".into())
+    );
+    assert!(t.comments(ISSUE).is_empty());
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn an_issue_of_someone_else_or_nobody_gets_the_working_comment() {
+    for assignee in [Some(ANN), None] {
+        let t = start(
+            Options::default(),
+            workflow(assignee, "To Do", "new", vec![start_progress()]),
+        )
+        .await;
+        assert_comment(&t, THREAD).await;
+        assert!(moves(&t).is_empty());
+        assert_eq!(status_of(&t).1, "new");
+        t.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn an_issue_already_started_or_done_is_never_moved() {
+    for (status, category) in [("In Review", "indeterminate"), ("Done", "done")] {
+        let t = start(
+            Options::default(),
+            workflow(Some(NM), status, category, vec![start_progress()]),
+        )
+        .await;
+        assert_comment(&t, THREAD).await;
+        assert!(moves(&t).is_empty());
+        assert_eq!(status_of(&t).1, category);
+        t.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn no_usable_step_gets_the_working_comment() {
+    let asks = step(
+        "31",
+        "Start Progress",
+        "In Progress",
+        "indeterminate",
+        json!({"resolution": {"required": true, "hasDefaultValue": false}}),
+    );
+    for steps in [
+        Vec::new(),
+        vec![step("41", "Close", "Done", "done", json!({}))],
+        vec![asks],
+    ] {
+        let t = start(
+            Options::default(),
+            workflow(Some(NM), "To Do", "new", steps),
+        )
+        .await;
+        assert_comment(&t, THREAD).await;
+        assert!(moves(&t).is_empty());
+        t.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn a_refused_move_gets_the_working_comment() {
+    for status in [400, 403, 500] {
+        let t = start(
+            Options::default(),
+            workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+        )
+        .await;
+        t.jira.state().fail(
+            "POST",
+            "/transitions",
+            status,
+            errors(&["no"], json!({})),
+            1,
+        );
+        assert_comment(&t, THREAD).await;
+        assert_eq!(moves(&t).len(), 1, "the move was tried once");
+        assert_eq!(status_of(&t).1, "new");
+        t.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn the_step_into_in_progress_is_chosen_among_several() {
+    let steps = vec![
+        step("11", "Review", "In Review", "indeterminate", json!({})),
+        step(
+            "12",
+            "Blocked",
+            "Blocked",
+            "indeterminate",
+            json!({"x": {"required": true}}),
+        ),
+        step("13", "Go", "in progress", "indeterminate", json!({})),
+        step(
+            "21",
+            "Start Progress",
+            "Working",
+            "indeterminate",
+            json!({}),
+        ),
+    ];
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", steps),
+    )
+    .await;
+    data(&t.op("message.post", receipt(&t, THREAD)).await);
+    assert_eq!(moves(&t), vec![json!({"transition": {"id": "13"}})]);
+    t.finish().await;
+
+    // Without a status of that name, "Start Progress" wins; then Jira's first.
+    let steps = vec![
+        step("11", "Review", "In Review", "indeterminate", json!({})),
+        step(
+            "21",
+            "start progress",
+            "Working",
+            "indeterminate",
+            json!({}),
+        ),
+    ];
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", steps),
+    )
+    .await;
+    data(&t.op("message.post", receipt(&t, THREAD)).await);
+    assert_eq!(moves(&t), vec![json!({"transition": {"id": "21"}})]);
+    t.finish().await;
+
+    let steps = vec![
+        step("11", "Review", "In Review", "indeterminate", json!({})),
+        step("21", "Work", "Working", "indeterminate", json!({})),
+    ];
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", steps),
+    )
+    .await;
+    data(&t.op("message.post", receipt(&t, THREAD)).await);
+    assert_eq!(moves(&t), vec![json!({"transition": {"id": "11"}})]);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_restricted_thread_moves_the_issue_or_keeps_its_restriction() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    let r = data(&t.op("message.post", receipt(&t, ROLE_THREAD)).await);
+    assert_eq!(r["shown_as"], "status");
+    assert_eq!(r["message_ref"], "");
+    assert_eq!(r["thread_ref"], ROLE_THREAD);
+    assert!(t.comments(ISSUE).is_empty());
+    t.finish().await;
+
+    let t = start(
+        Options::default(),
+        workflow(Some(ANN), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    let r = data(&t.op("message.post", receipt(&t, ROLE_THREAD)).await);
+    assert!(r.get("shown_as").is_none());
+    assert!(moves(&t).is_empty());
+    assert_eq!(t.comments(ISSUE)[0].2, role());
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_reclaimed_receipt_does_not_move_the_issue_twice() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    let post = receipt(&t, THREAD);
+    data(&t.op("message.post", post.clone()).await);
+    let again = data(
+        &t.op_with("message.post", post, |o| o.maybe_sent = true)
+            .await,
+    );
+    assert_eq!(again["shown_as"], "status");
+    assert_eq!(moves(&t).len(), 1);
+    assert!(t.comments(ISSUE).is_empty());
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_status_change_of_another_account_is_not_taken_for_ours() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    // Ann started it herself: the change in the history is not the agent's.
+    t.jira.state().transition(ISSUE, ANN, "21");
+    let post = receipt(&t, THREAD);
+    let r = data(
+        &t.op_with("message.post", post, |o| o.maybe_sent = true)
+            .await,
+    );
+    assert!(r.get("shown_as").is_none(), "{r}");
+    assert!(moves(&t).is_empty());
+    assert_eq!(t.comments(ISSUE).len(), 1);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_post_that_is_not_a_receipt_never_moves_anything() {
+    let t = start(
+        Options::default(),
+        workflow(Some(NM), "To Do", "new", vec![start_progress()]),
+    )
+    .await;
+    let r = data(&t.op("message.post", t.post(THREAD, json!({}))).await);
+    assert!(r.get("shown_as").is_none());
+    assert!(moves(&t).is_empty());
+    assert_eq!(status_of(&t).1, "new");
+    assert_eq!(t.comments(ISSUE).len(), 1);
+    t.finish().await;
 }

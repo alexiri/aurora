@@ -262,6 +262,7 @@ pub async fn post_card(
         user_footer: None,
         reply_to: None,
         mention_speaker: None,
+        receipt: false,
     })?;
     // Read only on an instance integration: an organization's own always serves its agents.
     if let Some(agent) = p.speaks_for
@@ -342,6 +343,7 @@ pub async fn notify_person(
         user_footer: None,
         reply_to: None,
         mention_speaker: None,
+        receipt: false,
     })?;
     enqueue(
         conn,
@@ -494,6 +496,7 @@ async fn send_settle(
             user_footer: None,
             reply_to: None,
             mention_speaker: None,
+            receipt: false,
         })?);
         // (13 §5.15) A new line in a thread is a new post: held until the space has been
         // asked about, whichever turn raised the request.

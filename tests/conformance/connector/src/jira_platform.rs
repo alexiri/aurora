@@ -78,6 +78,22 @@ pub struct JiraIssue {
     pub histories: Vec<History>,
     /// `(id, file name, bytes)`.
     pub attachments: Vec<(u64, String, Vec<u8>)>,
+    /// The status's name and its category key (`new`, `indeterminate`, `done`).
+    pub status: String,
+    pub status_category: String,
+    /// The steps the workflow offers from the current status.
+    pub transitions: Vec<JiraTransition>,
+}
+
+/// One workflow step an issue is offered.
+#[derive(Debug, Clone)]
+pub struct JiraTransition {
+    pub id: String,
+    pub name: String,
+    pub to_name: String,
+    pub to_category: String,
+    /// What the step's screen asks for (`expand=transitions.fields`): field id → its schema.
+    pub fields: Value,
 }
 
 #[derive(Debug, Clone)]
@@ -232,7 +248,52 @@ impl JiraState {
             updated: created,
             histories: Vec::new(),
             attachments: Vec::new(),
+            status: "In Progress".into(),
+            status_category: "indeterminate".into(),
+            transitions: Vec::new(),
         });
+    }
+
+    /// Puts `issue` in a status of `category` and offers it `transitions`.
+    pub fn workflow(
+        &mut self,
+        issue: u64,
+        status: &str,
+        category: &str,
+        transitions: Vec<JiraTransition>,
+    ) {
+        if let Some(i) = self.issue_mut(issue) {
+            i.status = status.to_owned();
+            i.status_category = category.to_owned();
+            i.transitions = transitions;
+        }
+    }
+
+    /// `actor` takes `issue` through transition `id`: the status changes, the history says so.
+    pub fn transition(&mut self, issue: u64, actor: &str, id: &str) -> bool {
+        let Some(i) = self.issue(issue) else {
+            return false;
+        };
+        let Some(t) = i.transitions.iter().find(|t| t.id == id).cloned() else {
+            return false;
+        };
+        let from = i.status.clone();
+        if let Some(i) = self.issue_mut(issue) {
+            i.status = t.to_name.clone();
+            i.status_category = t.to_category.clone();
+        }
+        self.change(
+            issue,
+            actor,
+            ChangeItem {
+                field: "status".into(),
+                from: None,
+                from_string: Some(from),
+                to: None,
+                to_string: Some(t.to_name),
+            },
+        );
+        true
     }
 
     /// A new issue made now, with whatever it names at creation.
@@ -470,7 +531,7 @@ impl JiraState {
             "project": project.map(|p| json!({"id": p.id.to_string(), "key": p.key,
                 "name": format!("{} project", p.key)})),
             "issuetype": {"name": "Task"},
-            "status": {"name": "In Progress"},
+            "status": {"name": i.status, "statusCategory": {"key": i.status_category}},
             "attachment": i.attachments.iter().map(|(id, name, bytes)| self.attachment_json(*id, name, bytes.len())).collect::<Vec<_>>(),
         });
         let mut shown = serde_json::Map::new();
@@ -666,6 +727,32 @@ fn route(
                 let fields: Vec<&str> = q.get("fields").map(|f| f.split(',').collect()).unwrap_or_default();
                 let changelog = q.get("expand").is_some_and(|e| e.contains("changelog"));
                 ok(st.issue_json(&i, &fields, changelog))
+            }
+            None => refused(404, &["Issue Does Not Exist"], json!({})),
+        },
+        ("GET", ["rest", "api", "2", "issue", issue, "transitions"]) => match issue_by(st, issue) {
+            Some(i) => {
+                let fields = q.get("expand").is_some_and(|e| e.contains("transitions.fields"));
+                ok(json!({"transitions": i.transitions.iter().map(|t| {
+                    let mut v = json!({"id": t.id, "name": t.name, "to": {
+                        "name": t.to_name, "statusCategory": {"key": t.to_category}}});
+                    if fields {
+                        v["fields"] = t.fields.clone();
+                    }
+                    v
+                }).collect::<Vec<_>>()}))
+            }
+            None => refused(404, &["Issue Does Not Exist"], json!({})),
+        },
+        ("POST", ["rest", "api", "2", "issue", issue, "transitions"]) => match issue_by(st, issue) {
+            Some(i) => {
+                let b = body(r);
+                let id = b.pointer("/transition/id").and_then(Value::as_str).unwrap_or("");
+                if st.transition(i.id, user, id) {
+                    no_content()
+                } else {
+                    refused(400, &["Transition is not valid"], json!({}))
+                }
             }
             None => refused(404, &["Issue Does Not Exist"], json!({})),
         },

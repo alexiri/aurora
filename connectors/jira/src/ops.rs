@@ -414,6 +414,15 @@ async fn post(
     if let Some(reply) = &m.reply_to {
         check_reply(s, &thread, reply).await?;
     }
+    // A turn's seen-receipt: an issue assigned to this account that has not started moves to
+    // In Progress instead (C-1282). Any failure posts the comment below, unchanged.
+    if m.receipt
+        && m.files.is_empty()
+        && let Some(shown) =
+            crate::receipt::show(s, account, thread.issue, op.maybe_sent, thread_ref).await
+    {
+        return Ok(shown);
+    }
     let speaker = m.mention_speaker.as_ref().and_then(speaker_name);
     let restricted = thread.visibility.is_some();
     let mut body = body_of(account, s, &m.content, speaker.as_deref(), restricted).await?;

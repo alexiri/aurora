@@ -1971,6 +1971,75 @@ async fn mirror_clears_placeholder_and_status() {
     assert_eq!(del[0]["message_ref"], "PH2");
 }
 
+/// (C-1282) Only the placeholder is marked as the turn's seen-receipt; where it was shown as a
+/// status change there is no message to edit into the answer and none to delete.
+#[tokio::test]
+async fn a_receipt_shown_as_a_status_leaves_nothing_to_edit_or_delete() {
+    let w = world().await;
+    let a = w.agent("rex").await;
+    let i = w
+        .integration(
+            json!({"_capabilities": {"reactions": false, "native_status": false}}),
+            true,
+        )
+        .await;
+    w.presence(i, a, "shared", None).await;
+    w.link(i, "U1", w.member).await;
+    let endings = [
+        ("done", Some("the answer"), None),
+        ("failed", None, Some("harness_failed")),
+        ("aborted", None, None),
+        ("done", None, None),
+    ];
+    for (n, (status, answer, code)) in endings.into_iter().enumerate() {
+        let mut p = dm("U1", &format!("q{n}"), "B1");
+        p["message_ref"] = json!(format!("m{n}"));
+        w.post(i, &format!("s{n}"), p).await;
+        w.serve(1, |_| {
+            (
+                None,
+                json!({"outcome": "ok", "data": {"message_ref": "", "thread_ref": "", "shown_as": "status"}}),
+            )
+        })
+        .await;
+        let posts = w.ops("message.post").await;
+        let placeholder = posts.last().unwrap();
+        assert_eq!(placeholder["content"]["text"], "Working…");
+        assert_eq!(placeholder["receipt"], true, "{placeholder}");
+        w.finish(status, answer, code).await;
+        let posts = w.ops("message.post").await;
+        // Whatever the turn then says is an ordinary post, never an edit, and never a receipt.
+        assert!(
+            posts
+                .iter()
+                .filter(|p| p["content"]["text"] != "Working…")
+                .all(|p| p.get("receipt").is_none()),
+            "{posts:?}"
+        );
+        // Deliver what the turn said, so the next turn starts clean.
+        let queued = w
+            .count("SELECT count(*) FROM channel_ops WHERE status = 'pending'")
+            .await;
+        w.serve(usize::try_from(queued).unwrap(), |_| {
+            (
+                None,
+                json!({"outcome": "ok", "data": {"message_ref": "A1", "thread_ref": ""}}),
+            )
+        })
+        .await;
+        assert!(w.ops("message.update").await.is_empty(), "{status}");
+        assert!(w.ops("message.delete").await.is_empty(), "{status}");
+    }
+    // The answer of the first turn was posted as a new message.
+    let posts = w.ops("message.post").await;
+    assert!(
+        posts.iter().any(|p| p["content"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("the answer"))),
+        "{posts:?}"
+    );
+}
+
 // ------------------------------------------- FIX-158: the receipt lives until the answer posts
 
 impl W {
