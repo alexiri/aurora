@@ -326,12 +326,16 @@ pub async fn say(
 /// What a private notice sent as a DM says about the space it concerns (docs/13 §4.5), or
 /// `None` when the DM already *is* that space (FIX-128). Only ever the space's human label: a raw
 /// space id (`<#space:ID>`, a platform's internal DM channel name) is meaningless to people.
-pub fn notice_prefix(space: &Space) -> Option<String> {
+pub fn notice_prefix(space: &Space, system_line: bool) -> Option<String> {
     let label: String = sanitize::label(&space.label)
         .chars()
         .filter(|c| !matches!(c, '<' | '>'))
         .collect();
-    let label = label.trim();
+    // In a system line the space's name, which people choose, is only text.
+    let label = match system_line {
+        true => sanitize::markdown_inert(label.trim(), 80),
+        false => label.trim().to_owned(),
+    };
     match space.kind.as_str() {
         "dm" => None,
         _ if label.is_empty() => None,
@@ -365,7 +369,7 @@ pub async fn private(
                 user_ref: user_ref.to_owned(),
             },
             None,
-            match notice_prefix(space) {
+            match notice_prefix(space, matches!(line, Line::Notice(_))) {
                 Some(p) => format!("{p} {}", line.text()),
                 None => line.text().to_owned(),
             },

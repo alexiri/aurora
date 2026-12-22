@@ -619,42 +619,14 @@ pub fn classify_failure(status: Option<u64>, text: &str, subtype: &str) -> (Stri
             _ => "harness_failed",
         }
     };
-    let message = without_terminal_hints(message);
+    // (The advice of CLI 2.1.319 to a person at its terminal is not part of the error.)
+    let message = aurora_core::sanitize::without_terminal_hints(message);
     let message = if message.is_empty() {
         format!("claude-code failed ({subtype})")
     } else {
         trunc(message, 500)
     };
     (code.into(), message)
-}
-
-/// The advice the CLI (2.1.319) appends to an error for a person at its terminal, after ` · `.
-/// Nobody reading the turn's error has that terminal.
-const TERMINAL_HINTS: [&str; 12] = [
-    "Please run /login",
-    "Fix external API key",
-    "Fix external auth token",
-    "Fix the environment variable",
-    "Update or unset the environment variable",
-    "Unset the environment variable to use your subscription instead",
-    "Unset ANTHROPIC_API_KEY to use your claude.ai account instead",
-    "Unset ANTHROPIC_API_KEY and run /login to sign in with your claude.ai account",
-    "Unset the apiKeyHelper setting and run /login to sign in with your claude.ai account",
-    "Run /login to sign in with your claude.ai account",
-    "Sign in again with your claude.ai account",
-    "Sign in again to continue",
-];
-
-/// `message` without a [`TERMINAL_HINTS`] entry at its very end, or the CLI's
-/// `Please run /login · ` at its very start.
-fn without_terminal_hints(message: &str) -> &str {
-    let message = message
-        .strip_prefix("Please run /login \u{b7} ")
-        .unwrap_or(message);
-    TERMINAL_HINTS
-        .iter()
-        .find_map(|h| message.strip_suffix(h)?.strip_suffix(" \u{b7} "))
-        .unwrap_or(message)
 }
 
 #[cfg(test)]

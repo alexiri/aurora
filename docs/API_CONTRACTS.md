@@ -5068,7 +5068,9 @@ not know a key refuses the package (`min_core`).
   or request, "not set up here", a full attachment store); never on text from a model, a person or a plugin. A
   connector may show it apart from the agent's messages; one that does not know it ignores it. Mattermost creates the
   post with `type: "me"` and the body `*_…_*` on one paragraph (not on ephemeral posts or cards; an update cannot
-  change the type and applies the italics only).
+  change the type and applies the italics only). A failed turn's line carries the provider's or harness's message
+  ("Details:") and the AI keys link only in a 1:1 direct message with a person who can use the agent's workspace; names
+  in a notice are escaped data (`13 §5.2`).
 
 ## Shared schemas
 

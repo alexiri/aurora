@@ -345,7 +345,7 @@ channel.
   upright), and the inner `_…_` gives grey italics. One paragraph: the
   remaining lines are joined with a space. Every `*` and `_` still active is
   escaped, except in code spans, link destinations, URLs and `@`/`~` names.
-  Not on an ephemeral post (the server sets its type) nor with a card. An
+  Not on an ephemeral post (the server sets its type) nor with a card. A
   `message.update` cannot change a post's type, so it applies the italics only.
   Typed posts are skipped by the inbound paths and `history_read`, so an agent
   reading a thread does not see them; the at-most-once marker search does.

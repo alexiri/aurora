@@ -358,7 +358,11 @@ pub async fn owner_names(
     let owners = aurora_db::repo::channel_presences::setup_owners(&state.pool, ctx.id(), orgs, 5)
         .await
         .retry()?;
-    let names: Vec<String> = owners.iter().map(|(_, n)| sanitize::label(n)).collect();
+    // Said in system lines: a name is only text there.
+    let names: Vec<String> = owners
+        .iter()
+        .map(|(_, n)| sanitize::markdown_inert(n, 80))
+        .collect();
     Ok(if names.is_empty() {
         "a workspace owner".to_owned()
     } else {

@@ -90,14 +90,31 @@ fn has_provider_message(code: &str) -> bool {
 /// (SEC-212) The message as data: credentials masked, one line, ≤ 200 characters, no link,
 /// mention or formatting left active.
 fn details(message: &str) -> Option<String> {
-    let shown = sanitize::reason(message, DETAILS_MAX);
-    if shown.is_empty() {
-        return None;
+    // Clamped last: a token cut short would no longer look like one.
+    let masked = mask_tokens(&sanitize::reason(message, 2000));
+    let shown = sanitize::one_line(&masked, DETAILS_MAX);
+    (!shown.is_empty()).then(|| sanitize::markdown_inert(&shown, DETAILS_MAX))
+}
+
+/// Every run of 20 or more of `A-Z a-z 0-9 _ -` that holds a letter and a digit, as `***`: keys,
+/// tokens and hashes of shapes `reason` does not know by name. Only for this line: other
+/// reasons need their digests and pod names.
+fn mask_tokens(s: &str) -> String {
+    let in_run = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while !rest.is_empty() {
+        let len = rest.find(|c| !in_run(c)).unwrap_or(rest.len());
+        let (run, after) = rest.split_at(len);
+        let secret = run.len() >= 20
+            && run.bytes().any(|b| b.is_ascii_alphabetic())
+            && run.bytes().any(|b| b.is_ascii_digit());
+        out.push_str(if secret { "***" } else { run });
+        let mut chars = after.chars();
+        out.extend(chars.next());
+        rest = chars.as_str();
     }
-    // `@` has no Markdown escape that every platform honours: the full-width sign reads the same
-    // and mentions nobody.
-    let data = sanitize::markdown_as_data(&shown, DETAILS_MAX).replace('@', "\u{ff20}");
-    Some(sanitize::break_preview_urls(&data))
+    out
 }
 
 pub(super) struct Failure<'a> {
@@ -192,6 +209,50 @@ mod tests {
             }
         }
         assert_eq!(sentence("something_new", "Rex"), GENERIC);
+    }
+
+    /// (SEC-212) Credential shapes other than the ones `reason` knows by name. All made up.
+    #[test]
+    fn details_show_no_credential_of_any_shape() {
+        let google = "AIzaSyD4mmyMadeUpValue0123456789abcdefg";
+        let hash = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+        let tail = "TAILmadeup0123456789abcdef";
+        let url = format!(
+            "POST https://host.example/v1:streamGenerateContent?alt=sse&key={google} failed"
+        );
+        let broken = format!("key sk-ant-api03-madeup1234\n{tail} rejected");
+        let hashed = format!("Invalid proxy token. Key Hash (Token) ={hash}");
+        let cases: [(String, &str); 10] = [
+            (format!("API key {google} not valid"), google),
+            (
+                "bad gsk_MadeUp0123456789abcdefGHIJ".into(),
+                "MadeUp0123456789",
+            ),
+            (
+                "bad xai-MadeUp0123456789abcdefGHIJ".into(),
+                "MadeUp0123456789",
+            ),
+            (
+                "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1rwW1".into(),
+                "eyJzdWIiOiIx",
+            ),
+            ("key AKIAMADEUP0123456789 denied".into(), "AKIAMADEUP0123456789"),
+            ("Bearer: abcdef123456".into(), "abcdef123456"),
+            (url, google),
+            ("q api_key%3Dsk-ant-api03-madeupMADEUP1234".into(), "madeupMADEUP1234"),
+            (broken, tail),
+            (hashed, hash),
+        ];
+        for (message, secret) in cases {
+            let d = details(&message).unwrap().replace('\\', "");
+            assert!(!d.contains(secret), "{secret} in {d}");
+        }
+        let d = details("The model claude-sonnet-5-6 is overloaded, try again.")
+            .unwrap()
+            .replace('\\', "");
+        assert_eq!(d, "The model claude-sonnet-5-6 is overloaded, try again.");
+        let d = details("see irc://a ssh://b vnc://c").unwrap();
+        assert!(!d.contains("://"), "{d}");
     }
 
     #[test]

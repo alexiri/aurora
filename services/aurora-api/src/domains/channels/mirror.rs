@@ -195,18 +195,37 @@ async fn mirror(
             .await?;
             let key_class =
                 crate::domains::conversations::service::ai_key_class(&mut *conn, t.id).await?;
+            // (SEC-212) The provider's words and the keys link are for a direct message with a
+            // person who can use the workspace now: a reach grant alone shows neither in the
+            // dashboard. A person not known is not one.
+            let direct = link.kind == "direct";
+            let member = match direct {
+                true => match aurora_db::repo::conversations::get(&mut *conn, link.conversation_id)
+                    .await?
+                    .and_then(|c| c.direct_user_id)
+                {
+                    Some(u) => aurora_db::authz::can_use(&mut *conn, u, agent.workspace_id).await?,
+                    None => false,
+                },
+                false => false,
+            };
             let mut text = failure_line::text(&failure_line::Failure {
                 code: t.error_code.as_deref().unwrap_or("error"),
                 message: t.error_message.as_deref(),
-                agent: &sanitize::label(&agent.name),
-                key_class,
-                direct: link.kind == "direct",
+                agent: &sanitize::markdown_inert(&agent.name, 80),
+                // Someone who cannot use the workspace cannot replace its key either.
+                key_class: key_class.filter(|_| member || !direct),
+                direct: member,
                 keys_url: &keys_url,
                 agent_url: &agent_url,
             });
             // One paragraph: a connector may show a system line as a single styled line.
-            if let Some(a) = &attribution {
-                text = format!("{a}: {text}");
+            if attribution.is_some() {
+                text = format!(
+                    "{} · via {}: {text}",
+                    sanitize::markdown_inert(&agent.name, 80),
+                    sanitize::markdown_inert(&ctx.shared_display_name(), 80)
+                );
             }
             first_post(
                 conn,

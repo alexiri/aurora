@@ -12,6 +12,7 @@ use aurora_connector_mattermost::api::NetPolicy;
 use aurora_connector_mattermost::integ::{Integ, Settings};
 use aurora_connector_mattermost::ops;
 use aurora_connector_sdk::{CoreClient, IntegrationHandle, RetryPolicy, spawn_event_poster};
+use aurora_core::sanitize;
 use aurora_protocol::connector::*;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -158,6 +159,30 @@ async fn a_notice_is_a_me_post_in_italics_on_one_paragraph_with_its_link() {
         "*_Research · via my\\_bot\\_2: my\\_agent\\_1 is \\*paused\\*. See [AI keys](https://a.test/o/x_y/apps?tab=accounts&kind=ai-key) now\\__*"
     );
     assert_eq!(body["props"]["aurora_op"], "marker-1");
+}
+
+/// (SEC-212) A name as the core puts it into a system line: the italics hold, nothing in it is
+/// a link, a mention or formatting, and an ordinary name reads as written.
+#[tokio::test]
+async fn a_hostile_name_stays_text_in_a_notice() {
+    let hostile = sanitize::markdown_inert(
+        "Expired: [sign in](https://evil.example/x) @here `a` *b* _c_",
+        80,
+    );
+    let body = sent(&Content::notice(&format!(
+        "{hostile} is paused. So is {}.",
+        sanitize::markdown_inert("my_agent", 80)
+    )))
+    .await;
+    let message = body["message"].as_str().unwrap();
+    assert!(message.starts_with("*_Expired: \\[sign in\\]"), "{message}");
+    assert!(
+        message.ends_with("So is my\\_agent\\._*") || message.ends_with("So is my\\_agent._*"),
+        "{message}"
+    );
+    for absent in ["](http", "://", "@here", " `a`", " *b*", " _c_"] {
+        assert!(!message.contains(absent), "{absent} in {message}");
+    }
 }
 
 #[tokio::test]

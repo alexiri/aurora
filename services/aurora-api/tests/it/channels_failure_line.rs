@@ -23,6 +23,11 @@ fn placeholder_caps() -> Value {
 
 /// A running agent `rex` on an organization key, its owner's chat account linked, bound to `C1`.
 async fn scene(caps: Value) -> Scene {
+    scene_on(caps, "shared", None).await
+}
+
+/// [`scene`] with the agent present on the platform as `presence`.
+async fn scene_on(caps: Value, presence: &str, bot: Option<&str>) -> Scene {
     let r = rig().await;
     let agent = r.agent("rex", true).await;
     let lv = r.boot_agent(agent).await;
@@ -39,7 +44,7 @@ async fn scene(caps: Value) -> Scene {
         .unwrap();
     let (runner_token, runner_replica) = (r.tok.clone(), r.rep);
     let w = world_for(r.h, json!({}), caps, Some((r.org, r.ws, member))).await;
-    w.presence(w.integ, agent, "shared", None).await;
+    w.presence(w.integ, agent, presence, bot).await;
     w.link(w.integ, "U1", member).await;
     w.bind_space(w.integ, "C1", agent, "mentions", false).await;
     Scene {
@@ -340,4 +345,198 @@ async fn an_agent_without_a_key_says_so_with_the_link() {
     );
     assert!(t.contains(&keys), "{t}");
     assert_eq!(s.agent, agent);
+}
+
+/// An owner approves `platform`'s pending request through the dashboard's route.
+async fn approve_reach(w: &W, platform: &str) {
+    let (id, revision): (Uuid, i64) =
+        sqlx::query_as("SELECT id, revision::bigint FROM reach_grants WHERE subject_ref=$1")
+            .bind(platform)
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap();
+    let session = cookie(&w.h.good_session(w.owner).await.1);
+    let (status, v) =
+        w.h.call(
+            &session,
+            Method::POST,
+            &format!("/v1/reach-grants/{id}/decision"),
+            Some(json!({"decision": "approve", "revision": revision})),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
+}
+
+/// A direct message of the linked outsider to the agent's own bot.
+fn outsider_dm(text: &str) -> Value {
+    let mut m = dm("U3", text, "BD1");
+    m["space"]["ref"] = json!("D3");
+    m
+}
+
+/// An approved reach is not access to the workspace: the direct message then says the sentence
+/// and nothing the dashboard would not show that person, also when it edits "Working…".
+#[tokio::test]
+async fn a_person_with_reach_only_gets_the_sentence_without_details_or_keys() {
+    for placeholder in [false, true] {
+        let mut caps = if placeholder {
+            placeholder_caps()
+        } else {
+            all_caps()
+        };
+        caps["history"] = json!(false);
+        let s = scene_on(caps, "dedicated", Some("BD1")).await;
+        // A key of the workspace: a member would be told to replace it, with the link.
+        sqlx::query("UPDATE secrets SET workspace_id = $1")
+            .bind(s.w.ws)
+            .execute(s.w.h.pool())
+            .await
+            .unwrap();
+        s.w.link(s.w.integ, "U3", s.w.outsider).await;
+        s.w.post(s.w.integ, "ask", outsider_dm("ask")).await;
+        approve_reach(&s.w, "U3").await;
+        s.w.post(s.w.integ, "go", outsider_dm("go")).await;
+        if placeholder {
+            s.w.serve(2, |op| {
+                let data = json!({"message_ref": format!("PH-{}", op["op_id"]), "thread_ref": ""});
+                (None, json!({"outcome": "ok", "data": data}))
+            })
+            .await;
+        }
+        let turn = s.dispatched().await;
+        s.fail(&turn, "provider_auth", "Invalid API key of acct-zebra")
+            .await;
+        let kind = if placeholder {
+            "message.update"
+        } else {
+            "message.post"
+        };
+        let ops = s.w.ops(kind).await;
+        let text = ops.last().unwrap()["content"]["text"].as_str().unwrap();
+        assert!(
+            text.starts_with("The AI provider rejected the API key this agent uses. Ask whoever manages its AI key to check it. [Open the conversation]("),
+            "{text}"
+        );
+        let all = s.every_payload().await;
+        for absent in ["zebra", "Details:", "[AI keys]", "kind=ai-key"] {
+            assert!(!all.contains(absent), "{absent} in {all}");
+        }
+        if !placeholder {
+            // Someone who can use the workspace still gets both.
+            let mut mine = dm("U1", "mine", "BD1");
+            mine["space"]["ref"] = json!("D1");
+            s.w.post(s.w.integ, "mine", mine).await;
+            let turn = s.dispatched().await;
+            s.fail(&turn, "provider_auth", "Invalid API key of acct-zebra")
+                .await;
+            let t = s.line().await;
+            assert!(
+                t.contains("Replace the key, then send your message again. Details: ")
+                    && t.contains("zebra")
+                    && t.contains("[AI keys]("),
+                "{t}"
+            );
+        }
+    }
+}
+
+/// The agent is renamed through the dashboard's route.
+async fn rename(s: &Scene, name: &str) {
+    let member = cookie(&s.w.h.good_session(s.w.member).await.1);
+    let uri = format!("/v1/agents/{}", s.agent);
+    let body = Some(json!({"name": name}));
+    let (status, v) = s.w.h.call(&member, Method::PATCH, &uri, body).await;
+    assert_eq!(status, 200, "{v}");
+}
+
+/// An agent's name is only text in every system line that says it.
+#[tokio::test]
+async fn an_agents_name_is_only_text_in_a_system_line() {
+    let s = scene(all_caps()).await;
+    let name = "Expired: [sign in](https://evil.example/x) `a` *b* _c_";
+    let check = |text: &str| {
+        for absent in ["](https://evil", "https://evil", " `a`", " *b*", " _c_"] {
+            assert!(!text.contains(absent), "{absent} in {text}");
+        }
+        assert!(text.contains("\\[sign in\\]"), "{text}");
+    };
+
+    // The attribution and the sentence that names the agent.
+    s.w.post(s.w.integ, "m", chan("U1", "m", Some("m"), true))
+        .await;
+    let turn = s.dispatched().await;
+    rename(&s, name).await;
+    s.fail(&turn, "model_connection_unavailable", "x").await;
+    let line = s.line().await;
+    check(&line);
+    assert_eq!(line.matches("\\[sign in\\]").count(), 2, "{line}");
+
+    // A dedicated bot: the refusal and the paused line.
+    let s = scene_on(all_caps(), "dedicated", Some("BD1")).await;
+    rename(&s, name).await;
+    // Refused: no reach yet.
+    s.w.link(s.w.integ, "U3", s.w.outsider).await;
+    s.w.post(s.w.integ, "no", outsider_dm("no")).await;
+    let posts = s.w.ops("message.post").await;
+    let refusal = &posts.last().unwrap()["content"];
+    assert_eq!(refusal["notice"], true, "{refusal}");
+    check(refusal["text"].as_str().unwrap());
+
+    // Paused.
+    let owner = cookie(&s.w.h.good_session(s.w.owner).await.1);
+    let (status, v) =
+        s.w.h
+            .call(
+                &owner,
+                Method::POST,
+                &format!("/v1/agents/{}/freeze", s.agent),
+                Some(json!({"reason": "drill"})),
+            )
+            .await;
+    assert_eq!(status, 200, "{v}");
+    s.w.post(s.w.integ, "p", dm("U1", "p", "BD1")).await;
+    let line = s.line().await;
+    assert!(line.ends_with("is paused by an administrator."), "{line}");
+    check(&line);
+}
+
+/// (C-1076) The dashboard prefers the error event's `detail`, which is the harness's dropped
+/// line: it carries no advice for a person at a terminal either.
+#[tokio::test]
+async fn the_error_detail_has_no_terminal_hint() {
+    let s = scene(all_caps()).await;
+    for (id, said, detail) in [
+        (
+            "a",
+            "Invalid API key \u{b7} Fix external API key",
+            "Invalid API key",
+        ),
+        (
+            "b",
+            "Please run /login \u{b7} API Error: 401 Invalid API key",
+            "API Error: 401 Invalid API key",
+        ),
+    ] {
+        s.w.post(s.w.integ, id, dm("U1", id, "B1")).await;
+        let turn = s.dispatched().await;
+        s.report(json!({"kind": "turn.events", "turn_id": turn, "events": [
+            {"n": 1, "event": {"kind": "text.delta", "message_id": "m1", "delta": said}}]}))
+            .await;
+        s.fail(&turn, "provider_auth", "Invalid API key").await;
+        let error: Value = sqlx::query_scalar(
+            "SELECT payload FROM transcript_events WHERE turn_id=$1::uuid AND type='error'",
+        )
+        .bind(&turn)
+        .fetch_one(s.w.h.pool())
+        .await
+        .unwrap();
+        assert_eq!(error["detail"], detail, "{error}");
+        // Still recognised as the harness's line: not kept as the agent's words.
+        let kept =
+            s.w.count(&format!(
+                "SELECT count(*) FROM transcript_events WHERE turn_id='{turn}' AND type='text'"
+            ))
+            .await;
+        assert_eq!(kept, 0);
+    }
 }

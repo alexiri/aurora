@@ -222,7 +222,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
                 ),
                 content: Content::notice(&format!(
                     "{} can't answer here any more.",
-                    sanitize::label(&agent.name)
+                    sanitize::markdown_inert(&agent.name, 80)
                 )),
                 files: Vec::new(),
                 ephemeral_to: None,
@@ -311,7 +311,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
                         target: send::space_target(&m.space.reference, reply_thread),
                         content: Content::notice(&format!(
                             "{} is paused by an administrator.",
-                            sanitize::label(&agent.name)
+                            sanitize::markdown_inert(&agent.name, 80)
                         )),
                         files: Vec::new(),
                         ephemeral_to: None,
@@ -1072,7 +1072,7 @@ async fn refuse(
             &m.author.reference,
             send::Line::Notice(&format!(
                 "Sorry, you can't talk to {} yet. I've asked its owners to let you in.",
-                sanitize::label(&r.agent.name)
+                sanitize::markdown_inert(&r.agent.name, 80)
             )),
             format!("refusal:{}", row.event_id),
         )

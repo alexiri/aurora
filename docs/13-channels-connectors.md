@@ -827,13 +827,21 @@ with the actor as the author and speaker, counted as a mention (§5.13).
     lifecycle`), and for `provider_auth`/`provider_quota` who can fix it, from
     the key's class (`workspace`: replace it; `organization`/`starter`: ask an
     administrator; unknown: ask whoever manages it). Never a key's name or id;
-  - in a **direct message only**, for the provider codes, `harness_failed` and
-    `gateway_refused`: "Details: " and the stored message as data (credentials
-    masked including bare `sk-…` keys, one line, ≤ 200 characters, Markdown
-    escaped, `@` written `＠`, URLs broken). In every other thread no provider
-    text is in any operation payload (SEC-212);
-  - in a direct message, for `provider_auth`/`provider_quota`/`no_model_key`
-    with a workspace key or none, a link "AI keys" to the workspace's AI keys;
+  - **only in a 1:1 direct message with a person who can use the agent's
+    workspace** (checked when the line is made; a person not known is not one;
+    a failed lookup is retried, never a yes), for the provider codes,
+    `harness_failed` and `gateway_refused`: "Details: " and the stored message
+    as data (credentials masked, including bare `sk-…` keys and any run of 20
+    or more of `A-Za-z0-9_-` with a letter and a digit; one line, ≤ 200
+    characters, Markdown escaped, `@` written `＠`, the `://` of every scheme
+    broken). In every other thread no provider text is in any operation payload
+    (SEC-212);
+  - in such a direct message, for `provider_auth`/`provider_quota`/`no_model_key`
+    with a workspace key or none, a link "AI keys" to the workspace's AI keys.
+    A direct message with a person who cannot use the workspace (an approved
+    reach only) says "ask whoever manages its AI key" and has neither;
+  - names in a system line (agent, bot, space, owners) are text only: Markdown
+    escaped, no mention or link;
   - always a link "Open the conversation" to the agent's page.
 - **Shared-bot attribution**: posts made by a shared bot start with a context
   line naming the agent ("Research · via Daneel") on the first post in each

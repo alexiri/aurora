@@ -312,6 +312,8 @@ fn only_to(posts: &[Value], person: &str) {
 }
 
 fn names_nothing_of(text: &str, words: &[&str]) {
+    // A system line escapes names: an escaped one is still that name.
+    let text = text.replace('\\', "");
     for word in words {
         assert!(!text.contains(word), "{word} in {text}");
     }
@@ -571,7 +573,7 @@ async fn the_not_set_up_replies_name_nobody_of_another_organization() {
     assert_eq!(t.dm("n3", "ULONE", "hi").await, "not_set_up");
     let text = t.texts_after(before).await.join("\n");
     assert!(
-        text.contains("You don't have an agent here yet") && text.contains("Boris-of-beta"),
+        text.contains("You don't have an agent here yet") && text.contains(r"Boris\-of\-beta"),
         "{text}"
     );
     names_nothing_of(&text, &OF_A);
