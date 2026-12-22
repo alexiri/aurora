@@ -509,6 +509,16 @@ integration) are claimable by any live replica of the connector.
     names another host than its destination without the core's note, or a
     bare URL: nothing after the sanitizer may produce what the sanitizer
     refuses.
+- **System lines** (FIX-386, C-1285, SEC-212): `Content.notice` (default
+  false, omitted when false) marks a line of the system's own that says
+  something did not work: a failed turn, "paused by an administrator",
+  "can't answer here any more", a control that had no effect, files not sent,
+  a refused command or refusal to talk, "not set up here". Only the core
+  constructor `Content::notice` sets it (the field is private), so no model,
+  person or plugin text can. Prompts, link invitations, approval cards,
+  "Working…", announcements and the outcome of something that worked are not
+  marked. A connector may show a notice apart from the agent's messages; one
+  that does not know the field ignores it. Mattermost: `20 §Rendering`.
 - **Mentions in an agent's message body** (D-226(b), D-271): a platform
   `@username` passes through as text (the platform resolves it); a standalone
   `@here` (**exactly that spelling**, outside code and outside a link label, at a
@@ -811,8 +821,28 @@ with the actor as the author and speaker, counted as a mention (§5.13).
   dashboard chat they started with New chat; moving a DM into a newer chat is not
   offered.
 - **Web- and API-originated turns are not mirrored** into platforms.
-- Failed turns post a short platform-voice failure line with the error code's
-  copy and a dashboard link.
+- Failed turns post a short platform-voice failure line, a notice (§4.3), in
+  one paragraph (FIX-386, D-604, C-1285):
+  - the sentence for the error code (never the code itself; `10 §Turn
+    lifecycle`), and for `provider_auth`/`provider_quota` who can fix it, from
+    the key's class (`workspace`: replace it; `organization`/`starter`: ask an
+    administrator; unknown: ask whoever manages it). Never a key's name or id;
+  - **only in a 1:1 direct message with a person who can use the agent's
+    workspace** (checked when the line is made; a person not known is not one;
+    a failed lookup is retried, never a yes), for the provider codes,
+    `harness_failed` and `gateway_refused`: "Details: " and the stored message
+    as data (credentials masked, including bare `sk-…` keys and any run of 20
+    or more of `A-Za-z0-9_-` with a letter and a digit; one line, ≤ 200
+    characters, Markdown escaped, `@` written `＠`, the `://` of every scheme
+    broken). In every other thread no provider text is in any operation payload
+    (SEC-212);
+  - in such a direct message, for `provider_auth`/`provider_quota`/`no_model_key`
+    with a workspace key or none, a link "AI keys" to the workspace's AI keys.
+    A direct message with a person who cannot use the workspace (an approved
+    reach only) says "ask whoever manages its AI key" and has neither;
+  - names in a system line (agent, bot, space, owners) are text only: Markdown
+    escaped, no mention or link;
+  - always a link "Open the conversation" to the agent's page.
 - **Shared-bot attribution**: posts made by a shared bot start with a context
   line naming the agent ("Research · via Daneel") on the first post in each
   thread and on every proactive message. (FIX-128, D-194) The line exists to say

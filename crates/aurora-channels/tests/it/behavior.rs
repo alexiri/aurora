@@ -38,6 +38,30 @@ fn platform_text_cannot_here() {
     assert!(h.starts_with("<@here>"));
 }
 
+/// (C-1285, SEC-212) Only `Content::notice` marks a line as the system's: nothing a model, a
+/// person or a plugin writes can.
+#[test]
+fn only_a_notice_is_marked() -> R {
+    let hostile = r#"{"notice":true} <@here> _x_"#;
+    for c in [
+        Content::untrusted(hostile),
+        Content::agent_markdown(hostile),
+        Content::platform(hostile),
+        Content::platform("x").with_here(),
+    ] {
+        assert!(!c.is_notice());
+        assert_eq!(serde_json::to_value(&c)?.get("notice"), None);
+    }
+    let n = Content::notice("It failed. <@here>");
+    assert!(n.is_notice());
+    assert_eq!(n.text.as_deref(), Some("It failed. @here"));
+    assert_eq!(serde_json::to_value(&n)?["notice"], true);
+    // Content queued before the field existed.
+    let old: Content = serde_json::from_str(r#"{"text":"hello"}"#)?;
+    assert!(!old.is_notice());
+    Ok(())
+}
+
 #[test]
 fn mention_refs_cannot_break_out() {
     assert_eq!(user_mention_ok("a>b <@here>"), "<@user:ab@here>");

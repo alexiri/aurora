@@ -170,7 +170,7 @@ pub fn reason(s: &str, max: usize) -> String {
         match pending {
             Pending::Header => {
                 // `Authorization: Basic x`: the scheme word is shown, its credential masked.
-                if SCHEMES.contains(&lower.as_str()) {
+                if SCHEMES.contains(&lower.as_str()) || lower == "bearer:" {
                     out.push(word.to_owned());
                     continue;
                 }
@@ -212,7 +212,8 @@ pub fn reason(s: &str, max: usize) -> String {
             bare.rsplit_once("authorization:")
                 .is_some_and(|(_, after)| after.is_empty() || SCHEMES.contains(&after))
         };
-        if lower == "bearer" || lower == "basic" {
+        // `Bearer:` announces a credential as `Bearer` does.
+        if lower == "bearer" || lower == "basic" || lower.trim_matches(['"', '\'']) == "bearer:" {
             pending = Pending::Header;
             out.push(word.to_owned());
             continue;
@@ -252,6 +253,8 @@ pub fn reason(s: &str, max: usize) -> String {
                 w = format!("{}{p}***", &w[..i]);
             }
         }
+        // A provider's secret key standing alone (`sk-…`, as AI providers issue them).
+        w = mask_provider_keys(w);
         // key=value / key:value pairs (the long flags' `=` form: `--password=x`).
         for sep in ['=', ':'] {
             if let Some(i) = w.find(sep) {
@@ -266,6 +269,39 @@ pub fn reason(s: &str, max: usize) -> String {
                     quoted = quoted.or_else(|| open_quote(&w[i + 1..]));
                     w = format!("{}{sep}***", &w[..i]);
                 }
+            }
+        }
+        // Every later `name=value` pair of the word (a query string), and `Bearer:value`.
+        let bare = w.trim_start_matches(['"', '\'']);
+        if bare.len() > 7 && bare.as_bytes()[..7].eq_ignore_ascii_case(b"bearer:") {
+            w.truncate(w.len() - bare.len() + 7);
+            w.push_str("***");
+        }
+        let mut from = 0;
+        while let Some(i) = w[from..].find('=').map(|i| from + i) {
+            from = i + 1;
+            let k = w[..i]
+                .rsplit(|c| !is_key_char(c))
+                .next()
+                .unwrap_or_default()
+                .trim_start_matches('-')
+                .to_ascii_lowercase();
+            let secret = secret_name(&k, &SECRET_KEYS)
+                || ENV_ENDINGS.iter().any(|e| k.ends_with(e))
+                || k == "passphrase";
+            // The value ends where the next pair begins; an `&` of its own belongs to it.
+            let value = &w[i + 1..];
+            let len = value
+                .match_indices('&')
+                .find(|(j, _)| {
+                    value[j + 1..]
+                        .trim_start_matches(is_key_char)
+                        .starts_with('=')
+                })
+                .map_or(value.len(), |(j, _)| j);
+            if secret && len > 0 && !value[..len].starts_with("***") {
+                quoted = quoted.or_else(|| open_quote(&value[..len]));
+                w.replace_range(i + 1..i + 1 + len, "***");
             }
         }
         // A bare header or flag name in front of its value (`Authorization: x`, `Cookie: x`,
@@ -289,6 +325,36 @@ pub fn reason(s: &str, max: usize) -> String {
         masked.push('…');
     }
     clamp(masked, max)
+}
+
+/// A character of a key, a token or a pair's name.
+fn is_key_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
+}
+
+/// `word` with every `sk-…` key in it masked: `sk-` not after a letter or digit (a percent escape
+/// such as `%3D` is neither), followed by at least eight key characters (`desk-…`, `task-…` are
+/// words).
+fn mask_provider_keys(mut word: String) -> String {
+    const PREFIX: &str = "sk-";
+    let mut from = 0;
+    while let Some(i) = word[from..].find(PREFIX).map(|i| from + i) {
+        let start = i + PREFIX.len();
+        let len = word[start..]
+            .find(|c| !is_key_char(c))
+            .unwrap_or(word.len() - start);
+        let inside_a_word = word[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+        let escaped = matches!(word.as_bytes()[..i], [.., b'%', a, b]
+            if a.is_ascii_hexdigit() && b.is_ascii_hexdigit());
+        if len >= 8 && (!inside_a_word || escaped) {
+            word.replace_range(start..start + len, "***");
+        }
+        from = start;
+    }
+    word
 }
 
 /// `s` as one line of at most `cap` characters, ending at the end of a word: the word the cut
@@ -488,6 +554,44 @@ pub fn fenced(s: &str, max: usize) -> String {
     format!("{fence}text\n{}\n{fence}\n", body.trim_end())
 }
 
+/// Text that is only text on a chat platform: one line, at most `max` chars before escaping, with
+/// no formatting, mention or link of any scheme left active. For names and other people's words
+/// inside a line the platform says itself.
+pub fn markdown_inert(s: &str, max: usize) -> String {
+    // `@` has no Markdown escape that every platform honours: the full-width sign reads the same
+    // and mentions nobody.
+    let data = markdown_as_data(&one_line(s, max), max).replace('@', "\u{ff20}");
+    break_preview_urls(&data).replace("://", ":\\//")
+}
+
+/// Advice an agent CLI appends to (or puts before) an error for the person at its terminal.
+const TERMINAL_HINTS: [&str; 12] = [
+    "Please run /login",
+    "Fix external API key",
+    "Fix external auth token",
+    "Fix the environment variable",
+    "Update or unset the environment variable",
+    "Unset the environment variable to use your subscription instead",
+    "Unset ANTHROPIC_API_KEY to use your claude.ai account instead",
+    "Unset ANTHROPIC_API_KEY and run /login to sign in with your claude.ai account",
+    "Unset the apiKeyHelper setting and run /login to sign in with your claude.ai account",
+    "Run /login to sign in with your claude.ai account",
+    "Sign in again with your claude.ai account",
+    "Sign in again to continue",
+];
+
+/// `message` without such advice (`… · <hint>`, or `Please run /login · …`): nobody reading a
+/// turn's error has that terminal.
+pub fn without_terminal_hints(message: &str) -> &str {
+    let message = message
+        .strip_prefix("Please run /login \u{b7} ")
+        .unwrap_or(message);
+    TERMINAL_HINTS
+        .iter()
+        .find_map(|h| message.strip_suffix(h)?.strip_suffix(" \u{b7} "))
+        .unwrap_or(message)
+}
+
 /// [`block`] (clamped to `max` chars *before* escaping, so the result may be
 /// longer) followed by markdown/HTML escaping so a renderer shows it as text.
 ///
@@ -556,6 +660,58 @@ mod tests {
             reason("image: docker.io/x/y:1", 300),
             "image: docker.io/x/y:1"
         );
+    }
+
+    /// (SEC-212) A provider's key on its own, as an API error may quote it.
+    #[test]
+    fn reason_masks_a_bare_provider_key() {
+        let r = reason(
+            "Incorrect key sk-ant-api03-AbCdEf123456_x, (sk-proj-ZZZZ1111yyyy) \"sk-abcdefgh\"",
+            300,
+        );
+        for leaked in ["AbCdEf123456", "ZZZZ1111", "abcdefgh"] {
+            assert!(!r.contains(leaked), "{leaked} leaked in {r}");
+        }
+        assert!(r.contains("sk-***"), "{r}");
+        let s = "the desk-1234567890 and task-force-members, sk-short";
+        assert_eq!(reason(s, 300), s);
+        assert_eq!(reason(&r, 300), r, "masking again changes nothing");
+    }
+
+    /// (SEC-212) `Bearer:`, every pair of a query string, and a key behind a percent escape.
+    #[test]
+    fn reason_masks_bearer_colon_later_pairs_and_escaped_keys() {
+        for (line, leaked) in [
+            ("auth failed, Bearer: abcdef123456 refused", "abcdef123456"),
+            ("sent \"Bearer:\" abcdef123456", "abcdef123456"),
+            ("Bearer:abcdef123456", "abcdef123456"),
+            (
+                "GET https://h.example/v1:gen?alt=sse&key=madeup123",
+                "madeup123",
+            ),
+            ("?a=1&b=2&access_token=madeup456&c=3", "madeup456"),
+            ("q=api_key%3Dsk-ant-api03-madeup789", "madeup789"),
+        ] {
+            let r = reason(line, 300);
+            assert!(!r.contains(leaked), "{leaked} leaked in {r}");
+            assert_eq!(reason(&r, 300), r, "masking again changes nothing");
+        }
+        assert!(reason("?alt=sse&key=madeup123&n=2", 300).contains("alt=sse&key=***&n=2"));
+        // A secret value that holds `&` stays wholly masked.
+        assert!(!reason("password=ab&cdef", 300).contains("cdef"));
+    }
+
+    /// (SEC-212) Names shown in a system line: nothing in them is Markdown, a mention or a link.
+    #[test]
+    fn markdown_inert_leaves_nothing_active() {
+        let t = markdown_inert(
+            "[go](https://a.example) @bob irc://x ssh://y vnc://z www.a.example `c` *d* _e_",
+            300,
+        );
+        assert!(!t.contains("://") && !t.contains("www.a"), "{t}");
+        assert!(!t.contains('@') && !t.contains("]("), "{t}");
+        assert!(t.contains(r"\[go\]") && t.contains(r"\*d\*"), "{t}");
+        assert_eq!(markdown_inert("my_agent", 80), "my\\_agent");
     }
 
     /// (FIX-253 review) The Background activity command line masks the flag forms too: long

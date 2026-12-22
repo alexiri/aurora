@@ -220,9 +220,9 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
                     &m.space.reference,
                     ctx.thread_of(m.thread_ref.as_deref().unwrap_or("")),
                 ),
-                content: Content::platform(&format!(
+                content: Content::notice(&format!(
                     "{} can't answer here any more.",
-                    sanitize::label(&agent.name)
+                    sanitize::markdown_inert(&agent.name, 80)
                 )),
                 files: Vec::new(),
                 ephemeral_to: None,
@@ -309,9 +309,9 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
                     send::Post {
                         sender: routed.sender.clone(),
                         target: send::space_target(&m.space.reference, reply_thread),
-                        content: Content::platform(&format!(
+                        content: Content::notice(&format!(
                             "{} is paused by an administrator.",
-                            sanitize::label(&agent.name)
+                            sanitize::markdown_inert(&agent.name, 80)
                         )),
                         files: Vec::new(),
                         ephemeral_to: None,
@@ -507,9 +507,11 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
             &routed.sender,
             &m.space.reference,
             reply_thread,
-            "Your organization's attachment storage is full, so a file you sent could not be \
-             saved. The agent still received your message. Ask an organization admin to free \
-             up space or raise the limit.",
+            send::Line::Notice(
+                "Your organization's attachment storage is full, so a file you sent could not be \
+                 saved. The agent still received your message. Ask an organization admin to free \
+                 up space or raise the limit.",
+            ),
             format!("attachment-quota:{}", row.event_id),
         )
         .await
@@ -794,7 +796,7 @@ async fn route(
                         &sender,
                         &m.space.reference,
                         reply_thread,
-                        &text,
+                        send::Line::Info(&text),
                         format!("picker:{event_id}"),
                     )
                     .await
@@ -913,7 +915,7 @@ async fn dm_not_set_up(
         sender,
         &m.space.reference,
         thread,
-        &text,
+        send::Line::Notice(&text),
         format!("notsetup:{}", event_id),
     )
     .await
@@ -952,7 +954,7 @@ async fn not_set_up(
         &m.space,
         thread,
         &m.author.reference,
-        &text,
+        send::Line::Notice(&text),
         format!("notsetup:{}", event_id),
     )
     .await
@@ -1068,10 +1070,10 @@ async fn refuse(
             &m.space,
             reply_thread,
             &m.author.reference,
-            &format!(
+            send::Line::Notice(&format!(
                 "Sorry, you can't talk to {} yet. I've asked its owners to let you in.",
-                sanitize::label(&r.agent.name)
-            ),
+                sanitize::markdown_inert(&r.agent.name, 80)
+            )),
             format!("refusal:{}", row.event_id),
         )
         .await

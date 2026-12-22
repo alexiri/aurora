@@ -29,6 +29,10 @@ mod open_spaces;
 #[path = "channels_space_rules_traffic.rs"]
 mod channels_space_rules_traffic;
 
+// C-1285: what a failed turn says (same world).
+#[path = "channels_failure_line.rs"]
+mod failure_line;
+
 const ALL_CAPS: [&str; 13] = [
     "threads",
     "edits",
@@ -86,6 +90,16 @@ async fn world_caps(config: Value, caps: Value) -> W {
 
 /// [`world_caps`] on a harness the test configured itself.
 async fn world_on(h: Harness, config: Value, caps: Value) -> W {
+    world_for(h, config, caps, None).await
+}
+
+/// [`world_on`] around an organization, workspace and linked member that exist already.
+async fn world_for(
+    h: Harness,
+    config: Value,
+    caps: Value,
+    people: Option<(Uuid, Uuid, Uuid)>,
+) -> W {
     let root = h.user("root@x.io", true).await;
     let admin = cookie(&h.good_session(root).await.1);
     let key = generate_signing_key().unwrap();
@@ -148,17 +162,26 @@ async fn world_on(h: Harness, config: Value, caps: Value) -> W {
         .await;
     assert_eq!(s, 200, "{v}");
 
-    let org = h.org().await;
-    let ws = h.workspace(org).await;
-    let member = h.user("member@x.io", false).await;
+    let (org, ws, member) = match people {
+        Some(p) => p,
+        None => {
+            let org = h.org().await;
+            let ws = h.workspace(org).await;
+            let member = h.user("member@x.io", false).await;
+            h.member(org, member, "member", "active").await;
+            (org, ws, member)
+        }
+    };
     let owner = h.user("owner@x.io", false).await;
     let outsider = h.user("out@x.io", false).await;
-    for (u, r) in [(member, "member"), (owner, "member"), (outsider, "member")] {
+    for (u, r) in [(owner, "member"), (outsider, "member")] {
         h.member(org, u, r, "active").await;
     }
     // RFE-012: the decider of this world is an approver; `approve <code>` by a plain member is
     // tested by flipping the binding.
-    h.bind_ws(ws, member, "approver").await;
+    if people.is_none() {
+        h.bind_ws(ws, member, "approver").await;
+    }
     h.bind_ws(ws, owner, "owner").await;
     let mut w = W {
         h,
@@ -884,9 +907,10 @@ async fn frozen_agent_gets_no_turn_and_one_paused_reply_per_person_and_thread() 
     let paused = |ops: &[Value]| {
         ops.iter()
             .filter(|o| {
-                o["content"]["text"]
-                    .as_str()
-                    .is_some_and(|t| t.ends_with("rex is paused by an administrator."))
+                o["content"]["notice"] == true
+                    && o["content"]["text"]
+                        .as_str()
+                        .is_some_and(|t| t.ends_with("rex is paused by an administrator."))
             })
             .count()
     };
@@ -1736,7 +1760,9 @@ async fn mirror_shared_attribution_failure_and_doorless() {
     let posts = w.ops("message.post").await;
     let t = posts[2]["content"]["text"].as_str().unwrap();
     assert!(
-        t.contains("harness_failed") && t.contains("/agents/"),
+        t.starts_with("Something went wrong while working on that. [Open the conversation](")
+            && t.contains("/agents/")
+            && !t.contains("harness_failed"),
         "{t}"
     );
     // Doorless turns (a schedule report) go to the most recently used link, with attribution.

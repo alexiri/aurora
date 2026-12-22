@@ -619,6 +619,8 @@ pub fn classify_failure(status: Option<u64>, text: &str, subtype: &str) -> (Stri
             _ => "harness_failed",
         }
     };
+    // (The advice of CLI 2.1.319 to a person at its terminal is not part of the error.)
+    let message = aurora_core::sanitize::without_terminal_hints(message);
     let message = if message.is_empty() {
         format!("claude-code failed ({subtype})")
     } else {
@@ -644,6 +646,46 @@ mod tests {
             init = init.or(r.init);
         }
         (ev, term, init)
+    }
+
+    /// The CLI's advice to a person at its terminal is not part of the error; classification
+    /// still reads the whole text.
+    #[test]
+    fn the_terminal_hint_is_not_part_of_the_message() {
+        for (text, message) in [
+            (
+                "Invalid API key \u{b7} Fix external API key",
+                "Invalid API key",
+            ),
+            ("Not logged in \u{b7} Please run /login", "Not logged in"),
+            (
+                "Please run /login \u{b7} API Error: 401 bad token",
+                "API Error: 401 bad token",
+            ),
+        ] {
+            let (_, got) = classify_failure(Some(401), text, "error");
+            assert_eq!(got, message);
+        }
+        let (code, got) =
+            classify_failure(None, "OAuth token revoked \u{b7} Please run /login", "e");
+        assert_eq!(got, "OAuth token revoked");
+        assert_ne!(code, "");
+        let (code, got) = classify_failure(
+            Some(401),
+            "Invalid API key \u{b7} Fix external API key",
+            "e",
+        );
+        assert_eq!(
+            (code.as_str(), got.as_str()),
+            ("provider_auth", "Invalid API key")
+        );
+        for untouched in [
+            "the server said: Fix external API key",
+            "Fix external API key \u{b7} was the advice",
+            "rate limited \u{b7} try later",
+        ] {
+            assert_eq!(classify_failure(None, untouched, "e").1, untouched);
+        }
     }
 
     /// (C-1175) The `skill` field: Claude Code's `Skill` tool and a read of a skill's

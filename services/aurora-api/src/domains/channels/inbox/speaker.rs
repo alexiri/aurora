@@ -320,7 +320,14 @@ pub async fn send_link_prompt(
         "To work with agents here, link your Aurora account: {url} (the link works once, for 30 minutes)."
     );
     send::private(
-        conn, ctx, sender, space, thread_ref, user_ref, &text, dedupe,
+        conn,
+        ctx,
+        sender,
+        space,
+        thread_ref,
+        user_ref,
+        send::Line::Info(&text),
+        dedupe,
     )
     .await
     .retry()
@@ -351,7 +358,11 @@ pub async fn owner_names(
     let owners = aurora_db::repo::channel_presences::setup_owners(&state.pool, ctx.id(), orgs, 5)
         .await
         .retry()?;
-    let names: Vec<String> = owners.iter().map(|(_, n)| sanitize::label(n)).collect();
+    // Said in system lines: a name is only text there.
+    let names: Vec<String> = owners
+        .iter()
+        .map(|(_, n)| sanitize::markdown_inert(n, 80))
+        .collect();
     Ok(if names.is_empty() {
         "a workspace owner".to_owned()
     } else {

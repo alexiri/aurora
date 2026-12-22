@@ -282,6 +282,59 @@ pub fn defuse(text: &str, lk: &Lookups) -> String {
     out
 }
 
+/// (C-1285, `20 §Rendering`) A system line as `/me _…_` posts it: one paragraph in italics
+/// (`*_…_*`; the web client drops the outer pair of a `me` post). Every `*` and `_` that is
+/// still syntax is escaped, so a name or a detail cannot end the italics early; escapes, code
+/// spans, link destinations, URLs and `@`/`~` names stay byte for byte. `message` is already
+/// platform Markdown ([`render_text`]).
+pub fn notice_text(message: &str) -> String {
+    let line = message
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut at = 0;
+    while let Some(c) = line[at..].chars().next() {
+        let rest = &line[at..];
+        let keep = match c {
+            // The escape and what it escapes (a lone one at the end is doubled, or it would
+            // escape the closing mark).
+            '\\' => match rest.chars().nth(1) {
+                Some(n) => 1 + n.len_utf8(),
+                None => {
+                    out.push('\\');
+                    1
+                }
+            },
+            '`' => {
+                let run = rest.len() - rest.trim_start_matches('`').len();
+                rest[run..]
+                    .find(&rest[..run])
+                    .map_or(run, |end| run + end + run)
+            }
+            ']' if rest.starts_with("](") => rest.find(')').map_or(2, |end| end + 1),
+            'h' if rest.starts_with("http://") || rest.starts_with("https://") => {
+                rest.find(char::is_whitespace).unwrap_or(rest.len())
+            }
+            '@' | '~' => {
+                1 + rest[1..]
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+                    .unwrap_or(rest.len() - 1)
+            }
+            '*' | '_' => {
+                out.push('\\');
+                1
+            }
+            c => c.len_utf8(),
+        };
+        out.push_str(&rest[..keep]);
+        at += keep;
+    }
+    format!("*_{out}_*")
+}
+
 /// Keeps a person from smuggling neutral mention tokens through message text
 /// (`<@here>`, `<@user:…>`): a zero-width space breaks the token.
 /// A narration card (C-851, `20 §Rendering`): words only, no emoji, no ping, no link. Every

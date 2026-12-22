@@ -296,6 +296,21 @@ pub(crate) async fn render_content(
     Ok((message, attachments))
 }
 
+/// (C-1285) Whether `content` is a system line this connector sets apart: a card keeps its look.
+fn is_notice(content: &Value) -> bool {
+    serde_json::from_value::<Content>(content.clone())
+        .is_ok_and(|c| c.is_notice() && c.card.is_none() && c.narration.is_none())
+}
+
+/// (C-1285) `message` in a notice's italics, or `None` when the marks would not fit the limit
+/// (it is then posted as an ordinary message).
+fn styled_notice(content: &Value, message: &str) -> Option<String> {
+    if !is_notice(content) {
+        return None;
+    }
+    Some(crate::render::notice_text(message)).filter(|m| m.chars().count() <= MESSAGE_MAX_CHARS)
+}
+
 /// (FIX-203) Debug aid: the button and menu fields of `attachments` (as sent to Mattermost, or as
 /// Mattermost returned them): action id, type, callback URL and integration id. The action token
 /// and its signature are never logged, only their lengths; labels and text are not logged.
@@ -470,13 +485,24 @@ async fn message_post(
         String::new()
     };
     let sent_attachments = attachments.clone();
-    let body = json!({
+    // An ephemeral post's type is the server's own.
+    let notice = if m.ephemeral_to.is_none() {
+        styled_notice(&m.content, &message)
+    } else {
+        None
+    };
+    let me = notice.is_some();
+    let mut body = json!({
         "channel_id": channel_id,
-        "message": message,
+        "message": notice.unwrap_or(message),
         "root_id": root,
         "file_ids": file_ids,
         "props": props(Some(&m.op_marker), attachments),
     });
+    if me {
+        // What Mattermost's `/me` command makes.
+        body["type"] = json!("me");
+    }
     let op_name = if m.ephemeral_to.is_some() && ephemeral_token.is_some() {
         "message.post (ephemeral)"
     } else {
@@ -521,6 +547,8 @@ async fn message_update(integ: &Arc<Integ>, m: MessageUpdateOp) -> R<Value> {
     }
     let (message, attachments) = render_content(integ, &m.content, &bot_id).await?;
     let marker = existing.props.get("aurora_op").and_then(Value::as_str);
+    // A patch cannot change a post's type: only the italics apply.
+    let message = styled_notice(&m.content, &message).unwrap_or(message);
     let sent_attachments = attachments.clone();
     let patched = integ
         .mm

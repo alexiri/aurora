@@ -115,7 +115,7 @@ impl InboxHandler for ActionHandler {
             Err(Stop::Inbox(e)) => Err(e),
             Err(Stop::Refuse(code, text)) => {
                 click
-                    .tell(Content::platform(&text))
+                    .tell(Content::notice(&text))
                     .await
                     .map_err(|e| InboxError::Retry(e.message().to_owned()))?;
                 Ok(json!({"result": "refused", "reason": code}))

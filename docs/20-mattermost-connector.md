@@ -339,6 +339,16 @@ channel.
   prop before posting.
 - Shared-bot attribution: the core's context line ("Research · via Daneel")
   is rendered as the first line in italics.
+- **System lines** (`Content.notice`, `13 §4.3`; FIX-386): the post is created
+  with `type: "me"`, as `/me _…_` makes it. The body is `*_…_*`: the 11.7 web
+  client drops the outer `*…*` of a `me` post (a plain `*…*` shows grey but
+  upright), and the inner `_…_` gives grey italics. One paragraph: the
+  remaining lines are joined with a space. Every `*` and `_` still active is
+  escaped, except in code spans, link destinations, URLs and `@`/`~` names.
+  Not on an ephemeral post (the server sets its type) nor with a card. A
+  `message.update` cannot change a post's type, so it applies the italics only.
+  Typed posts are skipped by the inbound paths and `history_read`, so an agent
+  reading a thread does not see them; the at-most-once marker search does.
 - Cards → message attachments: `header` → `title`, `text` → `text`, `fields` →
   `fields` (short when value ≤ 40 chars), `context` → `footer`, `link` →
   markdown link in text, `buttons` → `actions` of type `button` (style

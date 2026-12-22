@@ -29,7 +29,7 @@ async function chatGetsAnswer(page: Page) {
   await expect(page.getByLabel("Message", { exact: true })).toHaveValue(/Hello/);
   await page.getByRole("button", { name: "Send" }).click();
   const reply = page.getByText(MOCK_REPLY, { exact: true });
-  const failed = page.getByRole("alert").filter({ hasText: "Something went wrong" });
+  const failed = page.getByRole("alert").filter({ hasText: /Something went wrong|The AI (provider|key)|The agent/ });
   await expect
     .poll(
       async () => {

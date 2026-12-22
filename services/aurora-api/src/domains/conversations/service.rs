@@ -1060,7 +1060,7 @@ pub async fn finish_turn(
 /// (C-1100) The class of the key a turn ran on, from the secret the dispatcher recorded in `turns.model_basis.key_id`:
 /// `workspace`; `starter` (an organization key the saved placement hands to every new agent of the organization, as
 /// C-1049); `organization`. `None` when nothing was recorded or the secret is gone. A class, never a name.
-async fn ai_key_class(
+pub(crate) async fn ai_key_class(
     conn: &mut PgConnection,
     turn_id: Uuid,
 ) -> Result<Option<&'static str>, ApiError> {

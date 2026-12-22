@@ -494,34 +494,30 @@ fn no_combination_of_dangerous_fragments_gets_through() {
 
 #[test]
 fn a_card_is_text_with_a_dashboard_link_and_no_buttons() {
-    let content = Content {
-        text: None,
-        card: Some(Card {
-            blocks: vec![
-                Block::Header {
-                    text: "Approval needed".into(),
-                },
-                Block::Fields {
-                    pairs: vec![Field {
-                        label: "Agent".into(),
-                        value: "Rex".into(),
-                    }],
-                },
-                Block::Link {
-                    label: "Open [dashboard]".into(),
-                    url: "https://aurora.example/a".into(),
-                },
-                Block::Buttons {
-                    items: vec![ButtonItem {
-                        label: "Approve".into(),
-                        style: ButtonStyle::Primary,
-                        token: "v2.secret".into(),
-                    }],
-                },
-            ],
-        }),
-        narration: None,
-    };
+    let content = Content::card(Card {
+        blocks: vec![
+            Block::Header {
+                text: "Approval needed".into(),
+            },
+            Block::Fields {
+                pairs: vec![Field {
+                    label: "Agent".into(),
+                    value: "Rex".into(),
+                }],
+            },
+            Block::Link {
+                label: "Open [dashboard]".into(),
+                url: "https://aurora.example/a".into(),
+            },
+            Block::Buttons {
+                items: vec![ButtonItem {
+                    label: "Approve".into(),
+                    style: ButtonStyle::Primary,
+                    token: "v2.secret".into(),
+                }],
+            },
+        ],
+    });
     let got = render::render_text(&render::compose(&content), &Lookups::default());
     assert_eq!(
         got,

@@ -898,10 +898,10 @@ pub async fn create(
         &Sender::shared(),
         &space_ref,
         "",
-        &format!(
+        send::Line::Info(&format!(
             "{} is now answering in this space. Mention me to talk.",
             sanitize::label(&agent.name)
-        ),
+        )),
         format!("bound:{id}"),
     )
     .await

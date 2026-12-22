@@ -3,7 +3,7 @@
 use crate::app::AppState;
 use crate::domains::conversations::service as conv;
 use crate::domains::peer_tasks::service as peers;
-use aurora_core::{ApiError, limits};
+use aurora_core::{ApiError, limits, sanitize};
 use aurora_db::repo::credentials;
 use aurora_db::repo::hosted;
 use aurora_db::repo::turns::TurnRow;
@@ -85,7 +85,7 @@ pub async fn drain_answer(
         if let Ending::Failed(message) = ending
             && is_harness_error_text(text, message)
         {
-            dropped.push(text.trim());
+            dropped.push(sanitize::without_terminal_hints(text.trim()));
             continue;
         }
         let mut end = text.len().min(TEXT_MAX_BYTES);
