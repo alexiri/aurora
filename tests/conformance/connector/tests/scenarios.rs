@@ -59,13 +59,9 @@ fn err_code(r: &OpResult) -> ErrorCode {
 }
 
 fn text(t: &str) -> Content {
-    // Raw struct literal: tests hand the connector text exactly as given
+    // `parts` takes text as it is: tests hand the connector text exactly as given
     // (the constructors would sanitize what a scenario wants to be hostile).
-    Content {
-        text: Some(t.to_owned()),
-        card: None,
-        narration: None,
-    }
+    Content::parts(Some(t.to_owned()), None)
 }
 
 fn narration(status: NarrationStatus, steps: Vec<NarrationStep>, collapsed: bool) -> Content {
