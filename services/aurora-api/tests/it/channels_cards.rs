@@ -1667,6 +1667,7 @@ async fn a_failed_control_is_posted_to_the_chat_thread_as_a_platform_note_once()
         .filter(|o| o.1["content"]["text"] == text)
         .collect();
     assert_eq!(posts.len(), 1, "one note per dedupe key");
+    assert_eq!(posts[0].1["content"]["notice"], true);
     assert_eq!(posts[0].1["target"]["thread_ref"], "T1");
     // A conversation without a chat thread posts nothing and fails nothing.
     let mut conn = w.pool().acquire().await.unwrap();

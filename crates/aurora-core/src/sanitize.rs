@@ -252,6 +252,8 @@ pub fn reason(s: &str, max: usize) -> String {
                 w = format!("{}{p}***", &w[..i]);
             }
         }
+        // A provider's secret key standing alone (`sk-…`, as AI providers issue them).
+        w = mask_provider_keys(w);
         // key=value / key:value pairs (the long flags' `=` form: `--password=x`).
         for sep in ['=', ':'] {
             if let Some(i) = w.find(sep) {
@@ -289,6 +291,29 @@ pub fn reason(s: &str, max: usize) -> String {
         masked.push('…');
     }
     clamp(masked, max)
+}
+
+/// `word` with every `sk-…` key in it masked: `sk-` not after a letter or digit, followed by at
+/// least eight key characters (`desk-…`, `task-…` are words).
+fn mask_provider_keys(mut word: String) -> String {
+    const PREFIX: &str = "sk-";
+    let is_key = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let mut from = 0;
+    while let Some(i) = word[from..].find(PREFIX).map(|i| from + i) {
+        let start = i + PREFIX.len();
+        let len = word[start..]
+            .find(|c| !is_key(c))
+            .unwrap_or(word.len() - start);
+        let inside_a_word = word[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+        if len >= 8 && !inside_a_word {
+            word.replace_range(start..start + len, "***");
+        }
+        from = start;
+    }
+    word
 }
 
 /// `s` as one line of at most `cap` characters, ending at the end of a word: the word the cut
@@ -562,6 +587,22 @@ mod tests {
     /// credential flags, the short password flag of the commands where `-p` is one (`mysql`),
     /// `curl -u`, header-style names and `Authorization: Basic`. A bare `-p` of `ls -p` and a
     /// path that merely contains "token" are not masked.
+    /// (SEC-212) A provider's key on its own, as an API error may quote it.
+    #[test]
+    fn reason_masks_a_bare_provider_key() {
+        let r = reason(
+            "Incorrect key sk-ant-api03-AbCdEf123456_x, (sk-proj-ZZZZ1111yyyy) \"sk-abcdefgh\"",
+            300,
+        );
+        for leaked in ["AbCdEf123456", "ZZZZ1111", "abcdefgh"] {
+            assert!(!r.contains(leaked), "{leaked} leaked in {r}");
+        }
+        assert!(r.contains("sk-***"), "{r}");
+        let s = "the desk-1234567890 and task-force-members, sk-short";
+        assert_eq!(reason(s, 300), s);
+        assert_eq!(reason(&r, 300), r, "masking again changes nothing");
+    }
+
     #[test]
     fn reason_masks_flag_and_header_forms() {
         let r = reason(

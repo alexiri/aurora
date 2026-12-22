@@ -21,6 +21,7 @@ pub mod commands;
 pub mod deprovision;
 pub mod doorbell;
 mod dto;
+mod failure_line;
 pub mod inbox;
 mod instance;
 mod integrations;

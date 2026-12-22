@@ -224,11 +224,7 @@ pub async fn post_card(
             approval_code: p.approval_code.as_deref(),
         },
     );
-    let content = Content {
-        text: rendered.text,
-        card: rendered.card,
-        narration: None,
-    };
+    let content = Content::parts(rendered.text, rendered.card);
     let (target, space_ref, thread_ref) = match p.target {
         Target::Space {
             space_ref,

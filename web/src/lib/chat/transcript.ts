@@ -237,7 +237,28 @@ export interface ErrorCopy {
   guideStep?: "key" | "access" | "model";
 }
 
+/** (C-1285) The sentence for a failure nobody can name better; the chat platforms say the same. */
+const FAILED_WHILE_WORKING = "Something went wrong while working on that.";
+
+/** (C-1285) A provider or runtime failure: the sentence here, its technical line under Details. */
+const failure = (message: string, link?: ErrorLink): ErrorCopy => ({ message, link, showServerMessage: true });
+
+const AI_KEYS: ErrorLink = { label: "Open AI keys", path: "credentials", tab: "llm" };
+
+// A new turn error code needs a sentence here and in the chat line (`10 §Turn lifecycle`).
 const ERROR_COPY: Record<string, ErrorCopy> = {
+  provider_auth: failure("The AI provider rejected the API key this agent uses.", AI_KEYS),
+  provider_quota: failure("The AI key this agent uses has run out of credit or quota.", AI_KEYS),
+  provider_rate_limited: failure("The AI provider is limiting requests right now. Try again in a few minutes."),
+  provider_overloaded: failure("The AI provider is overloaded right now. Try again in a few minutes."),
+  provider_refusal: failure("The AI provider refused to answer this request."),
+  harness_failed: failure(FAILED_WHILE_WORKING),
+  gateway_refused: failure(FAILED_WHILE_WORKING),
+  turn_stalled: failure("The agent stopped making progress."),
+  time_limit: failure("The agent ran out of time on this."),
+  never_started: failure("The agent's computer did not start on this. Send your message again."),
+  agent_restarted: failure("The agent's computer restarted while working. Send your message again."),
+  harness_unavailable: failure("No computer that can run this agent is available right now."),
   no_model_key: {
     message: "This agent has no usable AI key.",
     link: { label: "Open AI keys", path: "credentials", tab: "llm" },

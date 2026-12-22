@@ -450,37 +450,33 @@ fn the_output_is_rechecked() {
 
 #[test]
 fn a_card_is_markdown_without_buttons_or_tokens() {
-    let content = Content {
-        text: None,
-        card: Some(Card {
-            blocks: vec![
-                Block::Header {
-                    text: "Approval needed".into(),
-                },
-                Block::Fields {
-                    pairs: vec![Field {
-                        label: "Rule".into(),
-                        value: "/close @all".into(),
-                    }],
-                },
-                Block::Context {
-                    text: "expires soon".into(),
-                },
-                Block::Link {
-                    label: "Open Aurora".into(),
-                    url: "https://aurora.example.org/a".into(),
-                },
-                Block::Buttons {
-                    items: vec![aurora_channels::ButtonItem {
-                        label: "Approve".into(),
-                        style: Default::default(),
-                        token: "SECRET-ACTION-TOKEN".into(),
-                    }],
-                },
-            ],
-        }),
-        narration: None,
-    };
+    let content = Content::card(Card {
+        blocks: vec![
+            Block::Header {
+                text: "Approval needed".into(),
+            },
+            Block::Fields {
+                pairs: vec![Field {
+                    label: "Rule".into(),
+                    value: "/close @all".into(),
+                }],
+            },
+            Block::Context {
+                text: "expires soon".into(),
+            },
+            Block::Link {
+                label: "Open Aurora".into(),
+                url: "https://aurora.example.org/a".into(),
+            },
+            Block::Buttons {
+                items: vec![aurora_channels::ButtonItem {
+                    label: "Approve".into(),
+                    style: Default::default(),
+                    token: "SECRET-ACTION-TOKEN".into(),
+                }],
+            },
+        ],
+    });
     let out = render_text(&compose(&content), &lk());
     assert!(out.contains("**Approval needed**"), "{out}");
     assert!(

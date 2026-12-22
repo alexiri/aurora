@@ -80,7 +80,7 @@ pub async fn handle(
         "approve" => cmd.decide(args, true).await,
         "deny" => cmd.decide(args, false).await,
         _ => {
-            cmd.reply("I don't know that command. Try `help`.").await?;
+            cmd.refuse("I don't know that command. Try `help`.").await?;
             Ok(outcome("unknown_command"))
         }
     }
@@ -102,6 +102,15 @@ impl Cmd<'_> {
     }
 
     async fn reply(&self, text: &str) -> Result<(), InboxError> {
+        self.send(send::Line::Info(text)).await
+    }
+
+    /// A reply saying the command did not do what was asked (C-1285).
+    async fn refuse(&self, text: &str) -> Result<(), InboxError> {
+        self.send(send::Line::Notice(text)).await
+    }
+
+    async fn send(&self, line: send::Line<'_>) -> Result<(), InboxError> {
         let mut conn = self.conn().await?;
         send::private(
             &mut conn,
@@ -110,7 +119,7 @@ impl Cmd<'_> {
             &self.c.space,
             self.thread(),
             &self.c.user_ref,
-            text,
+            line,
             format!("cmd:{}", self.row.event_id),
         )
         .await
@@ -180,7 +189,7 @@ impl Cmd<'_> {
         };
         let list = self.reachable(user, all).await?;
         if list.is_empty() {
-            self.reply("No agents are available to you here.").await?;
+            self.refuse("No agents are available to you here.").await?;
         } else {
             let span = spans_orgs(list.iter().copied());
             let lines: Vec<String> = list
@@ -220,7 +229,7 @@ impl Cmd<'_> {
             return Ok(outcome("use_ambiguous"));
         }
         let Some(p) = matches.first() else {
-            self.reply("I can't find an agent with that handle that you can reach. Try `agents`.")
+            self.refuse("I can't find an agent with that handle that you can reach. Try `agents`.")
                 .await?;
             return Ok(outcome("use_not_found"));
         };
@@ -260,7 +269,7 @@ impl Cmd<'_> {
             .await
             .retry()?
         else {
-            self.reply("Your account isn't linked.").await?;
+            self.refuse("Your account isn't linked.").await?;
             return Ok(outcome("not_linked"));
         };
         let mut tx = pool
@@ -302,7 +311,7 @@ impl Cmd<'_> {
     async fn bind(&self, all: &[PresenceAgent], args: &str) -> Result<Value, InboxError> {
         let pool = &self.state.pool;
         if self.c.space.kind.as_str() == "dm" {
-            self.reply("Bindings are for channels. Use `use <handle>` to choose your DM agent.")
+            self.refuse("Bindings are for channels. Use `use <handle>` to choose your DM agent.")
                 .await?;
             return Ok(outcome("bind_in_dm"));
         }
@@ -321,7 +330,7 @@ impl Cmd<'_> {
             }
         }
         let Some(p) = candidates.first().filter(|_| candidates.len() == 1) else {
-            self.reply("I can't find exactly one agent with that handle that you own and that is served by the shared bot.")
+            self.refuse("I can't find exactly one agent with that handle that you own and that is served by the shared bot.")
                 .await?;
             return Ok(outcome("bind_not_found"));
         };
@@ -331,7 +340,7 @@ impl Cmd<'_> {
             .await
             .retry()?
         else {
-            self.reply("I can't find exactly one agent with that handle that you own and that is served by the shared bot.")
+            self.refuse("I can't find exactly one agent with that handle that you own and that is served by the shared bot.")
                 .await?;
             return Ok(outcome("bind_not_found"));
         };
@@ -368,7 +377,7 @@ impl Cmd<'_> {
         match super::bindings::bind_space(self.state, &new, &event).await {
             Ok(true) => {}
             Ok(false) => {
-                self.reply("This space already has an agent. Use `unbind` first.")
+                self.refuse("This space already has an agent. Use `unbind` first.")
                     .await?;
                 return Ok(outcome("already_bound"));
             }
@@ -381,10 +390,10 @@ impl Cmd<'_> {
             &Sender::shared(),
             &self.c.space.reference,
             "",
-            &format!(
+            send::Line::Info(&format!(
                 "{} is now answering in this space. Mention me to talk.",
                 sanitize::label(&p.agent_name)
-            ),
+            )),
             format!("bound:{}", self.row.event_id),
         )
         .await
@@ -401,7 +410,7 @@ impl Cmd<'_> {
             .await
             .retry()?
         else {
-            self.reply("This space has no agent bound.").await?;
+            self.refuse("This space has no agent bound.").await?;
             return Ok(outcome("not_bound"));
         };
         let ws = aurora_db::repo::agents::get(pool, b.agent_id)
@@ -413,7 +422,7 @@ impl Cmd<'_> {
             None => false,
         };
         if !owns {
-            self.reply("Only an owner of the agent's workspace can unbind it.")
+            self.refuse("Only an owner of the agent's workspace can unbind it.")
                 .await?;
             return Ok(outcome("unbind_forbidden"));
         }
@@ -461,7 +470,7 @@ impl Cmd<'_> {
         };
         let code = args.trim();
         if code.is_empty() {
-            self.reply("Which approval? Use `approve <code>` or `deny <code>`.")
+            self.refuse("Which approval? Use `approve <code>` or `deny <code>`.")
                 .await?;
             return Ok(outcome("code_missing"));
         }
@@ -517,7 +526,7 @@ impl Cmd<'_> {
                         .await
                         .retry()?
                 {
-                    self.reply("Only approvers can decide this.").await?;
+                    self.refuse("Only approvers can decide this.").await?;
                     return Ok(outcome("approver_required"));
                 }
             }
@@ -528,7 +537,7 @@ impl Cmd<'_> {
             } else {
                 "That code matches several approvals; please decide them in the dashboard."
             };
-            self.reply(msg).await?;
+            self.refuse(msg).await?;
             return Ok(outcome(if matches.is_empty() {
                 "approval_not_found"
             } else {
@@ -538,7 +547,7 @@ impl Cmd<'_> {
         // (P6-CARD-4) The typed command allows only what a card in this space could show whole.
         let shared = self.c.space.kind.as_str() != "dm";
         if approve && !super::cards::build::chat_rows(&a.summary, shared).whole() {
-            self.reply(super::cards::build::NOT_WHOLE).await?;
+            self.refuse(super::cards::build::NOT_WHOLE).await?;
             return Ok(outcome("not_whole"));
         }
         let mut tx = audit::begin(self.state).await.retry()?;
@@ -558,7 +567,7 @@ impl Cmd<'_> {
         .await
         .retry()?;
         let Some(done) = done else {
-            self.reply("That approval has already been resolved.")
+            self.refuse("That approval has already been resolved.")
                 .await?;
             return Ok(outcome("already_decided"));
         };

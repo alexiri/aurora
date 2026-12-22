@@ -157,7 +157,7 @@ async fn bot_added(
             &p.space,
             "",
             adder,
-            &text,
+            send::Line::Notice(&text),
             format!("notsetup-added:{}", row.event_id),
         )
         .await
@@ -185,10 +185,10 @@ async fn bot_added(
             ctx,
             &sender,
             &actor_ref,
-            &format!(
+            send::Line::Info(&format!(
                 "Thanks for adding me to {}. To choose which of your agents answers there, write `bind <handle>` in that space.",
                 aurora_channels::content::space_mention(&p.space.reference)
-            ),
+            )),
             format!("bind-hint:{}", row.event_id),
         )
         .await

@@ -26,6 +26,10 @@ pub struct Content {
     /// (P4-NARR, C-847) A platform-authored progress card, rendered as data by the connector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub narration: Option<Narration>,
+    /// (C-1285) A line the system itself says (something did not work), which a connector may set
+    /// apart from what an agent says. Private: only [`Content::notice`] sets it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    notice: bool,
 }
 
 /// Where a narration card's turn stands (C-847).
@@ -90,6 +94,7 @@ impl Content {
             text: None,
             card: None,
             narration: Some(n),
+            notice: false,
         }
     }
 
@@ -100,6 +105,7 @@ impl Content {
             text: Some(sanitize::markdown_as_data(raw, MAX_TEXT_CHARS)),
             card: None,
             narration: None,
+            notice: false,
         }
     }
 
@@ -117,6 +123,7 @@ impl Content {
             ))),
             card: None,
             narration: None,
+            notice: false,
         }
     }
 
@@ -127,14 +134,34 @@ impl Content {
             text: Some(defuse_here(&sanitize::block(text, MAX_TEXT_CHARS))),
             card: None,
             narration: None,
+            notice: false,
         }
     }
 
-    pub fn card(card: Card) -> Self {
+    /// (C-1285) A core-authored line telling a person that something did not work:
+    /// [`Content::platform`] marked as the system's. Never for what an agent or a person wrote.
+    pub fn notice(text: &str) -> Self {
         Self {
-            text: None,
-            card: Some(card),
+            notice: true,
+            ..Self::platform(text)
+        }
+    }
+
+    pub fn is_notice(&self) -> bool {
+        self.notice
+    }
+
+    pub fn card(card: Card) -> Self {
+        Self::parts(None, Some(card))
+    }
+
+    /// Text and card already made safe by their maker (rendered cards, a composed agent body).
+    pub fn parts(text: Option<String>, card: Option<Card>) -> Self {
+        Self {
+            text,
+            card,
             narration: None,
+            notice: false,
         }
     }
 

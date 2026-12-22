@@ -18,6 +18,7 @@
 //! boundaries (`sanitize::markdown_chunks`). Everything else the mirror posts (failure lines,
 //! attribution, file names) is platform voice.
 
+use super::failure_line;
 use super::inbox::send::{self, Ctx};
 use aurora_channels::Content;
 use aurora_core::{ApiError, sanitize};
@@ -178,19 +179,34 @@ async fn mirror(
             )
         });
         if t.status == "failed" {
-            let code = sanitize::one_line(t.error_code.as_deref().unwrap_or("error"), 64);
-            let url = super::cards::workspace_page_url_for(
+            let agent_url = super::cards::workspace_page_url_for(
                 &mut *conn,
                 external_url,
                 agent.workspace_id,
                 &format!("agents/{}", agent.handle),
             )
             .await?;
-            let mut text = format!(
-                "Something went wrong while working on that (`{code}`). See the conversation in the dashboard: {url}"
-            );
+            let keys_url = super::cards::workspace_page_url_for(
+                &mut *conn,
+                external_url,
+                agent.workspace_id,
+                "apps?tab=accounts&kind=ai-key",
+            )
+            .await?;
+            let key_class =
+                crate::domains::conversations::service::ai_key_class(&mut *conn, t.id).await?;
+            let mut text = failure_line::text(&failure_line::Failure {
+                code: t.error_code.as_deref().unwrap_or("error"),
+                message: t.error_message.as_deref(),
+                agent: &sanitize::label(&agent.name),
+                key_class,
+                direct: link.kind == "direct",
+                keys_url: &keys_url,
+                agent_url: &agent_url,
+            });
+            // One paragraph: a connector may show a system line as a single styled line.
             if let Some(a) = &attribution {
-                text = format!("{a}\n\n{text}");
+                text = format!("{a}: {text}");
             }
             first_post(
                 conn,
@@ -200,7 +216,7 @@ async fn mirror(
                 send::Post {
                     sender: sender.clone(),
                     target: target.clone(),
-                    content: Content::platform(&text),
+                    content: Content::notice(&text),
                     files: Vec::new(),
                     ephemeral_to: None,
                     dedupe: format!("answer:{}", t.id),
@@ -458,7 +474,7 @@ async fn platform_note(
         send::Post {
             sender,
             target: send::space_target(&tl.space_ref, &tl.thread_ref),
-            content: Content::platform(text),
+            content: Content::notice(text),
             files: Vec::new(),
             ephemeral_to: None,
             reply: None,
@@ -723,11 +739,7 @@ async fn post_answer(
         let post = send::Post {
             sender: sender.clone(),
             target: target.clone(),
-            content: Content {
-                text: Some(text),
-                card: None,
-                narration: None,
-            },
+            content: Content::parts(Some(text), None),
             files: Vec::new(),
             ephemeral_to: None,
             reply: reply.cloned(),
@@ -749,7 +761,7 @@ async fn post_answer(
     if files.is_empty() {
         return Ok(posted);
     }
-    let (text, out) = if ctx.caps.has(&aurora_channels::Capability::Files) {
+    let (content, out) = if ctx.caps.has(&aurora_channels::Capability::Files) {
         let base = external_url.trim_end_matches('/');
         let list: Vec<OutFile> = files
             .iter()
@@ -760,13 +772,13 @@ async fn post_answer(
             })
             .collect();
         let names: Vec<String> = list.iter().map(|f| f.name.clone()).collect();
-        (names.join(", "), list)
+        (Content::platform(&names.join(", ")), list)
     } else {
         (
-            format!(
+            Content::notice(&format!(
                 "{} file(s) were not sent: this platform doesn't support files here.",
                 files.len()
-            ),
+            )),
             Vec::new(),
         )
     };
@@ -776,7 +788,7 @@ async fn post_answer(
         send::Post {
             sender: sender.clone(),
             target: target.clone(),
-            content: Content::platform(&text),
+            content,
             files: out,
             ephemeral_to: None,
             reply: reply.cloned(),

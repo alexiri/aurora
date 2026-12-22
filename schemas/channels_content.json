@@ -352,6 +352,10 @@
       ],
       "description": "(P4-NARR, C-847) A platform-authored progress card, rendered as data by the connector."
     },
+    "notice": {
+      "description": "(C-1285) A line the system itself says (something did not work), which a connector may set\napart from what an agent says. Private: only [`Content::notice`] sets it.",
+      "type": "boolean"
+    },
     "text": {
       "type": [
         "string",

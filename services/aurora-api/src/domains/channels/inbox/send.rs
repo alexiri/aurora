@@ -270,6 +270,31 @@ pub async fn edit_into(
     enqueue_kind(conn, ctx, "message.update", &p.sender, payload, p.dedupe).await
 }
 
+/// The platform-voice text of [`say`], [`private`] and [`direct`].
+#[derive(Debug, Clone, Copy)]
+pub enum Line<'a> {
+    /// A prompt, an announcement, the outcome of something that worked.
+    Info(&'a str),
+    /// (C-1285) Tells a person that something did not work.
+    Notice(&'a str),
+}
+
+impl<'a> Line<'a> {
+    fn text(self) -> &'a str {
+        match self {
+            Self::Info(t) | Self::Notice(t) => t,
+        }
+    }
+
+    /// `text` (this line's, possibly prefixed) as content in this line's voice.
+    fn content(self, text: &str) -> Content {
+        match self {
+            Self::Info(_) => Content::platform(text),
+            Self::Notice(_) => Content::notice(text),
+        }
+    }
+}
+
 /// A platform-voice message in the thread everybody sees.
 pub async fn say(
     conn: &mut PgConnection,
@@ -277,7 +302,7 @@ pub async fn say(
     sender: &Sender,
     space_ref: &str,
     thread_ref: &str,
-    text: &str,
+    line: Line<'_>,
     dedupe: String,
 ) -> Result<(), ApiError> {
     post(
@@ -286,7 +311,7 @@ pub async fn say(
         Post {
             sender: sender.clone(),
             target: space_target(space_ref, thread_ref),
-            content: Content::platform(text),
+            content: line.content(line.text()),
             files: Vec::new(),
             ephemeral_to: None,
             dedupe,
@@ -325,7 +350,7 @@ pub async fn private(
     space: &Space,
     thread_ref: &str,
     user_ref: &str,
-    text: &str,
+    line: Line<'_>,
     dedupe: String,
 ) -> Result<(), ApiError> {
     use aurora_channels::capability::PrivateNotice;
@@ -333,7 +358,7 @@ pub async fn private(
         PrivateNotice::Ephemeral => (
             space_target(&space.reference, thread_ref),
             Some(user_ref.to_owned()),
-            text.to_owned(),
+            line.text().to_owned(),
         ),
         PrivateNotice::DirectMessage => (
             Target::User {
@@ -341,8 +366,8 @@ pub async fn private(
             },
             None,
             match notice_prefix(space) {
-                Some(p) => format!("{p} {text}"),
-                None => text.to_owned(),
+                Some(p) => format!("{p} {}", line.text()),
+                None => line.text().to_owned(),
             },
         ),
     };
@@ -352,7 +377,7 @@ pub async fn private(
         Post {
             sender: sender.clone(),
             target,
-            content: Content::platform(&text),
+            content: line.content(&text),
             files: Vec::new(),
             ephemeral_to,
             dedupe,
@@ -370,7 +395,7 @@ pub async fn direct(
     ctx: &Ctx,
     sender: &Sender,
     user_ref: &str,
-    text: &str,
+    line: Line<'_>,
     dedupe: String,
 ) -> Result<(), ApiError> {
     post(
@@ -381,7 +406,7 @@ pub async fn direct(
             target: Target::User {
                 user_ref: user_ref.to_owned(),
             },
-            content: Content::platform(text),
+            content: line.content(line.text()),
             files: Vec::new(),
             ephemeral_to: None,
             dedupe,

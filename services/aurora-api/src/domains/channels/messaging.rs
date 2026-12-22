@@ -883,11 +883,7 @@ fn compose(
     } else {
         body
     };
-    Content {
-        text: Some(text),
-        card: None,
-        narration: None,
-    }
+    Content::parts(Some(text), None)
 }
 
 fn post_key(conversation: Uuid, key: &str) -> String {

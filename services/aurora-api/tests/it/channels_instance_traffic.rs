@@ -706,6 +706,8 @@ async fn an_unserved_agent_gets_no_turn_and_one_line_per_interval() {
     assert_eq!(t.dm("u2", "UBOTH", "two").await, "ignored");
     assert_eq!(t.outcome("u2").await["reason"], "not_served");
     assert_eq!(t.texts_after(before).await, vec![CANT.to_owned()]);
+    let line = t.posts().await.pop().unwrap();
+    assert_eq!(line["content"]["notice"], true, "{line}");
     assert_eq!(t.default_of("UBOTH").await, Some(t.b1), "never deleted");
     // `use` offers served agents only.
     assert_eq!(

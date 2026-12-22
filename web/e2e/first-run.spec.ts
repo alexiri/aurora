@@ -64,7 +64,7 @@ test("first run: sign in, add a LiteLLM key, grant it, say hello, get the mock's
   // (A cold start boots a sandbox Pod and the claude-code CLI: allow minutes. A failed turn shows an alert,
   // which fails the test at once with the platform's message instead of waiting out the timeout.)
   const reply = page.getByText(MOCK_REPLY, { exact: true });
-  const failed = page.getByRole("alert").filter({ hasText: "Something went wrong" });
+  const failed = page.getByRole("alert").filter({ hasText: /Something went wrong|The AI (provider|key)|The agent/ });
   await expect
     .poll(
       async () => {

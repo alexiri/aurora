@@ -320,7 +320,14 @@ pub async fn send_link_prompt(
         "To work with agents here, link your Aurora account: {url} (the link works once, for 30 minutes)."
     );
     send::private(
-        conn, ctx, sender, space, thread_ref, user_ref, &text, dedupe,
+        conn,
+        ctx,
+        sender,
+        space,
+        thread_ref,
+        user_ref,
+        send::Line::Info(&text),
+        dedupe,
     )
     .await
     .retry()
