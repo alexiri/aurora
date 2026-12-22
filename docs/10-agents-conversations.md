@@ -537,6 +537,8 @@ People and agents search what was said. One index (`03 §transcript_search`), on
 | Agent effectively frozen (phase 2, RFE-006)        | `queued`/`joining` rows and live turns `aborted` with `error_code = frozen`; new turns refused (`04 §Freeze`)                                                |
 | Speaker deprovisioned by SCIM (phase 4, P4-GRP-2)  | `queued`/`joining` rows and live turns whose speaker is the deprovisioned user, in that org, `aborted` with `error_code = user_deprovisioned` (`turn.abort` for live ones); schedule/webhook/peer turns are not speaker turns and follow the creator re-check (`04 §SCIM`) |
 
+A new `failed` error code needs a sentence in **both** places that tell a person: the chat line (`channels/failure_line.rs`, `13 §5.2`) and the dashboard's `ERROR_COPY` (`web/src/lib/chat/transcript.ts`). Tests on both sides read the codes of this table (FIX-386).
+
 
 Error codes are an **open vocabulary**: the API stores any bounded code;
 the dashboard maps known codes to copy and actions and shows unknown codes

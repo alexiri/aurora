@@ -5061,12 +5061,14 @@ not know a key refuses the package (`min_core`).
   sideband (or a list not read for certain), and for every other request, nothing changes. The request
   log and audit carry the real decision. Built: `aurora_policy::push::wants_sideband`, `PushSignal` in the
   gateway pipeline, `proxy/push_wait.rs`; the keep-alive interval is `Proxy::set_push_keepalive` (tests).
-- C-1285 **A system notice is marked in the neutral content** (planned, FIX-386, D-604, SEC-212; `13 §4.3`). No
-  migration, no route. `Content` gains `notice: bool` (default false, omitted when false), set only by the core on its
-  own lines that say something did not work (a failed turn, a paused or detached agent, a control that had no effect),
-  in `message.post` and `message.update`; never on text from a model, a person or a plugin. A connector may show it
-  apart from the agent's messages; one that does not know it ignores it. Mattermost creates the post with
-  `type: "me"` and italic text (not on ephemeral posts or cards; an update cannot change the type).
+- C-1285 **A system notice is marked in the neutral content** (as built, FIX-386, D-604, SEC-212; `13 §4.3`). No
+  migration, no route. `Content` gains `notice: bool` (default false, omitted when false; private, set only by
+  `Content::notice`), carried in `message.post` and `message.update`, on the core's own lines that say something did
+  not work (a failed turn, a paused or detached agent, a control that had no effect, files not sent, a refused command
+  or request, "not set up here", a full attachment store); never on text from a model, a person or a plugin. A
+  connector may show it apart from the agent's messages; one that does not know it ignores it. Mattermost creates the
+  post with `type: "me"` and the body `*_…_*` on one paragraph (not on ephemeral posts or cards; an update cannot
+  change the type and applies the italics only).
 
 ## Shared schemas
 
