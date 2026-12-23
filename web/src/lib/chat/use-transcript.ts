@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useContext, useEffect, useRef, useState } from "react";
 
 import { chatApi, type TranscriptEvent } from "@/lib/api/conversations";
 import { setRateNotice } from "@/lib/api/rate-limit";
@@ -44,6 +45,8 @@ export function useTranscript(conversationId: string | undefined): TranscriptHoo
   // Bumped to reopen history + stream after a refusal that was not `too_many_streams`.
   const [nonce, setNonce] = useState(0);
   const retries = useRef(0);
+  // (Absent where the hook is used on its own: then nothing was loaded that could be dropped.)
+  const queries = useContext(QueryClientContext);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -93,6 +96,10 @@ export function useTranscript(conversationId: string | undefined): TranscriptHoo
         const onMsg = (e: Event) => {
           const ev: TranscriptEvent | null = parseStreamEvent((e as MessageEvent<string>).data);
           if (ev?.type === "event.redacted") {
+            // (C-1286, SEC-213) The redaction removed stored details: drop what is loaded of them
+            // and read the lists on screen again.
+            void queries?.resetQueries({ queryKey: ["turn-detail"] });
+            void queries?.resetQueries({ queryKey: ["turn-details", conversationId] });
             // RFE-010: another view redacted an event; re-read it so the content disappears here too.
             const seq = Number(ev.payload.seq);
             if (Number.isInteger(seq) && seq > 0) {
@@ -121,7 +128,7 @@ export function useTranscript(conversationId: string | undefined): TranscriptHoo
       esRef.current?.close();
       esRef.current = null;
     };
-  }, [conversationId, nonce]);
+  }, [conversationId, nonce, queries]);
 
   return { state, loading, error, live };
 }

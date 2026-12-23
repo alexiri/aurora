@@ -63,6 +63,7 @@ pub async fn apply(
     replica: Uuid,
     facts: &SandboxFacts,
     r: &Report,
+    details_of: &mut Option<(Uuid, Uuid)>,
 ) -> Result<Option<ReportResult>, ApiError> {
     let handled = matches!(
         r.body,
@@ -104,7 +105,9 @@ pub async fn apply(
             res(r, ReportStatus::Applied, None)
         }
         ReportBody::TurnStarted(t) => started(tx, facts, r, t.turn_id).await?,
-        ReportBody::TurnEvents(e) => events(s, tx, facts, r, e.turn_id, &e.events).await?,
+        ReportBody::TurnEvents(e) => {
+            events(s, tx, facts, r, e.turn_id, &e.events, details_of).await?
+        }
         ReportBody::TurnIdleEvents(e) => idle_events(s, tx, facts, r, e.turn_id, &e.events).await?,
         ReportBody::TurnProgress(t) => {
             let own = own_turn(tx, facts, r, t.turn_id).await?;
@@ -348,6 +351,7 @@ async fn events(
     r: &Report,
     turn: Uuid,
     evs: &[NumberedEvent],
+    details_of: &mut Option<(Uuid, Uuid)>,
 ) -> Result<ReportResult, ApiError> {
     let t = match own_turn(tx, facts, r, turn).await? {
         Ok(t) => t,
@@ -371,7 +375,8 @@ async fn events(
     let mut buf = load_answers(tx, turn).await?;
     let before = serde_json::to_value(&buf).unwrap_or_else(|_| json!([]));
     // (C-1286, SEC-213) A turn that read a private chat from elsewhere shows no thinking.
-    let withheld = turn_details::marks(&mut *tx, turn).await?.withheld;
+    // Read once: under the turn's lock only the batch's own rows change them.
+    let mut marks = turn_details::marks(&mut *tx, turn).await?;
     let mut detailed = false;
     for e in sorted {
         let n = i64::try_from(e.n).unwrap_or(i64::MAX);
@@ -382,17 +387,17 @@ async fn events(
         applied = true;
         // (C-1286) A detail is not a transcript event and breaks nothing in the answer.
         if e.event.kind.as_str() == "detail" {
-            detailed |= details::store(tx, cid, turn, n, &e.event.data).await?;
+            detailed |= details::store(tx, cid, turn, n, &e.event.data, &mut marks).await?;
             continue;
         }
-        if withheld && e.event.kind.as_str() == "thinking.delta" {
+        if marks.withheld && e.event.kind.as_str() == "thinking.delta" {
             continue;
         }
         one_event(s, tx, cid, turn, &e.event, &mut buf).await?;
         record_skill_use(tx, t.agent_id, cid, turn, &e.event).await?;
     }
     if detailed {
-        s.conversation_bus.details_changed(&s.pool, cid, turn);
+        *details_of = Some((cid, turn));
     }
     if applied {
         hosted::set_last_event_n(tx, turn, i32::try_from(n_done).unwrap_or(i32::MAX)).await?;

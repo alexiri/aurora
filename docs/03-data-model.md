@@ -1148,7 +1148,7 @@ redacted.
 | conversation_id | uuid not null FK→conversations (cascade) | |
 | turn_id | uuid not null FK→turns (cascade) | unique `(turn_id, n)`; index `(conversation_id, turn_id, n)` |
 | n | bigint not null | the event's number in the turn (`16 §W5`): the order |
-| part | text not null | `tool_input`, `tool_output` |
+| part | text not null | `tool_input`, `tool_output`, `thinking`, and of a subagent `text`, `prompt` |
 | call_id | text null | the tool call |
 | parent_call_id | text null | the call that started the subagent this belongs to |
 | name | text null | the tool |

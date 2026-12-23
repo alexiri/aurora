@@ -1701,6 +1701,8 @@ impl TurnTask {
         let mut n = 0u64;
         // (C-1286) Details dropped for want of room in this turn.
         let mut dropped_details = 0u64;
+        // (SEC-213) Other conversations' files are under the same home.
+        let mut shared = crate::detail::SharedFolders::new(self.turn_id);
         let mut tick = interval(self.progress);
         tick.tick().await;
         let mut abort_deadline: Option<Instant> = None;
@@ -1743,7 +1745,10 @@ impl TurnTask {
                         Some(HarnessEvent::SessionRef { session_ref }) => {
                             self.report_session(Some(session_ref)).await;
                         }
-                        Some(ev) => {
+                        Some(mut ev) => {
+                            if let HarnessEvent::Detail(d) = &mut ev {
+                                shared.screen(d);
+                            }
                             if let HarnessEvent::MessageJoined { followup_id } = &ev {
                                 let was_pending = self.pending_steers.lock().is_ok_and(|mut p| p.remove(followup_id));
                                 if was_pending {

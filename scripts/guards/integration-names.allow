@@ -7,6 +7,10 @@
 # (no entries yet; add e.g.)
 # ^crates/aurora-llm/.*:known_llm_hosts
 
+# (P6-DETAILS, SEC-213) The masker knows credentials by their prefixes, and one forge's prefix
+# spells its name. A shape to hide, not integration behaviour.
+^crates/aurora-core/src/sanitize\.rs$:github_pat_
+
 # (P4-GSL) A sample `Link` header in a unit test of the host-neutral pagination parser.
 ^crates/aurora-registry/src/library\.rs$:gitlab\.example
 

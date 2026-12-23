@@ -993,8 +993,17 @@ command is the command text, other input pretty JSON; a picture or other binary 
 **Thinking** (one `thinking` detail per finished block): `claude-code` (subagents included), `pi` and `codex`
 (a summary) send it; a redacted or signed-only block sends nothing; `goose` and `opencode` report none.
 
-Claude Code starts subagents in the background by default: the call returns at once and the turn's `result`
-can come before they finish. What arrives after it is not part of the turn (FIX-390).
+Claude Code starts subagents in the background by default: the call returns at once and the run's `result`
+can come before they finish. The turn stays open until they are done (§Adapter `claude-code`, "A turn and
+its subagents"), so their lines arrive inside it.
+
+**Folders that hold other conversations** (all conversations of an agent share its home). When a call's input
+or output names a harness's session folder (`.claude/projects`, `.claude/history.jsonl`, `.codex/sessions`,
+`.codex/archived_sessions`, `.codex/shell_snapshots`, `.codex/history.jsonl`, `.aurora/harness`) or an inbox
+folder other than the turn's own (`.aurora/inbox/<turn_id>/`), the supervisor sends one line in place of the
+output: `[not shown: it can hold other conversations]`. The input is sent as it is. One function does it for
+every adapter (`detail::SharedFolders`). A consequence: when claude-code saves a long output to a file under
+`.claude/projects` and prints that path, the call's output is not shown.
 
 ### Adapter `fake`
 

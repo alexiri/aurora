@@ -23,20 +23,21 @@ pub struct Marks {
     pub capped: bool,
 }
 
+/// The query of [`marks`]. Its `EXISTS` is answered by `turns_details_withheld_idx`.
+pub const MARKS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM turns e \
+                     WHERE e.conversation_id = t.conversation_id \
+                       AND e.details_withheld_at IS NOT NULL \
+                       AND (e.created_at, e.id) <= (t.created_at, t.id)) AS withheld, \
+            t.details_removed_at IS NOT NULL AS removed, \
+            t.details_capped_at IS NOT NULL AS capped \
+       FROM turns t WHERE t.id = $1";
+
 pub async fn marks<'e, E: PgExecutor<'e>>(exec: E, turn: Uuid) -> Result<Marks, DbError> {
-    Ok(sqlx::query_as::<_, Marks>(
-        "SELECT EXISTS (SELECT 1 FROM turns e \
-                         WHERE e.conversation_id = t.conversation_id \
-                           AND e.details_withheld_at IS NOT NULL \
-                           AND (e.created_at, e.id) <= (t.created_at, t.id)) AS withheld, \
-                t.details_removed_at IS NOT NULL AS removed, \
-                t.details_capped_at IS NOT NULL AS capped \
-           FROM turns t WHERE t.id = $1",
-    )
-    .bind(turn)
-    .fetch_optional(exec)
-    .await?
-    .unwrap_or_default())
+    Ok(sqlx::query_as::<_, Marks>(MARKS_SQL)
+        .bind(turn)
+        .fetch_optional(exec)
+        .await?
+        .unwrap_or_default())
 }
 
 pub struct NewDetail<'a> {
@@ -52,9 +53,19 @@ pub struct NewDetail<'a> {
     pub cut: Option<i64>,
 }
 
-/// Stores one row unless the turn's limit is reached, which marks the turn capped. `true` when a
-/// row was written. The caller holds the turn's lock and has read [`marks`].
-pub async fn insert(conn: &mut PgConnection, d: &NewDetail<'_>) -> Result<bool, DbError> {
+/// What [`insert`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inserted {
+    Stored,
+    /// The turn has a row with this number.
+    Duplicate,
+    /// The turn's limit is reached: it is marked capped now.
+    Capped,
+}
+
+/// Stores one row unless the turn's limit is reached, which marks the turn capped. The caller
+/// holds the turn's lock and has read [`marks`].
+pub async fn insert(conn: &mut PgConnection, d: &NewDetail<'_>) -> Result<Inserted, DbError> {
     let (rows, bytes): (i64, i64) = sqlx::query_as(
         "SELECT count(*), COALESCE(sum(octet_length(body)), 0)::bigint \
            FROM turn_details WHERE turn_id = $1",
@@ -68,7 +79,7 @@ pub async fn insert(conn: &mut PgConnection, d: &NewDetail<'_>) -> Result<bool, 
             .bind(d.turn_id)
             .execute(&mut *conn)
             .await?;
-        return Ok(false);
+        return Ok(Inserted::Capped);
     }
     let done = sqlx::query(
         "INSERT INTO turn_details \
@@ -89,7 +100,43 @@ pub async fn insert(conn: &mut PgConnection, d: &NewDetail<'_>) -> Result<bool, 
     .bind(d.cut)
     .execute(&mut *conn)
     .await?;
-    Ok(done.rows_affected() > 0)
+    Ok(if done.rows_affected() > 0 {
+        Inserted::Stored
+    } else {
+        Inserted::Duplicate
+    })
+}
+
+/// The turns of `agent` that read conversations (`conversation_read`, `conversation_search`)
+/// since the oldest of `turns` began, with their conversations: what such a read returned is in
+/// their details. The ledger of tool calls is pruned with the request log, and older reads are
+/// not found.
+pub async fn read_since(
+    conn: &mut PgConnection,
+    agent: Uuid,
+    turns: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT DISTINCT t.id, t.conversation_id \
+           FROM platform_tool_calls c JOIN turns t ON t.id = c.turn_id \
+          WHERE c.agent_id = $1 AND c.tool IN ('conversation_read', 'conversation_search') \
+            AND c.ts >= (SELECT min(created_at) FROM turns WHERE id = ANY($2))",
+    )
+    .bind(agent)
+    .bind(turns)
+    .fetch_all(conn)
+    .await?)
+}
+
+/// Locks the turns' rows, oldest first. A redaction takes all the rows it will change in one
+/// such step, before it changes any, so that two of them cannot wait for each other; a report
+/// holds one turn's row and asks for nothing a redaction holds.
+pub async fn lock_turns(conn: &mut PgConnection, turns: &[Uuid]) -> Result<(), DbError> {
+    sqlx::query("SELECT id FROM turns WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE")
+        .bind(turns)
+        .fetch_all(conn)
+        .await?;
+    Ok(())
 }
 
 /// One row without its body.

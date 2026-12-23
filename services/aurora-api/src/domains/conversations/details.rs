@@ -183,38 +183,44 @@ fn text<'a>(d: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     d.get(key).and_then(Value::as_str)
 }
 
+/// A short value of the sandbox's: no control or format characters (the database takes no NUL,
+/// and none of them belongs in an id or a name), at most 128 bytes, `None` when nothing is left.
 fn id_of(d: &Map<String, Value>, key: &str) -> Option<String> {
-    text(d, key)
-        .filter(|v| !v.is_empty())
-        .map(|v| v[..v.floor_char_boundary(128)].to_owned())
+    let mut v: String = text(d, key)?
+        .chars()
+        .filter(|c| !c.is_control() && !sanitize::is_stripped(*c))
+        .take(128)
+        .collect();
+    v.truncate(v.floor_char_boundary(128));
+    (!v.is_empty()).then_some(v)
 }
 
-/// Stores one `detail` event of a supervisor report, the turn locked by the caller. The body is
-/// masked and cut here again: a sandbox's word for either is not enough. `true` when a row was
-/// written.
+/// Stores one `detail` event of a supervisor report, the turn locked by the caller, who read
+/// `marks` under that lock: only this changes them while it is held. The body is masked and cut
+/// here again: a sandbox's word for either is not enough. `true` when a row was written.
 pub async fn store(
     tx: &mut PgConnection,
     conversation: Uuid,
     turn: Uuid,
     n: i64,
     d: &Map<String, Value>,
+    marks: &mut repo::Marks,
 ) -> Result<bool, ApiError> {
-    let parented = id_of(d, "parent_call_id").is_some();
+    if marks.withheld || marks.removed || marks.capped {
+        return Ok(false);
+    }
+    let parent = id_of(d, "parent_call_id");
     // A subagent's words and task belong to the call that started it; without one they are
     // nobody's.
-    let Some(part) = text(d, "part").filter(|p| match *p {
-        "tool_input" | "tool_output" => true,
-        "text" | "prompt" => parented,
-        "thinking" => true,
+    let Some(part) = id_of(d, "part").filter(|p| match p.as_str() {
+        "tool_input" | "tool_output" | "thinking" => true,
+        "text" | "prompt" => parent.is_some(),
         _ => false,
     }) else {
         return Ok(false);
     };
-    let marks = repo::marks(&mut *tx, turn).await?;
-    if marks.withheld || marks.removed || marks.capped {
-        return Ok(false);
-    }
-    let Some(body) = text(d, "body") else {
+    // The supervisor never sends more than a detail holds: more is not read at all.
+    let Some(body) = text(d, "body").filter(|b| b.len() <= DETAIL_BODY_MAX) else {
         return Ok(false);
     };
     let (body, more) = sanitize::cut_body(sanitize::body(body), DETAIL_BODY_MAX);
@@ -227,15 +233,14 @@ pub async fn store(
     // A NUL cannot be stored.
     let body = body.replace('\0', "");
     let call_id = id_of(d, "call_id");
-    let parent = id_of(d, "parent_call_id");
     let name = id_of(d, "name");
-    Ok(repo::insert(
+    let done = repo::insert(
         tx,
         &NewDetail {
             conversation_id: conversation,
             turn_id: turn,
             n,
-            part,
+            part: &part,
             call_id: call_id.as_deref(),
             parent_call_id: parent.as_deref(),
             name: name.as_deref(),
@@ -244,5 +249,7 @@ pub async fn store(
             cut: (cut > 0).then_some(cut),
         },
     )
-    .await?)
+    .await?;
+    marks.capped |= done == repo::Inserted::Capped;
+    Ok(done == repo::Inserted::Stored)
 }

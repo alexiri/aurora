@@ -224,6 +224,24 @@ pub async fn redact(
     if !may {
         return Err(forbidden());
     }
+    // (C-1286, SEC-213) A secret worth redacting is likely in the tool calls too: redacting any
+    // event of a turn, or the turn, removes all of its details, and no later report adds any.
+    let mut detailed: Vec<Uuid> = events.iter().filter_map(|e| e.turn_id).collect();
+    // (A turn of this conversation only, also one whose events are all gone.)
+    if let Target::Turn(t) = &target
+        && turns::get(&mut *tx, *t)
+            .await?
+            .is_some_and(|x| x.conversation_id == conversation)
+    {
+        detailed.push(*t);
+    }
+    // A turn that read conversations since then may hold a copy of what is redacted here.
+    let readers = turn_details::read_since(&mut tx, row.agent_id, &detailed).await?;
+    detailed.extend(readers.iter().map(|(turn, _)| *turn));
+    detailed.sort_unstable();
+    detailed.dedup();
+    // Before any turn's row is changed below.
+    turn_details::lock_turns(&mut tx, &detailed).await?;
     let mut done = Vec::new();
     let mut types = Vec::new();
     let mut quoting: Vec<i64> = Vec::new();
@@ -244,19 +262,6 @@ pub async fn redact(
     if let Target::Turn(t) = &target {
         lifecycle::scrub_turn_text(&mut tx, *t).await?;
     }
-    // (C-1286, SEC-213) A secret worth redacting is likely in the tool calls too: redacting any
-    // event of a turn, or the turn, removes all of its details, and no later report adds any.
-    let mut detailed: Vec<Uuid> = events.iter().filter_map(|e| e.turn_id).collect();
-    // (A turn of this conversation only, also one whose events are all gone.)
-    if let Target::Turn(t) = &target
-        && turns::get(&mut *tx, *t)
-            .await?
-            .is_some_and(|x| x.conversation_id == conversation)
-    {
-        detailed.push(*t);
-    }
-    detailed.sort_unstable();
-    detailed.dedup();
     turn_details::remove(&mut tx, &detailed).await?;
     let mut session_reset = false;
     if req.reset_session {
@@ -294,6 +299,12 @@ pub async fn redact(
             .conversation_bus
             .publish_redacted(&state.pool, conversation, *seq)
             .await;
+    }
+    // Open chats of the turns that read it drop what they loaded.
+    for (turn, conversation) in readers {
+        state
+            .conversation_bus
+            .details_changed(&state.pool, conversation, turn);
     }
     Ok(RedactResult {
         redacted_seqs: done,

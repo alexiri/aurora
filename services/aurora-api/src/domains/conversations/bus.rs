@@ -153,8 +153,8 @@ impl ConversationBus {
     }
 
     /// (C-1286) Tell open streams that a turn's details changed, at most once a second per turn
-    /// and with no content. It goes out after [`DETAILS_PING_AFTER`], by when the report that
-    /// wrote the rows has committed.
+    /// and with no content. Call it once the change is committed; it goes out after
+    /// [`DETAILS_PING_AFTER`], which gathers the changes of that second into one.
     pub fn details_changed(self: &Arc<Self>, pool: &PgPool, conversation: Uuid, turn: Uuid) {
         {
             let mut armed = self.details.lock().unwrap_or_else(|p| p.into_inner());

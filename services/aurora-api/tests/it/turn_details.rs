@@ -910,3 +910,212 @@ async fn an_emergency_readers_stream_has_no_thinking_and_no_details_ping() {
     assert!(!emergency.contains("a private thought"), "{emergency}");
     assert!(!emergency.contains("details.changed"), "{emergency}");
 }
+
+/// A report may carry far more than a detail may hold: such a body is refused before anything
+/// reads through it.
+#[tokio::test]
+async fn a_body_over_the_limit_is_not_stored() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "over").await;
+    let hostile = "sk-".repeat(80_000);
+    let status = events(
+        &r,
+        &lv,
+        &turn,
+        vec![
+            detail(1, "tool_output", "a", &hostile),
+            detail(2, "tool_output", "b", "small"),
+        ],
+    )
+    .await;
+    assert_eq!(status, "applied");
+    assert_eq!(rows(&r, &turn).await, 1);
+}
+
+#[tokio::test]
+async fn ids_and_names_lose_control_characters() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "ids").await;
+    let status = events(
+        &r,
+        &lv,
+        &turn,
+        vec![ev(
+            1,
+            "detail",
+            json!({"part": "tool_input\u{0}", "call_id": "c\u{0}-1\n", "name": "Ba\u{0}sh\u{202e}", "body": "x"}),
+        )],
+    )
+    .await;
+    assert_eq!(status, "applied");
+    let (_, v) = list(&r, &lv, &turn).await;
+    assert_eq!(v["items"][0]["part"], "tool_input", "{v}");
+    assert_eq!(v["items"][0]["call_id"], "c-1", "{v}");
+    assert_eq!(v["items"][0]["name"], "Bash", "{v}");
+}
+
+/// The marks are read on every report: finding a conversation's marked turn must not read every
+/// turn there is.
+#[tokio::test]
+async fn the_marks_are_found_by_an_index() {
+    let r = rig().await;
+    let mut conn = r.h.pool().acquire().await.unwrap();
+    sqlx::query("SET enable_seqscan = off")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN {}",
+        aurora_db::repo::turn_details::MARKS_SQL.replace("$1", &format!("'{}'", Uuid::nil()))
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query("RESET enable_seqscan")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        plan.join("\n").contains("turns_details_withheld_idx"),
+        "{plan:#?}"
+    );
+}
+
+/// The next turn of the person's direct chat, running.
+async fn next_turn(r: &Rig, lv: &Live, text: &str) -> String {
+    let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap();
+    let (_, key) = r.h.api_key(me, r.org, Some(r.ws), false).await;
+    let auth = bearer(&key);
+    let (s, _, m) =
+        r.h.send(
+            Method::POST,
+            &format!("/v1/conversations/{}/messages", lv.conv),
+            &[("authorization", &auth)],
+            Some(json!({"text": text})),
+        )
+        .await;
+    assert_eq!(s, 202, "{m}");
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    start(r, lv, &turn).await;
+    turn
+}
+
+/// A later turn that read the redacted words back has a copy of them in what the read returned.
+#[tokio::test]
+async fn redaction_removes_the_details_of_later_turns_that_read_conversations() {
+    let r = rig().await;
+    let (lv, first) = running(&r, "copies").await;
+    events(
+        &r,
+        &lv,
+        &first,
+        vec![ev(
+            1,
+            "text.delta",
+            json!({"message_id": "m", "delta": "the pelican password is in the drawer"}),
+        )],
+    )
+    .await;
+    done(&r, &lv, &first).await;
+    let seq: i64 = sqlx::query_scalar(
+        "SELECT seq FROM transcript_events WHERE conversation_id = $1 AND type = 'text'",
+    )
+    .bind(lv.conv)
+    .fetch_one(r.h.pool())
+    .await
+    .unwrap();
+
+    let mut turns = Vec::new();
+    for (text, read) in [
+        (
+            "search",
+            Some(("conversation_search", json!({"query": "pelican"}))),
+        ),
+        (
+            "read",
+            Some((
+                "conversation_read",
+                json!({"conversation_id": lv.conv, "seq": seq}),
+            )),
+        ),
+        ("neither", None),
+    ] {
+        let turn = next_turn(&r, &lv, text).await;
+        if let Some((name, args)) = read {
+            let got = tool(&r, &lv, lv.conv, &turn, name, args).await;
+            assert!(got.to_string().contains("pelican"), "{got}");
+        }
+        events(
+            &r,
+            &lv,
+            &turn,
+            vec![detail(1, "tool_output", "a", "pelican")],
+        )
+        .await;
+        assert_eq!(rows(&r, &turn).await, 1, "{text}");
+        done(&r, &lv, &turn).await;
+        turns.push(turn);
+    }
+
+    let (s, v) = r
+        .user_call(
+            Method::POST,
+            &format!("/v1/conversations/{}/events/{seq}/redact", lv.conv),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    for (turn, kept) in turns.iter().zip([0, 0, 1]) {
+        assert_eq!(rows(&r, turn).await, kept);
+        let (_, v) = list(&r, &lv, turn).await;
+        assert_eq!(v["removed"], kept == 0, "{v}");
+    }
+}
+
+/// The ping goes out only once what it speaks of is committed: a report that fails at its
+/// commit sends none. (The failing commit is a trigger of this test's own database.)
+#[tokio::test]
+async fn details_changed_is_not_sent_for_a_report_that_did_not_commit() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "nocommit").await;
+    for sql in [
+        "CREATE FUNCTION fail_at_commit() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'fails at commit'; END $$",
+        "CREATE CONSTRAINT TRIGGER fail_at_commit AFTER INSERT ON turn_details \
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_at_commit()",
+    ] {
+        sqlx::query(sql).execute(r.h.pool()).await.unwrap();
+    }
+    let mut bus =
+        r.h.state
+            .conversation_bus
+            .subscribe(r.h.pool())
+            .await
+            .unwrap();
+    let (s, v) = r
+        .runner(
+            Some(r.rep),
+            "/v1/runner/reports",
+            json!({"reports": [{"report_id": Uuid::now_v7(), "sandbox_id": lv.sb,
+                "boot_id": lv.boot, "kind": "turn.events", "turn_id": turn,
+                "events": [detail(1, "tool_output", "a", "x")]}]}),
+        )
+        .await;
+    assert!(s >= 500, "{s} {v}");
+    let got = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if let aurora_api::domains::conversations::bus::BusMsg::Delta { kind, .. } =
+                bus.recv().await.unwrap()
+                && kind == "details.changed"
+            {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(got.is_err(), "a ping for rows that were never committed");
+}

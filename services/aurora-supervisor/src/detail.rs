@@ -2,6 +2,8 @@
 //! and `tool.finished` events, which stay as they are. Every adapter builds them here, so each
 //! body is masked and cut the same way, and only here does a body leave the sandbox.
 
+use std::collections::HashSet;
+
 use aurora_core::sanitize;
 use aurora_protocol::runner::DETAIL_BODY_MAX;
 use serde::Serialize;
@@ -36,6 +38,87 @@ pub struct Detail {
     /// The message a subagent's `text` belongs to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
+    /// The places a call's input or output names that can hold other conversations: an inbox
+    /// by its turn's folder, anything else by an empty string. Read from the whole text, before
+    /// the cut; never sent.
+    #[serde(skip)]
+    folders: Vec<String>,
+}
+
+/// Where the harnesses keep their sessions, under the home every conversation of an agent
+/// shares.
+const SESSION_FOLDERS: [&str; 7] = [
+    // claude-code
+    ".claude/projects",
+    ".claude/history.jsonl",
+    // codex
+    ".codex/sessions",
+    ".codex/archived_sessions",
+    ".codex/shell_snapshots",
+    ".codex/history.jsonl",
+    // pi, goose, opencode
+    ".aurora/harness",
+];
+
+/// The files people attached, one folder per turn.
+const INBOX: &str = ".aurora/inbox";
+
+/// What is sent instead of an output that may show another conversation.
+const NOT_SHOWN: &str = "[not shown: it can hold other conversations]";
+
+fn folders_named(raw: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    if SESSION_FOLDERS.iter().any(|f| raw.contains(f)) {
+        found.push(String::new());
+    }
+    for (at, _) in raw.match_indices(INBOX) {
+        let folder: String = raw[at + INBOX.len()..]
+            .strip_prefix('/')
+            .unwrap_or_default()
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit() || *c == '-')
+            .collect();
+        if !found.contains(&folder) {
+            found.push(folder);
+        }
+    }
+    found
+}
+
+/// Keeps what one turn's calls read out of other conversations from being sent. It names no
+/// harness: every detail of every adapter passes through it, a subagent's too.
+#[derive(Debug)]
+pub struct SharedFolders {
+    /// The turn's own inbox folder, whose files are this conversation's.
+    own: String,
+    /// The calls whose input named another's.
+    calls: HashSet<String>,
+}
+
+impl SharedFolders {
+    pub fn new(turn: uuid::Uuid) -> Self {
+        Self {
+            own: turn.to_string(),
+            calls: HashSet::new(),
+        }
+    }
+
+    /// Replaces the output of a call whose input or output names such a folder.
+    pub fn screen(&mut self, d: &mut Detail) {
+        let named = d.folders.iter().any(|f| *f != self.own);
+        match (d.part, &d.call_id) {
+            (DetailPart::ToolInput, Some(call)) if named => {
+                self.calls.insert(call.clone());
+            }
+            (DetailPart::ToolOutput, call)
+                if named || call.as_ref().is_some_and(|c| self.calls.contains(c)) =>
+            {
+                NOT_SHOWN.clone_into(&mut d.body);
+                d.cut = None;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The longest input read for one body. Longer ones keep both ends of it: masking and the cut
@@ -118,6 +201,7 @@ pub fn input_text(name: &str, input: &Value) -> String {
 }
 
 pub fn tool_input(call_id: &str, name: &str, body: &str) -> HarnessEvent {
+    let folders = folders_named(body);
     let (body, cut) = prepare(body);
     HarnessEvent::Detail(Box::new(Detail {
         part: DetailPart::ToolInput,
@@ -128,6 +212,7 @@ pub fn tool_input(call_id: &str, name: &str, body: &str) -> HarnessEvent {
         body,
         cut,
         message_id: None,
+        folders,
     }))
 }
 
@@ -152,6 +237,7 @@ fn said(part: DetailPart, parent: &str, message_id: Option<&str>, body: &str) ->
         body,
         cut,
         message_id: message_id.map(str::to_owned),
+        folders: Vec::new(),
     }))
 }
 
@@ -173,6 +259,7 @@ pub fn under(mut event: HarnessEvent, parent: &str) -> HarnessEvent {
 }
 
 pub fn tool_output(call_id: &str, ok: bool, body: &str) -> HarnessEvent {
+    let folders = folders_named(body);
     let (body, cut) = prepare(body);
     HarnessEvent::Detail(Box::new(Detail {
         part: DetailPart::ToolOutput,
@@ -183,6 +270,7 @@ pub fn tool_output(call_id: &str, ok: bool, body: &str) -> HarnessEvent {
         body,
         cut,
         message_id: None,
+        folders,
     }))
 }
 

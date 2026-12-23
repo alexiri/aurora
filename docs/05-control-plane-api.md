@@ -464,8 +464,11 @@ Work items and reports are defined in `16 §W5`.
   lossless. `NOTIFY aurora_conversation` after commit.
 - Ephemeral events (`text.delta`, `thinking.delta`, `activity`, `details.changed`) are never
   stored; they go out on `aurora_delta` only. (C-1286) `details.changed { turn_id }` carries no
-  content and is sent at most once a second per turn; an open view re-reads the details list. A
-  caller reading through emergency access gets neither it nor `thinking.delta`.
+  content, is scheduled once what it speaks of is committed and is sent at most once a second per
+  turn; an open view re-reads the details list. A redaction also sends it for the other turns whose
+  details it removed, and on `event.redacted` a client drops what it has loaded of the
+  conversation's details and reads them again. A caller reading through emergency access gets
+  neither it nor `thinking.delta`.
 - One active turn per conversation is enforced by the partial unique index.
   Creating a turn when one is active creates a `followup` row instead
   (`10 §Turns`); the unique violation is the race arbiter.

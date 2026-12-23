@@ -22,3 +22,7 @@ ALTER TABLE turns
     ADD COLUMN details_withheld_at timestamptz,
     ADD COLUMN details_removed_at timestamptz,
     ADD COLUMN details_capped_at timestamptz;
+
+-- Every report asks whether an earlier turn of its conversation is marked.
+CREATE INDEX turns_details_withheld_idx ON turns (conversation_id)
+    WHERE details_withheld_at IS NOT NULL;
