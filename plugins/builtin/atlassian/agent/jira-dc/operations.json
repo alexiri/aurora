@@ -67,10 +67,10 @@
       "id": "search_issues",
       "method": "GET",
       "path": "/rest/api/2/search",
-      "summary": "Issues matching a JQL query; fields= limits the fields returned; total above maxResults means more pages via startAt",
+      "summary": "Issues matching a JQL query; may lag behind the issue: confirm with get_issue before acting; fields= limits fields; total above maxResults means more pages via startAt",
       "tags": ["issues"],
       "params": [
-        { "name": "jql", "in": "query", "required": true, "type": "string", "description": "JQL, e.g. project = ABC AND statusCategory != Done ORDER BY updated DESC" },
+        { "name": "jql", "in": "query", "required": true, "type": "string", "description": "JQL, e.g. project = ABC AND statusCategory != Done ORDER BY updated DESC. Prefer relative times (-2h); a written date-time is in the connected account's time zone" },
         { "name": "startAt", "in": "query", "type": "integer", "default": 0, "description": "Index of the first issue returned; page by adding maxResults while startAt + maxResults < total" },
         { "name": "maxResults", "in": "query", "type": "integer", "default": 50, "description": "At most this many issues (the server may cap it, often at 1000)" },
         { "name": "fields", "in": "query", "type": "string", "description": "Comma-separated, e.g. summary,status,updated,labels; leave out for all fields (large)" },
