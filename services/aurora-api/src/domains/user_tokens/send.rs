@@ -215,7 +215,7 @@ pub async fn send_as_me(
             "This platform does not support posting as a person.".into(),
         ));
     }
-    if let Some(msg) = m::bad_text(text, &platform) {
+    if let Some(msg) = m::bad_text(text, &platform, m::NEXT_AS_ME) {
         return Err(Fail::Invalid(msg));
     }
     // The agent's reach is not widened by a person's token: the thread it is in, a bound space

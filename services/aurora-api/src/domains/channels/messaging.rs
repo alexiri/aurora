@@ -53,7 +53,12 @@ use std::time::Instant;
 use uuid::Uuid;
 
 /// Longest model text (raw characters) of one message; the platform limit may lower it.
-const TEXT_MAX: usize = 4_000;
+pub(crate) const TEXT_MAX: usize = 4_000;
+/// What a too-long refusal tells the caller to do next, per tool (D-287).
+const NEXT_SEND: &str = "Split it into several messages, or put it in a file, send that with \
+     send_file (it also adds the file to this conversation) and pass its id in `files`.";
+const NEXT_EDIT: &str = "Shorten it: an edit replaces one message.";
+pub(crate) const NEXT_AS_ME: &str = "Shorten it: each post is approved on its own.";
 const FIND_LIMIT: u32 = 10;
 const HISTORY_DEFAULT: u32 = 20;
 const HISTORY_MAX: u32 = 50;
@@ -846,13 +851,14 @@ pub(crate) async fn own_thread(
 
 // -------------------------------------------------------------------- posting
 
-pub(crate) fn bad_text(text: &str, platform: &Platform) -> Option<String> {
+pub(crate) fn bad_text(text: &str, platform: &Platform, next: &str) -> Option<String> {
     let max = TEXT_MAX.min((platform.ctx.message_max_chars() / 2).max(200));
+    let n = text.chars().count();
     if Content::agent_markdown(text).is_empty() {
         Some("The message text is empty.".into())
-    } else if text.chars().count() > max {
+    } else if n > max {
         Some(format!(
-            "The message is too long (at most {max} characters)."
+            "The message is too long: {n} characters, at most {max} (link addresses count). {next}"
         ))
     } else {
         None
@@ -903,7 +909,7 @@ async fn post_message(
     conversation: Uuid,
     key: &str,
 ) -> Result<Uuid, Fail> {
-    if let Some(m) = bad_text(text, platform) {
+    if let Some(m) = bad_text(text, platform, NEXT_SEND) {
         return invalid(m);
     }
     if !files.is_empty() && !platform.ctx.caps.has(&Capability::Files) {
@@ -1375,7 +1381,7 @@ pub async fn send_message(
             platform.connector()
         ));
     }
-    if let Some(m) = bad_text(a.text, &platform) {
+    if let Some(m) = bad_text(a.text, &platform, NEXT_SEND) {
         return invalid(m);
     }
     let files = out_files(&mut tx, s, w.conversation_id, a.files).await?;
@@ -1499,7 +1505,7 @@ async fn send_to_me(
     let (platform, user_ref) =
         platform_to_me(&mut tx, agent.id, w, person.user_id, &name, a.platform).await?;
     let integration = platform.ctx.id();
-    if let Some(m) = bad_text(a.text, &platform) {
+    if let Some(m) = bad_text(a.text, &platform, NEXT_SEND) {
         return invalid(m);
     }
     let files = out_files(&mut tx, s, w.conversation_id, a.files).await?;
@@ -1784,7 +1790,7 @@ pub async fn edit_my_message(
     if !platform.ctx.caps.has(&Capability::Edits) {
         return denied("This platform does not support editing messages.");
     }
-    if let Some(m) = bad_text(text, &platform) {
+    if let Some(m) = bad_text(text, &platform, NEXT_EDIT) {
         return invalid(m);
     }
     // (13 §5.15) New words are a post: none into a closed space. A direct message is never
