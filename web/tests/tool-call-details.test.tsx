@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TurnThinking } from "@/components/chat/tool-call-details";
+import { DetailsReadable, TurnThinking } from "@/components/chat/tool-call-details";
 import { ToolCallGroup } from "@/components/chat/tool-call-group";
 import type { ToolCall } from "@/lib/chat/layout";
 import { applyEvent, emptyTranscript } from "@/lib/chat/transcript";
@@ -233,6 +233,18 @@ describe("thinking (P6-DETAILS)", () => {
       expect(screen.queryByText("Thinking")).toBeNull();
       unmount();
     }
+  });
+
+  it("asks for nothing when the reader may not read details", async () => {
+    const fn = serve(() => page([item("d1", "tool_input"), item("d2", "tool_output")]));
+    wrap(
+      <DetailsReadable.Provider value={false}>
+        {group()}
+        <TurnThinking convId="c1" turnId="t1" />
+      </DetailsReadable.Provider>,
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fn).not.toHaveBeenCalled();
   });
 
   it("collects thinking.delta block by block and drops it when the turn ends", () => {

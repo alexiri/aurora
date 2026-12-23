@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,14 +10,18 @@ import { ChevronDownIcon } from "@/components/ui/icons";
 import { Markdown } from "@/components/ui/markdown";
 import { chatApi, type TurnDetail } from "@/lib/api/conversations";
 
+/** `false` for an emergency reader, whom the server refuses the details: then nothing asks for them. */
+export const DetailsReadable = createContext(true);
+
 /**
  * A turn's details list, every page of it: the turn's own rows, or with `parent` what the subagent that call
  * started did. `version` changes when the stream says the details changed.
  */
 export function useTurnDetails(convId: string, turnId: string, enabled: boolean, version: string, parent?: string) {
+  const readable = useContext(DetailsReadable);
   return useQuery({
     queryKey: ["turn-details", convId, turnId, parent ?? "", version],
-    enabled: enabled && Boolean(convId && turnId),
+    enabled: readable && enabled && Boolean(convId && turnId),
     retry: false,
     // The last list of the same thread stays on screen while a newer one loads: no flicker.
     placeholderData: (previous, query) => (query?.queryKey[3] === (parent ?? "") ? previous : undefined),

@@ -26,6 +26,7 @@ import { Composer } from "./composer";
 import { FirstSuccessCards } from "./first-success";
 import { TemplateUpdateLine } from "./template-update-line";
 import { ThreadHeader } from "./thread-header";
+import { DetailsReadable } from "./tool-call-details";
 import { TranscriptView } from "./transcript-view";
 import type { AgentIdent } from "./types";
 
@@ -238,47 +239,49 @@ export function ChatThread({
             <ErrorState error={error} />
           </div>
         ) : (
-          <TranscriptView
-            jump={jump}
-            onJumpMissing={onMissing}
-            state={state}
-            wsId={wsId}
-            base={base}
-            convId={convId}
-            agent={agent}
-            active={!!active}
-            sent={sent}
-            after={
-              readOnly || archived ? null : (
-                <FirstSuccessCards
-                  events={state.events}
-                  conversation={conversation ?? direct}
-                  agentName={agentName}
-                  wsId={wsId}
-                  agentId={agentId}
-                  onOpenConversation={onOpenConversation}
-                  onSeeWhatItDid={onSeeWhatItDid}
-                  onTry={(t) => draftRef.current?.(t)}
-                />
-              )
-            }
-            empty={
-              empty ? (
-                noModel ? (
-                  // (D-414, access-3) No AI key at all: the empty chat says so, with the one action for this viewer.
-                  <NoModelCard agentId={agentId} agentName={agentName} wsId={wsId} base={base} />
-                ) : (
-                  <div className="mx-auto flex max-w-sm flex-col items-center gap-2 text-center">
-                    <Avatar name={agent?.name ?? "Agent"} url={agent?.avatarUrl} tintKey={agent?.id} size={72} />
-                    <h3 className="font-display text-lg font-semibold text-ink">Say hello to {agent?.name ?? "the agent"}</h3>
-                    {agent?.handle ? <p className="text-sm text-ink-2">@{agent.handle}</p> : null}
-                    {/* (FIX-235, D-479) The same visibility line, once, under the greeting. */}
-                    <p className="text-xs text-muted">{visibility}</p>
-                  </div>
+          <DetailsReadable.Provider value={!emergency}>
+            <TranscriptView
+              jump={jump}
+              onJumpMissing={onMissing}
+              state={state}
+              wsId={wsId}
+              base={base}
+              convId={convId}
+              agent={agent}
+              active={!!active}
+              sent={sent}
+              after={
+                readOnly || archived ? null : (
+                  <FirstSuccessCards
+                    events={state.events}
+                    conversation={conversation ?? direct}
+                    agentName={agentName}
+                    wsId={wsId}
+                    agentId={agentId}
+                    onOpenConversation={onOpenConversation}
+                    onSeeWhatItDid={onSeeWhatItDid}
+                    onTry={(t) => draftRef.current?.(t)}
+                  />
                 )
-              ) : undefined
-            }
-          />
+              }
+              empty={
+                empty ? (
+                  noModel ? (
+                    // (D-414, access-3) No AI key at all: the empty chat says so, with the one action for this viewer.
+                    <NoModelCard agentId={agentId} agentName={agentName} wsId={wsId} base={base} />
+                  ) : (
+                    <div className="mx-auto flex max-w-sm flex-col items-center gap-2 text-center">
+                      <Avatar name={agent?.name ?? "Agent"} url={agent?.avatarUrl} tintKey={agent?.id} size={72} />
+                      <h3 className="font-display text-lg font-semibold text-ink">Say hello to {agent?.name ?? "the agent"}</h3>
+                      {agent?.handle ? <p className="text-sm text-ink-2">@{agent.handle}</p> : null}
+                      {/* (FIX-235, D-479) The same visibility line, once, under the greeting. */}
+                      <p className="text-xs text-muted">{visibility}</p>
+                    </div>
+                  )
+                ) : undefined
+              }
+            />
+          </DetailsReadable.Provider>
         )}
         {missing ? (
           <Notice role="status" className="mx-3 mb-2 shrink-0 md:mx-5">

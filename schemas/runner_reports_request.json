@@ -32,7 +32,7 @@
     },
     "HarnessEventWire": {
       "additionalProperties": true,
-      "description": "Harness event as carried on the wire. `12` lists the event kinds (text\ndelta, thinking delta, activity, tool started/finished, correction, message\njoined, sent-now, session ref, usage, done, error) but not their fields, so\nthe payload is kept open.",
+      "description": "Harness event as carried on the wire. `12` lists the event kinds (text\ndelta, thinking delta, activity, tool started/finished, correction, message\njoined, sent-now, session ref, usage, done, error) but not their fields, so\nthe payload is kept open. Kind `detail` (C-1286) carries one full part of a turn\n(`part`, `body`, `cut?`, …); an API that does not know it ignores it.",
       "properties": {
         "kind": {
           "$ref": "#/$defs/BoundedString64"
