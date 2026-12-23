@@ -582,7 +582,7 @@ pub async fn export_turns(
 ) -> Result<Vec<serde_json::Value>, DbError> {
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object('id', id, 'role', role, 'status', status, 'parent_turn_id', parent_turn_id,
-             'door', door, 'speaker_kind', speaker_kind, 'speaker_label', speaker_label, 'text', text,
+             'door', door - 'own_words', 'speaker_kind', speaker_kind, 'speaker_label', speaker_label, 'text', text,
              'error_code', error_code, 'usage', usage, 'created_at', created_at,
              'started_at', started_at, 'finished_at', finished_at)
          FROM turns WHERE conversation_id = $1 ORDER BY created_at, id",
