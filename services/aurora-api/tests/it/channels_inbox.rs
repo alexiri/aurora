@@ -33,6 +33,10 @@ mod channels_space_rules_traffic;
 #[path = "channels_failure_line.rs"]
 mod failure_line;
 
+// FIX-389: replies in a thread of a direct message (same world).
+#[path = "channels_reply_root.rs"]
+mod reply_root;
+
 const ALL_CAPS: [&str; 13] = [
     "threads",
     "edits",

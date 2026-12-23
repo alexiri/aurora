@@ -1,6 +1,7 @@
 //! `message.posted` (docs/13 §5.1, steps 1-11).
 
 use super::mention_text;
+use super::reply_root::{self, Root};
 use super::speaker::{self, Speaker};
 use super::tagged::{self, Tagged};
 use super::{Retry, ignored, outcome, send, space_closed};
@@ -27,7 +28,7 @@ use aurora_db::repo::space_bindings::{self, BindingRow};
 use aurora_db::repo::turns::{self, Created};
 use aurora_db::repo::{
     attachments, channel_integrations as integrations, channel_ops, connectors, dm_defaults,
-    reach_grants, thread_links, user_links,
+    reach_grants, reply_roots, thread_links, user_links,
 };
 use aurora_db::{DbError, authz};
 use aurora_protocol::connector::{
@@ -387,6 +388,61 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
             fetch_context(state, &ctx, &routed, &m.space, &thread_key, tagging, after).await?;
     }
 
+    // 8a. (FIX-389, D-606, C-1287, SEC-214) A reply in a thread of a direct message: the thread's
+    // first message is quoted. Only when it is not known here is the platform asked for the
+    // thread, and never once any conversation of the agent holds something redacted. Decided
+    // again under the lock below, where the turn is made.
+    let thread = (kind == "direct"
+        && has_message
+        && !platform_thread.is_empty()
+        && platform_thread != m.message_ref)
+        .then(|| reply_root::Thread {
+            integration: iid,
+            space: &m.space.reference,
+            root: platform_thread,
+            author: &m.author.reference,
+            agent: agent.id,
+        });
+    let mut thread_read = None;
+    if !already
+        && let Some(t) = &thread
+        && ctx.caps.can_read_history()
+    {
+        let first = match &existing_link {
+            Some(l) => {
+                !reply_roots::link_has_turn(&mut *conn, conversation.id, l.id, &row.event_id)
+                    .await
+                    .retry()?
+            }
+            None => true,
+        };
+        if first
+            && reply_root::find(&mut conn, conversation.id, t)
+                .await
+                .retry()?
+                == Root::Unknown
+            && !reply_roots::agent_has_redaction(&mut *conn, agent.id)
+                .await
+                .retry()?
+            && reply_root::may_read(&mut conn, &routed.sender, t)
+                .await
+                .retry()?
+        {
+            thread_read = Some(
+                fetch_context(
+                    state,
+                    &ctx,
+                    &routed,
+                    &m.space,
+                    &thread_key,
+                    Some(&m.message_ref),
+                    None,
+                )
+                .await?,
+            );
+        }
+    }
+
     // 9. Files.
     let mut attachment_ids: Vec<Uuid> = Vec::new();
     let mut failed_files: Vec<(String, String, i64, String)> = Vec::new();
@@ -447,6 +503,47 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
     }
     let mut capped = false;
     if !already {
+        let mut reply_to_seq = None;
+        let mut text = text;
+        if let Some(t) = &thread {
+            match reply_root::find(&mut tx, conversation.id, t)
+                .await
+                .retry()?
+            {
+                // The exchange is already in this thread: the quote is not repeated.
+                Root::Found(seq) => {
+                    let last =
+                        reply_roots::last_turn_link(&mut *tx, conversation.id, &row.event_id)
+                            .await
+                            .retry()?;
+                    if last != Some(link.id.to_string()) {
+                        reply_to_seq = Some(seq);
+                    }
+                }
+                Root::Redacted => {}
+                Root::Unknown => {
+                    if !reply_roots::link_has_turn(
+                        &mut *tx,
+                        conversation.id,
+                        link.id,
+                        &row.event_id,
+                    )
+                    .await
+                    .retry()?
+                    {
+                        // A redaction since the read drops what was read.
+                        let redacted = reply_roots::agent_has_redaction(&mut *tx, agent.id)
+                            .await
+                            .retry()?;
+                        let front = thread_read
+                            .as_deref()
+                            .filter(|b| !redacted && !b.is_empty())
+                            .unwrap_or(reply_root::NOT_AVAILABLE);
+                        text = turn_text(front, &message_text, &mentioned, &failed_files);
+                    }
+                }
+            }
+        }
         let created = conv::create_turn_capped(
             &mut tx,
             &conversation,
@@ -458,7 +555,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
                 text: &text,
                 source_event_id: Some(&row.event_id),
                 attachment_ids: &attachment_ids,
-                reply_to_seq: None,
+                reply_to_seq,
             },
         )
         .await

@@ -474,6 +474,10 @@ boundary with "…"; a files-only `turn.queued` target quotes its file names).
 - **Files only.** A message may carry attachments and no text: the stored `text` is `""`, the delivered
   text is `(sent N file(s))`, and door copies and notifications that would quote the text show the
   file names. Without attachments an empty text is still `400`.
+- **From a chat platform** (FIX-389, D-606). A quote may also come from a reply made in a thread of
+  a direct message: the inbox sets `reply_to_seq` to the event the thread starts with
+  (`13 §5.1` step 7). Validation, payload, delivery and the redaction cascade are the same; a
+  target that cannot be quoted never loses the message, which is then created without a quote.
 
 ### Search (phase 5, P5-CHAT-4, D-229, D-230, C-727, C-728)
 

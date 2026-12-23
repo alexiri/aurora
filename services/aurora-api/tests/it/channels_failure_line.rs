@@ -5,12 +5,12 @@
 use super::*;
 use crate::hosted::{Live, rig};
 
-struct Scene {
-    w: W,
-    runner_token: String,
-    runner_replica: Uuid,
-    lv: Live,
-    agent: Uuid,
+pub(super) struct Scene {
+    pub(super) w: W,
+    pub(super) runner_token: String,
+    pub(super) runner_replica: Uuid,
+    pub(super) lv: Live,
+    pub(super) agent: Uuid,
 }
 
 /// Where the line may replace a "Working…" comment: no reaction and no native status.
@@ -22,12 +22,12 @@ fn placeholder_caps() -> Value {
 }
 
 /// A running agent `rex` on an organization key, its owner's chat account linked, bound to `C1`.
-async fn scene(caps: Value) -> Scene {
+pub(super) async fn scene(caps: Value) -> Scene {
     scene_on(caps, "shared", None).await
 }
 
 /// [`scene`] with the agent present on the platform as `presence`.
-async fn scene_on(caps: Value, presence: &str, bot: Option<&str>) -> Scene {
+pub(super) async fn scene_on(caps: Value, presence: &str, bot: Option<&str>) -> Scene {
     let r = rig().await;
     let agent = r.agent("rex", true).await;
     let lv = r.boot_agent(agent).await;
@@ -57,7 +57,7 @@ async fn scene_on(caps: Value, presence: &str, bot: Option<&str>) -> Scene {
 }
 
 impl Scene {
-    async fn runner(&self, uri: &str, body: Value) -> Value {
+    pub(super) async fn runner(&self, uri: &str, body: Value) -> Value {
         let auth = bearer(&self.runner_token);
         let replica = self.runner_replica.to_string();
         let (s, _, v) = self
@@ -77,7 +77,7 @@ impl Scene {
         v
     }
 
-    async fn work(&self) -> Vec<Value> {
+    pub(super) async fn work(&self) -> Vec<Value> {
         let v = self
             .runner(
                 "/v1/runner/work",
@@ -87,7 +87,7 @@ impl Scene {
         v["items"].as_array().unwrap().clone()
     }
 
-    async fn report(&self, mut body: Value) {
+    pub(super) async fn report(&self, mut body: Value) {
         body["report_id"] = json!(Uuid::now_v7());
         body["sandbox_id"] = json!(self.lv.sb);
         body["boot_id"] = json!(self.lv.boot);
@@ -98,7 +98,7 @@ impl Scene {
     }
 
     /// The dispatcher hands the waiting turn to the runner.
-    async fn dispatched(&self) -> String {
+    pub(super) async fn dispatched(&self) -> String {
         let items = self.work().await;
         let turn = items
             .iter()

@@ -14,6 +14,7 @@
 mod events;
 mod mention_text;
 mod message;
+mod reply_root;
 pub mod send;
 pub(crate) mod speaker;
 pub(crate) mod tagged;
