@@ -20,7 +20,7 @@ use aurora_core::limits::{
 use aurora_db::authz::WorkspaceAuth;
 use aurora_db::repo::conversations::{self as convs, ConversationRow};
 use aurora_db::repo::lifecycle::{self, Deleted};
-use aurora_db::repo::{transcript, turns};
+use aurora_db::repo::{transcript, turn_details, turns};
 use aurora_db::{DbError, PgPool};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -244,6 +244,20 @@ pub async fn redact(
     if let Target::Turn(t) = &target {
         lifecycle::scrub_turn_text(&mut tx, *t).await?;
     }
+    // (C-1286, SEC-213) A secret worth redacting is likely in the tool calls too: redacting any
+    // event of a turn, or the turn, removes all of its details, and no later report adds any.
+    let mut detailed: Vec<Uuid> = events.iter().filter_map(|e| e.turn_id).collect();
+    // (A turn of this conversation only, also one whose events are all gone.)
+    if let Target::Turn(t) = &target
+        && turns::get(&mut *tx, *t)
+            .await?
+            .is_some_and(|x| x.conversation_id == conversation)
+    {
+        detailed.push(*t);
+    }
+    detailed.sort_unstable();
+    detailed.dedup();
+    turn_details::remove(&mut tx, &detailed).await?;
     let mut session_reset = false;
     if req.reset_session {
         // (C-826) Ended here so that the notices and the metric are written; the repository's own
@@ -642,8 +656,19 @@ pub async fn export(
         0
     };
     let limit = i64::try_from(EXPORT_MAX_BYTES).unwrap_or(i64::MAX);
-    if n_events > EXPORT_MAX_EVENTS
-        || approx.saturating_add(att_bytes) > limit
+    // (C-1286) Details go with the export of those who read on their own access, never an
+    // emergency reader's, and count against the same limits.
+    let detailed = read.own().is_some();
+    let (n_details, detail_bytes) = if detailed {
+        turn_details::export_size(&mut conn, id, after).await?
+    } else {
+        (0, 0)
+    };
+    if n_events.saturating_add(n_details) > EXPORT_MAX_EVENTS
+        || approx
+            .saturating_add(att_bytes)
+            .saturating_add(detail_bytes)
+            > limit
         || (zip_files && atts.len() >= zip::MAX_ENTRIES)
     {
         return Err(too_large());
@@ -671,7 +696,7 @@ pub async fn export(
                    "content_type": a.content_type, "direction": a.direction, "purged": a.purged})
         })
         .collect();
-    let doc = json!({
+    let mut doc = json!({
         "format": "aurora.conversation.v1",
         "exported_at": chrono::Utc::now(),
         "conversation": conv,
@@ -679,6 +704,9 @@ pub async fn export(
         "events": events,
         "attachments": att_json,
     });
+    if detailed {
+        doc["details"] = Value::Array(turn_details::export_rows(&mut conn, id, after).await?);
+    }
     let json_bytes = serde_json::to_vec(&doc).map_err(|_| ApiError::internal("Export failed."))?;
     if json_bytes.len() as u64 > EXPORT_MAX_BYTES {
         return Err(too_large());

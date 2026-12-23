@@ -3,6 +3,7 @@
 //! [`service`] (`create_turn`, `append_event`, `finish_turn`, `promote_followups`, ...) and
 //! [`bus::ConversationBus::publish_delta`].
 pub mod bus;
+pub mod details;
 pub mod dto;
 pub mod followups;
 pub mod lifecycle;

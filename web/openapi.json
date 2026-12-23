@@ -25859,6 +25859,233 @@
         ]
       }
     },
+    "/v1/conversations/{id}/turns/{turn}/details": {
+      "get": {
+        "tags": [
+          "conversations"
+        ],
+        "summary": "(C-1286) What a turn did in full: its tool calls' inputs and outputs, without the bodies.",
+        "operationId": "listTurnDetails",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "description": "Turn id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "parent",
+            "in": "query",
+            "description": "The call whose subagent thread to list; without it the turn's own rows.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The last `next_after`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–500, default 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnDetailsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "details_emergency",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/conversations/{id}/turns/{turn}/details/{detail_id}": {
+      "get": {
+        "tags": [
+          "conversations"
+        ],
+        "summary": "(C-1286) One detail with its whole body (plain text).",
+        "operationId": "getTurnDetail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "description": "Turn id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "detail_id",
+            "in": "path",
+            "description": "Detail id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnDetailBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "details_emergency",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/conversations/{id}/unarchive": {
       "post": {
         "tags": [
@@ -88733,6 +88960,140 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "TurnDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "turn_id",
+          "n",
+          "part",
+          "preview",
+          "size",
+          "children",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "call_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "children": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The rows under this call."
+          },
+          "cut": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes left out of the body."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "n": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "parent_call_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "part": {
+            "type": "string",
+            "description": "`tool_input` or `tool_output`."
+          },
+          "preview": {
+            "type": "string",
+            "description": "At most 200 characters of the body."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The body's size in bytes."
+          },
+          "turn_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "TurnDetailBody": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TurnDetail"
+          },
+          {
+            "type": "object",
+            "required": [
+              "body"
+            ],
+            "properties": {
+              "body": {
+                "type": "string",
+                "description": "Plain text."
+              }
+            }
+          }
+        ]
+      },
+      "TurnDetailsPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_after",
+          "capped",
+          "removed",
+          "withheld"
+        ],
+        "properties": {
+          "capped": {
+            "type": "boolean",
+            "description": "The turn's limit was reached: the rest was not stored."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TurnDetail"
+            }
+          },
+          "next_after": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "A redaction removed the turn's details."
+          },
+          "withheld": {
+            "type": "boolean",
+            "description": "The turn read a private chat from somewhere else: nothing more is stored."
           }
         }
       },

@@ -931,6 +931,14 @@ and config schema of `opencode.ai/v1/docs` apply, not the v2 docs):
 
 The web terminal gets `pi`, `goose` and `opencode` wrappers like `claude` and `codex` (D-247, C-1015).
 
+### What each adapter sends as details (P6-DETAILS, C-1286)
+
+All five adapters send a `tool_input` and a `tool_output` detail (`16 §W5`) beside the unchanged `tool.started`
+and `tool.finished`, from what the harness prints; none reads a harness's own database or session files. A shell
+command is the command text, other input pretty JSON; a picture or other binary block is one line such as
+`[image, 48 KB]`. Less than whole: a `codex` file change carries the changed paths, not the diffs, and a
+`codex` web search stays an activity line with no detail.
+
 ### Adapter `fake`
 
 In-process, directive-driven (`[[say: …]]`, `[[tool: memory_save {…}]]`,

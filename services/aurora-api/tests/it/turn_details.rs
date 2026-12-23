@@ -1,0 +1,661 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! P6-DETAILS (C-1286, D-605, SEC-213): details are stored from supervisor reports through the
+//! real report path, read by exactly the transcript's readers without the emergency reader, and
+//! reach no other surface.
+
+use crate::common::*;
+use crate::hosted::{Live, Rig, rig};
+use http::Method;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const CANARY: &str = "canaryQx7Lm";
+
+fn ev(n: u64, kind: &str, data: Value) -> Value {
+    let mut data = data;
+    data["kind"] = json!(kind);
+    json!({"n": n, "event": data})
+}
+
+fn detail(n: u64, part: &str, call: &str, body: &str) -> Value {
+    let mut d = json!({"part": part, "call_id": call, "body": body});
+    if part == "tool_input" {
+        d["name"] = json!("Bash");
+    } else {
+        d["ok"] = json!(true);
+    }
+    ev(n, "detail", d)
+}
+
+/// A booted agent whose first turn (in the person's direct chat) is running.
+async fn running(r: &Rig, handle: &str) -> (Live, String) {
+    let lv = r.boot(handle).await;
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    start(r, &lv, &turn).await;
+    (lv, turn)
+}
+
+async fn start(r: &Rig, lv: &Live, turn: &str) {
+    assert_eq!(
+        r.report(lv, json!({"kind": "turn.started", "turn_id": turn}))
+            .await,
+        "applied"
+    );
+}
+
+async fn events(r: &Rig, lv: &Live, turn: &str, events: Vec<Value>) -> String {
+    r.report(
+        lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": events}),
+    )
+    .await
+}
+
+async fn done(r: &Rig, lv: &Live, turn: &str) {
+    r.report(
+        lv,
+        json!({"kind": "turn.result", "turn_id": turn, "status": "done"}),
+    )
+    .await;
+}
+
+fn base(conv: Uuid, turn: &str) -> String {
+    format!("/v1/conversations/{conv}/turns/{turn}/details")
+}
+
+async fn list(r: &Rig, lv: &Live, turn: &str) -> (u16, Value) {
+    r.user_call(Method::GET, &base(lv.conv, turn), None).await
+}
+
+async fn rows(r: &Rig, turn: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM turn_details WHERE turn_id = $1::uuid")
+        .bind(turn)
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap()
+}
+
+/// One call with its input and output, between two pieces of the answer.
+fn one_call(turn_text: &str, input: &str, output: &str) -> Vec<Value> {
+    vec![
+        ev(
+            1,
+            "text.delta",
+            json!({"message_id": "m1", "delta": turn_text}),
+        ),
+        ev(
+            2,
+            "tool.started",
+            json!({"call_id": "c1", "name": "Bash", "summary": "Bash: ls"}),
+        ),
+        detail(3, "tool_input", "c1", input),
+        detail(4, "tool_output", "c1", output),
+        ev(
+            5,
+            "tool.finished",
+            json!({"call_id": "c1", "ok": true, "summary": "ok"}),
+        ),
+        ev(
+            6,
+            "text.delta",
+            json!({"message_id": "m2", "delta": "Done."}),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn details_are_stored_listed_and_read_and_leave_the_transcript_as_it_was() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "det").await;
+    let long = format!("ls -la {}\n\n  indented\tline", "x".repeat(400));
+    let mut batch = one_call("Looking.", &long, "total 0\n");
+    // A kind this API does not know (a newer supervisor) is ignored.
+    batch.push(ev(7, "detail_v2", json!({"body": "nothing"})));
+    batch.push(ev(
+        8,
+        "detail",
+        json!({"part": "hologram", "body": "nothing"}),
+    ));
+    assert_eq!(events(&r, &lv, &turn, batch.clone()).await, "applied");
+    assert_eq!(events(&r, &lv, &turn, batch).await, "duplicate");
+    done(&r, &lv, &turn).await;
+
+    let (s, v) = list(&r, &lv, &turn).await;
+    assert_eq!(s, 200, "{v}");
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{v}");
+    assert_eq!(items[0]["part"], "tool_input");
+    assert_eq!(items[0]["name"], "Bash");
+    assert_eq!(items[0]["call_id"], "c1");
+    assert_eq!(items[0]["size"], long.len());
+    assert_eq!(items[0]["preview"].as_str().unwrap().chars().count(), 200);
+    assert!(items[0].get("body").is_none());
+    assert_eq!(v["capped"], false);
+    assert_eq!(v["removed"], false);
+    assert_eq!(v["withheld"], false);
+    assert_eq!(v["next_after"], 4);
+
+    let id = items[0]["id"].as_str().unwrap();
+    let (s, one) = r
+        .user_call(Method::GET, &format!("{}/{id}", base(lv.conv, &turn)), None)
+        .await;
+    assert_eq!(s, 200, "{one}");
+    assert_eq!(one["body"], long);
+
+    // Paging.
+    let (_, page) = r
+        .user_call(
+            Method::GET,
+            &format!("{}?limit=1&after=3", base(lv.conv, &turn)),
+            None,
+        )
+        .await;
+    assert_eq!(page["items"][0]["part"], "tool_output");
+
+    // The transcript is what it was without details: the same events, the short summaries, and
+    // the answer is the text after the call, untouched by the details in between.
+    let transcript = r.events(lv.conv).await;
+    let types: Vec<&str> = transcript.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(
+        types,
+        [
+            "turn.queued",
+            "turn.started",
+            "text",
+            "tool.started",
+            "tool.finished",
+            "text",
+            "turn.finished"
+        ]
+    );
+    assert_eq!(transcript[3].1["summary"], "Bash: ls");
+    assert_eq!(transcript[5].1["text"], "Done.");
+}
+
+#[tokio::test]
+async fn bodies_are_masked_again_and_capped_per_turn() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "cap").await;
+    let secret = "{\n  \"password\": \"hunter2-very-secret\"\n}";
+    events(&r, &lv, &turn, vec![detail(1, "tool_input", "s", secret)]).await;
+    let (_, v) = list(&r, &lv, &turn).await;
+    assert!(!v.to_string().contains("hunter2"), "{v}");
+
+    // 8 MiB of bodies: 140 of 64 000 bytes, ten to a report.
+    let big = "y".repeat(64_000);
+    let mut n = 1;
+    for _ in 0..14 {
+        let batch: Vec<Value> = (0..10)
+            .map(|_| {
+                n += 1;
+                detail(n, "tool_output", "c", &big)
+            })
+            .collect();
+        assert_eq!(events(&r, &lv, &turn, batch).await, "applied");
+    }
+    let (_, v) = list(&r, &lv, &turn).await;
+    assert_eq!(v["capped"], true);
+    let bytes: i64 = sqlx::query_scalar(
+        "SELECT sum(octet_length(body))::bigint FROM turn_details WHERE turn_id = $1::uuid",
+    )
+    .bind(&turn)
+    .fetch_one(r.h.pool())
+    .await
+    .unwrap();
+    assert!(bytes <= 8 * 1024 * 1024, "{bytes}");
+    // Then nothing more is stored, however small.
+    let before = rows(&r, &turn).await;
+    events(
+        &r,
+        &lv,
+        &turn,
+        vec![detail(n + 1, "tool_output", "c", "small")],
+    )
+    .await;
+    assert_eq!(rows(&r, &turn).await, before);
+}
+
+#[tokio::test]
+async fn at_most_two_thousand_rows_are_kept_for_a_turn() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "many").await;
+    let mut n = 0;
+    for _ in 0..11 {
+        let batch: Vec<Value> = (0..200)
+            .map(|_| {
+                n += 1;
+                detail(n, "tool_output", "c", "z")
+            })
+            .collect();
+        assert_eq!(events(&r, &lv, &turn, batch).await, "applied");
+    }
+    assert_eq!(rows(&r, &turn).await, 2000);
+    let (_, v) = list(&r, &lv, &turn).await;
+    assert_eq!(v["capped"], true);
+}
+
+/// Who reads details is who reads the transcript, without the emergency reader.
+#[tokio::test]
+async fn the_readers_are_those_of_the_transcript_without_the_emergency_reader() {
+    let r = rig().await;
+    let lv = r.boot("readers").await;
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    start(&r, &lv, &turn).await;
+    events(&r, &lv, &turn, one_call("a", "in", "out")).await;
+    let id: Uuid =
+        sqlx::query_scalar("SELECT id FROM turn_details WHERE turn_id = $1::uuid LIMIT 1")
+            .bind(&turn)
+            .fetch_one(r.h.pool())
+            .await
+            .unwrap();
+
+    let person = |email: &'static str, org_role: &'static str, ws_role: Option<&'static str>| {
+        let r = &r;
+        async move {
+            let u = r.h.user(email, false).await;
+            r.h.member(r.org, u, org_role, "active").await;
+            if let Some(role) = ws_role {
+                r.h.bind_ws(r.ws, u, role).await;
+            }
+            let (_, s) = r.h.good_session(u).await;
+            let (_, key) = r.h.api_key(u, r.org, Some(r.ws), false).await;
+            (u, s, key)
+        }
+    };
+    let (_, member, member_key) = person("other@x.io", "member", Some("member")).await;
+    let (_, owner, owner_key) = person("wsowner@x.io", "member", Some("owner")).await;
+    let (_, admin, admin_key) = person("orgadmin@x.io", "admin", None).await;
+    let (_, org_owner, org_owner_key) = person("orgowner@x.io", "owner", None).await;
+    let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap();
+    let (_, my_key) = r.h.api_key(me, r.org, Some(r.ws), false).await;
+
+    let paths = [
+        base(lv.conv, &turn),
+        format!("{}/{id}", base(lv.conv, &turn)),
+    ];
+    let status = |auth: (&'static str, String), uri: String| {
+        let r = &r;
+        async move {
+            let (s, _, v) =
+                r.h.send(Method::GET, &uri, &[(auth.0, &auth.1)], None)
+                    .await;
+            (s.as_u16(), v)
+        }
+    };
+    let events_uri = format!("/v1/conversations/{}/events", lv.conv);
+    // Before emergency access is opened.
+    for (auth, expected) in [
+        (("cookie", r.cookie.clone()), 200),
+        (("authorization", bearer(&my_key)), 200),
+        (("cookie", cookie(&member)), 404),
+        (("authorization", bearer(&member_key)), 404),
+        (("cookie", cookie(&owner)), 200),
+        (("authorization", bearer(&owner_key)), 200),
+        // They manage the workspace and are not its people: refused as the transcript refuses them.
+        (("cookie", cookie(&admin)), 403),
+        (("authorization", bearer(&admin_key)), 403),
+        (("cookie", cookie(&org_owner)), 403),
+        (("authorization", bearer(&org_owner_key)), 403),
+    ] {
+        let (events_status, _) = status(auth.clone(), events_uri.clone()).await;
+        for uri in &paths {
+            let (s, v) = status(auth.clone(), uri.clone()).await;
+            assert_eq!(s, expected, "{auth:?} {uri} {v}");
+            assert_eq!(
+                s, events_status,
+                "the same answer as the transcript: {auth:?}"
+            );
+        }
+    }
+    // The agent's own credential.
+    let cred = d["context_credential"].as_str().unwrap();
+    for uri in &paths {
+        let (s, v) = status(("authorization", bearer(cred)), uri.clone()).await;
+        assert_eq!(s, 401, "{v}");
+    }
+
+    // With emergency access the org owner reads the transcript, and still no details.
+    let (s, v) =
+        r.h.call_tok(
+            &org_owner,
+            Method::POST,
+            &format!("/v1/workspaces/{}/emergency-access", r.ws),
+            Some(json!({"reason": "incident review of the reported messages"})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let (s, _) = status(("cookie", cookie(&org_owner)), events_uri.clone()).await;
+    assert_eq!(s, 200);
+    for uri in &paths {
+        let (s, v) = status(("cookie", cookie(&org_owner)), uri.clone()).await;
+        assert_eq!(s, 403, "{v}");
+        assert_eq!(v["error"]["code"], "details_emergency", "{v}");
+        assert!(!v.to_string().contains("\"in\""), "{v}");
+    }
+
+    // Their export leaves the details out; the person's carries them.
+    let export = format!("/v1/conversations/{}/export", lv.conv);
+    let (s, v) = status(("cookie", cookie(&org_owner)), export.clone()).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v.get("details").is_none(), "{v}");
+    let (s, v) = status(("cookie", r.cookie.clone()), export).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["details"].as_array().unwrap().len(), 2);
+    assert_eq!(v["details"][0]["body"], "in");
+
+    // A turn of another conversation, and a detail of another turn, are not found.
+    let other = r.boot("readers2").await;
+    let od = r.deliver().await;
+    let other_turn = od["turn_id"].as_str().unwrap().to_owned();
+    start(&r, &other, &other_turn).await;
+    let (s, v) = r
+        .user_call(Method::GET, &base(lv.conv, &other_turn), None)
+        .await;
+    assert_eq!(s, 404, "{v}");
+    let (s, v) = r
+        .user_call(
+            Method::GET,
+            &format!("{}/{id}", base(other.conv, &other_turn)),
+            None,
+        )
+        .await;
+    assert_eq!(s, 404, "{v}");
+}
+
+#[tokio::test]
+async fn redaction_removes_a_turns_details_for_good_and_deletion_takes_them_too() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "red").await;
+    events(&r, &lv, &turn, one_call("a", "in", "out")).await;
+    assert_eq!(rows(&r, &turn).await, 2);
+
+    // Redacting one event of the running turn removes all its details.
+    let seq: i64 = sqlx::query_scalar(
+        "SELECT seq FROM transcript_events WHERE conversation_id = $1 AND type = 'turn.queued'",
+    )
+    .bind(lv.conv)
+    .fetch_one(r.h.pool())
+    .await
+    .unwrap();
+    let (s, v) = r
+        .user_call(
+            Method::POST,
+            &format!("/v1/conversations/{}/events/{seq}/redact", lv.conv),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(rows(&r, &turn).await, 0);
+    // A later report stores nothing.
+    events(
+        &r,
+        &lv,
+        &turn,
+        vec![detail(7, "tool_output", "c1", "again")],
+    )
+    .await;
+    assert_eq!(rows(&r, &turn).await, 0);
+    let (_, v) = list(&r, &lv, &turn).await;
+    assert_eq!(v["removed"], true, "{v}");
+
+    // Redacting the whole turn does the same.
+    let (lv2, turn2) = running(&r, "red2").await;
+    events(&r, &lv2, &turn2, one_call("a", "in", "out")).await;
+    let (s, v) = r
+        .user_call(
+            Method::POST,
+            &format!("/v1/turns/{turn2}/redact"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(rows(&r, &turn2).await, 0);
+
+    // Deleting a conversation deletes its details.
+    let (lv3, turn3) = running(&r, "del").await;
+    events(&r, &lv3, &turn3, one_call("a", "in", "out")).await;
+    done(&r, &lv3, &turn3).await;
+    let (s, v) = r
+        .user_call(
+            Method::DELETE,
+            &format!("/v1/conversations/{}", lv3.conv),
+            None,
+        )
+        .await;
+    assert_eq!(s, 204, "{v}");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM turn_details")
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+/// Every stored row outside `turn_details` that holds `needle`, as `table: row`.
+async fn anywhere(r: &Rig, needle: &str) -> Vec<String> {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.tables \
+          WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' \
+            AND table_name <> 'turn_details'",
+    )
+    .fetch_all(r.h.pool())
+    .await
+    .unwrap();
+    assert!(
+        tables.iter().any(|t| t == "transcript_events"),
+        "{tables:?}"
+    );
+    let mut found = Vec::new();
+    for t in tables {
+        let hits: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT to_jsonb(x)::text FROM \"{t}\" x WHERE strpos(to_jsonb(x)::text, $1) > 0"
+        )))
+        .bind(needle)
+        .fetch_all(r.h.pool())
+        .await
+        .unwrap();
+        found.extend(hits.into_iter().map(|row| format!("{t}: {row}")));
+    }
+    found
+}
+
+#[tokio::test]
+async fn a_detail_reaches_no_other_surface() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "canary").await;
+    events(
+        &r,
+        &lv,
+        &turn,
+        one_call(
+            "Looking.",
+            &format!("echo {CANARY}-in"),
+            &format!("{CANARY}-out"),
+        ),
+    )
+    .await;
+    done(&r, &lv, &turn).await;
+    assert_eq!(rows(&r, &turn).await, 2);
+    // No row of any other table: transcript, search, timeline, channel operations, webhooks,
+    // notifications, audit, evals, memory.
+    assert_eq!(anywhere(&r, CANARY).await, Vec::<String>::new());
+    let agent = lv.agent;
+    for uri in [
+        format!("/v1/conversations/{}/events", lv.conv),
+        format!("/v1/conversations/{}", lv.conv),
+        format!("/v1/agents/{agent}/conversations"),
+        format!("/v1/agents/{agent}/timeline"),
+        format!("/v1/workspaces/{}/messages/search?q={CANARY}", r.ws),
+    ] {
+        let (s, v) = r.user_call(Method::GET, &uri, None).await;
+        assert_eq!(s, 200, "{uri} {v}");
+        assert!(!v.to_string().contains(&format!("{CANARY}-")), "{uri} {v}");
+    }
+}
+
+async fn tool(r: &Rig, lv: &Live, conv: Uuid, turn: &str, name: &str, args: Value) -> Value {
+    let (s, v) = r
+        .runner(
+            Some(r.rep),
+            "/v1/runner/tool-calls",
+            json!({"sandbox_id": lv.sb, "boot_id": lv.boot, "call_id": format!("t-{}", Uuid::now_v7()),
+                   "conversation_id": conv, "turn_id": turn, "tool": name, "args": args}),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["ok"], true, "{v}");
+    v
+}
+
+/// SEC-213 (4): a turn outside the person's direct chat that reads it stores no details and
+/// streams no thinking from then on. The tool call is the one both the harness's tools and
+/// `aurora-agent` in a shell make.
+#[tokio::test]
+async fn a_turn_that_reads_a_private_chat_elsewhere_stores_no_more_details() {
+    let r = rig().await;
+    let (lv, first) = running(&r, "private").await;
+    // Said in the direct chat.
+    events(
+        &r,
+        &lv,
+        &first,
+        vec![ev(
+            1,
+            "text.delta",
+            json!({"message_id": "m", "delta": "the pelican password is in the drawer"}),
+        )],
+    )
+    .await;
+    done(&r, &lv, &first).await;
+
+    for (label, read) in [("search", true), ("read", false)] {
+        // Another conversation of the same person with the agent, not their direct chat.
+        let (_, key) = {
+            let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
+                .fetch_one(r.h.pool())
+                .await
+                .unwrap();
+            r.h.api_key(me, r.org, Some(r.ws), false).await
+        };
+        let auth = bearer(&key);
+        let (s, _, c) =
+            r.h.send(
+                Method::POST,
+                &format!("/v1/agents/{}/conversations", lv.agent),
+                &[("authorization", &auth)],
+                Some(json!({"external_ref": format!("chan-{label}")})),
+            )
+            .await;
+        assert!(s.is_success(), "{c}");
+        let conv: Uuid = c["id"].as_str().unwrap().parse().unwrap();
+        let (s, _, m) =
+            r.h.send(
+                Method::POST,
+                &format!("/v1/conversations/{conv}/messages"),
+                &[("authorization", &auth)],
+                Some(json!({"text": "what did I say?"})),
+            )
+            .await;
+        assert_eq!(s, 202, "{m}");
+        let d = r.deliver().await;
+        let turn = d["turn_id"].as_str().unwrap().to_owned();
+        start(&r, &lv, &turn).await;
+        // Before the read, details are stored.
+        events(&r, &lv, &turn, vec![detail(1, "tool_input", "a", "before")]).await;
+        assert_eq!(rows(&r, &turn).await, 1);
+
+        let got = if read {
+            tool(
+                &r,
+                &lv,
+                conv,
+                &turn,
+                "conversation_search",
+                json!({"query": "pelican"}),
+            )
+            .await
+        } else {
+            let seq: i64 = sqlx::query_scalar(
+                "SELECT seq FROM transcript_events WHERE conversation_id = $1 AND type = 'text'",
+            )
+            .bind(lv.conv)
+            .fetch_one(r.h.pool())
+            .await
+            .unwrap();
+            tool(
+                &r,
+                &lv,
+                conv,
+                &turn,
+                "conversation_read",
+                json!({"conversation_id": lv.conv, "seq": seq}),
+            )
+            .await
+        };
+        assert!(got.to_string().contains("pelican"), "{got}");
+
+        let mut bus =
+            r.h.state
+                .conversation_bus
+                .subscribe(r.h.pool())
+                .await
+                .unwrap();
+        events(
+            &r,
+            &lv,
+            &turn,
+            vec![
+                detail(
+                    2,
+                    "tool_output",
+                    "a",
+                    "the pelican password is in the drawer",
+                ),
+                ev(3, "thinking.delta", json!({"delta": "pelican thought"})),
+                ev(4, "activity", json!({"line": "still working"})),
+            ],
+        )
+        .await;
+        assert_eq!(rows(&r, &turn).await, 1, "{label}");
+        // The next delta on the bus is the activity line: the thinking was not published.
+        loop {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), bus.recv())
+                .await
+                .expect("no delta")
+                .unwrap()
+            {
+                aurora_api::domains::conversations::bus::BusMsg::Delta { kind, .. } => {
+                    assert_eq!(kind, "activity", "{label}");
+                    break;
+                }
+                _ => continue,
+            }
+        }
+        let (_, v) = r.user_call(Method::GET, &base(conv, &turn), None).await;
+        assert_eq!(v["withheld"], true, "{v}");
+        done(&r, &lv, &turn).await;
+    }
+}
+
+/// Reading only the conversation the turn is in, or one that is not direct, withholds nothing.
+#[tokio::test]
+async fn a_turn_that_reads_its_own_chat_keeps_its_details() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "own").await;
+    let got = tool(
+        &r,
+        &lv,
+        lv.conv,
+        &turn,
+        "conversation_search",
+        json!({"query": "hello"}),
+    )
+    .await;
+    assert!(got.to_string().contains("hello"), "{got}");
+    events(&r, &lv, &turn, vec![detail(1, "tool_input", "a", "x")]).await;
+    assert_eq!(rows(&r, &turn).await, 1);
+}

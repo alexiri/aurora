@@ -4,10 +4,12 @@
 
 use super::lifecycle;
 use crate::app::AppState;
+use crate::domains::conversations::details;
 use crate::domains::conversations::service::{self as conv, NewMessage};
 use aurora_core::{ApiError, limits, sanitize};
 use aurora_db::repo::conversations as convs;
 use aurora_db::repo::hosted::{self, ProcessUpsert, SandboxFacts};
+use aurora_db::repo::turn_details;
 use aurora_db::repo::turns::{self, Created};
 use aurora_protocol::runner::{
     HarnessEventWire, NumberedEvent, Report, ReportBody, ReportResult, ReportStatus,
@@ -368,6 +370,9 @@ async fn events(
     // point. It is persisted in this transaction after the batch, when it changed.
     let mut buf = load_answers(tx, turn).await?;
     let before = serde_json::to_value(&buf).unwrap_or_else(|_| json!([]));
+    // (C-1286, SEC-213) A turn that read a private chat from elsewhere shows no thinking.
+    let withheld = turn_details::marks(&mut *tx, turn).await?.withheld;
+    let mut detailed = false;
     for e in sorted {
         let n = i64::try_from(e.n).unwrap_or(i64::MAX);
         if n <= n_done {
@@ -375,8 +380,19 @@ async fn events(
         }
         n_done = n;
         applied = true;
+        // (C-1286) A detail is not a transcript event and breaks nothing in the answer.
+        if e.event.kind.as_str() == "detail" {
+            detailed |= details::store(tx, cid, turn, n, &e.event.data).await?;
+            continue;
+        }
+        if withheld && e.event.kind.as_str() == "thinking.delta" {
+            continue;
+        }
         one_event(s, tx, cid, turn, &e.event, &mut buf).await?;
         record_skill_use(tx, t.agent_id, cid, turn, &e.event).await?;
+    }
+    if detailed {
+        s.conversation_bus.details_changed(&s.pool, cid, turn);
     }
     if applied {
         hosted::set_last_event_n(tx, turn, i32::try_from(n_done).unwrap_or(i32::MAX)).await?;

@@ -169,6 +169,7 @@ mod tool_problems_signals;
 mod tool_problems_triage;
 mod tools;
 mod trace_e2e;
+mod turn_details;
 mod turn_person;
 mod turn_trace_context;
 mod usage_by_model;

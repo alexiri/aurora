@@ -4475,6 +4475,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{id}/turns/{turn}/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** (C-1286) What a turn did in full: its tool calls' inputs and outputs, without the bodies. */
+        get: operations["listTurnDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/turns/{turn}/details/{detail_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** (C-1286) One detail with its whole body (plain text). */
+        get: operations["getTurnDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{id}/unarchive": {
         parameters: {
             query?: never;
@@ -20607,6 +20641,54 @@ export interface components {
             status: string;
             text: string;
             usage?: components["schemas"]["Usage"] | null;
+        };
+        TurnDetail: {
+            /** Format: date-time */
+            at: string;
+            call_id?: string | null;
+            /**
+             * Format: int64
+             * @description The rows under this call.
+             */
+            children: number;
+            /**
+             * Format: int64
+             * @description Bytes left out of the body.
+             */
+            cut?: number | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            n: number;
+            name?: string | null;
+            ok?: boolean | null;
+            parent_call_id?: string | null;
+            /** @description `tool_input` or `tool_output`. */
+            part: string;
+            /** @description At most 200 characters of the body. */
+            preview: string;
+            /**
+             * Format: int64
+             * @description The body's size in bytes.
+             */
+            size: number;
+            /** Format: uuid */
+            turn_id: string;
+        };
+        TurnDetailBody: components["schemas"]["TurnDetail"] & {
+            /** @description Plain text. */
+            body: string;
+        };
+        TurnDetailsPage: {
+            /** @description The turn's limit was reached: the rest was not stored. */
+            capped: boolean;
+            items: components["schemas"]["TurnDetail"][];
+            /** Format: int64 */
+            next_after: number;
+            /** @description A redaction removed the turn's details. */
+            removed: boolean;
+            /** @description The turn read a private chat from somewhere else: nothing more is stored. */
+            withheld: boolean;
         };
         /** @enum {string} */
         UncredentialedDefault: "none" | "block";
@@ -39969,6 +40051,141 @@ export interface operations {
             };
             /** @description Unauthenticated: no credential, or an invalid or expired one */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listTurnDetails: {
+        parameters: {
+            query?: {
+                /** @description The call whose subagent thread to list; without it the turn's own rows. */
+                parent?: string;
+                /** @description The last `next_after`. */
+                after?: number;
+                /** @description 1–500, default 200. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+                /** @description Turn id */
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnDetailsPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description details_emergency */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getTurnDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+                /** @description Turn id */
+                turn: string;
+                /** @description Detail id */
+                detail_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnDetailBody"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description details_emergency */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

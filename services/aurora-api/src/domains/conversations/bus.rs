@@ -15,6 +15,8 @@ use uuid::Uuid;
 /// Default coalescing window (`events.delta_coalesce_ms`, `docs/15 §Configuration`).
 pub const DELTA_FLUSH_AFTER: Duration = Duration::from_millis(100);
 pub const DELTA_FLUSH_CHARS: usize = 2_000;
+/// How long after the first change a `details.changed` goes out.
+pub const DETAILS_PING_AFTER: Duration = Duration::from_secs(1);
 /// Keeps each NOTIFY payload far below the 7 000 byte bus limit even for multibyte text.
 const DELTA_CHUNK_CHARS: usize = 1_000;
 
@@ -56,6 +58,8 @@ pub struct ConversationBus {
     /// Ephemeral delta fan-out (RFE-016); `notify` unless injected.
     delta_bus: OnceLock<Arc<dyn DeltaBus>>,
     pending: Mutex<HashMap<Key, Pending>>,
+    /// Turns whose `details.changed` is on its way.
+    details: Mutex<std::collections::HashSet<Uuid>>,
     /// Coalescing window (`events.delta_coalesce_ms`).
     window: Duration,
 }
@@ -86,6 +90,7 @@ impl ConversationBus {
             tx: OnceCell::new(),
             delta_bus: OnceLock::new(),
             pending: Mutex::new(HashMap::new()),
+            details: Mutex::default(),
             window,
         }
     }
@@ -145,6 +150,36 @@ impl ConversationBus {
             })
             .await?;
         Ok(tx.subscribe())
+    }
+
+    /// (C-1286) Tell open streams that a turn's details changed, at most once a second per turn
+    /// and with no content. It goes out after [`DETAILS_PING_AFTER`], by when the report that
+    /// wrote the rows has committed.
+    pub fn details_changed(self: &Arc<Self>, pool: &PgPool, conversation: Uuid, turn: Uuid) {
+        {
+            let mut armed = self.details.lock().unwrap_or_else(|p| p.into_inner());
+            if !armed.insert(turn) {
+                return;
+            }
+        }
+        let bus = Arc::clone(self);
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(DETAILS_PING_AFTER).await;
+            bus.details
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&turn);
+            send(
+                &*bus.delta_bus(&pool),
+                conversation,
+                turn,
+                "details.changed",
+                (None, None),
+                "1",
+            )
+            .await;
+        });
     }
 
     /// (RFE-010) Tell open streams that the payload of event `seq` was replaced.

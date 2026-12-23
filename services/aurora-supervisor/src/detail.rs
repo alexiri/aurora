@@ -187,7 +187,7 @@ mod tests {
         let mut pi_m = pi::stream::StreamMapper::new(Default::default());
         let mut goose_m = goose::stream::StreamMapper::new("m1");
         let mut opencode_m = opencode::stream::StreamMapper::new("m1", None);
-        let mut run = |lines: &[Value], f: &mut dyn FnMut(&str) -> Vec<HarnessEvent>| {
+        let run = |lines: &[Value], f: &mut dyn FnMut(&str) -> Vec<HarnessEvent>| {
             lines
                 .iter()
                 .flat_map(|l| f(&l.to_string()))
