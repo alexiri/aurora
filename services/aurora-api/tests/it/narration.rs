@@ -430,3 +430,99 @@ async fn a_rate_limited_update_is_dropped_but_the_post_and_the_close_are_retried
         "the close is retried"
     );
 }
+
+/// (FIX-393) A tool step's one-line summary as the runner reports it: the stored event, the card
+/// on the platform and the timeline show a credential masked; everything else is byte for byte.
+#[tokio::test]
+async fn a_reported_summary_is_masked_in_the_event_the_card_and_the_timeline() {
+    let h = Harness::with_config(crate::hosted::hosted_config).await;
+    let w = world_on(h, json!({}), all_caps()).await;
+    let a = w.agent("rex").await;
+    w.narrate_on(a).await;
+    let secret = Uuid::now_v7();
+    sqlx::query("INSERT INTO secrets (id, org_id, name, kind, llm_provider, llm_auth_mode, llm_endpoint_id, host_pattern, injection, value_source, value_ref) VALUES ($1,$2,'k','llm','anthropic','api_key','anthropic','api.anthropic.com','{}','managed','x')")
+        .bind(secret).bind(w.org).execute(w.h.pool()).await.unwrap();
+    sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)")
+        .bind(Uuid::now_v7())
+        .bind(w.ws)
+        .bind(a)
+        .bind(secret)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    w.presence(w.integ, a, "dedicated", Some("BD1")).await;
+    w.link(w.integ, "U1", w.member).await;
+    w.post(w.integ, "e1", dm("U1", "q", "BD1")).await;
+    let turn = w.turns().await[0];
+    let member = w.member;
+
+    let r = crate::hosted::rig_on(w.h, w.org, w.ws, member).await;
+    let lv = r.boot_agent(a).await;
+    let mut waiting = r.work().await;
+    waiting.retain(|i| i["kind"] == "turn.deliver");
+    assert_eq!(waiting[0]["turn_id"], turn.to_string(), "{waiting:?}");
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    sqlx::query("UPDATE channel_ops SET status='done', result='{\"message_ref\":\"P9\"}' WHERE dedupe_key ~ '^narr:[0-9a-f-]{36}$'")
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    sqlx::query(AGE).execute(r.h.pool()).await.unwrap();
+    let harmless = "Bash: git show 3f2a9c1b7d4e8f0a1b2c3d4e5f60718293a4b5c6 550e8400-e29b-41d4-a716-446655440000 OPS-123 claude-sonnet-4-5-20250929";
+    let secretful = "Bash: curl https://bob:hunter2pw@git.example/x password=abc";
+    let mut events = Vec::new();
+    for (call, summary) in [("c1", harmless), ("c2", secretful)] {
+        for event in [
+            json!({"kind": "tool.started", "call_id": call, "name": "Bash", "summary": summary}),
+            json!({"kind": "tool.finished", "call_id": call, "ok": true, "summary": summary}),
+        ] {
+            events.push(json!({"n": events.len() + 1, "event": event}));
+        }
+    }
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": events}),
+    )
+    .await;
+    let stored: Vec<String> = sqlx::query_scalar(
+        "SELECT payload->>'summary' FROM transcript_events
+          WHERE turn_id = $1 AND type IN ('tool.started', 'tool.finished') ORDER BY seq",
+    )
+    .bind(turn)
+    .fetch_all(r.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(stored.len(), 4, "{stored:?}");
+    assert_eq!(&stored[..2], [harmless, harmless]);
+    for s in &stored[2..] {
+        assert!(
+            s.starts_with("Bash: curl https://***@git.example/x password=***"),
+            "{s}"
+        );
+    }
+    let cards: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload FROM channel_ops WHERE dedupe_key LIKE 'narr:%' ORDER BY created_at, id",
+    )
+    .fetch_all(r.h.pool())
+    .await
+    .unwrap();
+    let cards = serde_json::to_string(&cards).unwrap();
+    assert!(cards.contains("git.example"), "{cards}");
+    assert!(
+        !cards.contains("hunter2pw") && !cards.contains("=abc"),
+        "{cards}"
+    );
+    sqlx::query("UPDATE agents SET harness = 'claude-code' WHERE id = $1")
+        .bind(a)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    let (s, v) = r
+        .user_call(Method::GET, &format!("/v1/agents/{a}/timeline"), None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    // (The timeline shows the command, and hides more of it than the masking does.)
+    let t = v.to_string();
+    assert!(t.contains(r#""command":"curl "#), "{t}");
+    assert!(!t.contains("hunter2pw") && !t.contains("=abc"), "{t}");
+}

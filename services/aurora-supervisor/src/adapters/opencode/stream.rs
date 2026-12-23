@@ -16,6 +16,7 @@
 //! - Events of a session other than the turn's own (a subagent's, if one is ever printed) are ignored,
 //!   so a subagent's `step_finish` never ends the turn.
 
+use aurora_core::sanitize;
 use serde_json::{Value, json};
 
 use crate::adapters::skill_use;
@@ -85,7 +86,10 @@ fn summary(name: &str, state: &Value) -> String {
     ]) {
         return format!(
             "{name}: {}",
-            trunc(c.lines().next().unwrap_or(c), SUMMARY_MAX)
+            trunc(
+                sanitize::body_head(c).lines().next().unwrap_or(""),
+                SUMMARY_MAX
+            )
         );
     }
     format!("{name} ({} args)", input.map_or(0, serde_json::Map::len))
@@ -199,7 +203,8 @@ impl StreamMapper {
         out.events.push(HarnessEvent::ToolFinished {
             call_id: call.to_owned(),
             ok,
-            summary: (!text.trim().is_empty()).then(|| trunc(text.trim_end(), SUMMARY_MAX)),
+            summary: (!text.trim().is_empty())
+                .then(|| trunc(sanitize::body_head(text).trim_end(), SUMMARY_MAX)),
         });
     }
 

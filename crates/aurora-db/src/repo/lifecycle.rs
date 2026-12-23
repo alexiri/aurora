@@ -352,17 +352,71 @@ pub async fn write_redaction(
     Ok(())
 }
 
-/// Scrub the stored text of a turn and its answer buffer (a redacted `turn.queued`).
-pub async fn scrub_turn_text(conn: &mut PgConnection, turn: Uuid) -> Result<(), DbError> {
-    sqlx::query("UPDATE turns SET text = '', updated_at = now() WHERE id = $1")
-        .bind(turn)
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query("UPDATE turn_answer_buffers SET msgs = '[]'::jsonb WHERE turn_id = $1")
-        .bind(turn)
-        .execute(&mut *conn)
-        .await?;
-    Ok(())
+/// Scrub the stored copies of a turn's words (a redacted `turn.queued`): its text, its answer
+/// buffer, and the title of a tagged tracker item in its door (the reference and address stay).
+/// Returns whether there was anything to remove.
+pub async fn scrub_turn_text(conn: &mut PgConnection, turn: Uuid) -> Result<bool, DbError> {
+    let row = sqlx::query(
+        "UPDATE turns SET text = '', door = (door #- '{item,title}') #- '{location,item,title}',
+                updated_at = now()
+         WHERE id = $1 AND (text <> '' OR door #> '{item,title}' IS NOT NULL
+                OR door #> '{location,item,title}' IS NOT NULL)",
+    )
+    .bind(turn)
+    .execute(&mut *conn)
+    .await?;
+    let buffer = sqlx::query(
+        "UPDATE turn_answer_buffers SET msgs = '[]'::jsonb
+         WHERE turn_id = $1 AND msgs <> '[]'::jsonb",
+    )
+    .bind(turn)
+    .execute(&mut *conn)
+    .await?;
+    Ok(row.rows_affected() + buffer.rows_affected() > 0)
+}
+
+/// The turns that are one message with `turn`: a follow-up and the turn it was promoted to,
+/// which was created in the transaction that stamped `promoted_at` (so their times are equal).
+/// Read from the rows, not the events: a redaction may have removed what the events said.
+/// Empty when `turn` is neither.
+pub async fn promoted_pair(
+    conn: &mut PgConnection,
+    conversation: Uuid,
+    turn: Uuid,
+) -> Result<Vec<Uuid>, DbError> {
+    let pair: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT f.id, t.id FROM turns f
+           JOIN turns t ON t.conversation_id = f.conversation_id AND t.role = 'turn'
+                AND t.created_at = f.promoted_at
+                AND t.speaker_user_id IS NOT DISTINCT FROM f.speaker_user_id
+         WHERE f.conversation_id = $1 AND f.role = 'followup' AND f.status = 'promoted'
+           AND (f.id = $2 OR t.id = $2)",
+    )
+    .bind(conversation)
+    .bind(turn)
+    .fetch_optional(conn)
+    .await?;
+    Ok(pair.map_or_else(Vec::new, |(f, t)| vec![f, t]))
+}
+
+/// The events that hold the words of the message `turn`: its `turn.queued`, and the edits of it
+/// as a waiting follow-up (which are filed under the turn that was running). Locked, ascending.
+pub async fn message_events(
+    conn: &mut PgConnection,
+    conversation: Uuid,
+    turn: Uuid,
+) -> Result<Vec<EventRef>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT seq, turn_id, type, payload, redacted_at FROM transcript_events
+         WHERE conversation_id = $1
+           AND ((type = 'turn.queued' AND turn_id = $2)
+                OR (type = 'followup.edited' AND payload->>'followup_id' = $2::text))
+         ORDER BY seq FOR UPDATE",
+    )
+    .bind(conversation)
+    .bind(turn)
+    .fetch_all(conn)
+    .await?)
 }
 
 /// `reset_session`: force a fresh session on the next turn. Returns the previous

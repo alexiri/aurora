@@ -27,8 +27,11 @@ use uuid::Uuid;
 
 const REASON_MAX: usize = 500;
 /// Structural ids a redaction keeps (docs/10 §Transcript redaction); everything else is content.
-const STRUCTURAL: [&str; 5] = [
+const STRUCTURAL: [&str; 8] = [
     "turn_id",
+    "followup_id",
+    "followup_of",
+    "promoted_from",
     "call_id",
     "message_id",
     "approval_id",
@@ -195,7 +198,7 @@ pub async fn redact(
     if !convs::lock(&mut tx, conversation).await? {
         return Err(ApiError::not_found("Conversation not found."));
     }
-    let events = match &target {
+    let mut events = match &target {
         Target::Event(seq) => vec![
             lifecycle::event_ref(&mut tx, conversation, *seq)
                 .await?
@@ -209,6 +212,33 @@ pub async fn redact(
             evs
         }
     };
+    // The messages whose words are being redacted: a turn that was targeted, or the one whose
+    // queued or edit event was. A follow-up and the turn it was promoted to are one message.
+    let mut messages: Vec<Uuid> = Vec::new();
+    match &target {
+        Target::Turn(t) => {
+            if turns::get(&mut *tx, *t)
+                .await?
+                .is_some_and(|x| x.conversation_id == conversation)
+            {
+                messages.push(*t);
+            }
+        }
+        Target::Event(_) => messages.extend(events.iter().filter_map(|e| {
+            match e.ty.as_str() {
+                "turn.queued" => e.turn_id,
+                "followup.edited" => e.payload["followup_id"]
+                    .as_str()
+                    .and_then(|s| Uuid::parse_str(s).ok()),
+                _ => None,
+            }
+        })),
+    }
+    for m in messages.clone() {
+        messages.extend(lifecycle::promoted_pair(&mut tx, conversation, m).await?);
+    }
+    messages.sort_unstable();
+    messages.dedup();
     // Who authored the turn(s) the events belong to.
     let mut authors: Vec<Option<Uuid>> = Vec::new();
     for tid in events.iter().filter_map(|e| e.turn_id) {
@@ -217,24 +247,40 @@ pub async fn redact(
             .and_then(|t| t.speaker_user_id);
         authors.push(a);
     }
+    // Every row of a message must be the caller's: nobody else's is reached through a pair.
+    let mut message_authors: Vec<Option<Uuid>> = Vec::new();
+    let mut person = false;
+    for m in &messages {
+        if let Some(t) = turns::get(&mut *tx, *m).await? {
+            person |= t.speaker_kind == "person";
+            message_authors.push(t.speaker_user_id);
+        }
+    }
     let direct_user = row.kind == "direct" && row.direct_user_id == Some(c.user_id);
     let may = auth.can_own()
         || direct_user
-        || (!authors.is_empty() && authors.iter().all(|a| *a == Some(c.user_id)));
+        || (!authors.is_empty()
+            && authors
+                .iter()
+                .chain(&message_authors)
+                .all(|a| *a == Some(c.user_id)));
     if !may {
         return Err(forbidden());
     }
     // (C-1286, SEC-213) A secret worth redacting is likely in the tool calls too: redacting any
     // event of a turn, or the turn, removes all of its details, and no later report adds any.
     let mut detailed: Vec<Uuid> = events.iter().filter_map(|e| e.turn_id).collect();
-    // (A turn of this conversation only, also one whose events are all gone.)
-    if let Target::Turn(t) = &target
-        && turns::get(&mut *tx, *t)
-            .await?
-            .is_some_and(|x| x.conversation_id == conversation)
-    {
-        detailed.push(*t);
+    // (Both halves of a message, and a targeted turn whose events are all gone.)
+    detailed.extend(&messages);
+    // The other events that hold the same words.
+    for m in &messages {
+        for e in lifecycle::message_events(&mut tx, conversation, *m).await? {
+            if !events.iter().any(|x| x.seq == e.seq) {
+                events.push(e);
+            }
+        }
     }
+    events.sort_unstable_by_key(|e| e.seq);
     // A follow-up's events carry its own id; its words are in the details of the turn it was
     // handed to (also before that is confirmed), or of the turn it became.
     let mut used = Vec::new();
@@ -269,17 +315,26 @@ pub async fn redact(
         lifecycle::write_redaction(&mut tx, conversation, e.seq, &payload, Some(c.user_id)).await?;
         // C-725: messages quoting this event now show a redacted quote, in this transaction.
         quoting.extend(transcript::redact_quotes_of(&mut tx, conversation, e.seq).await?);
-        if e.ty == "turn.queued"
-            && let Some(t) = e.turn_id
-        {
-            lifecycle::scrub_turn_text(&mut tx, t).await?;
-        }
         done.push(e.seq);
         types.push(e.ty.clone());
     }
-    // A turn redaction also scrubs the turn's stored text, even when its queued event is gone.
-    if let Target::Turn(t) = &target {
-        lifecycle::scrub_turn_text(&mut tx, *t).await?;
+    // The stored copies, also of a message whose events were redacted before: an earlier
+    // redaction may have left some behind, and redacting again removes them.
+    let mut cleaned = false;
+    for m in &messages {
+        cleaned |= lifecycle::scrub_turn_text(&mut tx, *m).await?;
+    }
+    // An automatic title is the first line of a message: name the conversation again from what
+    // is left. A title a person or an automation chose stays.
+    if person
+        && let Some(now) = convs::get(&mut *tx, conversation).await?
+        && now.title_source == "auto"
+    {
+        let title = service::derive_auto_title(&mut tx, conversation).await?;
+        if title != now.title {
+            convs::set_title(&mut tx, conversation, title.as_deref(), "auto").await?;
+            cleaned = true;
+        }
     }
     let removed = turn_details::remove(&mut tx, &detailed).await?;
     let mut session_reset = false;
@@ -300,7 +355,7 @@ pub async fn redact(
         service::notify_work(&mut tx).await?;
     }
     // Every removal is audited, a repeat that reaches other turns' details too.
-    if !done.is_empty() || session_reset || removed > 0 || !readers.is_empty() {
+    if !done.is_empty() || cleaned || session_reset || removed > 0 || !readers.is_empty() {
         let ev = AuditEvent::by(c, "transcript_event.redact")
             .org(auth.org_id)
             .workspace(row.workspace_id)
@@ -316,6 +371,10 @@ pub async fn redact(
     }
     tx.commit().await.map_err(db)?;
     quoting.retain(|s| !done.contains(s));
+    // Open views read again on this event, also when only a title or a stored copy went.
+    if done.is_empty() && cleaned {
+        quoting.extend(events.first().map(|e| e.seq));
+    }
     for seq in done.iter().chain(quoting.iter()) {
         state
             .conversation_bus

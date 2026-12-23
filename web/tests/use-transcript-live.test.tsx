@@ -152,4 +152,23 @@ describe("useTranscript redaction", () => {
     // Another conversation's lists are left alone.
     expect(client.getQueryData(["turn-details", "c2", "t9"])).toEqual({ items: [] });
   });
+
+  // An automatic title is the first line of a message: a redaction can rename the conversation.
+  it("reads the conversation and the lists that name it again", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["conversations", "c1", "one"], { title: "the secret" });
+    client.setQueryData(["conversations", "c2", "one"], { title: "other" });
+    client.setQueryData(["agents", "a1", "conversations", false], { items: [] });
+    client.setQueryData(["agents", "a1", "tools"], { items: [] });
+    const { result } = renderHook(() => useTranscript("c1"), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const stale = (key: unknown[]) => client.getQueryState(key)?.isInvalidated;
+    act(() => FakeES.last.named("event.redacted", { seq: 2, type: "event.redacted", ts: "2026-11-09T10:00:00Z", payload: { seq: 1 } }));
+    expect(stale(["conversations", "c1", "one"])).toBe(true);
+    expect(stale(["agents", "a1", "conversations", false])).toBe(true);
+    expect(stale(["conversations", "c2", "one"])).toBe(false);
+    expect(stale(["agents", "a1", "tools"])).toBe(false);
+  });
 });

@@ -16,6 +16,7 @@
 //! - `agent_settled` is the **terminal** event: `Done`, or `Error` for an aborted run or a failed last
 //!   message. Unknown lines and types are ignored.
 
+use aurora_core::sanitize;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -80,7 +81,10 @@ fn tool_summary(name: &str, args: Option<&Value>) -> String {
     if let Some(c) = pick(&["command", "path", "file_path", "pattern"]) {
         return format!(
             "{name}: {}",
-            trunc(c.lines().next().unwrap_or(c), SUMMARY_MAX)
+            trunc(
+                sanitize::body_head(c).lines().next().unwrap_or(""),
+                SUMMARY_MAX
+            )
         );
     }
     format!("{name} ({} args)", obj.map_or(0, serde_json::Map::len))
@@ -313,7 +317,8 @@ impl StreamMapper {
         out.events.push(HarnessEvent::ToolFinished {
             call_id: id.to_owned(),
             ok,
-            summary: (!text.is_empty()).then(|| trunc(text.trim_end(), SUMMARY_MAX)),
+            summary: (!text.is_empty())
+                .then(|| trunc(sanitize::body_head(&text).trim_end(), SUMMARY_MAX)),
         });
     }
 

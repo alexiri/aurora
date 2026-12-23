@@ -1440,3 +1440,59 @@ async fn an_assignment_without_a_comment_is_titled_by_the_item() {
     assert_eq!(s, 200, "{turn}: {v}");
     assert_eq!(w.rename_to_nothing(w.owner, c).await, Value::Null);
 }
+
+// ------------------------------------------------------------------ FIX-393: redaction
+
+/// The title of a tagged item is what somebody typed: redacting the turn removes every stored
+/// copy of it (the conversation's name, the door, the export) and keeps the reference and address.
+#[tokio::test]
+async fn redacting_a_tagged_turn_removes_the_items_title_everywhere() {
+    let (w, _) = tracker(json!({}), json!({})).await;
+    w.link(w.integ, "U1", w.member).await;
+    let mut p = addressed("U1", "assigned", "grp/proj#1", "rotate swordfish", None);
+    p["location"] = json!({"item": {"kind": "issue", "label": "#1", "title": "rotate swordfish",
+        "url": format!("{SERVER}/grp/proj/-/issues/1")}});
+    let (s, v) = tag(&w, "t1", "item.addressed", p).await;
+    assert_eq!(s, 200, "{v}");
+    run_with_history(&w, 1, json!([])).await;
+    let (turn, conv): (Uuid, Uuid) = sqlx::query_as("SELECT id, conversation_id FROM turns")
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    let title = w.title(w.member, conv).await;
+    assert!(title.as_str().unwrap().contains("swordfish"), "{title}");
+
+    let owner = cookie(&w.h.good_session(w.owner).await.1);
+    let (s, _, v) =
+        w.h.send(
+            Method::POST,
+            &format!("/v1/turns/{turn}/redact"),
+            &hd(&owner),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(w.title(w.member, conv).await, Value::Null);
+    let door: Value = sqlx::query_scalar("SELECT door FROM turns WHERE id = $1")
+        .bind(turn)
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    assert!(!door.to_string().contains("swordfish"), "{door}");
+    assert_eq!(door["item"]["ref"], "grp/proj#1", "{door}");
+    assert_eq!(
+        door["item"]["url"],
+        format!("{SERVER}/grp/proj/-/issues/1"),
+        "{door}"
+    );
+    let (s, _, export) =
+        w.h.send(
+            Method::GET,
+            &format!("/v1/conversations/{conv}/export"),
+            &hd(&owner),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{export}");
+    assert!(!export.to_string().contains("swordfish"), "{export}");
+}

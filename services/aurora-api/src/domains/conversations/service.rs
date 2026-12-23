@@ -526,10 +526,13 @@ fn turn_title(text: &str, door: &Value) -> Option<String> {
 }
 
 /// The auto title from the conversation's first person message that yields one.
-async fn derive_auto_title(conn: &mut PgConnection, id: Uuid) -> Result<Option<String>, ApiError> {
+pub(super) async fn derive_auto_title(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, ApiError> {
     let turns: Vec<(String, Value)> = sqlx::query_as(
         "SELECT text, door FROM turns WHERE conversation_id = $1 AND speaker_kind = 'person'
-         ORDER BY created_at, id LIMIT 20",
+           AND text <> '' ORDER BY created_at, id LIMIT 20",
     )
     .bind(id)
     .fetch_all(&mut *conn)

@@ -15,6 +15,7 @@
 //!   (see [`classify_failure`]).
 //! - Unknown lines and types are ignored.
 
+use aurora_core::sanitize;
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
@@ -169,7 +170,10 @@ impl StreamMapper {
                     out.events.push(HarnessEvent::ToolStarted {
                         call_id: id.to_owned(),
                         name: "shell".into(),
-                        summary: format!("shell: {}", trunc(unwrap_shell(cmd), SUMMARY_MAX)),
+                        summary: format!(
+                            "shell: {}",
+                            trunc(&sanitize::body_head(unwrap_shell(cmd)), SUMMARY_MAX)
+                        ),
                         // (C-1175) Codex reads a skill with a shell command.
                         skill: skill_use::of_command(unwrap_shell(cmd), super::SKILLS_DIR),
                     });
@@ -188,7 +192,8 @@ impl StreamMapper {
                     out.events.push(HarnessEvent::ToolFinished {
                         call_id: id.to_owned(),
                         ok,
-                        summary: (!text.is_empty()).then(|| trunc(text.trim_end(), SUMMARY_MAX)),
+                        summary: (!text.is_empty())
+                            .then(|| trunc(sanitize::body_head(text).trim_end(), SUMMARY_MAX)),
                     });
                 }
             }
@@ -237,7 +242,8 @@ impl StreamMapper {
                     out.events.push(HarnessEvent::ToolFinished {
                         call_id: id.to_owned(),
                         ok: !failed,
-                        summary: (!text.is_empty()).then(|| trunc(&text, SUMMARY_MAX)),
+                        summary: (!text.is_empty())
+                            .then(|| trunc(&sanitize::body_head(&text), SUMMARY_MAX)),
                     });
                 }
             }
@@ -251,7 +257,10 @@ impl StreamMapper {
                             .collect()
                     })
                     .unwrap_or_default();
-                let summary = format!("apply_patch: {}", trunc(&paths.join(", "), SUMMARY_MAX));
+                let summary = format!(
+                    "apply_patch: {}",
+                    trunc(&sanitize::body_head(&paths.join(", ")), SUMMARY_MAX)
+                );
                 out.events.push(HarnessEvent::ToolStarted {
                     call_id: id.to_owned(),
                     name: "apply_patch".into(),
@@ -274,7 +283,10 @@ impl StreamMapper {
             Some("web_search") if !completed => {
                 let q = i.get("query").and_then(Value::as_str).unwrap_or_default();
                 out.events.push(HarnessEvent::Activity {
-                    line: format!("web search: {}", trunc(q, SUMMARY_MAX)),
+                    line: format!(
+                        "web search: {}",
+                        trunc(&sanitize::body_head(q), SUMMARY_MAX)
+                    ),
                 });
             }
             Some("error") => {

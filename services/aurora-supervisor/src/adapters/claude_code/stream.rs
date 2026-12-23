@@ -15,6 +15,7 @@
 //! - Events with a non-null `parent_tool_use_id` (sub-agents) become only `detail` events
 //!   (`subagent`); unknown types are ignored.
 
+use aurora_core::sanitize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -160,7 +161,7 @@ fn loaded_skill(name: &str, input: &Value) -> Option<String> {
 pub fn summarize(name: &str, input: &Value) -> String {
     for key in ["command", "file_path", "path", "url", "pattern", "query"] {
         if let Some(v) = input.get(key).and_then(Value::as_str) {
-            return format!("{name}: {}", trunc(v, SUMMARY_MAX));
+            return format!("{name}: {}", trunc(&sanitize::body_head(v), SUMMARY_MAX));
         }
     }
     let n = input.as_object().map_or(0, serde_json::Map::len);
@@ -491,7 +492,8 @@ impl StreamMapper {
             out.events.push(HarnessEvent::ToolFinished {
                 call_id: call_id.to_owned(),
                 ok: !failed,
-                summary: (!text.is_empty()).then(|| trunc(&text, SUMMARY_MAX)),
+                summary: (!text.is_empty())
+                    .then(|| trunc(&sanitize::body_head(&text), SUMMARY_MAX)),
             });
         }
     }

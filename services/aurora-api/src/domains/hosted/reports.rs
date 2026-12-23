@@ -964,7 +964,7 @@ async fn one_event(
             let p = json!({"turn_id": turn,
                 "call_id": clip(str_of(d, "call_id").unwrap_or(""), 128),
                 "name": clip(str_of(d, "name").unwrap_or(""), 128),
-                "summary": sanitize::one_line(str_of(d, "summary").unwrap_or(""), 200)});
+                "summary": sanitize::one_line(&sanitize::body(str_of(d, "summary").unwrap_or("")), 200)});
             conv::append_event(tx, cid, Some(turn), "tool.started", &p).await?;
         }
         "tool.finished" => {
@@ -972,7 +972,7 @@ async fn one_event(
                 "call_id": clip(str_of(d, "call_id").unwrap_or(""), 128),
                 "ok": d.get("ok").and_then(Value::as_bool).unwrap_or(false)});
             if let Some(sm) = str_of(d, "summary") {
-                p["summary"] = json!(sanitize::one_line(sm, 200));
+                p["summary"] = json!(sanitize::one_line(&sanitize::body(sm), 200));
             }
             conv::append_event(tx, cid, Some(turn), "tool.finished", &p).await?;
         }
