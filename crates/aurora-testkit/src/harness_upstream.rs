@@ -10,6 +10,7 @@
 //! | `steer`        | a `bash` call (`sleep 2`), so a steer can land while it runs; then the text `done`|
 //! | `mcp`          | a call of the platform tool named by [`HarnessUpstream::start_with_mcp_tool`]     |
 //! | `delegate`     | a call of the harness's `delegate` tool (a subagent); after its result, `done`    |
+//! | `subagent-ping`| Claude Code: an `Agent` call, then `done`; the subagent, answered 2 s late, calls the platform tool, then answers |
 //! | `long`         | the first half of the text, then the stream stalls (abort tests)                  |
 //! | `read`         | a `Read` call of the file the prompt names ([`READ_FILE`]); then the text `done`  |
 //! | `fail-401`     | `401` authentication error                                                        |
@@ -39,6 +40,10 @@ use serde_json::{Value, json};
 
 /// A prompt that holds this makes a `Messages` model of any id call the subagent tool once.
 pub const DELEGATE_NOW: &str = "DELEGATE-NOW";
+
+/// In the prompt the `subagent-ping` model gives its subagent: the requests that start with it
+/// are the subagent's.
+pub const SUBAGENT_PING: &str = "SUBAGENT-PING";
 
 /// In a prompt for the `read` model: the path, up to the next space, that the `Read` tool is asked
 /// for.
@@ -115,7 +120,26 @@ fn has_tool_result(body: &Value) -> bool {
 fn plan(model: &str, body: &Value, tools: [&str; 3]) -> Step {
     let [mcp_tool, shell_tool, delegate_tool] = tools;
     let done = has_tool_result(body);
+    // The subagent of `subagent-ping`, whatever model id the harness gives it: still at work when
+    // the main run has answered.
+    if body["messages"][0].to_string().contains(SUBAGENT_PING) {
+        // One call only: the CLI drops a second call that repeats an id.
+        return if done {
+            Step::Text("pong")
+        } else {
+            Step::Tool {
+                name: mcp_tool.to_owned(),
+                input: json!({}),
+            }
+        };
+    }
     match model {
+        "subagent-ping" if !done => Step::Tool {
+            name: "Agent".to_owned(),
+            input: json!({"description": "ping", "prompt": SUBAGENT_PING,
+                          "subagent_type": "general-purpose"}),
+        },
+        "subagent-ping" => Step::Text("done"),
         "tool" if !done => Step::Tool {
             name: shell_tool.to_owned(),
             input: json!({"command": "echo hi"}),
@@ -443,6 +467,11 @@ async fn handle(
     let model = json.get("model").and_then(Value::as_str).unwrap_or("say");
     if let Some(r) = failure(model, dialect) {
         return r;
+    }
+    // The subagent of `subagent-ping` answers late, so that it is still at work once the main run
+    // has its `result`.
+    if json["messages"][0].to_string().contains(SUBAGENT_PING) && !has_tool_result(&json) {
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     let step = plan(
         model,

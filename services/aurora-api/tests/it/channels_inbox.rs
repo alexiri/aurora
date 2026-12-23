@@ -33,6 +33,10 @@ mod channels_space_rules_traffic;
 #[path = "channels_failure_line.rs"]
 mod failure_line;
 
+// FIX-389: replies in a thread of a direct message (same world).
+#[path = "channels_reply_root.rs"]
+mod reply_root;
+
 const ALL_CAPS: [&str; 13] = [
     "threads",
     "edits",
@@ -406,6 +410,50 @@ impl W {
             .unwrap();
         tx.commit().await.unwrap();
         turn
+    }
+}
+
+impl W {
+    /// The conversation of the newest turn.
+    async fn last_conversation(&self) -> Uuid {
+        sqlx::query_scalar("SELECT conversation_id FROM turns ORDER BY created_at DESC LIMIT 1")
+            .fetch_one(self.h.pool())
+            .await
+            .unwrap()
+    }
+
+    /// The title `user` reads through the API.
+    async fn title(&self, user: Uuid, conversation: Uuid) -> Value {
+        let c = cookie(&self.h.good_session(user).await.1);
+        let (s, _, v) = self
+            .h
+            .send(
+                Method::GET,
+                &format!("/v1/conversations/{conversation}"),
+                &hd(&c),
+                None,
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        v["title"].clone()
+    }
+
+    /// `user` names the conversation, then gives the name up; the title read afterwards.
+    async fn rename_to_nothing(&self, user: Uuid, conversation: Uuid) -> Value {
+        let c = cookie(&self.h.good_session(user).await.1);
+        for title in [json!("Mine"), Value::Null] {
+            let (s, _, v) = self
+                .h
+                .send(
+                    Method::PATCH,
+                    &format!("/v1/conversations/{conversation}"),
+                    &hd(&c),
+                    Some(json!({ "title": title })),
+                )
+                .await;
+            assert_eq!(s, 200, "{v}");
+        }
+        self.title(user, conversation).await
     }
 }
 

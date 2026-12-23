@@ -817,6 +817,12 @@ fn atlassian_1_15_0_blocks_untooled_jira_writes_and_widens_nothing_of_1_14_0() {
     }
 }
 
+/// (FIX-388) Atlassian 1.15.1 changes skill and operation text only.
+#[test]
+fn atlassian_1_15_1_widens_nothing_of_1_15_0() {
+    check("atlassian", "1.15.0");
+}
+
 /// (FIX-366, D-586) Each app with web pages says in its notes where an item's link comes from.
 /// Notes and skill text only: every bumped package widens nothing.
 #[test]

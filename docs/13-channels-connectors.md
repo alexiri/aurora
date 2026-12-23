@@ -725,6 +725,27 @@ idempotent). Steps:
    sends. A connector that declares `open_spaces` sends the **item** (§4.5), so
    every tag in one issue or merge request continues one `group` conversation,
    whoever tags; no rule here names a platform.
+   (phase 6, FIX-389, D-606, C-1287, SEC-214) **A reply in a thread of a direct message is a
+   reply.** On a `direct` link whose message has a `thread_ref` other than itself, the thread's
+   first message is looked up in **this conversation**: a message the person wrote (the turn whose
+   door has this integration, space and `ref`: its `turn.queued`), or what a finished (`done`) turn
+   of this conversation posted, found through the delivery ledger's `result.message_ref`
+   (`answer:`, `answer-repost:`, `answer-files:` and `placeholder-answered:` keys: the last
+   non-`interim` `text` event, or the `attachment` event). Found: the turn gets `reply_to_seq`
+   (`10 §Quote-reply`), except when the conversation's previous turn came through the same link
+   (the exchange is already in that thread). Redacted: no quote and no read. Unknown (pruned
+   ledger, a tool or schedule post, a failure line, another conversation's message): on the first
+   turn of the link only, the thread is read as in step 8 and the block goes in front of the text,
+   **unless** any conversation of the agent holds a redacted event (a post can come from any of
+   them, and a pruned ledger cannot tell a redacted answer from an unknown message), the platform
+   has no `history`, the bot is dedicated and another agent has a link anywhere in the space (the
+   account was that agent's before), the bot is dedicated and the ledger shows that the first
+   message was posted for another agent (a post of any kind, a tool message included), or the bot
+   is shared and the ledger does not show that the first message was posted for this agent (or
+   another agent has a link on the thread). Then one
+   line says that the earlier message is not available here. Both the lookup and the redaction
+   check are made again when the turn is created, under the conversation lock; a redaction made
+   during the read drops what was read.
 8. **Context**: mentioned mid-thread in a newly linked thread and `history`
    available → fetch the last 20 messages (correlated `history.read`) and
    include them in the turn text as a labelled, sanitized "earlier messages
@@ -739,8 +760,9 @@ idempotent). Steps:
    reaches the agent (a Mattermost thread included). The tagging message itself is
    left out of the block (it is the turn text). After the turn is created,
    `history_after` is set to the tagging message's `message_ref` (an `item.addressed`
-   event without `message_ref` leaves it unchanged). A `direct` link reads nothing:
-   every message of a direct conversation is already a turn. Likewise a thread in a
+   event without `message_ref` leaves it unchanged). A `direct` link reads nothing,
+   since every message of a direct conversation is already a turn, except for a reply in a thread
+   whose first message is not known here (step 7). Likewise a thread in a
    space whose binding has `listen: all` reads nothing after its first turn: every
    message there is already a turn, so the read would add nothing (D-519(e)). A failed read never
    blocks the turn: the block then says "Earlier messages could not be read." The
@@ -1234,6 +1256,10 @@ Available to an agent only while it has an `active` presence.
   conversation thread are asked about (§5.15 *Where it applies*).
 - `list_my_messages`, `edit_my_message`, `delete_my_message`: only messages the
   agent posted through these tools in the same conversation within 24 h.
+- **Length** (FIX-387): the `text` of `send_message`, `send_as_me` and `edit_my_message`
+  is at most 4000 raw characters, link addresses included (lower where half the platform's
+  `message_max_chars`, at least 200, is less). The tool descriptions say so; the refusal
+  names the message's length, the limit and the tool's next step.
 
 ### 5.11 User tokens and `send_as_me` (phase 5, P4-UTOK, D-281..D-284, C-853..C-858, SEC-112, SEC-113)
 

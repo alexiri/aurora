@@ -786,6 +786,15 @@ async fn the_owners_own_direct_conversation_and_own_thread_reach_the_approval_st
     assert!(!summary.contains("hello team"));
     assert_eq!(payload["text"], "hello team");
     assert_eq!(payload["owner_id"], json!(w.owner));
+    // (FIX-387) Too long: refused with both numbers and "shorten", and nothing is held.
+    let v = w.send_as_me(&"a".repeat(4001)).await;
+    let why = refusal(&v);
+    assert!(why.contains("4001 characters, at most 4000"), "{why}");
+    assert!(
+        why.contains("Shorten it") && !why.contains("Split"),
+        "{why}"
+    );
+    assert_eq!(w.approvals().await, 2);
 }
 
 /// (P6-CHL-2, 13 §5.15, SEC-184 (4)) `send_as_me` to a space closed for the agent is refused

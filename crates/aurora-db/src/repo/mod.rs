@@ -71,6 +71,7 @@ pub mod preview_relay;
 pub mod preview_shares;
 pub mod push;
 pub mod reach_grants;
+pub mod reply_roots;
 pub mod request_log;
 pub mod retention;
 pub mod runners;

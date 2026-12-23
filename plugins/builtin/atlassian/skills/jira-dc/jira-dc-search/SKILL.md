@@ -43,6 +43,19 @@ then read that merge request with the GitLab app. A ticket you cannot see answer
   `*` and `?` are wildcards: `text ~ "dis*"`.
 - A `400` from the search shows the JQL error; fix the query rather than retrying it.
 
+## What a search can get wrong
+
+- Search reads an index that can be behind the issue itself, and nothing in the answer says so. Use it to **find**
+  issues; before you act on one or report its state (comment, move, "this is closed"), read it with `get_issue`.
+- An empty or surprisingly short answer is not proof that nothing matches: search once more with a wider condition
+  before you say so. If a search stays wrong for long, tell the person: a Jira administrator can check the index.
+- Times: prefer relative ones (`updated >= -30m`, `-2h`, `-7d`). A written date-time (`"2026-01-31 14:00"`, to the
+  minute, with no way to give a zone) is read in the connected account's time zone (`timeZone` in `get_myself`), not
+  yours or UTC, and a time still ahead there finds nothing, without an error. Times in answers carry their own offset,
+  which may be another zone: convert before you write one into JQL.
+- A check that runs regularly looks back further than its interval (every hour: `-2h` or more) and skips what it has
+  already handled, so that a late index loses nothing.
+
 ## Before filing: search broadly
 
 Run the script with broad words: the component, the host, the product, the key word of the error, not an

@@ -341,6 +341,9 @@ pub trait HarnessSession: Send {
   conversation; beyond that one notice says more activity was not recorded and
   nothing further is added (the supervisor keeps reading the child's stream, so
   a following turn never finds stale lines).
+  (FIX-390) The reader watches for background **commands** only: a subagent holds
+  its turn open (§Adapter `claude-code`, "A turn and its subagents"), so it is
+  not idle work.
 - (FIX-253, part B) **Governance of idle work does not widen with the reader.**
   The idle child's own harness tools (e.g. `Bash`) run in its sandbox — the
   same rights the turn had; they are what the reader now makes visible. The
@@ -389,7 +392,9 @@ boundary** (the model's next request carries it) and the run continues to **one*
 `--replay-user-messages` the CLI echoes the line it took (`"isReplay":true`, the same text), which is
 the join and the only acknowledgement there is; without the flag nothing is echoed. A line that reaches
 an **idle** CLI starts a run of its own with its own `result`, so the adapter refuses a steer between
-turns and kills a CLI that still holds an unechoed steer when the turn ends. `harness_turn_controls` in
+turns and kills a CLI that still holds an unechoed steer when the turn ends. (FIX-390) A turn held for
+its subagents has several runs: a line written between two of them is a run of its own inside the turn.
+`harness_turn_controls` in
 `aurora-protocol` is this table; `every_adapter_declares_what_the_turn_controls_table_says` pins the
 adapters to it (the scripted `fake` harness declares both, as a test double).
 
@@ -471,6 +476,42 @@ adapters to it (the scripted `fake` harness declares both, as a test double).
   `ANTHROPIC_SMALL_FAST_MODEL` (the legacy background-model variable) and a `fable` alias, both left
   unmapped. The live conformance run (a subagent with `model: haiku` and the background requests reach
   `roles.small`) needs LiteLLM serving two models and is recorded in the brief's Completion report.
+- (FIX-390, D-607) **A turn and its subagents.** The pinned CLI starts an `Agent` call in the
+  background when the model says nothing else (and always for a definition with `background: true`),
+  prints the run's `result` while the subagent works, and runs once per finished subagent. It has no
+  setting that makes only `Agent` calls wait: `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` also takes the
+  `Bash` background commands away, so the adapter holds the turn open instead.
+  - **What holds it:** every background task of type `local_agent` started during the turn, nested
+    ones included (`system/task_started` `is_backgrounded`; each gets a run of its own). `Bash`
+    background commands do not. The turn ends once its own message is answered and no such task is
+    running or still untold to the model.
+  - **How the model is told of an end:** by a run of its own, whose `result` has
+    `origin {kind: "task-notification", runId}`; or, when the task ends while another run is open, by
+    a notification the CLI replays into that run (a `user` line with `isReplay` and the same typed
+    `origin`), after which no run follows. Only the typed `origin` counts: a person's message that
+    holds notification-like text has none.
+  - **Which `result` ends it:** the adapter writes a `uuid` on the turn's message and the CLI repeats
+    it in the echo. A `result` with a `task-notification` origin and no echo before it belongs to an
+    earlier run: it ends nothing. One after the echo answers the message even if its origin names a
+    task (the CLI takes a line written during a tool call into that run, which then has the only
+    `result`). A `result` without that origin ends the turn as before.
+  - **Before the echo** text and tool calls are held back (at most 512 events and 1 MiB). After an
+    earlier run's `result` they are dropped: recording them on the turn before is not done. At the
+    echo the text is dropped and the tool calls are shown, each with both ends or not at all.
+    (P6-DETAILS) `detail` events are held with what they belong to: a call's input and output go
+    with its step, a subagent's lines with the call that started it (nested ones too), and an earlier
+    run's thinking and task texts are dropped. They count in the 1 MiB and are the first to go when
+    the hold is full; a detail never pushes another event out. A detail opens no run and has no say
+    in when the turn ends.
+  - **Bounds:** abort, Stop, the child's death and the control plane's `TURN_CEILING` end a held turn
+    as any other. A task that ended and whose run never comes ends the turn after 10 s of silence with
+    what it has. A failed or killed subagent does not fail the turn. An error `result` of the turn's
+    own run, or of a run about one of its subagents, ends it at once; lines the child writes later
+    are kept out of the next turn by the echo rule.
+  - **Steers** during the held time run between two runs as a run of their own; the answer is the
+    turn's, and the turn waits for it.
+  - **Usage** of all its runs is added up in the one `Done` (the CLI's report is cumulative).
+  The other adapters run one child per turn, so nothing of theirs outlives a turn.
 - (phase 5, P5-MODELS-2, D-304, C-879) **Usage.** `Done { usage }` is built from the result's
   per-model report (`modelUsage`; the key is pinned with the CLI version). Each entry becomes a
   `by_model` entry (`inputTokens` → `input_tokens`, `outputTokens` → `output_tokens`,
@@ -1118,7 +1159,7 @@ arguments; state changes are reported to the API.
 | Processes (local) | `process_start {name, command, cwd?}`, `process_status {id?}`, `process_stop {id}`, `process_watch {id, kind, pattern?, silence_secs?}` |
 | Files | `send_file {path, caption?}` (to the current conversation) |
 | Conversations (phase 5, P5-CHAT-4 part C, D-230, C-728; always available to hosted agents) | `conversation_search {query, where?, author?, after?, before?, limit?}`, `conversation_read {conversation_id, seq, before?, after?}` — the agent's own memory of what was said in its conversations, on the message-search index (`10 §Search`). Scope computed at call time from the stamped agent and turn: the current conversation, the speaker's own direct conversation, and non-direct conversations the speaker can see; never another person's direct conversation, even for an owner speaker. Results are wrapped as untrusted quoted data; the descriptions repeat the direct-conversation privacy rule of `10 §Visibility of direct conversations` |
-| Messaging (available with an active presence) | `find_recipient {query, platform?}`, `send_message {to, text, files?, platform?}` (`to`: `me` (phase 5, P5-PERSON, C-1055: the person the turn runs for, in a DM, no approval), `here`, an alias or id from `find_recipient`, or an exact handle / space name), (phase 5, P4-UTOK) `send_as_me {to, text}` (only for an agent holding a grant of a person's token; a held approval of that person, `13 §5.11`), `read_conversation {target?, limit?}`, `list_my_messages {}`, `edit_my_message {message_id, text}`, `delete_my_message {message_id}` (`13 §Messaging tools`) |
+| Messaging (available with an active presence) | `find_recipient {query, platform?}`, `send_message {to, text, files?, platform?}` (`to`: `me` (phase 5, P5-PERSON, C-1055: the person the turn runs for, in a DM, no approval), `here`, an alias or id from `find_recipient`, or an exact handle / space name), (phase 5, P4-UTOK) `send_as_me {to, text}` (only for an agent holding a grant of a person's token; a held approval of that person, `13 §5.11`), `read_conversation {target?, limit?}`, `list_my_messages {}`, `edit_my_message {message_id, text}`, `delete_my_message {message_id}`; each `text` states its length limit (FIX-387, `13 §5.10`) (`13 §Messaging tools`) |
 | Agents | `list_agents {}`, `message_agent {agent, text}`, `complete_task {report}`, `list_peer_tasks {}`, `cancel_peer_task {id}` |
 | Apps | `list_apps {}`, `request_app_connection {app_id, reason}`, `propose_custom_connection {name, host, path?, recipe, reason}` |
 | Feedback (phase 6, P6-FRICTION, P6-FRIC-1A, D-472, D-527, C-1193; family `feedback`, `on_demand`; present while `tool_problems.enabled`) | `friction_report {target, category, outcome, tried, happened, workaround?}` → `{ status: "recorded"\|"already_reported", issue, agents, known_issue? }`. `target` is resolved against what the agent can use (an app it has and an operation of it, a platform tool in its catalogue, an app or library skill of its effective set, `aurora-agent`, `sandbox`); anything else, its own, workspace and organization skills included, is `target_unknown` with one fixed sentence. The server adds the organization, workspace, agent, conversation, turn, harness, model, maintainer and version, and links as evidence only ids of this turn's failed requests and platform tool calls. One report per agent, target, category and UTC day (a repeat adds to `repeats`, `already_reported`), at most 20 a day (`rate_limited`). Not in the eval write-refusal set. The result never carries another report's text (`24 §10c`, SEC-181) |

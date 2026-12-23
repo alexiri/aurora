@@ -806,6 +806,51 @@ async fn edit_and_delete_only_own_recent_messages() {
     assert!(failed(&e).contains("not a message you sent"), "{e}");
 }
 
+/// (FIX-387) A too-long message is refused with its length, the limit and a next step that fits
+/// the tool; nothing is posted, and the limit itself is accepted.
+#[tokio::test]
+async fn a_too_long_message_is_refused_with_its_length_and_the_next_step() {
+    let w = W::new(&["threads", "edits"], "allow").await;
+    w.presence(w.integ).await;
+    w.thread_link(w.integ, "C1", "T1").await;
+    let v = w
+        .run(
+            "send_message",
+            json!({"to": "here", "text": "a".repeat(4001)}),
+        )
+        .await;
+    let e = failed(&v);
+    assert!(
+        e.contains("4001 characters, at most 4000 (link addresses count)"),
+        "{e}"
+    );
+    assert!(e.contains("Split it") && e.contains("send_file"), "{e}");
+    assert!(w.posts().await.is_empty());
+
+    let v = w
+        .run_as(
+            None,
+            "c2",
+            "send_message",
+            json!({"to": "here", "text": "a".repeat(4000)}),
+        )
+        .await;
+    assert_eq!(ok(&v)["status"], "sent", "{v}");
+    assert_eq!(w.posts().await.len(), 1);
+
+    let id: Uuid = ok(&v)["message_id"].as_str().unwrap().parse().unwrap();
+    w.deliver(id).await;
+    let v = w
+        .run(
+            "edit_my_message",
+            json!({"message_id": id, "text": "a".repeat(4001)}),
+        )
+        .await;
+    let e = failed(&v);
+    assert!(e.contains("4001 characters, at most 4000"), "{e}");
+    assert!(e.contains("Shorten it") && !e.contains("Split"), "{e}");
+}
+
 // ---- FIX-150 / D-287: an exact handle is looked up by send_message itself
 
 fn mark_and_co() -> (Value, Value) {

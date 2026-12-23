@@ -35,6 +35,14 @@ impl From<Fail> for ToolError {
     }
 }
 
+/// The limit every `text` field states, from the constant the refusal enforces.
+fn length_limit() -> String {
+    format!(
+        "At most {} characters, Markdown and link addresses included (a platform may allow less).",
+        m::TEXT_MAX
+    )
+}
+
 fn parse<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, ToolError> {
     serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))
 }
@@ -160,9 +168,9 @@ impl PlatformTool for SendMessage {
                "properties": {
                  "to": {"type": "string",
                         "description": "Who to send to: `me` (the person you are working for, in a direct message on a platform that has them), `here` (this conversation's own thread), an alias from find_recipient (e.g. `jdoe`), a recipient id, or a person's exact @handle / a channel's exact name — those are looked up for you."},
-                 "text": {"type": "string", "description": "Message body (Markdown). To mention someone or link a channel, write it exactly as messages show it (for example `@jdoe` or `~town-square`)."},
+                 "text": {"type": "string", "description": format!("Message body (Markdown). {} Split a longer text into several messages, or put it in a file and attach it (`files`). To mention someone or link a channel, write it exactly as messages show it (for example `@jdoe` or `~town-square`).", length_limit())},
                  "files": {"type": "array", "items": {"type": "string"},
-                           "description": "Attachment ids of files you produced in this conversation."},
+                           "description": "Attachment ids of files you produced in this conversation (send_file returns one; it also adds the file to this conversation)."},
                  "platform": {"type": "string",
                               "description": "Connector id; only needed when you have several chat platforms."}}})
     }
@@ -231,7 +239,7 @@ impl PlatformTool for SendAsMe {
                "properties": {
                  "to": {"type": "string",
                         "description": "Where to post: `here` (this conversation's own thread), an alias from find_recipient, a recipient id, or a channel's exact name. A channel or thread, not a person."},
-                 "text": {"type": "string", "description": "The post, in Markdown, exactly as the person will read and approve it. A footer naming you is added for you."}}})
+                 "text": {"type": "string", "description": format!("The post, in Markdown, exactly as the person will read and approve it. {} Shorten a longer text: each post is approved on its own. A footer naming you is added for you.", length_limit())}}})
     }
     fn available(&self, _: &ToolContext) -> bool {
         true
@@ -389,7 +397,9 @@ impl PlatformTool for EditMyMessage {
     }
     fn input_schema(&self) -> Value {
         json!({"type": "object", "additionalProperties": false, "required": ["message_id", "text"],
-               "properties": {"message_id": {"type": "string"}, "text": {"type": "string"}}})
+               "properties": {
+                 "message_id": {"type": "string", "description": "The message's id, from list_my_messages."},
+                 "text": {"type": "string", "description": format!("The new text (Markdown), replacing the whole message. {} Shorten a longer text.", length_limit())}}})
     }
     fn available(&self, _: &ToolContext) -> bool {
         true
@@ -501,13 +511,31 @@ mod tests {
         );
     }
 
+    /// (FIX-387) Every message `text` states the limit the refusal enforces.
+    #[test]
+    fn every_message_text_states_its_length_limit() {
+        let limit = m::TEXT_MAX.to_string();
+        for name in ["send_message", "send_as_me", "edit_my_message"] {
+            let tool = tools().into_iter().find(|t| t.name() == name);
+            let schema = tool.expect(name).input_schema();
+            let d = schema["properties"]["text"]["description"]
+                .as_str()
+                .unwrap_or_default();
+            assert!(d.contains(&limit), "{name}: {d}");
+        }
+    }
+
     /// With deferred tool loading the field descriptions may be all the model sees (FIX-150).
     #[test]
     fn every_recipient_field_is_described() {
         for t in tools() {
             if !matches!(
                 t.name(),
-                "send_message" | "find_recipient" | "read_conversation"
+                "send_message"
+                    | "send_as_me"
+                    | "edit_my_message"
+                    | "find_recipient"
+                    | "read_conversation"
             ) {
                 continue;
             }

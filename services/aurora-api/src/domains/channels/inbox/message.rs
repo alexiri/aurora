@@ -1,6 +1,7 @@
 //! `message.posted` (docs/13 §5.1, steps 1-11).
 
 use super::mention_text;
+use super::reply_root::{self, Root};
 use super::speaker::{self, Speaker};
 use super::tagged::{self, Tagged};
 use super::{Retry, ignored, outcome, send, space_closed};
@@ -27,7 +28,7 @@ use aurora_db::repo::space_bindings::{self, BindingRow};
 use aurora_db::repo::turns::{self, Created};
 use aurora_db::repo::{
     attachments, channel_integrations as integrations, channel_ops, connectors, dm_defaults,
-    reach_grants, thread_links, user_links,
+    reach_grants, reply_roots, thread_links, user_links,
 };
 use aurora_db::{DbError, authz};
 use aurora_protocol::connector::{
@@ -387,6 +388,61 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
             fetch_context(state, &ctx, &routed, &m.space, &thread_key, tagging, after).await?;
     }
 
+    // 8a. (FIX-389, D-606, C-1287, SEC-214) A reply in a thread of a direct message: the thread's
+    // first message is quoted. Only when it is not known here is the platform asked for the
+    // thread, and never once any conversation of the agent holds something redacted. Decided
+    // again under the lock below, where the turn is made.
+    let thread = (kind == "direct"
+        && has_message
+        && !platform_thread.is_empty()
+        && platform_thread != m.message_ref)
+        .then(|| reply_root::Thread {
+            integration: iid,
+            space: &m.space.reference,
+            root: platform_thread,
+            author: &m.author.reference,
+            agent: agent.id,
+        });
+    let mut thread_read = None;
+    if !already
+        && let Some(t) = &thread
+        && ctx.caps.can_read_history()
+    {
+        let first = match &existing_link {
+            Some(l) => {
+                !reply_roots::link_has_turn(&mut *conn, conversation.id, l.id, &row.event_id)
+                    .await
+                    .retry()?
+            }
+            None => true,
+        };
+        if first
+            && reply_root::find(&mut conn, conversation.id, t)
+                .await
+                .retry()?
+                == Root::Unknown
+            && !reply_roots::agent_has_redaction(&mut *conn, agent.id)
+                .await
+                .retry()?
+            && reply_root::may_read(&mut conn, &routed.sender, t)
+                .await
+                .retry()?
+        {
+            thread_read = Some(
+                fetch_context(
+                    state,
+                    &ctx,
+                    &routed,
+                    &m.space,
+                    &thread_key,
+                    Some(&m.message_ref),
+                    None,
+                )
+                .await?,
+            );
+        }
+    }
+
     // 9. Files.
     let mut attachment_ids: Vec<Uuid> = Vec::new();
     let mut failed_files: Vec<(String, String, i64, String)> = Vec::new();
@@ -424,7 +480,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
     // (FIX-219, D-460) The agent reads mentions as the platform writes them, plus a line saying
     // who or what each one is.
     let (message_text, mentioned) = mention_text::agent_text(&m.text, &m.mentions);
-    let text = turn_text(&context, &message_text, &mentioned, &failed_files);
+    let (text, own_words) = turn_text(&context, &message_text, &mentioned, &failed_files);
     if text.trim().is_empty() {
         return Ok(ignored("empty"));
     }
@@ -447,18 +503,67 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
     }
     let mut capped = false;
     if !already {
+        let mut reply_to_seq = None;
+        let mut text = text;
+        let mut own_words = own_words;
+        if let Some(t) = &thread {
+            match reply_root::find(&mut tx, conversation.id, t)
+                .await
+                .retry()?
+            {
+                // The exchange is already in this thread: the quote is not repeated.
+                Root::Found(seq) => {
+                    let last =
+                        reply_roots::last_turn_link(&mut *tx, conversation.id, &row.event_id)
+                            .await
+                            .retry()?;
+                    if last != Some(link.id.to_string()) {
+                        reply_to_seq = Some(seq);
+                    }
+                }
+                Root::Redacted => {}
+                Root::Unknown => {
+                    if !reply_roots::link_has_turn(
+                        &mut *tx,
+                        conversation.id,
+                        link.id,
+                        &row.event_id,
+                    )
+                    .await
+                    .retry()?
+                    {
+                        // A redaction since the read drops what was read.
+                        let redacted = reply_roots::agent_has_redaction(&mut *tx, agent.id)
+                            .await
+                            .retry()?;
+                        let front = thread_read
+                            .as_deref()
+                            .filter(|b| !redacted && !b.is_empty())
+                            .unwrap_or(reply_root::NOT_AVAILABLE);
+                        (text, own_words) =
+                            turn_text(front, &message_text, &mentioned, &failed_files);
+                    }
+                }
+            }
+        }
+        let mut door = door_of(&ctx.integ, link.id, &m, tag.as_ref());
+        // A tag without a message is Aurora's own line: the person wrote none of it.
+        if tag.as_ref().is_some_and(|t| !t.has_message) {
+            own_words = (0, 0);
+        }
+        door[conv::OWN_WORDS_KEY] = json!([own_words.0, own_words.1]);
         let created = conv::create_turn_capped(
             &mut tx,
             &conversation,
             &NewMessage {
-                door: door_of(&ctx.integ, link.id, &m, tag.as_ref()),
+                door,
                 speaker_kind: if user_id.is_some() { "person" } else { "bot" },
                 speaker_user_id: user_id,
                 speaker_label: &label,
                 text: &text,
                 source_event_id: Some(&row.event_id),
                 attachment_ids: &attachment_ids,
-                reply_to_seq: None,
+                reply_to_seq,
             },
         )
         .await
@@ -1429,14 +1534,25 @@ async fn fetch_files(
 }
 
 /// The turn text: the context block, then the message; everything is platform data, so it is
-/// sanitized (control and bidi characters stripped, clamped).
-fn turn_text(context: &str, text: &str, mentioned: &str, failed: &[FailedFile]) -> String {
+/// sanitized (control and bidi characters stripped, clamped). Also says where `text` ended up:
+/// `(start, end)` in characters of the result.
+fn turn_text(
+    context: &str,
+    text: &str,
+    mentioned: &str,
+    failed: &[FailedFile],
+) -> (String, (usize, usize)) {
     let mut out = String::new();
     if !context.is_empty() {
         out.push_str(context);
         out.push_str("\n\n");
     }
-    out.push_str(&sanitize::block(text, TURN_TEXT_MAX / 2));
+    // Each part is normalized the same way alone and inside the whole, joined by one blank line.
+    let before = sanitize::block(context, TURN_TEXT_MAX).chars().count();
+    let start = if before == 0 { 0 } else { before + 2 };
+    let text = sanitize::block(text, TURN_TEXT_MAX / 2);
+    let end = start + text.chars().count();
+    out.push_str(&text);
     if !mentioned.is_empty() {
         out.push_str("\n\n");
         out.push_str(&sanitize::block(mentioned, 4_000));
@@ -1447,9 +1563,11 @@ fn turn_text(context: &str, text: &str, mentioned: &str, failed: &[FailedFile]) 
         ));
     }
     if out.trim().is_empty() {
-        return out;
+        return (out, (0, 0));
     }
-    sanitize::block(&out, TURN_TEXT_MAX)
+    let out = sanitize::block(&out, TURN_TEXT_MAX);
+    let len = out.chars().count();
+    (out, (start.min(len), end.min(len)))
 }
 
 /// 11. `reaction.add eyes`, else `status.set`, else a "Working…" placeholder post.
@@ -1575,8 +1693,15 @@ mod history_line_tests {
             .collect();
         let context = lines.join("\n");
         let tag = "@bot please look at this line";
-        let text = turn_text(&context, tag, "", &[]);
+        let (text, (start, end)) = turn_text(&context, tag, "", &[]);
         assert!(text.ends_with(tag), "the tagging message was cut");
+        assert_eq!(
+            text.chars()
+                .skip(start)
+                .take(end - start)
+                .collect::<String>(),
+            tag
+        );
         // A short name is shown as it is.
         let mut short = entry;
         short.code = Some(CodePosition {
@@ -1717,7 +1842,7 @@ mod history_line_tests {
         let tag = format!("@bot {} apply the first one", "z".repeat(20_000));
         let delivered = crate::domains::people::turn_context::in_front(
             &block,
-            &turn_text(&context, &tag, &"m".repeat(4_000), &[]),
+            &turn_text(&context, &tag, &"m".repeat(4_000), &[]).0,
         );
         assert!(delivered.contains(&tag), "the tagging message was cut");
         // Short lines are all kept; when they do not fit, the oldest give way and it is said.

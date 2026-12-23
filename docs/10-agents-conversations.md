@@ -197,7 +197,9 @@ a person's turn never closes it (`07 §Agent links and peer tasks`).
 (phase 5, P5-REFINE-7, D-409, C-1073, C-1074) **Titles and folders.**
 - `title_source` says who named a conversation: `auto` (none yet, or the first line of the
   first person message: whitespace collapsed, markup and `@` removed, cut at 60 characters
-  with "…"; never from an attachment-only message; no model call), `person` (renamed with
+  with "…"; the person's own words, never the context Aurora adds (a tracker item tagged
+  without words gives its reference and title); never from an attachment-only message; no
+  model call), `person` (renamed with
   `PATCH /v1/conversations/{id}`; `title: null` goes back to the auto title) or `automation`
   (a run thread: the schedule's or webhook's name, renamed with it).
 - Run threads carry `automation_kind`/`automation_id`; the conversation list hides them with
@@ -260,7 +262,10 @@ specified once here and enforced by the same predicate everywhere:
 ## Turns
 
 A turn is one message in → the agent's whole response out: the unit of
-transcript grouping, usage, abort and failure.
+transcript grouping, usage, abort and failure. (FIX-390, D-607) The response is whole once the
+harness's answer to the message and the subagents it started for it are done; where a harness runs
+subagents beside its main run (`12 §Adapter claude-code`), the turn stays `running` until they end,
+with the turn's apps, tools, approvals and Stop. Background shell commands do not hold a turn.
 
 ### States
 
@@ -474,6 +479,10 @@ boundary with "…"; a files-only `turn.queued` target quotes its file names).
 - **Files only.** A message may carry attachments and no text: the stored `text` is `""`, the delivered
   text is `(sent N file(s))`, and door copies and notifications that would quote the text show the
   file names. Without attachments an empty text is still `400`.
+- **From a chat platform** (FIX-389, D-606). A quote may also come from a reply made in a thread of
+  a direct message: the inbox sets `reply_to_seq` to the event the thread starts with
+  (`13 §5.1` step 7). Validation, payload, delivery and the redaction cascade are the same; a
+  target that cannot be quoted never loses the message, which is then created without a quote.
 
 ### Search (phase 5, P5-CHAT-4, D-229, D-230, C-727, C-728)
 

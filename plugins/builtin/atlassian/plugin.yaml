@@ -1,6 +1,6 @@
 package:
   id: atlassian
-  version: 1.15.0
+  version: 1.15.1
   contract: 1
   min_core: 0.3.1
   publisher: aurora

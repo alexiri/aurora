@@ -499,17 +499,43 @@ pub fn auto_title(text: &str) -> Option<String> {
     None
 }
 
+/// Door field saying where the person's own words are in the turn text: `[start, end]` in
+/// characters, `start == end` for none. Without it the whole text is theirs. Internal to title
+/// naming: the conversation export strips it (`repo::lifecycle::export_turns`).
+pub const OWN_WORDS_KEY: &str = "own_words";
+
+/// (C-1073) The auto title one turn gives: from the person's own words, never the lines Aurora
+/// adds around them. A tracker item tagged without words is named by its reference and title.
+/// A text that is gone (redacted) or shorter than its range gives none.
+fn turn_title(text: &str, door: &Value) -> Option<String> {
+    let Some(range) = door.get(OWN_WORDS_KEY) else {
+        return auto_title(text);
+    };
+    let at = |i: usize| usize::try_from(range.get(i)?.as_u64()?).ok();
+    let (start, end) = (at(0)?, at(1)?);
+    if text.is_empty() || start > end || end > text.chars().count() {
+        return None;
+    }
+    if start == end {
+        let item = door.get("item")?;
+        let part = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("");
+        return auto_title(&format!("{} {}", part("ref"), part("title")));
+    }
+    let own: String = text.chars().skip(start).take(end - start).collect();
+    auto_title(&own)
+}
+
 /// The auto title from the conversation's first person message that yields one.
 async fn derive_auto_title(conn: &mut PgConnection, id: Uuid) -> Result<Option<String>, ApiError> {
-    let texts: Vec<String> = sqlx::query_scalar(
-        "SELECT text FROM turns WHERE conversation_id = $1 AND speaker_kind = 'person'
+    let turns: Vec<(String, Value)> = sqlx::query_as(
+        "SELECT text, door FROM turns WHERE conversation_id = $1 AND speaker_kind = 'person'
          ORDER BY created_at, id LIMIT 20",
     )
     .bind(id)
     .fetch_all(&mut *conn)
     .await
     .map_err(DbError::from)?;
-    Ok(texts.iter().find_map(|t| auto_title(t)))
+    Ok(turns.iter().find_map(|(text, door)| turn_title(text, door)))
 }
 
 fn invalid_title(msg: &str) -> ApiError {
@@ -930,7 +956,7 @@ pub async fn create_turn_capped_with(
     // (P5-REFINE-7, C-1073) The first person message names an untitled conversation; a title a
     // person chose (or an automation's) is never replaced. Attachment-only messages name nothing.
     if m.speaker_kind == "person"
-        && let Some(t) = auto_title(m.text)
+        && let Some(t) = turn_title(m.text, &m.door)
     {
         convs::set_auto_title(&mut *conn, conv.id, &t).await?;
     }
@@ -1604,6 +1630,20 @@ mod tests {
         );
         assert_eq!(auto_title("```\n```"), None);
         assert_eq!(auto_title("**__``@@**"), None);
+    }
+
+    #[test]
+    fn turn_title_takes_the_range_in_characters_and_gives_up_on_a_changed_text() {
+        let text = "Ältere 🧱\n\nGröße prüfen\n\nmehr";
+        let start = "Ältere 🧱\n\n".chars().count();
+        let end = start + "Größe prüfen".chars().count();
+        let door = json!({ OWN_WORDS_KEY: [start, end] });
+        assert_eq!(turn_title(text, &door).as_deref(), Some("Größe prüfen"));
+        assert_eq!(turn_title("", &door), None);
+        assert_eq!(turn_title("Äl", &door), None);
+        assert_eq!(turn_title(text, &json!({ OWN_WORDS_KEY: [9, 2] })), None);
+        assert_eq!(turn_title(text, &json!({ OWN_WORDS_KEY: "x" })), None);
+        assert_eq!(turn_title("Plain", &json!({})).as_deref(), Some("Plain"));
     }
 
     #[test]
