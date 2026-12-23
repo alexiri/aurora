@@ -684,6 +684,56 @@ async fn a_bot_that_was_another_agents_reads_no_thread_of_that_space() {
     assert_eq!(w.history_reads().await, 0);
 }
 
+/// A message sent with a tool leaves no link in the direct message, so only the ledger says
+/// whose it was once the bot is another agent's.
+#[tokio::test]
+async fn a_moved_bot_reads_no_thread_of_a_tool_message_of_the_first_agent() {
+    let s = super::failure_line::scene_on(all_caps(), "dedicated", Some("BD1")).await;
+    let mut mention = chan("U1", "@rex tell me", None, true);
+    mention["addressed_bot_ref"] = json!("BD1");
+    s.w.post(s.w.integ, "e1", mention).await;
+    let turn = s.dispatched().await;
+    s.report(json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    let v = s
+        .runner(
+            "/v1/runner/tool-calls",
+            json!({"sandbox_id": s.lv.sb, "boot_id": s.lv.boot, "call_id": "c1",
+                "conversation_id": sqlx::query_scalar::<_, Uuid>(
+                    "SELECT conversation_id FROM turns WHERE source_event_id = 'e1'")
+                    .fetch_one(s.w.h.pool()).await.unwrap(),
+                "turn_id": turn, "tool": "send_message",
+                "args": {"to": "me", "text": "rex's secret"}}),
+        )
+        .await;
+    assert_eq!(v["ok"], true, "{v}");
+    s.w.deliver_posts().await;
+    let sent: String = sqlx::query_scalar(
+        "SELECT result->>'message_ref' FROM channel_ops WHERE dedupe_key LIKE 'tool-msg:%'",
+    )
+    .fetch_one(s.w.h.pool())
+    .await
+    .unwrap();
+
+    sqlx::query("DELETE FROM channel_presences")
+        .execute(s.w.h.pool())
+        .await
+        .unwrap();
+    let max = s.w.agent("max").await;
+    s.w.presence(s.w.integ, max, "dedicated", Some("BD1")).await;
+
+    s.w.post(
+        s.w.integ,
+        "e2",
+        msg("m2", "what was that?", Some(&sent), "BD1"),
+    )
+    .await;
+    assert_eq!(s.w.history_reads().await, 0);
+    let m = s.w.made("e2").await;
+    assert_eq!(m.agent_id, max);
+    assert_eq!(m.text, format!("{NOT_AVAILABLE}\n\nwhat was that?"));
+}
+
 /// The quote goes with the message however it reaches the agent: as a turn of its own, and
 /// steered into a running one. The real dispatcher and runner reports.
 #[tokio::test]

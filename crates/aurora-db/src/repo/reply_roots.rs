@@ -88,23 +88,20 @@ pub async fn post_keys(
     .await?)
 }
 
-/// Whether the platform message `event_id` made a turn of `agent` through this integration.
-pub async fn event_made_turn_of<'e, E: PgExecutor<'e>>(
+/// The agents the platform message `event_id` made a turn of through this integration.
+pub async fn event_agents<'e, E: PgExecutor<'e>>(
     exec: E,
     integration: Uuid,
-    agent: Uuid,
     event_id: &str,
-) -> Result<bool, DbError> {
+) -> Result<Vec<Uuid>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM thread_links l
-           JOIN turns t ON t.conversation_id = l.conversation_id AND t.source_event_id = $3
-          WHERE l.integration_id = $1 AND l.agent_id = $2
-            AND t.door->>'thread_link_id' = l.id::text)",
+        "SELECT DISTINCT l.agent_id FROM thread_links l
+           JOIN turns t ON t.conversation_id = l.conversation_id AND t.source_event_id = $2
+          WHERE l.integration_id = $1 AND t.door->>'thread_link_id' = l.id::text",
     )
     .bind(integration)
-    .bind(agent)
     .bind(event_id)
-    .fetch_one(exec)
+    .fetch_all(exec)
     .await?)
 }
 

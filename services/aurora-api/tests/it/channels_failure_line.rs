@@ -27,7 +27,7 @@ pub(super) async fn scene(caps: Value) -> Scene {
 }
 
 /// [`scene`] with the agent present on the platform as `presence`.
-async fn scene_on(caps: Value, presence: &str, bot: Option<&str>) -> Scene {
+pub(super) async fn scene_on(caps: Value, presence: &str, bot: Option<&str>) -> Scene {
     let r = rig().await;
     let agent = r.agent("rex", true).await;
     let lv = r.boot_agent(agent).await;

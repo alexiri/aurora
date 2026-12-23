@@ -1146,6 +1146,7 @@ one is still counted and a redelivery counts nothing twice.
 | redacted_by_user_id | uuid null FK→users (set null) | phase 2, RFE-010 |
 | index | (turn_id, seq) WHERE turn_id IS NOT NULL | (phase 5, P5-REFINE-9) a turn's events without scanning its conversation (the agent timeline); migration `20261201000267` |
 | index | (conversation_id, (payload->>'event')) WHERE type = `notice` AND payload->>'event' IS NOT NULL | (FIX-257) the duplicate check of an idle background list (`16 §W5` `turn.idle.events`); migration `20261201000291` |
+| index | (conversation_id) WHERE redacted_at IS NOT NULL | (FIX-389, SEC-214) whether any conversation of an agent holds a redacted event, asked before a thread is read (`13 §5.1` step 7); migration `20261201000321` |
 
 ### `transcript_search`
 (phase 5, P5-CHAT-4, D-229) One row per searchable durable event, written in the transaction that appends it (`transcript::append_durable_event` is the only insert path). Migration `20261201000172_transcript_search.sql`.

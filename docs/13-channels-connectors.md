@@ -739,8 +739,10 @@ idempotent). Steps:
    **unless** any conversation of the agent holds a redacted event (a post can come from any of
    them, and a pruned ledger cannot tell a redacted answer from an unknown message), the platform
    has no `history`, the bot is dedicated and another agent has a link anywhere in the space (the
-   account was that agent's before), or the bot is shared and the ledger does not show that the
-   first message was posted for this agent (or another agent has a link on the thread). Then one
+   account was that agent's before), the bot is dedicated and the ledger shows that the first
+   message was posted for another agent (a post of any kind, a tool message included), or the bot
+   is shared and the ledger does not show that the first message was posted for this agent (or
+   another agent has a link on the thread). Then one
    line says that the earlier message is not available here. Both the lookup and the redaction
    check are made again when the turn is created, under the conversation lock; a redaction made
    during the read drops what was read.

@@ -3,7 +3,7 @@
 //! may be asked for the thread.
 
 use aurora_db::DbError;
-use aurora_db::repo::{reply_roots, turns};
+use aurora_db::repo::{conversations, reply_roots, turns};
 use aurora_protocol::connector::Sender;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -119,52 +119,63 @@ pub(super) async fn find(
     Ok(Root::Unknown)
 }
 
+/// The agents the ledger says a post was made for; none when its key names none or what it
+/// names is gone.
+async fn agents_of(
+    conn: &mut PgConnection,
+    integration: Uuid,
+    key: &str,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(match posted(key) {
+        Some(Posted::Answer(turn) | Posted::Files(turn) | Posted::Narration(turn)) => {
+            turns::get(conn, turn)
+                .await?
+                .map(|x| x.agent_id)
+                .into_iter()
+                .collect()
+        }
+        Some(Posted::Edited(event) | Posted::Placeholder(event)) => {
+            reply_roots::event_agents(conn, integration, event).await?
+        }
+        Some(Posted::Sent(conversation)) => conversations::get(conn, conversation)
+            .await?
+            .map(|c| c.agent_id)
+            .into_iter()
+            .collect(),
+        None => Vec::new(),
+    })
+}
+
 /// Whether the platform may be asked for a thread whose first message is unknown. A dedicated
 /// bot's account may have been another agent's before, and the direct message then holds what the
-/// person and that agent said: no read once another agent has a link anywhere in the space. A
-/// shared bot's direct message may hold other agents' messages: only when the ledger shows that
-/// the first message was posted for this agent, and no other agent has a link on the thread.
+/// person and that agent said: no read once another agent has a link anywhere in the space, or
+/// when the ledger shows that the first message was posted for another agent. A shared bot's
+/// direct message may hold other agents' messages: only when the ledger shows that the first
+/// message was posted for this agent, and no other agent has a link on the thread.
 pub(super) async fn may_read(
     conn: &mut PgConnection,
     sender: &Sender,
     t: &Thread<'_>,
 ) -> Result<bool, DbError> {
-    if matches!(sender, Sender::Presence { .. }) {
-        return Ok(!reply_roots::space_has_other_agent(
-            &mut *conn,
-            t.integration,
-            t.space,
-            t.agent,
-        )
-        .await?);
-    }
-    if reply_roots::thread_has_other_agent(&mut *conn, t.integration, t.space, t.root, t.agent)
-        .await?
-    {
+    let dedicated = matches!(sender, Sender::Presence { .. });
+    let elsewhere = if dedicated {
+        reply_roots::space_has_other_agent(&mut *conn, t.integration, t.space, t.agent).await?
+    } else {
+        reply_roots::thread_has_other_agent(&mut *conn, t.integration, t.space, t.root, t.agent)
+            .await?
+    };
+    if elsewhere {
         return Ok(false);
     }
+    let mut owners = Vec::new();
     for key in keys(conn, t).await? {
-        let ours = match posted(&key) {
-            Some(Posted::Answer(turn) | Posted::Files(turn) | Posted::Narration(turn)) => {
-                turns::get(&mut *conn, turn)
-                    .await?
-                    .is_some_and(|x| x.agent_id == t.agent)
-            }
-            Some(Posted::Edited(event) | Posted::Placeholder(event)) => {
-                reply_roots::event_made_turn_of(&mut *conn, t.integration, t.agent, event).await?
-            }
-            Some(Posted::Sent(conversation)) => {
-                aurora_db::repo::conversations::get(&mut *conn, conversation)
-                    .await?
-                    .is_some_and(|c| c.agent_id == t.agent)
-            }
-            None => false,
-        };
-        if ours {
-            return Ok(true);
-        }
+        owners.extend(agents_of(conn, t.integration, &key).await?);
     }
-    Ok(false)
+    Ok(if dedicated {
+        owners.iter().all(|a| *a == t.agent)
+    } else {
+        owners.contains(&t.agent)
+    })
 }
 
 #[cfg(test)]
