@@ -197,7 +197,9 @@ a person's turn never closes it (`07 §Agent links and peer tasks`).
 (phase 5, P5-REFINE-7, D-409, C-1073, C-1074) **Titles and folders.**
 - `title_source` says who named a conversation: `auto` (none yet, or the first line of the
   first person message: whitespace collapsed, markup and `@` removed, cut at 60 characters
-  with "…"; never from an attachment-only message; no model call), `person` (renamed with
+  with "…"; the person's own words, never the context Aurora adds (a tracker item tagged
+  without words gives its reference and title); never from an attachment-only message; no
+  model call), `person` (renamed with
   `PATCH /v1/conversations/{id}`; `title: null` goes back to the auto title) or `automation`
   (a run thread: the schedule's or webhook's name, renamed with it).
 - Run threads carry `automation_kind`/`automation_id`; the conversation list hides them with

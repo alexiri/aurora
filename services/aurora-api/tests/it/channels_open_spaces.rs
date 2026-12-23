@@ -1402,3 +1402,41 @@ async fn a_listen_all_space_and_a_direct_conversation_read_nothing_later() {
         "only the first turn of the listen-all thread read"
     );
 }
+
+/// (FIX-391, C-1073) A tracker item assigned without a comment names the conversation with its
+/// reference and title, and nothing does once that turn is redacted.
+#[tokio::test]
+async fn an_assignment_without_a_comment_is_titled_by_the_item() {
+    let (w, _) = tracker(json!({}), json!({})).await;
+    w.link(w.integ, "U1", w.member).await;
+    let (s, v) = tag(
+        &w,
+        "t1",
+        "item.addressed",
+        addressed("U1", "assigned", "grp/proj#1", "Disk full", None),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    run_with_history(&w, 1, json!([history_message("n1", "Bob", "older words")])).await;
+    let c = w.last_conversation().await;
+    let want = "grp/proj#1 Disk full";
+    assert_eq!(w.title(w.owner, c).await, want);
+    assert_eq!(w.rename_to_nothing(w.owner, c).await, want);
+    let (turn, seq): (Uuid, i64) =
+        sqlx::query_as("SELECT turn_id, seq FROM transcript_events WHERE type = 'turn.queued'")
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap();
+    w.finish("done", None, None).await;
+    let owner = cookie(&w.h.good_session(w.owner).await.1);
+    let (s, _, v) =
+        w.h.send(
+            Method::POST,
+            &format!("/v1/conversations/{c}/events/{seq}/redact"),
+            &hd(&owner),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, 200, "{turn}: {v}");
+    assert_eq!(w.rename_to_nothing(w.owner, c).await, Value::Null);
+}

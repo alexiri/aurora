@@ -802,3 +802,109 @@ async fn the_quote_is_delivered_to_the_runner_and_with_a_steered_reply() {
     s.report(json!({"kind": "turn.result", "turn_id": turn, "status": "done"}))
         .await;
 }
+
+// ------------------------------------------------------- conversation titles (C-1073)
+
+/// (FIX-391) A group thread is named after the tagging message, never after the earlier
+/// messages given to the agent; the same again once a person's own name is given up.
+#[tokio::test]
+async fn a_thread_is_titled_by_the_tagging_message_not_the_earlier_ones() {
+    let w = world().await;
+    let a = w.agent("rex").await;
+    w.presence(w.integ, a, "shared", None).await;
+    w.link(w.integ, "U1", w.member).await;
+    w.bind_space(w.integ, "C1", a, "mentions", false).await;
+    let own = "Prüfe die Größe 🚀 bitte";
+    w.send(
+        w.integ,
+        "e1",
+        "message.posted",
+        chan("U1", own, Some("T0"), true),
+    )
+    .await;
+    tokio::join!(
+        w.run(),
+        w.serve(1, |_| {
+            (
+                None,
+                json!({"outcome": "ok", "data": {"messages": earlier("Ältere Nachricht 🧱")}}),
+            )
+        })
+    );
+    assert!(w.turn_text().await.starts_with("[Earlier messages"));
+    let c = w.last_conversation().await;
+    assert_eq!(w.title(w.owner, c).await, own);
+    assert_eq!(w.rename_to_nothing(w.owner, c).await, own);
+}
+
+/// (FIX-391) The same for a direct message that starts as a reply in a thread, with the thread
+/// read and without. The range is Aurora's own: an export does not show it.
+#[tokio::test]
+async fn a_direct_reply_is_titled_by_the_persons_words() {
+    let read = dedicated(all_caps()).await;
+    read.post_and_read(
+        "e1",
+        msg("m1", "why is it red?", Some("old"), "BD1"),
+        earlier("the build"),
+    )
+    .await;
+    let unread = dedicated(without(&["history"])).await;
+    unread
+        .post(
+            unread.integ,
+            "e1",
+            msg("m1", "why is it red?", Some("old"), "BD1"),
+        )
+        .await;
+    for (w, block) in [(&read, "[Earlier messages"), (&unread, NOT_AVAILABLE)] {
+        assert!(w.turn_text().await.starts_with(block));
+        let c = w.last_conversation().await;
+        assert_eq!(w.title(w.member, c).await, "why is it red?");
+        assert_eq!(w.rename_to_nothing(w.member, c).await, "why is it red?");
+        let cookie = cookie(&w.h.good_session(w.member).await.1);
+        let (s, _, v) =
+            w.h.send(
+                Method::GET,
+                &format!("/v1/conversations/{c}/export"),
+                &hd(&cookie),
+                None,
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        let door = &v["turns"][0]["door"];
+        assert_eq!(door["kind"], "thread", "{v}");
+        assert!(door.get("own_words").is_none(), "{door}");
+    }
+}
+
+/// (FIX-391) A file that could not be fetched, without words, names nothing; the next message
+/// that has words does.
+#[tokio::test]
+async fn a_failed_attachment_names_no_conversation() {
+    let w = dedicated(all_caps()).await;
+    let mut p = msg("m1", "", None, "BD1");
+    p["files"] = json!([{"ref": "F1", "name": "huge.bin", "size": 999999999,
+        "content_type": "application/octet-stream"}]);
+    w.post(w.integ, "e1", p).await;
+    assert!(w.turn_text().await.contains("could not be fetched"));
+    let c = w.last_conversation().await;
+    assert_eq!(w.title(w.member, c).await, Value::Null);
+    assert_eq!(w.rename_to_nothing(w.member, c).await, Value::Null);
+    w.finish("done", None, None).await;
+    w.post(w.integ, "e2", msg("m2", "that was the log", None, "BD1"))
+        .await;
+    assert_eq!(w.title(w.member, c).await, "that was the log");
+}
+
+/// (FIX-391) Nothing of a redacted first message comes back as a title.
+#[tokio::test]
+async fn a_redacted_message_gives_no_title() {
+    let w = dedicated(without(&["history"])).await;
+    w.post(w.integ, "e1", msg("m1", "my secret", Some("old"), "BD1"))
+        .await;
+    let turn = w.made("e1").await.id;
+    w.finish("done", None, None).await;
+    let c = w.last_conversation().await;
+    w.redact(turn, w.seq(turn, "turn.queued").await).await;
+    assert_eq!(w.rename_to_nothing(w.member, c).await, Value::Null);
+}
