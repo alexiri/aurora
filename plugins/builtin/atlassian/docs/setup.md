@@ -137,6 +137,8 @@ Changing things is a separate permission and is held for approval:
   `expand=changelog` on the issue read; for several issues, search with `key in (A-1, A-2)`. The rest (parsing or
   evaluating JQL, counting results, worklog lists) has no `GET` form and is not available to agents. Needs Aurora 0.3.1; an older Aurora does not take this version. The package's actions and cards
   do not change (the two Jira skills say so in one line), and no grant widens.)
+  (1.15.1: on Data Center, the search skill and `search_issues` say that search can be behind the issue itself and
+  that a written time is in the connected account's time zone. No tool or approval changes.)
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,
   title and version, or the page and the comment.
   On **Confluence Data Center** the card of a page update also shows the page's **current title**,

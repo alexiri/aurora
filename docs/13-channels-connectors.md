@@ -1234,6 +1234,10 @@ Available to an agent only while it has an `active` presence.
   conversation thread are asked about (§5.15 *Where it applies*).
 - `list_my_messages`, `edit_my_message`, `delete_my_message`: only messages the
   agent posted through these tools in the same conversation within 24 h.
+- **Length** (FIX-387): the `text` of `send_message`, `send_as_me` and `edit_my_message`
+  is at most 4000 raw characters, link addresses included (lower where half the platform's
+  `message_max_chars`, at least 200, is less). The tool descriptions say so; the refusal
+  names the message's length, the limit and the tool's next step.
 
 ### 5.11 User tokens and `send_as_me` (phase 5, P4-UTOK, D-281..D-284, C-853..C-858, SEC-112, SEC-113)
 
