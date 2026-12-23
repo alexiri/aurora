@@ -12,7 +12,8 @@
 //! - `system/task_started`, `task_notification`, `task_updated` -> no event; they keep the record
 //!   of background commands ([`Backgrounds`]).
 //! - `result` -> terminal `Done{usage}` or `Error{code,message}` (see [`classify_failure`]).
-//! - Events with a non-null `parent_tool_use_id` (sub-agents) and unknown types are ignored.
+//! - Events with a non-null `parent_tool_use_id` (sub-agents) become only `detail` events
+//!   (`subagent`); unknown types are ignored.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -20,6 +21,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::adapters::claude_code::subagent;
 use crate::adapters::{provider_error, skill_use};
 use crate::detail;
 use crate::harness::HarnessEvent;
@@ -217,7 +219,10 @@ impl StreamMapper {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return out;
         };
-        if !v.get("parent_tool_use_id").is_none_or(Value::is_null) {
+        if let Some(parent) = v.get("parent_tool_use_id").filter(|p| !p.is_null()) {
+            if let Some(parent) = parent.as_str() {
+                out.events = subagent::details(&v, parent);
+            }
             return out;
         }
         match v.get("type").and_then(Value::as_str) {
@@ -411,6 +416,7 @@ impl StreamMapper {
                         name,
                         &detail::input_text(name, input),
                     ));
+                    out.events.extend(subagent::prompt(call_id, name, input));
                 }
                 _ => {}
             }
@@ -978,11 +984,86 @@ mod tests {
     }
 
     #[test]
-    fn subagent_and_garbage_lines_ignored() {
+    fn garbage_lines_are_ignored_and_a_subagents_text_is_only_a_detail() {
         let mut m = StreamMapper::new();
         assert_eq!(m.map_line("not json"), Mapped::default());
         let sub = r#"{"type":"assistant","parent_tool_use_id":"toolu_9","message":{"id":"m","content":[{"type":"text","text":"x"}]}}"#;
-        assert_eq!(m.map_line(sub), Mapped::default());
+        let mapped = m.map_line(sub);
+        assert_eq!(
+            mapped.events,
+            [detail::under(detail::text("toolu_9", "m", "x"), "toolu_9")]
+        );
+        assert_eq!((mapped.terminal, mapped.init), (None, None));
+    }
+
+    /// Recorded from the pinned CLI (2.1.319) against a scripted mock upstream: two subagents at
+    /// once, one of them starting a third. The CLI prints nothing of a third-level one, so the
+    /// last line of the third level here is written by hand.
+    const PARALLEL: &str = include_str!("fixtures/subagents_parallel.jsonl");
+
+    /// P6-DETAILS: subagents' lines add details under their own call and change nothing else.
+    #[test]
+    fn parallel_and_nested_subagents_keep_their_parents_and_leave_the_turn_as_it_was() {
+        let (events, end, _) = run(PARALLEL);
+        let without: String = PARALLEL
+            .lines()
+            .filter(|l| serde_json::from_str::<Value>(l).unwrap()["parent_tool_use_id"].is_null())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (alone, alone_end, _) = run(&without);
+        let normal = |events: &[HarnessEvent]| -> Vec<HarnessEvent> {
+            events
+                .iter()
+                .filter(|e| !matches!(e, HarnessEvent::Detail(_)))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(normal(&events), normal(&alone), "answer, steps and usage");
+        assert_eq!(end, alone_end);
+
+        let filed: Vec<(String, String, String)> = events
+            .iter()
+            .filter_map(|e| match e {
+                HarnessEvent::Detail(d) => d.parent_call_id.clone().map(|p| {
+                    let part = serde_json::to_value(d.part).unwrap();
+                    (p, part.as_str().unwrap().to_owned(), d.body.clone())
+                }),
+                _ => None,
+            })
+            .collect();
+        let under = |parent: &str| -> Vec<(&str, &str)> {
+            filed
+                .iter()
+                .filter(|(p, ..)| p == parent)
+                .map(|(_, part, body)| (part.as_str(), body.as_str()))
+                .collect()
+        };
+        let a = under("toolu_m1");
+        assert_eq!(a[..2], [("prompt", "SUBA please"), ("text", "A looking")]);
+        // The nested call and its result belong to the subagent that made them.
+        assert_eq!(a[2].0, "tool_input");
+        assert!(a[2].1.contains("NESTEDC please"), "{a:?}");
+        assert_eq!(a[3].0, "tool_output");
+        assert_eq!(a[4..], [("text", "A done")]);
+        assert_eq!(
+            under("toolu_b1"),
+            Vec::<(&str, &str)>::new(),
+            "a command starts no subagent"
+        );
+        assert_eq!(
+            under("toolu_a1"),
+            [("prompt", "NESTEDC please"), ("text", "C speaking")]
+        );
+        assert_eq!(
+            under("toolu_m2"),
+            [
+                ("prompt", "SUBB please"),
+                ("text", "B looking"),
+                ("tool_input", "echo from-b"),
+                ("tool_output", "from-b"),
+                ("text", "B done"),
+            ]
+        );
     }
 
     const SUBAGENT: &str = include_str!("fixtures/subagent_turn.jsonl");

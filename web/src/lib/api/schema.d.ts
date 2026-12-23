@@ -20663,7 +20663,7 @@ export interface components {
             name?: string | null;
             ok?: boolean | null;
             parent_call_id?: string | null;
-            /** @description `tool_input` or `tool_output`. */
+            /** @description `tool_input`, `tool_output`, or, of a subagent, `prompt` or `text`. */
             part: string;
             /** @description At most 200 characters of the body. */
             preview: string;

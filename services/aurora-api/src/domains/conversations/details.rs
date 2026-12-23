@@ -37,7 +37,7 @@ pub struct TurnDetail {
     pub id: Uuid,
     pub turn_id: Uuid,
     pub n: i64,
-    /// `tool_input` or `tool_output`.
+    /// `tool_input`, `tool_output`, or, of a subagent, `prompt` or `text`.
     pub part: String,
     pub call_id: Option<String>,
     pub parent_call_id: Option<String>,
@@ -199,7 +199,14 @@ pub async fn store(
     n: i64,
     d: &Map<String, Value>,
 ) -> Result<bool, ApiError> {
-    let Some(part) = text(d, "part").filter(|p| matches!(*p, "tool_input" | "tool_output")) else {
+    let parented = id_of(d, "parent_call_id").is_some();
+    // A subagent's words and task belong to the call that started it; without one they are
+    // nobody's.
+    let Some(part) = text(d, "part").filter(|p| match *p {
+        "tool_input" | "tool_output" => true,
+        "text" | "prompt" => parented,
+        _ => false,
+    }) else {
         return Ok(false);
     };
     let marks = repo::marks(&mut *tx, turn).await?;

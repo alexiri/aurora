@@ -31,6 +31,7 @@
 pub mod config;
 pub mod launcher;
 pub mod stream;
+mod subagent;
 mod sweep;
 
 use std::sync::atomic::{AtomicBool, Ordering};

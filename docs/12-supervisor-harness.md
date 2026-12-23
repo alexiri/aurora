@@ -939,6 +939,19 @@ command is the command text, other input pretty JSON; a picture or other binary 
 `[image, 48 KB]`. Less than whole: a `codex` file change carries the changed paths, not the diffs, and a
 `codex` web search stays an activity line with no detail.
 
+**Subagents** (probed 2026-12-23 against each pinned CLI and a scripted mock upstream):
+
+| Harness | What it prints of a subagent | What the chat shows |
+|---|---|---|
+| `claude-code` 2.1.319 | The starting call (`Agent`), then whole `assistant` and `user` lines with `parent_tool_use_id` (no partial text), for subagents the turn itself started. Nothing of a subagent's own subagents. Parallel ones interleave, told apart by the parent. | The call, with the subagent's task, text and calls under it. Those lines become only `detail` events (`adapters/claude_code/subagent.rs`): never the answer, a step, usage or the turn's end. A nested `Agent` call shows with its task and result. |
+| `opencode` 1.19.6 | The `task` call once it has completed, with its input and output; nothing of the subagent's session. | The call's input and output. |
+| `goose` 1.59.2 | The `delegate` call, its result and a notice; nothing of the subagent's messages or calls. | The call's input and output. |
+| `codex` 0.167.0 | `collab_tool_call` items (`spawn_agent` with the prompt, `wait` with the final message); nothing from inside. Aurora maps none of these items, so there is no step for them. | Nothing. |
+| `pi` | Has no subagents. | — |
+
+Claude Code starts subagents in the background by default: the call returns at once and the turn's `result`
+can come before they finish. What arrives after it is not part of the turn (FIX-390).
+
 ### Adapter `fake`
 
 In-process, directive-driven (`[[say: …]]`, `[[tool: memory_save {…}]]`,

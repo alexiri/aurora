@@ -745,6 +745,70 @@ async fn the_turns_after_a_private_read_store_no_details_either() {
     }
 }
 
+/// A subagent's prompt, text and calls are listed under the call that started it, not among the
+/// turn's own rows, and add no transcript event.
+#[tokio::test]
+async fn a_subagents_thread_is_listed_under_its_call() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "sub").await;
+    let said = |n: u64, part: &str, parent: &str, body: &str| {
+        ev(
+            n,
+            "detail",
+            json!({"part": part, "parent_call_id": parent, "message_id": "m9", "body": body}),
+        )
+    };
+    let mut inner = detail(4, "tool_input", "b1", "echo hi");
+    inner["event"]["parent_call_id"] = json!("a1");
+    let status = events(
+        &r,
+        &lv,
+        &turn,
+        vec![
+            detail(1, "tool_input", "a1", "{}"),
+            said(2, "prompt", "a1", "find it"),
+            said(3, "text", "a1", "looking, token=s3cr3t-value"),
+            inner,
+            // Text with no call it belongs to is nobody's thread.
+            ev(5, "detail", json!({"part": "text", "body": "stray"})),
+        ],
+    )
+    .await;
+    assert_eq!(status, "applied");
+
+    let (s, top) = list(&r, &lv, &turn).await;
+    assert_eq!(s, 200, "{top}");
+    let top = top["items"].as_array().unwrap().clone();
+    assert_eq!(top.len(), 1, "{top:?}");
+    assert_eq!(
+        (&top[0]["call_id"], &top[0]["children"]),
+        (&json!("a1"), &json!(3))
+    );
+    let (_, thread) = r
+        .user_call(
+            Method::GET,
+            &format!("{}?parent=a1", base(lv.conv, &turn)),
+            None,
+        )
+        .await;
+    let parts: Vec<&str> = thread["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["part"].as_str().unwrap())
+        .collect();
+    assert_eq!(parts, ["prompt", "text", "tool_input"], "{thread}");
+    assert!(!thread.to_string().contains("s3cr3t"), "{thread}");
+    let (_, transcript) = r
+        .user_call(
+            Method::GET,
+            &format!("/v1/conversations/{}/events", lv.conv),
+            None,
+        )
+        .await;
+    assert!(!transcript.to_string().contains("looking"), "{transcript}");
+}
+
 /// Reading only the conversation the turn is in, or one that is not direct, withholds nothing.
 #[tokio::test]
 async fn a_turn_that_reads_its_own_chat_keeps_its_details() {

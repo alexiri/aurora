@@ -15,6 +15,10 @@ use crate::harness::HarnessEvent;
 pub enum DetailPart {
     ToolInput,
     ToolOutput,
+    /// What a subagent wrote.
+    Text,
+    /// The task a subagent was given.
+    Prompt,
 }
 
 /// The `data` of a `detail` event. `cut` is the number of bytes left out of `body`.
@@ -27,6 +31,9 @@ pub struct Detail {
     pub ok: Option<bool>,
     pub body: String,
     pub cut: Option<u64>,
+    /// The message a subagent's `text` belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
 }
 
 /// The longest input read for one body. Longer ones keep both ends of it: masking and the cut
@@ -118,7 +125,40 @@ pub fn tool_input(call_id: &str, name: &str, body: &str) -> HarnessEvent {
         ok: None,
         body,
         cut,
+        message_id: None,
     }))
+}
+
+/// Text of the subagent that the call `parent` started.
+pub fn text(parent: &str, message_id: &str, body: &str) -> HarnessEvent {
+    said(DetailPart::Text, parent, Some(message_id), body)
+}
+
+/// The task the call `call_id` handed to its subagent: the first thing under that call.
+pub fn prompt(call_id: &str, body: &str) -> HarnessEvent {
+    said(DetailPart::Prompt, call_id, None, body)
+}
+
+fn said(part: DetailPart, parent: &str, message_id: Option<&str>, body: &str) -> HarnessEvent {
+    let (body, cut) = prepare(body);
+    HarnessEvent::Detail(Box::new(Detail {
+        part,
+        call_id: None,
+        parent_call_id: Some(parent.to_owned()),
+        name: None,
+        ok: None,
+        body,
+        cut,
+        message_id: message_id.map(str::to_owned),
+    }))
+}
+
+/// A subagent's call or result, filed under the call that started the subagent.
+pub fn under(mut event: HarnessEvent, parent: &str) -> HarnessEvent {
+    if let HarnessEvent::Detail(d) = &mut event {
+        d.parent_call_id = Some(parent.to_owned());
+    }
+    event
 }
 
 pub fn tool_output(call_id: &str, ok: bool, body: &str) -> HarnessEvent {
@@ -131,6 +171,7 @@ pub fn tool_output(call_id: &str, ok: bool, body: &str) -> HarnessEvent {
         ok: Some(ok),
         body,
         cut,
+        message_id: None,
     }))
 }
 
