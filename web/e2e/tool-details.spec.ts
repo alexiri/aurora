@@ -26,10 +26,10 @@ const item = (n: number, part: string, over: Record<string, unknown> = {}) => ({
 });
 
 async function serveDetails(page: Page) {
-  const list = [item(1, "tool_input", { children: 2 }), item(2, "tool_output", { cut: 12288 })];
+  const list = [item(5, "thinking", { call_id: null, preview: "Run them" }), item(1, "tool_input", { children: 2 }), item(2, "tool_output", { cut: 12288 })];
   const under = { call_id: null, parent_call_id: "k1" };
   const thread = [item(3, "prompt", under), item(4, "text", under)];
-  const bodies: Record<string, string> = { d1: COMMAND, d2: OUTPUT, d3: COMMAND, d4: `Found **it** ${"y".repeat(200)}` };
+  const bodies: Record<string, string> = { d5: `Run them ${"z".repeat(200)}`, d1: COMMAND, d2: OUTPUT, d3: COMMAND, d4: `Found **it** ${"y".repeat(200)}` };
   await page.route("**/v1/conversations/*/turns/*/details**", (route) => {
     const url = new URL(route.request().url());
     const last = url.pathname.split("/").pop() ?? "";
@@ -71,6 +71,11 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(log.getByText("12 KB left out of the middle.")).toBeVisible();
       await log.getByRole("button", { name: "Show all 40 lines" }).click();
       await expect(output).toContainText("line 40 ");
+
+      // The turn ran a step after it thought: the row is before that step, and after the answer there is none.
+      const thinking = log.getByText("Thinking", { exact: true });
+      await thinking.click();
+      await expect(log.getByText(/^Run them z+$/)).toBeVisible();
 
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       expect(await serious(page)).toEqual([]);

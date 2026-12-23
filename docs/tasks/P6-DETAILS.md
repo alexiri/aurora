@@ -163,6 +163,57 @@ One Sonnet lane, `p6-details`, the steps in order; then an Opus security review 
 Tell the reviewer to flag every reader or surface beyond the owner's confirmation. Not beside a lane that edits the
 adapters' `stream.rs`, `hosted/reports.rs` or the chat transcript components.
 
+## Completion report (lane `p6-details`, 2026-12-23; the real run is still to do)
+
+**Commits.** Step 1: `a721b3c1` (supervisor), `b6e1962d` (API), `75b3ed0b` (web). Stricter item 4: `fb9f347d`.
+Step 2: `a691ccf5` (supervisor, API), `3af0a1be` (web). Step 3: `7b773bb0` (supervisor, API) and the web commit after it.
+
+**Every place a detail is created, read, stored, logged or sent.**
+
+| Place | What happens | Covered by |
+|---|---|---|
+| Supervisor adapters (`detail.rs`, the five `stream.rs`, `claude_code/subagent.rs`) | created; masked, then cut to 64 KiB | `detail` tests (every adapter; thinking), `sanitize` tests, the Claude parallel/nested fixture |
+| Supervisor queue and unacknowledged buffer (`channel.rs`), memory only | held until acknowledged; dropped under pressure; only a count is logged; none after the turn (`number_idle`) | `detail_tests` |
+| Supervisor → runner → API (`turn.events` reports), memory only | relayed; no log statement on the way prints an event's data (read, not tested) | — |
+| `hosted/reports.rs` → `conversations/details.rs::store` → `turn_details` | masked and cut again, capped, withheld/removed refused | `turn_details`: stored/listed/read, masked again and capped, 2,000 rows, withheld (same turn and later turns) |
+| `GET …/turns/{turn}/details` and `…/{detail_id}` | read by the transcript's readers without the emergency reader | reader matrix, `permission_matrix` (exempt, pointing to it) |
+| Conversation export (`details[]`) | for who may export; not the emergency reader | reader matrix test |
+| SSE `details.changed` | turn id only; not sent to the emergency reader, nor is `thinking.delta` | the emergency stream filter has no test of its own (`routes.rs::own_reader`) |
+| Redaction, deletion, retention | rows deleted | redaction and deletion test (retention: the same cascade, no test of its own) |
+| Browser (`tool-call-details.tsx`, `tool-call-group.tsx`, react-query cache in memory) | shown as plain text; subagent text and thinking as Markdown without images | `tool-call-details` (vitest), `tool-details.spec.ts` |
+| Database backups | as every table | — |
+
+No other table, channel operation, timeline, search answer or audit row: the canary test (tool input, output,
+subagent text, thinking).
+
+**Where less than the whole is shown.** `codex`: a file change has paths, not diffs; web search has no detail;
+its `collab_tool_call` items are not mapped. `goose`, `opencode`, `codex` print nothing from inside a subagent;
+Claude Code prints nothing from a subagent's own subagent (`12`).
+
+**For the reviewer.**
+- `thinking.delta` is not masked: it was already sent to the browser, which now shows it until the stored,
+  masked block replaces it (or the turn ends).
+- A claude-code background subagent's lines after the turn's `result` are lost, and may end the next turn early:
+  FIX-390, another lane. The nested thread is tested with fixtures and a mock only until that is merged.
+- A redaction while the chat is open leaves already loaded bodies in the browser until it re-reads the list.
+- Each answer that comes on screen asks for its turn's details once, thinking or not.
+- Found, not changed: `lifecycle::redact` with a turn target and no event in this conversation accepts a turn of
+  another conversation and scrubs its text.
+- `turns.details_capped_at` is a third column beyond the brief's two.
+
+**Fail first.** New routes, table, `detail` kind and components do not exist on the old code; 8 of the 9 first web
+tests failed with the old components; `sanitize::reason` did not mask a quoted JSON `"password": "…"`; the later-turns
+test and the subagent-thread test failed before their changes.
+
+**Gates** (targeted): `test.sh p6-details rust` — `aurora-core` sanitize (58), `aurora-supervisor`
+claude_code/detail/adapters (208), `aurora-db` schema/migrations, `aurora-api` `turn_details` (10),
+`permission_matrix`, and related redact/export/stream/tool tests; web vitest of every file that renders the chat
+(359); Playwright `tool-details.spec.ts` mocked (4); `extract-schema.py --check`, `cargo fmt --all --check`,
+`clippy -D warnings` on the touched crates, `tsc --noEmit`, eslint on the changed folders, `guards/run-all.sh`.
+
+**Left.** The real run on a throwaway stack with screenshots, after FIX-390 is merged. For CI: the full test and
+build runs.
+
 ## Question for the owner (doesn't block)
 
 - **Q-P6-DET-1:** may an organization owner with open emergency access (D-478: "reads what an owner reads") see details

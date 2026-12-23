@@ -1,6 +1,8 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { TurnThinking } from "@/components/chat/tool-call-details";
 import { ToolCallGroup } from "@/components/chat/tool-call-group";
 import type { ToolCall } from "@/lib/chat/layout";
 import { applyEvent, emptyTranscript } from "@/lib/chat/transcript";
@@ -176,5 +178,75 @@ describe("a tool call's details (P6-DETAILS)", () => {
     expect(once.details?.t1).toBe(1);
     expect(twice.details?.t1).toBe(2);
     expect(twice.events ?? []).toEqual(emptyTranscript.events ?? []);
+  });
+});
+
+describe("thinking (P6-DETAILS)", () => {
+  const thought = (id: string, text: string) => item(id, "thinking", { call_id: null, preview: text });
+
+  it("sits folded before the step that followed it, and after the last step on its own", async () => {
+    const rows = [thought("h1", "Look first"), item("d1", "tool_input"), thought("h2", "All read")];
+    const fn = mockFetch({
+      [LIST]: () => page(rows),
+      [`${LIST}/h1`]: () => json(200, { ...rows[0], body: "Look **first**" }),
+      [`${LIST}/h2`]: () => json(200, { ...rows[2], body: "All read" }),
+    });
+    const { unmount } = wrap(group());
+    const summary = await screen.findByText("Thinking");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    expect(paths(fn).some((p) => p.endsWith("/h1"))).toBe(false);
+    fireEvent.click(summary);
+    expect((await screen.findByText("first")).tagName).toBe("STRONG");
+    expect(screen.queryByText("All read")).toBeNull();
+    unmount();
+
+    wrap(<TurnThinking convId="c1" turnId="t1" />);
+    fireEvent.click(await screen.findByText("Thinking"));
+    expect(await screen.findByText("All read")).toBeInTheDocument();
+    expect(screen.queryByText("first")).toBeNull();
+  });
+
+  it("shows what streams until the stored row covers it, once", async () => {
+    const stored: unknown[] = [];
+    mockFetch({ [LIST]: () => page(stored) });
+    const live = [{ text: "The   build fails because of the lock file" }];
+    const view = (version: number) => <TurnThinking convId="c1" turnId="t1" version={version} live={live} />;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const inside = (version: number) => <QueryClientProvider client={client}>{view(version)}</QueryClientProvider>;
+    const { rerender } = render(inside(0));
+    fireEvent.click(await screen.findByText("Thinking"));
+    expect(await screen.findByText(/build fails because/)).toBeInTheDocument();
+
+    stored.push(thought("h1", "The build fails because of the lock file"));
+    rerender(inside(1));
+    await vi.waitFor(() => expect(screen.getAllByText("Thinking")).toHaveLength(1));
+    // Still open, now the stored row.
+    expect(screen.getByText("Thinking").closest("details")).toHaveAttribute("open");
+  });
+
+  it("has no row for a turn without thinking, or for a reader who may not read it", async () => {
+    for (const list of [() => page([item("d1", "tool_input")]), () => err(403, "details_emergency")]) {
+      const fn = mockFetch({ [LIST]: list });
+      const { unmount } = wrap(<TurnThinking convId="c1" turnId="t1" />);
+      await vi.waitFor(() => expect(fn).toHaveBeenCalled());
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByText("Thinking")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("collects thinking.delta block by block and drops it when the turn ends", () => {
+    const delta = (text: string) => ({ type: "thinking.delta", payload: { turn_id: "t1", delta: text } });
+    const durable = (seq: number, type: string) => ({ seq, type, ts: "2026-12-01T10:00:00Z", payload: { turn_id: "t1", call_id: "k1" } });
+    let state = [delta("Look "), delta("first"), durable(1, "tool.started"), delta("Then")].reduce(
+      (s, e) => applyEvent(s, e as never),
+      emptyTranscript,
+    );
+    expect(state.thinking?.t1).toEqual([
+      { text: "Look first", done: true },
+      { text: "Then", done: false },
+    ]);
+    state = applyEvent(state, durable(2, "turn.finished") as never);
+    expect(state.thinking?.t1).toBeUndefined();
   });
 });

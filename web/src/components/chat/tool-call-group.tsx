@@ -1,12 +1,12 @@
 "use client";
 
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { WrenchIcon, ChevronDownIcon } from "@/components/ui/icons";
 import { formatDuration, toolGroupSummary, type ToolCall } from "@/lib/chat/layout";
 
-import { CallDetails, DisclosureButton, pairCalls, useTurnDetails, type CallPair } from "./tool-call-details";
+import { CallDetails, DisclosureButton, pairCalls, placeThinking, ThinkingRow, useTurnDetails, type CallPair } from "./tool-call-details";
 
 const TONE = { ALLOW: "accent", HELD: "neutral", DENY: "danger", TOOL: "neutral" } as const;
 
@@ -42,6 +42,7 @@ export function ToolCallGroup({
   const live = `${version}:${calls.length}:${finished}`;
   const details = useTurnDetails(convId, turnId, open, live);
   const byCall = pairCalls(details.data?.items ?? []);
+  const thinking = placeThinking(details.data?.items ?? []).before;
   return (
     <details
       open={open}
@@ -56,7 +57,14 @@ export function ToolCallGroup({
       </summary>
       <ul className="divide-y divide-line border-t border-line">
         {calls.map((c) => (
-          <CallRow key={c.callId} call={c} convId={convId} detail={byCall.get(c.callId)} version={live} />
+          <Fragment key={c.callId}>
+            {thinking.get(c.callId)?.map((d) => (
+              <li key={d.id} className="min-w-0 px-3">
+                <ThinkingRow convId={convId} detail={d} />
+              </li>
+            ))}
+            <CallRow call={c} convId={convId} detail={byCall.get(c.callId)} version={live} />
+          </Fragment>
         ))}
       </ul>
       {details.data?.removed ? <Note>The details of this turn were removed by a redaction.</Note> : null}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -82,6 +82,108 @@ function InputOutput({ convId, input, output }: { convId: string } & CallPair) {
   );
 }
 
+/**
+ * The turn's own thinking rows by the step that followed them: `before` a call id, and `after` every call.
+ * The list is in the order things happened.
+ */
+export function placeThinking(items: TurnDetail[]) {
+  const before = new Map<string, TurnDetail[]>();
+  let after: TurnDetail[] = [];
+  for (const d of items) {
+    if (d.part === "thinking") after.push(d);
+    else if (d.part === "tool_input" && d.call_id) {
+      if (after.length) before.set(d.call_id, after);
+      after = [];
+    }
+  }
+  return { before, after };
+}
+
+/** One block of thinking, folded. `detail` is the stored one; `text` is what has streamed so far. */
+export function ThinkingRow({ convId, detail, text }: { convId: string; detail?: TurnDetail; text?: string }) {
+  const [open, setOpen] = useState(false);
+  const shown = (body: string) => (
+    <div className="mt-1 min-w-0 break-words border-l-2 border-line pl-3 text-xs text-ink-2">
+      <Markdown source={body} images={false} />
+      {detail?.cut ? <p className="text-muted">{cutNote(detail.cut)}</p> : null}
+    </div>
+  );
+  return (
+    <details open={open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)} className="group/thinking min-w-0">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted hover:text-ink md:min-h-8 [&::-webkit-details-marker]:hidden">
+        Thinking
+        <ChevronDownIcon aria-hidden="true" className="shrink-0 group-open/thinking:rotate-180" />
+      </summary>
+      {open ? detail ? <Body convId={convId} detail={detail} label="Thinking" render={shown} /> : shown(text ?? "") : null}
+    </details>
+  );
+}
+
+const collapsed = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** The streamed blocks that no stored row shows yet (each row covers one block). */
+export function uncovered(live: { text: string }[], stored: TurnDetail[]): string[] {
+  const rows = stored.filter((d) => d.part === "thinking").map((d) => collapsed(d.preview));
+  return live
+    .map((b) => b.text)
+    .filter((text) => {
+      const said = collapsed(text);
+      const at = rows.findIndex((row) => row !== "" && (said.includes(row.slice(0, 40)) || (said.length >= 20 && row.includes(said.slice(0, 40)))));
+      if (at < 0) return true;
+      rows.splice(at, 1);
+      return false;
+    });
+}
+
+/** `true` once the element has been on screen, so a long chat asks only for the turns that are read. */
+function useSeen() {
+  const [seen, setSeen] = useState(typeof IntersectionObserver === "undefined");
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (seen || !node) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) setSeen(true);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [seen, node]);
+  return { seen, ref: setNode };
+}
+
+/**
+ * The thinking after the turn's last step: above its answer once it ended, and while it runs the blocks still
+ * streaming too. Nothing at all when there is none, or for a reader who may not read details.
+ */
+export function TurnThinking({
+  convId,
+  turnId,
+  version = 0,
+  live = [],
+}: {
+  convId: string;
+  turnId: string;
+  version?: number;
+  live?: { text: string }[];
+}) {
+  const { seen, ref } = useSeen();
+  const list = useTurnDetails(convId, turnId, seen, `${version}`);
+  const items = list.data?.items ?? [];
+  const stored = placeThinking(items).after;
+  const streaming = uncovered(live, items);
+  const any = stored.length + streaming.length > 0;
+  return (
+    <div ref={ref} className={any ? "min-w-0 max-w-chat-card" : "!m-0 h-0"}>
+      {/* Keyed by position: a stored row takes the streamed one's place, open or folded as it was. */}
+      {stored.map((d, i) => (
+        <ThinkingRow key={i} convId={convId} detail={d} />
+      ))}
+      {streaming.map((text, i) => (
+        <ThinkingRow key={stored.length + i} convId={convId} text={text} />
+      ))}
+    </div>
+  );
+}
+
 /** A call's input and output, as stored, and what its subagent did when it started one. */
 export function CallDetails({ convId, input, output, version }: { convId: string; version: string } & CallPair) {
   return (
@@ -117,6 +219,7 @@ function SubagentThread({ convId, turnId, callId, version }: { convId: string; t
       {list.isError ? <p className="text-xs text-danger-ink">The subagent could not be loaded.</p> : null}
       {(list.data?.items ?? []).map((d) => {
         if (d.part === "prompt") return <Body key={d.id} convId={convId} detail={d} label="Task" />;
+        if (d.part === "thinking") return <ThinkingRow key={d.id} convId={convId} detail={d} />;
         if (d.part === "text")
           return (
             <Body

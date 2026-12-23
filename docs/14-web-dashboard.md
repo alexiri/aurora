@@ -1106,6 +1106,11 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       interim-message Markdown, without images) and its calls, which open the
       same way. The thread is indented once; a subagent of a subagent replaces
       it, with **Back**.
+    - (P6-DETAILS) A folded **Thinking** row stands where the agent thought:
+      before the step that followed it, or above the turn's answer. While the
+      turn runs it streams from `thinking.delta`, then shows the stored block in
+      the same place. No thinking, or a reader who may not read details: no row.
+      A turn's rows are asked for once it has been on screen.
   - **Interim messages** (FIX-378, D-599, C-1280). What the agent wrote before a
     later tool call stays where it was written, between the tool steps: a
     `text` event with `interim: true` renders as a quieter line (smaller, muted
