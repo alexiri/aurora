@@ -1,0 +1,20 @@
+{"type":"system","subtype":"init","session_id":"cb6d825c-e100-4ccc-9bf9-8b8a6c58b258"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"NOTIFTOOL BGBASH probe"}]},"parent_tool_use_id":null,"uuid":"7dd7331f-d857-4586-aa5e-95cfe9b093ea","isReplay":true}
+{"type":"assistant","message":{"id":"msg_6_1798052243.310445","role":"assistant","content":[{"type":"tool_use","id":"toolu_6","name":"Bash","input":{"command":"sleep 2","description":"x","run_in_background":true}}],"stop_reason":null},"parent_tool_use_id":null,"uuid":"01b90386-bdf1-4441-a1a9-27d0db029193"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"be2kpcf2a","run_id":"0my0hvq96-2ab78b44","task_type":"local_bash","description":"x"}]}
+{"type":"system","subtype":"task_started","task_id":"be2kpcf2a","run_id":"0my0hvq96-2ab78b44","tool_use_id":"toolu_6","description":"x","is_backgrounded":true,"task_type":"local_bash"}
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_6","type":"tool_result","content":"Command running in background with ID: be2kpcf2a. Output is being written to: /tmp/claude-1000/-tmp-fix390-probe-work-tmpwjuxaehl/cb6d825c-e100-4ccc-9bf9-8b8a6c58b258/tasks/be2kpcf2a.output. You will be notified when it completes. To check interim output, use Read on that file path.","is_error":false}]},"parent_tool_use_id":null,"uuid":"dc172dd2-2461-4edb-901a-9ce219960d82"}
+{"type":"assistant","message":{"id":"msg_7_1798052243.394032","role":"assistant","content":[{"type":"text","text":"main done"}],"stop_reason":null},"parent_tool_use_id":null,"uuid":"1b467103-3cae-45f4-a0aa-ab990158dd08"}
+{"type":"result","subtype":"success","is_error":false,"result":"main done","modelUsage":{"claude-opus-5-5":{"inputTokens":20,"outputTokens":10,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}
+{"type":"system","subtype":"task_updated","task_id":"be2kpcf2a","run_id":"0my0hvq96-2ab78b44","patch":{"status":"completed","end_time":1798052245374}}
+{"type":"system","subtype":"task_notification","task_id":"be2kpcf2a","run_id":"0my0hvq96-2ab78b44","tool_use_id":"toolu_6","status":"completed"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[]}
+{"type":"system","subtype":"init","session_id":"cb6d825c-e100-4ccc-9bf9-8b8a6c58b258"}
+{"type":"assistant","message":{"id":"msg_8_1798052245.439006","role":"assistant","content":[{"type":"text","text":"checking"}],"stop_reason":null},"parent_tool_use_id":null,"uuid":"a66963f1-6582-4ff1-9aa1-1a8351ef11c1"}
+{"type":"assistant","message":{"id":"msg_8_1798052245.439006","role":"assistant","content":[{"type":"tool_use","id":"toolu_8","name":"Bash","input":{"command":"sleep 3; echo from-notif","description":"x"}}],"stop_reason":null},"parent_tool_use_id":null,"uuid":"08a769c0-9cbb-4ccd-a8e6-a5f95629732f"}
+{"type":"system","subtype":"task_started","task_id":"brn0dqnu0","run_id":"0my0hvu6c-84918b7b","tool_use_id":"toolu_8","description":"x","is_backgrounded":false,"task_type":"local_bash"}
+{"type":"system","subtype":"task_notification","task_id":"brn0dqnu0","run_id":"0my0hvu6c-84918b7b","tool_use_id":"toolu_8","status":"completed"}
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_8","type":"tool_result","content":"from-notif","is_error":false}]},"parent_tool_use_id":null,"uuid":"aef17210-04fe-44f2-a49e-da6bae7a319a"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"STEER please"}]},"parent_tool_use_id":null,"uuid":"10863af1-34e2-498d-a36b-5c0df9500d47","isReplay":true}
+{"type":"assistant","message":{"id":"msg_9_1798052248.473369","role":"assistant","content":[{"type":"text","text":"steer answered"}],"stop_reason":null},"parent_tool_use_id":null,"uuid":"b930b669-3ada-4a3d-9425-31b0e522f306"}
+{"type":"result","subtype":"success","is_error":false,"result":"steer answered","origin":{"kind":"task-notification","producer":"session-task","runId":"0my0hvq96-2ab78b44"},"modelUsage":{"claude-opus-5-5":{"inputTokens":40,"outputTokens":20,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}

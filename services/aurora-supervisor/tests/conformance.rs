@@ -570,6 +570,52 @@ async fn claude_code_steer_reaches_the_model_at_the_next_tool_boundary_and_the_r
     );
 }
 
+/// (FIX-390) The pinned CLI starts a subagent in the background and ends the main run at once:
+/// the turn goes on until the subagent and the run about it are done, so the platform tool the
+/// subagent calls after the main run's `result` is called while the turn is open.
+#[tokio::test]
+async fn claude_code_turn_lasts_until_the_subagent_it_started_is_done() {
+    let Some(adapter) = claude_adapter() else {
+        return;
+    };
+    let up = HarnessUpstream::start_with_tools("mcp__aurora__ping", "Bash").await;
+    let home = std::env::temp_dir().join(format!("fix390-claude-home-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut o = claude_opts(up.base(), &home, "say", None);
+    o.model.model = "subagent-ping".into();
+    let path = SandboxPath::start(&adapter, &o).await;
+    let mut s = adapter.start_session(path.apply(o)).await.unwrap();
+    let ev = drain(s.run_turn(turn("start a subagent")).await.unwrap()).await;
+    assert!(
+        matches!(assert_one_terminal(&ev), HarnessEvent::Done { .. }),
+        "{ev:?}"
+    );
+    // By the turn's end the subagent has had the tool's answer.
+    let reqs = up.requests();
+    let answered = reqs.iter().any(|r| {
+        let messages = &r.body["messages"];
+        messages[0]
+            .to_string()
+            .contains(aurora_testkit::harness_upstream::SUBAGENT_PING)
+            && messages.as_array().is_some_and(|m| {
+                m.iter().any(|m| {
+                    let m = m.to_string();
+                    m.contains("tool_result") && m.contains("pong")
+                })
+            })
+    });
+    assert!(
+        answered,
+        "the turn ended before the subagent's call: {reqs:#?}"
+    );
+    // And the next turn is answered on its own.
+    let ev = drain(s.run_turn(turn(CLAUDE_MOCK.say)).await.unwrap()).await;
+    assert!(
+        matches!(assert_one_terminal(&ev), HarnessEvent::Done { .. }),
+        "{ev:?}"
+    );
+}
+
 // ---- codex (phase 4, P4-HAR, D-122): the same cases against the mock Responses upstream of
 // `aurora-testkit`, run with the real pinned CLI. Skipped when the binary is not installed
 // (`AURORA_CODEX_BIN`, default `/opt/aurora/harness/codex/codex`); the env-gated variant
