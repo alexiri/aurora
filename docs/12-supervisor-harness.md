@@ -498,6 +498,11 @@ adapters to it (the scripted `fake` harness declares both, as a test double).
   - **Before the echo** text and tool calls are held back (at most 512 events and 1 MiB). After an
     earlier run's `result` they are dropped: recording them on the turn before is not done. At the
     echo the text is dropped and the tool calls are shown, each with both ends or not at all.
+    (P6-DETAILS) `detail` events are held with what they belong to: a call's input and output go
+    with its step, a subagent's lines with the call that started it (nested ones too), and an earlier
+    run's thinking and task texts are dropped. They count in the 1 MiB and are the first to go when
+    the hold is full; a detail never pushes another event out. A detail opens no run and has no say
+    in when the turn ends.
   - **Bounds:** abort, Stop, the child's death and the control plane's `TURN_CEILING` end a held turn
     as any other. A task that ended and whose run never comes ends the turn after 10 s of silence with
     what it has. A failed or killed subagent does not fail the turn. An error `result` of the turn's
@@ -966,6 +971,43 @@ and config schema of `opencode.ai/v1/docs` apply, not the v2 docs):
   them.
 
 The web terminal gets `pi`, `goose` and `opencode` wrappers like `claude` and `codex` (D-247, C-1015).
+
+### What each adapter sends as details (P6-DETAILS, C-1286)
+
+All five adapters send a `tool_input` and a `tool_output` detail (`16 §W5`) beside the unchanged `tool.started`
+and `tool.finished`, from what the harness prints; none reads a harness's own database or session files. A shell
+command is the command text, other input pretty JSON; a picture or other binary block is one line such as
+`[image, 48 KB]`. Less than whole: a `codex` file change carries the changed paths, not the diffs, and a
+`codex` web search stays an activity line with no detail.
+
+**Subagents** (probed 2026-12-23 against each pinned CLI and a scripted mock upstream):
+
+| Harness | What it prints of a subagent | What the chat shows |
+|---|---|---|
+| `claude-code` 2.1.319 | The starting call (`Agent`), then whole `assistant` and `user` lines with `parent_tool_use_id` (no partial text), for subagents the turn itself started. Nothing of a subagent's own subagents. Parallel ones interleave, told apart by the parent. | The call, with the subagent's task, text and calls under it. Those lines become only `detail` events (`adapters/claude_code/subagent.rs`): never the answer, a step, usage or the turn's end. A nested `Agent` call shows with its task and result. |
+| `opencode` 1.19.6 | The `task` call once it has completed, with its input and output; nothing of the subagent's session. | The call's input and output. |
+| `goose` 1.59.2 | The `delegate` call, its result and a notice; nothing of the subagent's messages or calls. | The call's input and output. |
+| `codex` 0.167.0 | `collab_tool_call` items (`spawn_agent` with the prompt, `wait` with the final message); nothing from inside. Aurora maps none of these items, so there is no step for them. | Nothing. |
+| `pi` | Has no subagents. | — |
+
+**Thinking** (one `thinking` detail per finished block): `claude-code` (subagents included), `pi` and `codex`
+(a summary) send it; a redacted or signed-only block sends nothing; `goose` and `opencode` report none.
+
+Claude Code starts subagents in the background by default: the call returns at once and the run's `result`
+can come before they finish. The turn stays open until they are done (§Adapter `claude-code`, "A turn and
+its subagents"), so their lines arrive inside it.
+
+**Folders that hold other conversations** (all conversations of an agent share its home). When a call's input
+or output names a folder that is not this conversation's, the supervisor sends one line in place of the
+output: `[not shown: it can hold other conversations]`. The input is sent as it is. One function does it for
+every adapter (`detail::SharedFolders`). Those folders are:
+- `claude-code`'s `.claude/projects/<project>/<session>…` and `/tmp/claude-<uid>/<project>/<session>/…`,
+  unless the session is the current one. A glob, a variable, a missing session part or a `..` after it counts
+  as another session.
+- `.claude/history.jsonl`, `.codex/sessions`, `.codex/archived_sessions`, `.codex/shell_snapshots`,
+  `.codex/history.jsonl` and `.aurora/harness`, always.
+- `.aurora/inbox/<turn_id>/`, unless the turn is the current one or one of this conversation that this
+  supervisor delivered.
 
 ### Adapter `fake`
 

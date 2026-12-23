@@ -202,6 +202,16 @@ const fn r(m: &'static str, p: &'static str, g: G, so: bool) -> Row {
 /// Routes that are not checked against the principal matrix, with reasons.
 const EXEMPT: &[(&str, &str, &str)] = &[
     (
+        "GET",
+        "/v1/conversations/{id}/turns/{turn}/details",
+        "P6-DETAILS (C-1286, SEC-213): the readers of the transcript without the emergency reader (403), never an agent credential; the matrix is it/turn_details.rs",
+    ),
+    (
+        "GET",
+        "/v1/conversations/{id}/turns/{turn}/details/{detail_id}",
+        "P6-DETAILS: see the details list",
+    ),
+    (
         "POST",
         "/v1/workspaces/{ws}/emergency-access",
         "FIX-236 (C-1164, SEC-154): the break-glass open — a session of an active effective org owner only (an org admin, a member and a holder of own `can_own` there are 403/409, an API key 403 `session_required`); the whole ladder (409s, 422s, the rate class, the critical audit row, the notices) is it/emergency_access.rs",

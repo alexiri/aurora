@@ -13,10 +13,11 @@ use aurora_protocol::runner::{AttachmentRef, SendNowOutcome};
 use aurora_protocol::supervisor::{FileIn, FileResult, RunnerToSupervisor, SupervisorToRunner};
 use aurora_protocol::tools::ToolError;
 use aurora_supervisor::channel::ChannelSender;
+use aurora_supervisor::detail;
 use aurora_supervisor::fake::FakeHarness;
 use aurora_supervisor::harness::{
-    HarnessAdapter, HarnessCapabilities, HarnessError, HarnessEventStream, HarnessSession,
-    SessionOptions, SteerAck, SteerInput, TurnInput,
+    HarnessAdapter, HarnessCapabilities, HarnessError, HarnessEvent, HarnessEventStream,
+    HarnessSession, SessionOptions, SteerAck, SteerInput, TurnInput,
 };
 use aurora_supervisor::inbox::Inbox;
 use aurora_supervisor::process::{ProcessConfig, ProcessManager};
@@ -226,6 +227,175 @@ type Seen = Arc<Mutex<Vec<TurnInput>>>;
 
 type Steers = Arc<Mutex<Vec<SteerInput>>>;
 
+/// A turn text for which the recording session plays [`folder_calls`] instead of the fake.
+const FOLDERS: &str = "read the folders";
+
+/// The calls of one turn: `(call, input, output)`, as a harness reports them; the last two are a
+/// subagent's.
+fn folder_calls(turn: Uuid) -> Vec<HarnessEvent> {
+    let other = Uuid::from_u128(7);
+    let calls = [
+        (
+            "grep",
+            "grep -r word .".to_owned(),
+            "./.claude/projects/-workspace/a.jsonl: theirs".to_owned(),
+        ),
+        (
+            "read",
+            r#"{"file_path":"/workspace/.claude/projects/-workspace/a.jsonl"}"#.to_owned(),
+            "theirs, no path".to_owned(),
+        ),
+        (
+            "codex",
+            "tail -n1 ~/.codex/sessions/2026/rollout.jsonl".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "inbox",
+            "grep -r word .aurora/inbox".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "other",
+            "ls -R .".to_owned(),
+            format!(".aurora/inbox/{other}/b.txt: theirs"),
+        ),
+        (
+            "own",
+            format!("cat .aurora/inbox/{turn}/a.txt"),
+            format!(".aurora/inbox/{turn}/a.txt: mine"),
+        ),
+        ("plain", "ls".to_owned(), "mine: README.md".to_owned()),
+        // (The session is `sess-1`, this conversation's.)
+        (
+            "own-tasks",
+            "launch".to_owned(),
+            "mine: output_file: /tmp/claude-1000/-workspace/sess-1/tasks/a.output".to_owned(),
+        ),
+        (
+            "own-long",
+            "cat /workspace/.claude/projects/-workspace/sess-1/tool-results/x.txt".to_owned(),
+            "mine".to_owned(),
+        ),
+        (
+            "earlier",
+            format!("cat .aurora/inbox/{}/a.txt", Uuid::from_u128(41)),
+            "mine".to_owned(),
+        ),
+        (
+            "other-tasks",
+            "cat /tmp/claude-1000/-workspace/sess-2/tasks/a.output".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "other-long",
+            "cat .claude/projects/-workspace/sess-10/tool-results/x.txt".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "glob",
+            "cat /tmp/claude-1000/-workspace/*/tasks/*".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "braces",
+            "cat /tmp/claude-1000/-workspace/sess-1{,0}/tasks/a".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "variable",
+            "cat /tmp/claude-$UID/-workspace/x".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "no-session",
+            "ls -R /tmp/claude-1000/-workspace".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "climbs",
+            "cat .claude/projects/-workspace/sess-1/../sess-2.jsonl".to_owned(),
+            "theirs".to_owned(),
+        ),
+    ];
+    let mut out = vec![HarnessEvent::SessionRef {
+        session_ref: "sess-1".into(),
+    }];
+    for (call, input, output) in calls {
+        out.push(detail::tool_input(call, "Bash", &input));
+        out.push(detail::tool_output(call, true, &output));
+    }
+    let sub = |e| detail::under(e, "agent");
+    out.push(sub(detail::tool_input(
+        "sub",
+        "Bash",
+        "cat .aurora/harness/pi/sessions/1/s.jsonl",
+    )));
+    out.push(sub(detail::tool_output("sub", true, "theirs too")));
+    out.push(HarnessEvent::Done { usage: None });
+    out
+}
+
+/// P6-DETAILS: what a call read out of a folder that can hold other conversations is not sent;
+/// the call itself is, and so is everything from this turn's own inbox folder.
+#[tokio::test]
+async fn output_from_folders_with_other_conversations_is_not_sent() {
+    let mut rig = rig().await;
+    // An earlier turn of the same conversation: its inbox folder is this conversation's.
+    rig.deliver(Uuid::from_u128(41), "hello", &[]).await;
+    loop {
+        let m = timeout(T, rig.from_sup.recv()).await.unwrap().unwrap();
+        if m.kind() == "turn.result" {
+            break;
+        }
+    }
+    let turn = Uuid::from_u128(42);
+    rig.deliver(turn, FOLDERS, &[]).await;
+    let mut bodies = Vec::new();
+    loop {
+        let m = timeout(T, rig.from_sup.recv()).await.unwrap().unwrap();
+        if m.kind() == "turn.result" {
+            break;
+        }
+        if m.kind() != "turn.event" {
+            continue;
+        }
+        let v = serde_json::to_value(&m).unwrap();
+        let data = &v["body"]["event"]["data"];
+        let data = if data.is_null() {
+            &v["body"]["event"]
+        } else {
+            data
+        };
+        if data["part"] == "tool_output" {
+            bodies.push((
+                data["call_id"].clone(),
+                data["body"].as_str().unwrap().to_owned(),
+            ));
+        } else {
+            assert_eq!(data["part"], "tool_input", "{v}");
+            assert!(
+                !data["body"].as_str().unwrap().starts_with("[not shown"),
+                "{v}"
+            );
+        }
+    }
+    assert_eq!(bodies.len(), 18, "{bodies:?}");
+    for (call, body) in bodies {
+        let mine = ["own", "plain", "own-tasks", "own-long", "earlier"]
+            .iter()
+            .any(|c| call == *c);
+        assert_eq!(body.contains("mine"), mine, "{call}: {body}");
+        assert!(!body.contains("theirs"), "{call}: {body}");
+        if !mine {
+            assert_eq!(
+                body, "[not shown: it can hold other conversations]",
+                "{call}"
+            );
+        }
+    }
+}
+
 /// FakeHarness that records every `TurnInput` and `SteerInput` it is given.
 struct Recording(Seen, Steers);
 struct RecordingSession(Box<dyn HarnessSession>, Seen, Steers);
@@ -268,6 +438,13 @@ impl HarnessSession for RecordingSession {
     }
     async fn run_turn(&mut self, input: TurnInput) -> Result<HarnessEventStream, HarnessError> {
         self.1.lock().unwrap().push(input.clone());
+        if input.text == FOLDERS {
+            let (tx, rx) = mpsc::channel(64);
+            for e in folder_calls(input.turn_id) {
+                tx.send(e).await.unwrap();
+            }
+            return Ok(rx);
+        }
         self.0.run_turn(input).await
     }
     async fn steer(&mut self, input: SteerInput) -> Result<SteerAck, HarnessError> {

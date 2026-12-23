@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::adapters::skill_use;
+use crate::detail;
 use crate::harness::HarnessEvent;
 
 const SUMMARY_MAX: usize = 120;
@@ -144,7 +145,7 @@ impl StreamMapper {
             }
             Some("message_start") => self.message_start(&v, &mut out),
             Some("message_update") => self.message_update(&v, &mut out),
-            Some("message_end") => self.message_end(&v),
+            Some("message_end") => self.message_end(&v, &mut out),
             Some("tool_execution_start") => self.tool_start(&v, &mut out),
             Some("tool_execution_end") => self.tool_end(&v, &mut out),
             Some("auto_retry_start") => {
@@ -221,10 +222,25 @@ impl StreamMapper {
         }
     }
 
-    fn message_end(&mut self, v: &Value) {
+    fn message_end(&mut self, v: &Value, out: &mut Mapped) {
         let Some(m) = v.get("message") else { return };
         if m.get("role").and_then(Value::as_str) != Some("assistant") {
             return;
+        }
+        // The finished thinking blocks; a redacted or signed-only one says nothing.
+        for b in m
+            .get("content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if b.get("type").and_then(Value::as_str) == Some("thinking")
+                && b.get("redacted").and_then(Value::as_bool) != Some(true)
+                && let Some(t) = b.get("thinking").and_then(Value::as_str)
+                && !t.is_empty()
+            {
+                out.events.push(detail::thinking(None, t));
+            }
         }
         if m.get("stopReason").and_then(Value::as_str) == Some("error") {
             let e = m
@@ -270,6 +286,12 @@ impl StreamMapper {
             summary: tool_summary(name, v.get("args")),
             skill,
         });
+        let args = v.get("args").unwrap_or(&Value::Null);
+        out.events.push(detail::tool_input(
+            id,
+            name,
+            &detail::input_text(name, args),
+        ));
     }
 
     fn tool_end(&mut self, v: &Value, out: &mut Mapped) {
@@ -282,9 +304,15 @@ impl StreamMapper {
         };
         self.open_tools.remove(i);
         let text = text_of(v.pointer("/result/content"));
+        let ok = !v.get("isError").and_then(Value::as_bool).unwrap_or(false);
+        let whole = v
+            .pointer("/result/content")
+            .map(detail::content_text)
+            .unwrap_or_default();
+        out.events.push(detail::tool_output(id, ok, &whole));
         out.events.push(HarnessEvent::ToolFinished {
             call_id: id.to_owned(),
-            ok: !v.get("isError").and_then(Value::as_bool).unwrap_or(false),
+            ok,
             summary: (!text.is_empty()).then(|| trunc(text.trim_end(), SUMMARY_MAX)),
         });
     }
@@ -361,7 +389,11 @@ mod tests {
         let (mut ev, mut term) = (Vec::new(), None);
         for l in lines {
             let r = m.map_line(l);
-            ev.extend(r.events);
+            ev.extend(
+                r.events
+                    .into_iter()
+                    .filter(|e| !matches!(e, HarnessEvent::Detail(_))),
+            );
             term = term.or(r.terminal);
         }
         (ev, term)

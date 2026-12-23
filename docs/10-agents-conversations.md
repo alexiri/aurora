@@ -564,7 +564,7 @@ generically.
 | `thinking.delta`                                             | **no**  | `{ turn_id, delta }`                                                                |
 | `activity`                                                   | **no**  | `{ turn_id, line }` (sanitized `one_line(…, 120)`)                                  |
 | `text`                                                       | yes     | `{ turn_id, message_id, text, reply_to?, interim? }` — the answer, or (`interim: true`) text written before a later tool call (see rule below) |
-| `tool.started`                                               | yes     | `{ turn_id, call_id, name, summary }` (summary sanitized ≤200; never raw arguments) |
+| `tool.started`                                               | yes     | `{ turn_id, call_id, name, summary }` (summary sanitized ≤200; never raw arguments — the whole input is kept apart, §Details) |
 | `tool.finished`                                              | yes     | `{ turn_id, call_id, ok, summary? }`                                                |
 | `correction`                                                 | yes     | `{ turn_id, message_id, action: "retract"|"replace", text? }`                       |
 | `message.joined`                                             | yes     | `{ turn_id, followup_id }`                                                          |
@@ -650,6 +650,36 @@ its last tool call is written as durable `text` events (not interim) before the 
   same cleaned, clamped payload the turn carries **without** the untrusted-data wrapper or the
   owner's instructions (halved and marked `truncated` when the event would exceed its 64 KiB
   bound). The turn's `text` (what the agent receives, SEC-31) is unchanged.
+
+### Details (P6-DETAILS, D-605, C-1286, SEC-213)
+
+Beside the transcript, a turn keeps what its agent did in full, for the dashboard's chat only: each tool
+call's input and output, each finished block of thinking, and of a subagent what the harness prints of it (its task, text, thinking and calls, filed
+under the call that started it; `12` says which harness prints what). Details are a **separate stream and a
+separate table** (`turn_details`, `03 §6`).
+They never become transcript events, so `tool.started`, `tool.finished`, `text` and their 200-character
+summaries are what they were: chat platforms, trackers, email, peer reports, evals, the timeline,
+notifications, search and the agents' own tools never see a detail.
+
+The supervisor sends each part as a `detail` event (`16 §W5`): masked for credentials, then cut to at most
+64 KiB, keeping both ends. Under load a detail is dropped, never a normal event and never the turn. The API
+masks again, keeps at most 2,000 rows and 8 MiB of bodies per turn (`capped`), and publishes
+`details.changed { turn_id }`, at most once a second per turn, with no content. Readers are those of the
+transcript (`05`); organization owners with emergency access do not see details. A turn whose
+`conversation_search` or `conversation_read` returned something of another direct chat stores nothing from
+then on, and publishes no `thinking.delta` (`withheld`). The same holds for every later turn of that
+conversation, because the harness session keeps what it read. The output of a call that names a folder
+with other conversations' files is not sent at all (`12`). Redacting any event of a turn deletes all its
+details (`removed`); for a follow-up's event also those of the turn it was handed to or became. It also
+deletes the details of every turn that read this conversation: `conversation_search` and `conversation_read`
+record what they return anything of (`turn_reads`, `03`) before they read it. Each removal is audited with the
+number of other turns. Deleting the conversation and retention delete its turns' details, and those of the
+turns that read it. Export includes `details[]` for who may export, within the export limits; an emergency
+reader's export leaves them out.
+
+Known gaps: later turns of the same conversation that used the redacted words again keep their details. A note
+the agent saved itself, a thinking text or a subagent's final text that repeats what it read can carry another
+conversation's words into the details.
 
 ### The agent timeline (phase 5, P5-REFINE-9, D-415, C-1083, C-1084, SEC-143)
 
@@ -785,7 +815,8 @@ and `type` and structural ids (`turn_id`, `call_id`, `message_id`, `approval_id`
 redacted_at/redacted_by_user_id` are set. A redacted `turn.queued` also scrubs
 `turns.text` and any `turn_answer_buffers` of that turn; a redacted `attachment`
 event leaves the file (delete it with the attachment route, `RFE-015`). `POST
-/v1/turns/{id}/redact` redacts every event of a turn. Authorization: the person
+/v1/turns/{id}/redact` redacts every event of a turn. Redacting any event of a turn also
+deletes all of the turn's details (§Details), in the same transaction. Authorization: the person
 who authored the event's turn (`turns.speaker_user_id`), the direct user of a
 direct conversation, or `can_own` — always limited to conversations the caller
 can see. Redaction is audited (`transcript_event.redact`, security-critical:

@@ -10,6 +10,7 @@ import { AccessRequestCard } from "./access-request-card";
 import { AttachmentCard } from "./attachments";
 import { JumpToLatest } from "./jump-to-latest";
 import { MessageGroup, StreamingBubble } from "./message-group";
+import { TurnThinking } from "./tool-call-details";
 import { PEER_DECIDED_CODE, PEER_WAITING_CODE, PeerApprovalCard, PeerApprovalOutcome } from "./peer-approval-card";
 import { BackgroundActivityNotice, ContinueNotice, NoWakeupNotice, RedactedRow, SystemRow, TypingRow } from "./status-rows";
 import type { AgentIdent } from "./types";
@@ -279,6 +280,12 @@ export function TranscriptView({
             }
           }
         })}
+        {turn ? (
+          // In the agent's column, under its picture's width.
+          <div className="!mt-0 pl-10">
+            <TurnThinking key={turn} convId={convId} turnId={turn} version={state.details?.[turn]} live={state.thinking?.[turn]} />
+          </div>
+        ) : null}
         {deltas.map((d) => (
           <StreamingBubble key={d.messageId} text={d.text} agent={agent} />
         ))}

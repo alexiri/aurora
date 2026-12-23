@@ -20,6 +20,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::adapters::skill_use;
+use crate::detail;
 use crate::harness::HarnessEvent;
 
 const SUMMARY_MAX: usize = 120;
@@ -165,12 +166,18 @@ impl StreamMapper {
                         self.open.push(call.to_owned());
                         let name = platform_name(name);
                         let args = value.and_then(|v| v.get("arguments"));
+                        let input = detail::tool_input(
+                            call,
+                            &name,
+                            &detail::input_text(&name, args.unwrap_or(&Value::Null)),
+                        );
                         out.events.push(HarnessEvent::ToolStarted {
                             call_id: call.to_owned(),
                             summary: summary(&name, args),
                             skill: loaded_skill(&name, args),
                             name,
                         });
+                        out.events.push(input);
                     }
                 }
                 Some("toolResponse") => {
@@ -201,6 +208,11 @@ impl StreamMapper {
                                 .map(str::to_owned)
                         })
                         .unwrap_or_default();
+                    let whole = r
+                        .and_then(|r| r.pointer("/value/content"))
+                        .map(detail::content_text)
+                        .unwrap_or_else(|| text.clone());
+                    out.events.push(detail::tool_output(call, ok, &whole));
                     out.events.push(HarnessEvent::ToolFinished {
                         call_id: call.to_owned(),
                         ok,
@@ -298,7 +310,11 @@ mod tests {
         let (mut ev, mut term) = (Vec::new(), None);
         for l in lines {
             let r = m.map_line(l);
-            ev.extend(r.events);
+            ev.extend(
+                r.events
+                    .into_iter()
+                    .filter(|e| !matches!(e, HarnessEvent::Detail(_))),
+            );
             term = term.or(r.terminal);
         }
         (ev, term)

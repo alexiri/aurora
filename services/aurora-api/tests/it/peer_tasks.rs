@@ -1515,7 +1515,7 @@ impl Duo {
                 },
             ),
         };
-        reports::apply(&self.rig.h.state, tx, w.replica, &facts, &r)
+        reports::apply(&self.rig.h.state, tx, w.replica, &facts, &r, &mut None)
             .await
             .unwrap()
             .expect("the watch report is handled")
@@ -1776,7 +1776,7 @@ async fn the_watch_firing_resumes_the_task_and_returns_it_to_open() {
         ),
     };
     let mut tx = d.rig.h.pool().begin().await.unwrap();
-    reports::apply(&d.rig.h.state, &mut tx, w.replica, &facts, &r)
+    reports::apply(&d.rig.h.state, &mut tx, w.replica, &facts, &r, &mut None)
         .await
         .unwrap()
         .expect("the watch report is handled");

@@ -1114,6 +1114,9 @@ The gateway role gets nothing on these tables. (`created_at` is implicit, 03 §C
 | promoted_at | timestamptz null | follow-ups |
 | boot_id | uuid null | boot that ran it |
 | last_event_n | int not null default 0 | highest applied supervisor event number (`16 §W5` idempotency) |
+| details_withheld_at | timestamptz null | (P6-DETAILS, C-1286) the turn read a private chat from elsewhere: nothing more is stored in `turn_details` for it or for any later turn of its conversation |
+| details_removed_at | timestamptz null | (P6-DETAILS) a redaction removed the turn's details |
+| details_capped_at | timestamptz null | (P6-DETAILS) the turn reached its limit for details |
 | partial unique | (conversation_id) WHERE role=`turn` AND status IN (`queued`,`dispatched`,`running`) | one active turn per conversation |
 | index | (agent_id, created_at desc, id desc) WHERE role=`turn` | (phase 5, P5-REFINE-9, C-1083) the agent timeline's turn source; migration `20261201000267`, which also adds `(agent_id, created_at desc, id desc)` on `approvals`, `action_approvals` and `agent_access_requests`, `(from_agent_id, …)` and `(to_agent_id, …)` on `peer_tasks`, and on `request_log` `(turn_id) WHERE turn_id IS NOT NULL` and `(agent_id, ts desc) WHERE turn_id IS NULL` |
 | trace_context | text null CHECK (trace_context ~ `'^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'`) | (phase 5, FIX-146, D-232, C-732) the W3C `traceparent` of the span that inserted the turn (`repo/turns.rs`; NULL when there is no valid one). Written only by the API at insert and never updated; never taken from a sandbox or supervisor (SEC-88). Read by the runner plane (work items carry it, `16 §W5`), the API's supervisor-report and channel-event handling, and copied onto the turn's context credential at mint (`gateway_credentials.trace_context`) for the gateway, so their spans are children of the turn's context. A follow-up promoted to a turn keeps the follow-up's value. Migration `20261201000150_turn_trace_context.sql` |
@@ -1133,6 +1136,38 @@ one is still counted and a redelivery counts nothing twice.
 |---|---|---|
 | turn_id | uuid pk FK→turns (cascade) | |
 | msgs | jsonb not null default `[]` | answer-rule buffer `[{id,text,reply_to?}]` (text after the turn's last tool call, `10 §Transcript events`); written with each `turn.events` batch, deleted when `turn.result` emits the durable `text` events; spec fix FUP-M4.1 |
+
+### `turn_reads`
+(P6-DETAILS, SEC-213, migration `20261201000320`) Which conversations `conversation_read` and
+`conversation_search` returned something of, per turn, written before their words are read. A redaction or a
+deletion of a conversation removes the details of the turns that read it.
+
+| Column | Type | Notes |
+|---|---|---|
+| turn_id | uuid not null FK→turns (cascade) | pk part |
+| conversation_id | uuid not null FK→conversations (cascade) | pk part; the conversation read |
+| index | (conversation_id) | |
+| primary key | (turn_id, conversation_id) | |
+
+### `turn_details`
+(P6-DETAILS, C-1286, D-605, migration `20261201000320`) The full parts of a turn (`10 §Details`), never
+transcript events. Deleted with the turn or conversation, and all of a turn's rows when any of its events is
+redacted.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid pk | |
+| conversation_id | uuid not null FK→conversations (cascade) | |
+| turn_id | uuid not null FK→turns (cascade) | unique `(turn_id, n)`; index `(conversation_id, turn_id, n)` |
+| n | bigint not null | the event's number in the turn (`16 §W5`): the order |
+| part | text not null | `tool_input`, `tool_output`, `thinking`, and of a subagent `text`, `prompt` |
+| call_id | text null | the tool call |
+| parent_call_id | text null | the call that started the subagent this belongs to |
+| name | text null | the tool |
+| ok | boolean null | a finished call |
+| body | text not null | plain text, credentials masked, at most 64 KiB as JSON |
+| cut | bigint null | bytes left out of the body |
+| at | timestamptz not null default now() | |
 
 ### `transcript_events`
 | Column | Type | Notes |

@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Value, json};
 
+use crate::detail::DetailPart;
 use crate::harness::HarnessEvent;
 
 /// The bounds of what is held back before the echo. A real run echoes first, so the hold is only
@@ -225,18 +226,19 @@ impl TurnState {
             Some(Signal::Replayed { .. }) | None => {}
         }
         for e in events {
-            if matches!(
+            let opens = matches!(
                 e,
                 HarnessEvent::TextDelta { .. }
                     | HarnessEvent::ThinkingDelta { .. }
                     | HarnessEvent::ToolStarted { .. }
                     | HarnessEvent::ToolFinished { .. }
-            ) {
-                self.run_open = true;
-                if !self.echoed && !self.answered {
-                    self.hold(e);
-                    continue;
-                }
+            );
+            self.run_open |= opens;
+            // A detail is held with what it belongs to, but opens no run: a subagent's lines
+            // are only details, and they change nothing about when the turn ends.
+            if (opens || matches!(e, HarnessEvent::Detail(_))) && !self.echoed && !self.answered {
+                self.hold(e);
+                continue;
             }
             step.events.push(e);
         }
@@ -288,8 +290,24 @@ impl TurnState {
                 delta.len()
             }
             HarnessEvent::ToolStarted { summary, .. } => summary.len(),
+            HarnessEvent::Detail(d) => d.body.len(),
             _ => 0,
         };
+        // Details give way, newest first: they never cost the hold another event.
+        if !matches!(e, HarnessEvent::Detail(_)) {
+            while self.held.len() >= HELD_EVENTS || self.held_bytes + size > HELD_BYTES {
+                let Some(i) = self
+                    .held
+                    .iter()
+                    .rposition(|h| matches!(h, HarnessEvent::Detail(_)))
+                else {
+                    break;
+                };
+                if let HarnessEvent::Detail(d) = self.held.remove(i) {
+                    self.held_bytes -= d.body.len();
+                }
+            }
+        }
         // The end of a step that is held is always taken: a step is shown whole or not at all.
         let ends_a_held_step = matches!(&e, HarnessEvent::ToolFinished { call_id, .. }
             if self.held.iter().any(|h| matches!(h, HarnessEvent::ToolStarted { call_id: c, .. } if c == call_id)));
@@ -307,8 +325,31 @@ impl TurnState {
     fn release(&mut self, out: &mut Vec<HarnessEvent>) {
         let echoed = self.echoed;
         let mut started = HashSet::new();
+        // The calls of the subagents whose lines are kept: a nested one's lines name these.
+        let mut nested = HashSet::new();
         for e in std::mem::take(&mut self.held) {
             match &e {
+                // Filed under its call, but it is that run's words; the call's input has them.
+                HarnessEvent::Detail(d) if echoed && d.part == DetailPart::Prompt => continue,
+                HarnessEvent::Detail(d) => match &d.parent_call_id {
+                    Some(parent) => {
+                        if !started.contains(parent) && !nested.contains(parent) {
+                            continue;
+                        }
+                        nested.extend(d.call_id.clone());
+                    }
+                    None => {
+                        let kept = match d.part {
+                            DetailPart::ToolInput | DetailPart::ToolOutput => {
+                                d.call_id.as_ref().is_some_and(|c| started.contains(c))
+                            }
+                            DetailPart::Text | DetailPart::Prompt | DetailPart::Thinking => !echoed,
+                        };
+                        if !kept {
+                            continue;
+                        }
+                    }
+                },
                 HarnessEvent::TextDelta { .. } | HarnessEvent::ThinkingDelta { .. } if echoed => {
                     continue;
                 }
@@ -369,6 +410,7 @@ fn add_counts(total: &mut Value, more: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detail;
 
     fn text(delta: &str) -> HarnessEvent {
         HarnessEvent::TextDelta {
@@ -398,6 +440,80 @@ mod tests {
     fn echo(t: &mut TurnState) -> Vec<HarnessEvent> {
         let own = Signal::Replayed { uuid: "own".into() };
         t.apply(Vec::new(), Some(own), None, false).events
+    }
+
+    /// A detail follows what it belongs to: an earlier run's words are dropped, a call's input
+    /// and output stay with its step, and a subagent's lines stay with the call that started it.
+    #[test]
+    fn claude_code_what_is_held_of_details_follows_its_step() {
+        let input = |id: &str| detail::tool_input(id, "Bash", "x");
+        let output = |id: &str| detail::tool_output(id, true, "y");
+        let words = |parent: &str| detail::under(detail::text(parent, "s", "w"), parent);
+        let inside = |parent: &str, e: HarnessEvent| detail::under(e, parent);
+        let mut t = TurnState::new("own".into());
+        let held = vec![
+            detail::thinking(None, "earlier thought"),
+            // The end of a step whose start was never read here.
+            output("gone"),
+            finished("gone"),
+            words("gone"),
+            inside("gone", input("g1")),
+            words("g1"),
+            started("a"),
+            input("a"),
+            detail::prompt("a", "earlier task"),
+            words("a"),
+            inside("a", input("b")),
+            // A nested call: its own lines are two calls down from a kept step.
+            words("b"),
+            inside("a", output("b")),
+            output("a"),
+            finished("a"),
+        ];
+        assert!(t.apply(held, None, None, false).events.is_empty());
+        assert_eq!(
+            echo(&mut t),
+            [
+                started("a"),
+                input("a"),
+                words("a"),
+                inside("a", input("b")),
+                words("b"),
+                inside("a", output("b")),
+                output("a"),
+                finished("a"),
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_code_details_give_way_and_push_nothing_else_out_of_the_hold() {
+        let big = |n: usize| detail::thinking(None, &"x ".repeat(n / 2));
+        // Count: a hold full of details still takes every step.
+        let mut t = TurnState::new("own".into());
+        for i in 0..HELD_EVENTS * 2 {
+            let id = i.to_string();
+            t.apply(
+                vec![detail::tool_input(&id, "Bash", "x")],
+                None,
+                None,
+                false,
+            );
+        }
+        assert_eq!(t.held.len(), HELD_EVENTS);
+        t.apply(vec![started("a"), text("t")], None, None, false);
+        assert_eq!(t.held.len(), HELD_EVENTS);
+        assert!(t.held.contains(&started("a")) && t.held.contains(&text("t")));
+        // Bytes: details are counted, and go when a normal event needs the room.
+        let mut t = TurnState::new("own".into());
+        for _ in 0..64 {
+            t.apply(vec![big(60 * 1024)], None, None, false);
+        }
+        assert!(t.held_bytes <= HELD_BYTES, "{}", t.held_bytes);
+        assert!(t.held.len() < 64);
+        let long = text(&"y".repeat(HELD_BYTES));
+        t.apply(vec![long.clone()], None, None, false);
+        assert_eq!(t.held, [long]);
     }
 
     #[test]

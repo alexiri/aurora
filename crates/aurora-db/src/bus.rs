@@ -204,6 +204,8 @@ pub enum DeltaKind {
     Activity,
     /// (phase 2, RFE-010) `data` is the seq of a transcript event whose payload was redacted.
     Redacted,
+    /// (C-1286) A turn's details changed; `data` is unused.
+    Details,
 }
 
 impl DeltaKind {
@@ -214,6 +216,7 @@ impl DeltaKind {
             DeltaKind::Thinking => "thinking.delta",
             DeltaKind::Activity => "activity",
             DeltaKind::Redacted => "event.redacted",
+            DeltaKind::Details => "details.changed",
         }
     }
 
@@ -223,6 +226,7 @@ impl DeltaKind {
             "thinking.delta" => Some(DeltaKind::Thinking),
             "activity" => Some(DeltaKind::Activity),
             "event.redacted" => Some(DeltaKind::Redacted),
+            "details.changed" => Some(DeltaKind::Details),
             _ => None,
         }
     }

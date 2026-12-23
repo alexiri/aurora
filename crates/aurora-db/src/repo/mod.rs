@@ -93,6 +93,7 @@ pub mod timeline;
 pub mod tool_calls;
 pub mod tool_identity;
 pub mod transcript;
+pub mod turn_details;
 pub mod turns;
 pub mod usage;
 pub mod user_links;

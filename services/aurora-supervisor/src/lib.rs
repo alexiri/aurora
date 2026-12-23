@@ -10,6 +10,7 @@ pub mod adapters;
 pub mod agent_cli;
 pub mod boot;
 pub mod channel;
+pub mod detail;
 pub mod exec;
 pub mod fake;
 pub mod harness;

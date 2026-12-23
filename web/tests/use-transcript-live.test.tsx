@@ -1,4 +1,6 @@
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setRateNotice, type RateNotice } from "@/lib/api/rate-limit";
@@ -125,5 +127,29 @@ describe("useTranscript refused stream", () => {
     act(() => FakeES.last.disconnect(2));
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/auth/login?next=%2Fo%2Facme%2Fw%2Fmain%2Fchat"));
     expect(getNotice()).toBeNull();
+  });
+});
+
+// (C-1286, SEC-213) A redaction removes a turn's stored details: what this view has loaded of them goes too.
+describe("useTranscript redaction", () => {
+  it("drops the loaded details and bodies and reads the list again", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const list = vi.fn(async () => ({ items: [] }));
+    client.setQueryData(["turn-detail", "d1"], { body: "the secret" });
+    client.setQueryData(["turn-details", "c2", "t9"], { items: [] });
+    const { result } = renderHook(
+      () => {
+        useQuery({ queryKey: ["turn-details", "c1", "t1", "", "0"], queryFn: list });
+        return useTranscript("c1");
+      },
+      { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    act(() => FakeES.last.named("event.redacted", { seq: 2, type: "event.redacted", ts: "2026-11-09T10:00:00Z", payload: { seq: 1 } }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(client.getQueryData(["turn-detail", "d1"])).toBeUndefined();
+    // Another conversation's lists are left alone.
+    expect(client.getQueryData(["turn-details", "c2", "t9"])).toEqual({ items: [] });
   });
 });

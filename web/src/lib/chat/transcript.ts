@@ -15,8 +15,18 @@ export interface TranscriptState {
   deltas: Record<string, Delta>;
   /** Latest activity line per turn. */
   activity: Record<string, string>;
+  /** (C-1286) How often `details.changed` came for a turn: an open view re-reads its details. */
+  details?: Record<string, number>;
+  /** (P6-DETAILS) The thinking of a running turn, block by block, from `thinking.delta`: shown until the stored detail covers it. */
+  thinking?: Record<string, ThinkingBlock[]>;
   /** Attachments whose bytes are gone (C-196), by id: rendered as an "expired" chip, never a link. Optional so older fixtures stay valid. */
   purged?: Record<string, PurgeReason>;
+}
+
+export interface ThinkingBlock {
+  text: string;
+  /** Something else came after it: the next delta starts a new block. */
+  done: boolean;
 }
 
 export type PurgeReason = "retention" | "deleted";
@@ -32,6 +42,7 @@ export function applyEvent(state: TranscriptState, ev: TranscriptEvent): Transcr
     if (ev.type === "text.delta") {
       const messageId = str(p.message_id);
       if (!messageId) return state;
+      state = closeThinking(state, str(p.turn_id));
       const prev = state.deltas[messageId];
       return {
         ...state,
@@ -41,7 +52,18 @@ export function applyEvent(state: TranscriptState, ev: TranscriptEvent): Transcr
     if (ev.type === "activity") {
       return { ...state, activity: { ...state.activity, [str(p.turn_id)]: str(p.line) } };
     }
-    return state; // thinking.delta and unknown ephemerals are not rendered
+    if (ev.type === "details.changed") {
+      const turnId = str(p.turn_id);
+      return { ...state, details: { ...state.details, [turnId]: (state.details?.[turnId] ?? 0) + 1 } };
+    }
+    if (ev.type === "thinking.delta") {
+      const turnId = str(p.turn_id);
+      const blocks = state.thinking?.[turnId] ?? [];
+      const open = blocks.length > 0 && !blocks[blocks.length - 1].done ? blocks[blocks.length - 1] : null;
+      const next = { text: (open?.text ?? "") + str(p.delta), done: false };
+      return { ...state, thinking: { ...state.thinking, [turnId]: [...(open ? blocks.slice(0, -1) : blocks), next] } };
+    }
+    return state; // unknown ephemerals are not rendered
   }
   // A redacted event keeps its seq; a refreshed copy replaces the stale one (RFE-010).
   if (state.events.some((e) => e.seq === ev.seq)) {
@@ -64,7 +86,22 @@ export function applyEvent(state: TranscriptState, ev: TranscriptEvent): Transcr
     delete a[turnId];
     activity = a;
   }
-  return { ...state, events, lastSeq: Math.max(state.lastSeq, ev.seq), deltas, activity };
+  const next = { ...state, events, lastSeq: Math.max(state.lastSeq, ev.seq), deltas, activity };
+  if (ev.type === "text" || ev.type === "tool.started") return closeThinking(next, str(p.turn_id));
+  if (ev.type === "turn.finished" && next.thinking?.[str(p.turn_id)]) {
+    const thinking = { ...next.thinking };
+    delete thinking[str(p.turn_id)];
+    return { ...next, thinking };
+  }
+  return next;
+}
+
+/** The turn's last block of thinking is over. */
+function closeThinking(state: TranscriptState, turnId: string): TranscriptState {
+  const blocks = state.thinking?.[turnId];
+  const last = blocks?.[blocks.length - 1];
+  if (!blocks || !last || last.done) return state;
+  return { ...state, thinking: { ...state.thinking, [turnId]: [...blocks.slice(0, -1), { ...last, done: true }] } };
 }
 
 export function applyEvents(state: TranscriptState, evs: TranscriptEvent[]): TranscriptState {
@@ -93,7 +130,7 @@ export async function loadHistory(
 }
 
 export const STREAM_EVENT_TYPES = [
-  "turn.queued", "turn.started", "text.delta", "thinking.delta", "activity", "text",
+  "turn.queued", "turn.started", "text.delta", "thinking.delta", "activity", "details.changed", "text",
   "tool.started", "tool.finished", "correction", "message.joined", "message.sent_now",
   "followup.steer_requested", "followup.steer_failed", "followup.edited", "followup.cancelled", "turn.send_now_failed",
   "approval.pending", "approval.decided", "approval.expired",

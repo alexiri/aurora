@@ -226,6 +226,8 @@ async fn apply(
             ));
         }
     }
+    // (C-1286) The turn whose details this report wrote: its readers are told after the commit.
+    let mut details_of = None;
     let out = match &r.body {
         ReportBody::SandboxStatus(st) => {
             let upd = sandboxes::StatusUpdate {
@@ -341,7 +343,14 @@ async fn apply(
             }
             match facts {
                 Some(f) => tracing::Instrument::instrument(
-                    crate::domains::hosted::reports::apply(s, &mut tx, replica, &f, r),
+                    crate::domains::hosted::reports::apply(
+                        s,
+                        &mut tx,
+                        replica,
+                        &f,
+                        r,
+                        &mut details_of,
+                    ),
                     span,
                 )
                 .await?
@@ -351,6 +360,10 @@ async fn apply(
         }
     };
     tx.commit().await.map_err(DbError::from)?;
+    if let Some((conversation, turn)) = details_of {
+        s.conversation_bus
+            .details_changed(&s.pool, conversation, turn);
+    }
     Ok(out)
 }
 

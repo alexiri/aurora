@@ -17,6 +17,8 @@
 //! over [`PtyEnds`] with the same epoch semantics — a change ends every PTY too.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use aurora_protocol::common::{Empty, SecretString, Validate};
@@ -68,7 +70,28 @@ impl ChannelConfig {
 
 /// Cloneable handle for sending messages to the runner (sequenced by the channel task).
 #[derive(Clone)]
-pub struct ChannelSender(mpsc::Sender<SupervisorToRunner>);
+pub struct ChannelSender(mpsc::Sender<SupervisorToRunner>, Arc<AtomicUsize>);
+
+/// (C-1286) The most bytes of `detail` events queued or not yet acknowledged: under the
+/// [`MAX_UNACKED_BYTES`] the channel stops at, so details never hold back the other events.
+pub const DETAIL_IN_FLIGHT_MAX: usize = MAX_UNACKED_BYTES / 2;
+/// Places of the queue a `detail` event leaves for the other events.
+const DETAIL_QUEUE_RESERVE: usize = 64;
+
+/// The bytes `msg` counts against [`DETAIL_IN_FLIGHT_MAX`]; 0 when it is not a detail.
+fn detail_weight(msg: &SupervisorToRunner) -> usize {
+    match msg {
+        SupervisorToRunner::TurnEvent(t) if t.event.kind.as_str() == "detail" => {
+            t.event
+                .data
+                .get("body")
+                .and_then(serde_json::Value::as_str)
+                .map_or(0, str::len)
+                + 512
+        }
+        _ => 0,
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("channel closed")]
@@ -81,7 +104,26 @@ impl ChannelSender {
 
     /// For tests/wiring that do not need the network task.
     pub fn from_mpsc(tx: mpsc::Sender<SupervisorToRunner>) -> Self {
-        Self(tx)
+        Self(tx, Arc::default())
+    }
+
+    /// (C-1286) Queues a `detail` event only when there is room: `false` = dropped, and nothing
+    /// ever waits for it. Details keep [`DETAIL_QUEUE_RESERVE`] places of the queue and half of
+    /// the unacknowledged bytes free for the other events.
+    pub fn try_send_detail(&self, msg: SupervisorToRunner) -> bool {
+        let weight = detail_weight(&msg);
+        let reserve = DETAIL_QUEUE_RESERVE.min(self.0.max_capacity() / 4);
+        if self.0.capacity() <= reserve
+            || self.1.load(Ordering::SeqCst) + weight > DETAIL_IN_FLIGHT_MAX
+        {
+            return false;
+        }
+        self.1.fetch_add(weight, Ordering::SeqCst);
+        if self.0.try_send(msg).is_err() {
+            self.1.fetch_sub(weight, Ordering::SeqCst);
+            return false;
+        }
+        true
     }
 }
 
@@ -117,6 +159,7 @@ pub fn spawn(cfg: ChannelConfig) -> Channel {
     let (pty_in_tx, pty_in_rx) = mpsc::unbounded_channel();
     let (epoch_tx, epoch_rx) = watch::channel(0u64);
     let (pty_epoch_tx, pty_epoch_rx) = watch::channel(0u64);
+    let detail_in_flight = Arc::new(AtomicUsize::new(0));
     let task = tokio::spawn(run(
         cfg,
         out_rx,
@@ -127,9 +170,10 @@ pub fn spawn(cfg: ChannelConfig) -> Channel {
         pty_out_rx,
         pty_in_tx,
         pty_epoch_tx,
+        Arc::clone(&detail_in_flight),
     ));
     Channel {
-        sender: ChannelSender(out_tx),
+        sender: ChannelSender(out_tx, detail_in_flight),
         inbound: in_rx,
         task,
         streams: StreamEnds {
@@ -208,7 +252,10 @@ pub enum PtyIn {
 struct State {
     session: Option<SessionProof>,
     next_seq: u64,
-    unacked: VecDeque<(u64, String)>,
+    /// `(seq, frame, detail weight)`.
+    unacked: VecDeque<(u64, String, usize)>,
+    /// (C-1286) Weight of the details queued or unacknowledged, shared with [`ChannelSender`].
+    detail_in_flight: Arc<AtomicUsize>,
     unacked_bytes: usize,
     /// Highest runner seq applied.
     last_recv: u64,
@@ -218,11 +265,12 @@ struct State {
 
 impl State {
     fn on_ack(&mut self, ack: u64) {
-        while let Some((seq, s)) = self.unacked.front() {
+        while let Some((seq, s, detail)) = self.unacked.front() {
             if *seq > ack {
                 break;
             }
             self.unacked_bytes -= s.len();
+            self.detail_in_flight.fetch_sub(*detail, Ordering::SeqCst);
             self.unacked.pop_front();
         }
     }
@@ -246,9 +294,11 @@ async fn run(
     mut pty_rx: mpsc::Receiver<StreamOut>,
     pty_tx: mpsc::UnboundedSender<PtyIn>,
     pty_epoch_tx: watch::Sender<u64>,
+    detail_in_flight: Arc<AtomicUsize>,
 ) -> Result<(), ChannelError> {
     let mut st = State {
         next_seq: 1,
+        detail_in_flight,
         ..State::default()
     };
     let mut delay = cfg.backoff_initial;
@@ -365,7 +415,7 @@ async fn connection(
     st.session = Some(welcome.session);
     st.on_ack(welcome.resume_from);
     // Replay everything the runner has not acked.
-    for (_, s) in &st.unacked {
+    for (_, s, _) in &st.unacked {
         if ws.send(Message::text(s.clone())).await.is_err() {
             return Outcome::Reconnect { was_welcomed: true };
         }
@@ -514,11 +564,15 @@ async fn connection(
                     return Outcome::Done;
                 };
                 let seq = st.next_seq;
-                let Some(text) = encode(st, seq, msg) else { continue };
+                let detail = detail_weight(&msg);
+                let Some(text) = encode(st, seq, msg) else {
+                    st.detail_in_flight.fetch_sub(detail, Ordering::SeqCst);
+                    continue;
+                };
                 st.next_seq += 1;
                 st.ack_sent = st.last_recv;
                 st.unacked_bytes += text.len();
-                st.unacked.push_back((seq, text.clone()));
+                st.unacked.push_back((seq, text.clone(), detail));
                 if ws.send(Message::text(text)).await.is_err() { return reconnect(); }
             }
             out = stream_rx.recv() => {
@@ -653,4 +707,44 @@ pub fn encode_stream_frame(msg: SupervisorToRunner) -> Option<String> {
 /// frame encoder as [`encode_stream_frame`] — the kinds route by name on the receiving side.
 pub fn encode_pty_frame(msg: SupervisorToRunner) -> Option<String> {
     encode_stream_frame(msg)
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+    use aurora_protocol::runner::{Code, HarnessEventWire, TurnEvent};
+
+    fn event(kind: &str, body: usize) -> SupervisorToRunner {
+        SupervisorToRunner::TurnEvent(TurnEvent {
+            turn_id: uuid::Uuid::nil(),
+            n: 1,
+            event: HarnessEventWire {
+                kind: Code::new(kind).unwrap_or_else(|_| unreachable!()),
+                data: serde_json::Map::from_iter([(
+                    "body".to_owned(),
+                    serde_json::Value::String("x".repeat(body)),
+                )]),
+            },
+        })
+    }
+
+    /// (C-1286) A detail never waits and never takes the room of another event.
+    #[tokio::test]
+    async fn details_are_dropped_when_the_queue_or_their_bytes_are_full() {
+        let (tx, mut rx) = mpsc::channel(16);
+        let out = ChannelSender::from_mpsc(tx);
+        let mut taken = 0;
+        while out.try_send_detail(event("detail", 1)) {
+            taken += 1;
+        }
+        assert_eq!(taken, 12, "a quarter of the queue stays free");
+        assert!(out.send(event("tool.started", 1)).await.is_ok());
+        while rx.try_recv().is_ok() {}
+        // What was queued still counts until the channel task sends and the runner acknowledges.
+        let big = DETAIL_IN_FLIGHT_MAX / 4;
+        assert!(out.try_send_detail(event("detail", big)));
+        assert!(out.try_send_detail(event("detail", big)));
+        assert!(out.try_send_detail(event("detail", big)));
+        assert!(!out.try_send_detail(event("detail", big)));
+    }
 }

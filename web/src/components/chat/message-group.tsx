@@ -16,7 +16,7 @@ import { useWorkspace } from "@/lib/api/queries";
 import { isEmergencyReader } from "@/lib/emergency";
 import { newIdempotencyKey } from "@/lib/chat/idempotency";
 import { clockTime, type Block, type Row, type ToolCall } from "@/lib/chat/layout";
-import { MODEL_CONNECTION_CODE, type TranscriptState } from "@/lib/chat/transcript";
+import { activeTurnId, MODEL_CONNECTION_CODE, type TranscriptState } from "@/lib/chat/transcript";
 import { cn } from "@/lib/utils";
 
 import { ActionApprovalNote, ApprovalCard } from "./approval-card";
@@ -27,6 +27,7 @@ import { MemoryCard } from "./memory-card";
 import { QuoteStrip, quoteOf } from "./quote-strip";
 import { ErrorBlock, RestartComputer, RetryStart, isRetryableCode } from "./status-rows";
 import { ToolCallGroup } from "./tool-call-group";
+import { TurnThinking } from "./tool-call-details";
 import type { AgentIdent } from "./types";
 
 const s = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -321,6 +322,17 @@ function FileMessage({
   );
 }
 
+/**
+ * (P6-DETAILS) The turn whose answer this is, once it ended: its last text that is not an interim one. The
+ * thinking behind it shows above it.
+ */
+function finalAnswerOf(ev: TranscriptEvent, state: TranscriptState): string | null {
+  const turnId = s(ev.payload.turn_id);
+  if (ev.type !== "text" || ev.payload.interim === true || !turnId || activeTurnId(state) === turnId) return null;
+  const last = state.events.findLast((e) => e.type === "text" && e.payload.interim !== true && e.payload.turn_id === turnId);
+  return last?.seq === ev.seq ? turnId : null;
+}
+
 function BlockView({
   block,
   state,
@@ -347,10 +359,28 @@ function BlockView({
   const agentId = agent?.id;
   const frozen = agent?.frozen;
   switch (block.kind) {
-    case "bubble":
-      return <Bubble ev={block.ev} state={state} convId={convId} side={side} author={author} />;
+    case "bubble": {
+      const bubble = <Bubble ev={block.ev} state={state} convId={convId} side={side} author={author} />;
+      const turnId = finalAnswerOf(block.ev, state);
+      return turnId ? (
+        <>
+          <TurnThinking convId={convId} turnId={turnId} version={state.details?.[turnId]} />
+          {bubble}
+        </>
+      ) : (
+        bubble
+      );
+    }
     case "tools":
-      return <ToolCallGroup calls={block.calls} running={block.running} />;
+      return (
+        <ToolCallGroup
+          calls={block.calls}
+          running={block.running}
+          convId={convId}
+          turnId={block.turnId}
+          version={state.details?.[block.turnId]}
+        />
+      );
     case "after_turn":
       return <AfterTurnFold texts={block.texts} calls={block.calls} />;
     case "memory":

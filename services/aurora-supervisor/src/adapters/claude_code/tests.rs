@@ -566,7 +566,8 @@ async fn background_work_after_the_turn_ends_reaches_nobody() {
     let adapter = ClaudeCodeAdapter::with_launcher(Arc::new(mock));
     let mut s = adapter.start_session(opts(None)).await.unwrap();
 
-    let events = collect(s.run_turn(turn("run the e2e suite")).await.unwrap()).await;
+    let mut events = collect(s.run_turn(turn("run the e2e suite")).await.unwrap()).await;
+    events.retain(|e| !matches!(e, HarnessEvent::Detail(_)));
     assert_eq!(events.len(), 3, "{events:?}");
     assert!(
         matches!(&events[0], HarnessEvent::ToolStarted { name, summary, .. }
@@ -793,6 +794,39 @@ async fn claude_code_turn_holds_for_its_subagents_and_the_next_turn_gets_only_it
         let ev = collect(s.run_turn(turn("hi")).await.unwrap()).await;
         assert_eq!(texts(&ev).concat(), "Hello there!", "{name}: {ev:?}");
         assert_eq!(ev.iter().filter(|e| e.is_terminal()).count(), 1);
+    }
+}
+
+/// P6-DETAILS: what the subagents do after the person's run has its `result` is still in the
+/// turn, each line under the call that started its subagent.
+#[tokio::test]
+async fn claude_code_a_subagents_lines_after_the_first_result_are_stored_under_their_call() {
+    for (name, recording) in [("end after", END_AFTER), ("end first", END_FIRST)] {
+        let mut s = session(Chunks {
+            chunks: vec![lines(recording)],
+            dies: false,
+        })
+        .await;
+        let ev = collect(s.run_turn(turn("run the two agents")).await.unwrap()).await;
+        for (call, own, last) in [
+            ("toolu_m1", "toolu_a1", "A done"),
+            ("toolu_m2", "toolu_b1", "B done"),
+        ] {
+            let filed: Vec<_> = ev
+                .iter()
+                .filter_map(|e| match e {
+                    HarnessEvent::Detail(d) if d.parent_call_id.as_deref() == Some(call) => Some(d),
+                    _ => None,
+                })
+                .collect();
+            let calls: Vec<_> = filed.iter().filter_map(|d| d.call_id.as_deref()).collect();
+            assert_eq!(calls, [own, own], "{name}: input and output");
+            assert_eq!(
+                filed.iter().filter(|d| d.body == last).count(),
+                1,
+                "{name}: {filed:?}"
+            );
+        }
     }
 }
 
