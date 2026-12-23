@@ -5071,6 +5071,15 @@ not know a key refuses the package (`min_core`).
   change the type and applies the italics only). A failed turn's line carries the provider's or harness's message
   ("Details:") and the AI keys link only in a 1:1 direct message with a person who can use the agent's workspace; names
   in a notice are escaped data (`13 §5.2`).
+- C-1286 **A turn's details: tool bodies, subagent threads, thinking** (planned, P6-DETAILS, D-605, SEC-213; migration
+  `20261201000320`: `turn_details`, `turns.details_removed_at`, `turns.details_withheld_at`). Wire: a new harness event
+  kind `detail` (`part`: `tool_input` | `tool_output` | `text` | `prompt` | `thinking`; `call_id?`, `parent_call_id?`,
+  `message_id?`, `name?`, `ok?`, `body` ≤ 64 KiB serialized, `cut?`); never a transcript event.
+  `GET /v1/conversations/{id}/turns/{turn}/details?parent=&after=&limit=` → `{ items: [{ id, n, part, call_id,
+  parent_call_id, name, ok, preview, size, cut, children, at }], next_after, capped, removed, withheld }`;
+  `GET …/details/{detail_id}` → the item with `body`. Read authority: `can_see_conversation` (404 otherwise); an agent
+  credential is refused; an emergency reader gets 403. SSE: ephemeral `details.changed { turn_id }`, at most one per
+  second per turn. The conversation export gains `details[]`, left out of an emergency reader's export.
 
 ## Shared schemas
 
