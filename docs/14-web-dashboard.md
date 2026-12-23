@@ -1100,7 +1100,7 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       open, a body when its call is opened. A call without details, and a
       reader who may not read them, get no button. A line under the group says
       when a turn's details were removed by a redaction, stopped because the
-      agent read a private chat, or reached their limit.
+      agent read a private chat in this or an earlier turn, or reached their limit.
   - **Interim messages** (FIX-378, D-599, C-1280). What the agent wrote before a
     later tool call stays where it was written, between the tool steps: a
     `text` event with `interim: true` renders as a quieter line (smaller, muted

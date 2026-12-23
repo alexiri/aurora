@@ -641,6 +641,110 @@ async fn a_turn_that_reads_a_private_chat_elsewhere_stores_no_more_details() {
     }
 }
 
+/// The harness session keeps what it read, so a later turn of the same conversation can show it: that
+/// turn stores nothing and publishes no thinking either. Turns before the read keep theirs.
+#[tokio::test]
+async fn the_turns_after_a_private_read_store_no_details_either() {
+    let r = rig().await;
+    let (lv, first) = running(&r, "later").await;
+    events(
+        &r,
+        &lv,
+        &first,
+        vec![ev(
+            1,
+            "text.delta",
+            json!({"message_id": "m", "delta": "the pelican password is in the drawer"}),
+        )],
+    )
+    .await;
+    done(&r, &lv, &first).await;
+
+    let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap();
+    let (_, key) = r.h.api_key(me, r.org, Some(r.ws), false).await;
+    let auth = bearer(&key);
+    let (s, _, c) =
+        r.h.send(
+            Method::POST,
+            &format!("/v1/agents/{}/conversations", lv.agent),
+            &[("authorization", &auth)],
+            Some(json!({"external_ref": "chan-later"})),
+        )
+        .await;
+    assert!(s.is_success(), "{c}");
+    let conv: Uuid = c["id"].as_str().unwrap().parse().unwrap();
+    let mut turns = Vec::new();
+    for (i, text) in ["hello", "what did I say?", "and now?"].iter().enumerate() {
+        let (s, _, m) =
+            r.h.send(
+                Method::POST,
+                &format!("/v1/conversations/{conv}/messages"),
+                &[("authorization", &auth)],
+                Some(json!({"text": text})),
+            )
+            .await;
+        assert_eq!(s, 202, "{m}");
+        let d = r.deliver().await;
+        let turn = d["turn_id"].as_str().unwrap().to_owned();
+        start(&r, &lv, &turn).await;
+        let mut bus =
+            r.h.state
+                .conversation_bus
+                .subscribe(r.h.pool())
+                .await
+                .unwrap();
+        if i == 1 {
+            let got = tool(
+                &r,
+                &lv,
+                conv,
+                &turn,
+                "conversation_search",
+                json!({"query": "pelican"}),
+            )
+            .await;
+            assert!(got.to_string().contains("pelican"), "{got}");
+        }
+        events(
+            &r,
+            &lv,
+            &turn,
+            vec![
+                ev(1, "thinking.delta", json!({"delta": "a thought"})),
+                detail(2, "tool_input", "a", "cat notes.txt"),
+                ev(3, "activity", json!({"line": "still working"})),
+            ],
+        )
+        .await;
+        // The first delta on the bus says whether the thought went out.
+        let expected = if i == 0 { "thinking.delta" } else { "activity" };
+        loop {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), bus.recv())
+                .await
+                .expect("no delta")
+                .unwrap()
+            {
+                aurora_api::domains::conversations::bus::BusMsg::Delta { kind, .. } => {
+                    assert_eq!(kind, expected, "turn {i}");
+                    break;
+                }
+                _ => continue,
+            }
+        }
+        done(&r, &lv, &turn).await;
+        turns.push(turn);
+    }
+    for (i, turn) in turns.iter().enumerate() {
+        let before_the_read = i == 0;
+        assert_eq!(rows(&r, turn).await, i64::from(before_the_read), "turn {i}");
+        let (_, v) = r.user_call(Method::GET, &base(conv, turn), None).await;
+        assert_eq!(v["withheld"], !before_the_read, "turn {i}: {v}");
+    }
+}
+
 /// Reading only the conversation the turn is in, or one that is not direct, withholds nothing.
 #[tokio::test]
 async fn a_turn_that_reads_its_own_chat_keeps_its_details() {

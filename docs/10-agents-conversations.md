@@ -656,7 +656,8 @@ masks again, keeps at most 2,000 rows and 8 MiB of bodies per turn (`capped`), a
 `details.changed { turn_id }`, at most once a second per turn, with no content. Readers are those of the
 transcript (`05`); organization owners with emergency access do not see details. A turn whose
 `conversation_search` or `conversation_read` returned something of another direct chat stores nothing from
-then on, and publishes no `thinking.delta` (`withheld`). Redacting any event of a turn deletes all its
+then on, and publishes no `thinking.delta` (`withheld`). The same holds for every later turn of that
+conversation, because the harness session keeps what it read. Redacting any event of a turn deletes all its
 details (`removed`); deleting the conversation and retention delete them with the turn. Export includes
 `details[]` for who may export, within the export limits; an emergency reader's export leaves them out.
 

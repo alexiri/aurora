@@ -1114,7 +1114,7 @@ The gateway role gets nothing on these tables. (`created_at` is implicit, 03 §C
 | promoted_at | timestamptz null | follow-ups |
 | boot_id | uuid null | boot that ran it |
 | last_event_n | int not null default 0 | highest applied supervisor event number (`16 §W5` idempotency) |
-| details_withheld_at | timestamptz null | (P6-DETAILS, C-1286) the turn read a private chat from elsewhere: nothing more is stored in `turn_details` |
+| details_withheld_at | timestamptz null | (P6-DETAILS, C-1286) the turn read a private chat from elsewhere: nothing more is stored in `turn_details` for it or for any later turn of its conversation |
 | details_removed_at | timestamptz null | (P6-DETAILS) a redaction removed the turn's details |
 | details_capped_at | timestamptz null | (P6-DETAILS) the turn reached its limit for details |
 | partial unique | (conversation_id) WHERE role=`turn` AND status IN (`queued`,`dispatched`,`running`) | one active turn per conversation |

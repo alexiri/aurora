@@ -111,7 +111,7 @@ describe("a tool call's details (P6-DETAILS)", () => {
 
   it.each([
     ["removed", "The details of this turn were removed by a redaction."],
-    ["withheld", "No details from here on: the agent read a private chat during this turn."],
+    ["withheld", "No details from here on: the agent read a private chat in this conversation."],
     ["capped", "This turn reached the limit for details; the rest was not kept."],
   ])("says when details are %s", async (flag, sentence) => {
     serve(() => page([], { [flag]: true }));

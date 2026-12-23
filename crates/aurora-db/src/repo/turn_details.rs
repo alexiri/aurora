@@ -14,7 +14,8 @@ pub const MAX_BYTES_PER_TURN: i64 = 8 * 1024 * 1024;
 /// What a turn's details are marked with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, sqlx::FromRow)]
 pub struct Marks {
-    /// The turn read a private chat from somewhere else: nothing more is stored.
+    /// The turn, or an earlier turn of its conversation, read a private chat from somewhere else
+    /// (the harness session keeps what it read): nothing more is stored.
     pub withheld: bool,
     /// A redaction removed the details: nothing more is stored.
     pub removed: bool,
@@ -24,10 +25,13 @@ pub struct Marks {
 
 pub async fn marks<'e, E: PgExecutor<'e>>(exec: E, turn: Uuid) -> Result<Marks, DbError> {
     Ok(sqlx::query_as::<_, Marks>(
-        "SELECT details_withheld_at IS NOT NULL AS withheld, \
-                details_removed_at IS NOT NULL AS removed, \
-                details_capped_at IS NOT NULL AS capped \
-           FROM turns WHERE id = $1",
+        "SELECT EXISTS (SELECT 1 FROM turns e \
+                         WHERE e.conversation_id = t.conversation_id \
+                           AND e.details_withheld_at IS NOT NULL \
+                           AND (e.created_at, e.id) <= (t.created_at, t.id)) AS withheld, \
+                t.details_removed_at IS NOT NULL AS removed, \
+                t.details_capped_at IS NOT NULL AS capped \
+           FROM turns t WHERE t.id = $1",
     )
     .bind(turn)
     .fetch_optional(exec)

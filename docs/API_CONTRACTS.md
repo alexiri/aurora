@@ -5080,6 +5080,8 @@ not know a key refuses the package (`min_core`).
   `GET …/details/{detail_id}` → the item with `body`. Read authority: `can_see_conversation` (404 otherwise); an agent
   credential is refused; an emergency reader gets 403. SSE: ephemeral `details.changed { turn_id }`, at most one per
   second per turn. The conversation export gains `details[]`, left out of an emergency reader's export.
+  A turn that read a private chat from elsewhere, and every later turn of its conversation, stores no details and
+  publishes no `thinking.delta` (`withheld: true`).
 
 ## Shared schemas
 

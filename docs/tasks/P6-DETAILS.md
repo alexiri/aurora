@@ -107,7 +107,10 @@ Calls made before this feature get no disclosure, not an empty one (D-470).
    either tool returns anything from a direct conversation other than the current one, the API marks the turn
    (`turns.details_withheld_at`) in that call, before it answers. From then on the turn stores no details and publishes
    no `thinking.delta`; the list says `withheld: true`. Marking server-side also covers calls through `aurora-agent` in
-   a shell. Don't match tool names in the supervisor.
+   a shell. Don't match tool names in the supervisor. The mark holds for **every later turn of the same conversation**
+   too (Orchestrator, 2026-12-23, stricter than first written): the harness session keeps what it read, so a later
+   turn's thinking, a saved file or a background command could show it to the channel. The server decides it from the
+   marks, both when storing and when publishing.
 5. **Credentials.** `sanitize::reason` masks but flattens to one line. Extract its masking into a function that keeps
    line breaks and use it for bodies: in the supervisor **before** cutting (a cut must not halve a token out of
    recognition) and again in the API before storing. It is defence in depth: SEC-01 already keeps Aurora's credentials

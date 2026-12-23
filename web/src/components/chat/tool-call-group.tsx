@@ -66,7 +66,7 @@ export function ToolCallGroup({
         ))}
       </ul>
       {details.data?.removed ? <Note>The details of this turn were removed by a redaction.</Note> : null}
-      {details.data?.withheld ? <Note>No details from here on: the agent read a private chat during this turn.</Note> : null}
+      {details.data?.withheld ? <Note>No details from here on: the agent read a private chat in this conversation.</Note> : null}
       {details.data?.capped ? <Note>This turn reached the limit for details; the rest was not kept.</Note> : null}
     </details>
   );
