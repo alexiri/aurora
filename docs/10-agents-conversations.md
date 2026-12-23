@@ -260,7 +260,10 @@ specified once here and enforced by the same predicate everywhere:
 ## Turns
 
 A turn is one message in → the agent's whole response out: the unit of
-transcript grouping, usage, abort and failure.
+transcript grouping, usage, abort and failure. (FIX-390, D-607) The response is whole once the
+harness's answer to the message and the subagents it started for it are done; where a harness runs
+subagents beside its main run (`12 §Adapter claude-code`), the turn stays `running` until they end,
+with the turn's apps, tools, approvals and Stop. Background shell commands do not hold a turn.
 
 ### States
 
