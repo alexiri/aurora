@@ -166,7 +166,7 @@ adapters' `stream.rs`, `hosted/reports.rs` or the chat transcript components.
 ## Completion report (lane `p6-details`, 2026-12-23; the real run is still to do)
 
 **Commits.** Step 1: `a721b3c1` (supervisor), `b6e1962d` (API), `75b3ed0b` (web). Stricter item 4: `fb9f347d`.
-Step 2: `a691ccf5` (supervisor, API), `3af0a1be` (web). Step 3: `7b773bb0` (supervisor, API) and the web commit after it.
+Step 2: `a691ccf5` (supervisor, API), `3af0a1be` (web). Step 3: `7b773bb0` (supervisor, API), `6a10c0d4` (web).
 
 **Every place a detail is created, read, stored, logged or sent.**
 
@@ -178,7 +178,7 @@ Step 2: `a691ccf5` (supervisor, API), `3af0a1be` (web). Step 3: `7b773bb0` (supe
 | `hosted/reports.rs` → `conversations/details.rs::store` → `turn_details` | masked and cut again, capped, withheld/removed refused | `turn_details`: stored/listed/read, masked again and capped, 2,000 rows, withheld (same turn and later turns) |
 | `GET …/turns/{turn}/details` and `…/{detail_id}` | read by the transcript's readers without the emergency reader | reader matrix, `permission_matrix` (exempt, pointing to it) |
 | Conversation export (`details[]`) | for who may export; not the emergency reader | reader matrix test |
-| SSE `details.changed` | turn id only; not sent to the emergency reader, nor is `thinking.delta` | the emergency stream filter has no test of its own (`routes.rs::own_reader`) |
+| SSE `details.changed` | turn id only; not sent to the emergency reader, nor is `thinking.delta` | `turn_details`: `an_emergency_readers_stream_has_no_thinking_and_no_details_ping` (`routes.rs::own_reader`; checked to fail with the filter switched off) |
 | Redaction, deletion, retention | rows deleted | redaction and deletion test (retention: the same cascade, no test of its own) |
 | Browser (`tool-call-details.tsx`, `tool-call-group.tsx`, react-query cache in memory) | shown as plain text; subagent text and thinking as Markdown without images | `tool-call-details` (vitest), `tool-details.spec.ts` |
 | Database backups | as every table | — |
@@ -206,7 +206,7 @@ tests failed with the old components; `sanitize::reason` did not mask a quoted J
 test and the subagent-thread test failed before their changes.
 
 **Gates** (targeted): `test.sh p6-details rust` — `aurora-core` sanitize (58), `aurora-supervisor`
-claude_code/detail/adapters (208), `aurora-db` schema/migrations, `aurora-api` `turn_details` (10),
+claude_code/detail/adapters (208), `aurora-db` schema/migrations, `aurora-api` `turn_details` (11),
 `permission_matrix`, and related redact/export/stream/tool tests; web vitest of every file that renders the chat
 (359); Playwright `tool-details.spec.ts` mocked (4); `extract-schema.py --check`, `cargo fmt --all --check`,
 `clippy -D warnings` on the touched crates, `tsc --noEmit`, eslint on the changed folders, `guards/run-all.sh`.

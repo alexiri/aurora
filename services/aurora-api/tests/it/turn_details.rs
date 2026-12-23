@@ -6,7 +6,9 @@
 use crate::common::*;
 use crate::hosted::{Live, Rig, rig};
 use http::Method;
+use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use tower::ServiceExt;
 use uuid::Uuid;
 
 const CANARY: &str = "canaryQx7Lm";
@@ -833,4 +835,78 @@ async fn a_turn_that_reads_its_own_chat_keeps_its_details() {
     assert!(got.to_string().contains("hello"), "{got}");
     events(&r, &lv, &turn, vec![detail(1, "tool_input", "a", "x")]).await;
     assert_eq!(rows(&r, &turn).await, 1);
+}
+
+/// What a conversation's live stream carries for `token` until the activity line `last`.
+async fn read_stream(body: &mut axum::body::Body, last: &str) -> String {
+    let mut got = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !got.contains(last) {
+        let frame = tokio::time::timeout_at(deadline, body.frame())
+            .await
+            .unwrap_or_else(|_| panic!("no {last:?} in {got}"))
+            .expect("the stream ended")
+            .unwrap();
+        if let Some(data) = frame.data_ref() {
+            got.push_str(&String::from_utf8_lossy(data));
+        }
+    }
+    got
+}
+
+#[tokio::test]
+async fn an_emergency_readers_stream_has_no_thinking_and_no_details_ping() {
+    let r = rig().await;
+    let (lv, turn) = running(&r, "stream").await;
+    let org_owner = r.h.user("orgowner@x.io", false).await;
+    r.h.member(r.org, org_owner, "owner", "active").await;
+    let (_, owner_session) = r.h.good_session(org_owner).await;
+    let (s, v) =
+        r.h.call_tok(
+            &owner_session,
+            Method::POST,
+            &format!("/v1/workspaces/{}/emergency-access", r.ws),
+            Some(json!({"reason": "incident review of the reported messages"})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let app = test_router(r.h.state.clone());
+    let mut streams = Vec::new();
+    for who in [r.cookie.clone(), cookie(&owner_session)] {
+        let res = app
+            .clone()
+            .oneshot(
+                http::Request::builder()
+                    .uri(format!("/v1/conversations/{}/stream", lv.conv))
+                    .header("cookie", who)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 200);
+        streams.push(axum::body::Body::new(res.into_body()));
+    }
+    let working = |n: u64, line: &str| ev(n, "activity", json!({ "line": line }));
+    events(
+        &r,
+        &lv,
+        &turn,
+        vec![
+            working(1, "first marker"),
+            ev(2, "thinking.delta", json!({"delta": "a private thought"})),
+            detail(3, "tool_input", "a", "ls"),
+        ],
+    )
+    .await;
+    // Past the details ping, which goes at most once a second.
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    events(&r, &lv, &turn, vec![working(4, "last marker")]).await;
+    let own = read_stream(&mut streams[0], "last marker").await;
+    assert!(own.contains("a private thought"), "{own}");
+    assert!(own.contains("details.changed"), "{own}");
+    let emergency = read_stream(&mut streams[1], "last marker").await;
+    assert!(emergency.contains("first marker"), "{emergency}");
+    assert!(!emergency.contains("a private thought"), "{emergency}");
+    assert!(!emergency.contains("details.changed"), "{emergency}");
 }
