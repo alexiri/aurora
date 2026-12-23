@@ -670,13 +670,15 @@ transcript (`05`); organization owners with emergency access do not see details.
 then on, and publishes no `thinking.delta` (`withheld`). The same holds for every later turn of that
 conversation, because the harness session keeps what it read. The output of a call that names a folder
 with other conversations' files is not sent at all (`12`). Redacting any event of a turn deletes all its
-details (`removed`), and those of the agent's turns that called `conversation_search` or `conversation_read`
-since it began; deleting the conversation and retention delete them with the turn. Export includes
-`details[]` for who may export, within the export limits; an emergency reader's export leaves them out.
+details (`removed`); for a follow-up's event also those of the turn it was handed to or became. It also
+deletes the details of every turn that read this conversation: `conversation_search` and `conversation_read`
+record what they return anything of (`turn_reads`, `03`) before they read it. Each removal is audited with the
+number of other turns. Deleting the conversation and retention delete its turns' details, and those of the
+turns that read it. Export includes `details[]` for who may export, within the export limits; an emergency
+reader's export leaves them out.
 
-Known gaps: deleting a conversation leaves what another turn read of it in that turn's details. A redaction
-finds earlier reads through the ledger of tool calls, which is pruned with the request log, so older copies
-stay. A note the agent saved itself, or a thinking text that repeats what it read, can carry another
+Known gaps: later turns of the same conversation that used the redacted words again keep their details. A note
+the agent saved itself, a thinking text or a subagent's final text that repeats what it read can carry another
 conversation's words into the details.
 
 ### The agent timeline (phase 5, P5-REFINE-9, D-415, C-1083, C-1084, SEC-143)

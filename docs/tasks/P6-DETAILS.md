@@ -168,7 +168,8 @@ adapters' `stream.rs`, `hosted/reports.rs` or the chat transcript components.
 **Commits.** Step 1: `a721b3c1` (supervisor), `b6e1962d` (API), `75b3ed0b` (web). Stricter item 4: `fb9f347d`.
 Step 2: `a691ccf5` (supervisor, API), `3af0a1be` (web). Step 3: `7b773bb0` (supervisor, API), `6a10c0d4` (web).
 Emergency stream test: `ec4450de`. Merge of master 607ac0d2 (FIX-389/390/391, 0.3.3): `cedc88f7`. Security review
-fixes: `1a237482`. The real run and this report: the commit after it.
+fixes: `1a237482`. The real run: `74b3c294`. Second security review's fixes: one code commit, then one docs
+commit.
 
 **Every place a detail is created, read, stored, logged or sent.**
 
@@ -176,14 +177,15 @@ fixes: `1a237482`. The real run and this report: the commit after it.
 |---|---|---|
 | Supervisor adapters (`detail.rs`, the five `stream.rs`, `claude_code/subagent.rs`) | created; masked, then cut to 64 KiB | `detail` tests (every adapter; thinking), `sanitize` tests, the Claude parallel/nested fixture |
 | Claude Code turn hold (`claude_code/turn.rs`), memory only | held until the turn's own echo; follows its step; gives way to steps | `claude_code_what_is_held_of_details_follows_its_step`, `claude_code_details_give_way_and_push_nothing_else_out_of_the_hold` |
-| Supervisor turn loop (`detail::SharedFolders`) | output of a call that names a session folder or another turn's inbox is replaced | `output_from_folders_with_other_conversations_is_not_sent` |
+| Supervisor turn loop (`detail::SharedFolders`) | output of a call that names a folder that is not this conversation's is replaced | `output_from_folders_with_other_conversations_is_not_sent` |
+| `turn_reads` (written by `conversation_search` and `conversation_read`; read by redaction and deletion) | ids only; never served | the three tests of the second review below |
 | Supervisor queue and unacknowledged buffer (`channel.rs`), memory only | held until acknowledged; dropped under pressure; only a count is logged; none after the turn (`number_idle`) | `detail_tests` |
 | Supervisor → runner → API (`turn.events` reports), memory only | relayed; no log statement on the way prints an event's data (read, not tested) | — |
 | `hosted/reports.rs` → `conversations/details.rs::store` → `turn_details` | body over the limit refused before masking; masked and cut again; ids cleaned; capped; withheld/removed refused | `turn_details` |
 | `GET …/turns/{turn}/details` and `…/{detail_id}` | read by the transcript's readers without the emergency reader | reader matrix, `permission_matrix` (exempt, pointing to it) |
 | Conversation export (`details[]`) | for who may export; not the emergency reader | reader matrix test |
 | SSE `details.changed` | turn id only, after the report committed; not sent to the emergency reader, nor is `thinking.delta` | `an_emergency_readers_stream_has_no_thinking_and_no_details_ping`, `details_changed_is_not_sent_for_a_report_that_did_not_commit` |
-| Redaction, deletion, retention | rows deleted, also those of later turns that read conversations | redaction and deletion test, `redaction_removes_the_details_of_later_turns_that_read_conversations` (retention: the same cascade, no test of its own) |
+| Redaction, deletion, retention | rows deleted, also those of turns that read the conversation, and of the turn a redacted follow-up was used by | redaction and deletion test, `redaction_takes_only_the_turns_that_read_this_conversation`, `redacting_a_follow_up_takes_the_details_of_the_turn_that_used_it`, `deleting_a_conversation_takes_the_details_of_the_turns_that_read_it` (retention calls the same function; no test of its own) |
 | Browser (`tool-call-details.tsx`, `tool-call-group.tsx`, react-query cache in memory) | plain text; subagent text and thinking as Markdown without images; dropped on a redaction | `tool-call-details` (vitest), `use-transcript-live` "useTranscript redaction", `tool-details.spec.ts` |
 | Database backups | as every table | — |
 
@@ -208,6 +210,37 @@ subagent text, thinking).
 `claude_code_a_subagents_lines_after_the_first_result_are_stored_under_their_call` passes with FIX-390 merged; it
 was not run against the code before the merge.
 
+**Second security review (of `74b3c294`).** Each new test failed on the code before it.
+
+| Test | What it proves |
+|---|---|
+| `redaction_takes_only_the_turns_that_read_this_conversation` | another person's turn that read something else keeps its details; one that searched or read this conversation loses them; the audit row counts them, a repeat too |
+| `a_read_cannot_slip_between_a_redaction_and_its_record` | a read while a redaction is under way answers with the redacted message |
+| `redacting_a_follow_up_takes_the_details_of_the_turn_that_used_it` | through the real steer and promote paths: handed over, joined, promoted |
+| `deleting_a_conversation_takes_the_details_of_the_turns_that_read_it` | deletion reaches readers |
+| `a_hostile_body_costs_in_step_with_its_size` (new input `"token":***`) | the scan is linear (old code: 7.8 s to 135 s) |
+| `a_body_masks_a_value_past_its_escaped_quotes` | an escaped quote does not end a mask |
+| `a_body_masks_a_pair_whose_name_looks_like_a_token` | `xapp-my-secret-token=abc` is masked again |
+| `output_from_folders_with_other_conversations_is_not_sent` (18 calls) | the current session and this conversation's inboxes are shown; other sessions, globs, variables, a missing session part and `..` are not |
+| `folders_are_looked_for_in_step_with_the_text` | the folder search is linear |
+
+**How a read cannot be missed.** The tool first finds what it would return, then in one transaction locks those
+conversations' rows (`FOR SHARE`) and writes `turn_reads`, commits, and only then reads the words it answers with.
+A redaction holds the conversation's lock while it looks for readers and until it commits. So a redaction under way
+is committed before the second read, which sees it, and a later one finds the record. (The new table's foreign key
+alone would also make the insert wait; the race test fails when the second read is removed.) A search therefore runs
+twice, and drops hits from conversations that first appear in the second run. A conversation can be recorded and then
+not be in the answer (its hit redacted in between).
+
+Choices to check:
+- A redaction takes every turn that read the conversation, also reads made before the redacted message was written.
+- A follow-up that was handed to the turn and not yet confirmed counts as joined.
+- A repeated redaction is audited when it removes details or reaches readers; one that changes nothing and reaches
+  nobody writes no row, as before.
+- Inbox folders of earlier turns are known only for turns this supervisor process delivered (the latest 256 per
+  conversation); after a restart they are hidden.
+- `.codex`, `.aurora/harness` and `.claude/history.jsonl` stay hidden whatever the session.
+
 **The real run** (throwaway kind cluster `aurora-p6d`, now deleted; the real Claude Code in the sandbox against a
 scripted Anthropic model, not a real model). Claude Code wrote and read a file, ran a failing command and started a
 subagent that ran a 75 s command. Seen: the thread fills while the subagent works and is complete afterwards (task,
@@ -218,16 +251,17 @@ scripted model sends each block at once).
 
 **Where less than the whole is shown.** `codex`: a file change has paths, not diffs; web search has no detail;
 its `collab_tool_call` items are not mapped. `goose`, `opencode`, `codex` print nothing from inside a subagent;
-Claude Code prints nothing from a subagent's own subagent (`12`). A long output that Claude Code saves to a file is
-hidden, because its notice names the session folder.
+Claude Code prints nothing from a subagent's own subagent (`12`).
 
 **For the reviewer.**
 - Seen in the real run, not changed: the transcript's one-line tool summary (older than this task) shows
   `token=hunter2-very-secret`, which the details mask as `token=***`.
-- Seen in the real run, not changed: Claude Code keeps a background subagent's output under `/tmp/claude-<uid>`,
-  which is not in the session folder list, so a command reading another session's file there would be shown.
-  Adding the folder to the list as it is would also hide the output of every call that starts a subagent, because
-  that output names the file. Recorded as a known gap in SEC-213.
+- Seen in the race test, not changed (on master too): a conversation's automatic title is its first message, and
+  redacting that message leaves the title; `conversation_read` returns it.
+- Seen while writing the follow-up test, not changed (on master too): redacting a follow-up after it was promoted
+  leaves the text in the promoted turn's own `turn.queued` event and `turns.text`.
+- Not in this task, planned separately: the one-line summary's masking, and the lock order of `dispatch.rs`
+  against reports.
 - A subagent's prompt held before the turn's echo is dropped when the echo arrives, although it is filed under its
   call; the call's input still shows the task.
 - `thinking.delta` is not masked: it was already sent to the browser, which now shows it until the stored,
@@ -242,12 +276,13 @@ hidden, because its notice names the session folder.
 the 9 first web tests failed with the old components; `sanitize::reason` did not mask a quoted JSON
 `"password": "…"`; the later-turns test and the subagent-thread test failed before their changes.
 
-**Gates** (targeted, on the last code): `test.sh p6-details rust` — `aurora-core` (125), `aurora-supervisor`
-(832), `aurora-api` `turn_details|redact|conversation_tools|export|permission_matrix|retention|delete_conversation|hosted`
-(205); web vitest of the chat files (442), and after the run `use-transcript-live` and `tool-call` again (20);
-Playwright `tool-details.spec.ts` mocked (4); `cargo fmt --all --check`, `clippy -D warnings` (core, db, api,
-supervisor), `extract-schema.py --check`, `tsc --noEmit`, eslint on `src/lib/chat` and the new test,
-`guards/run-all.sh`. All passed.
+**Gates** (targeted, on the last code): `test.sh p6-details rust` — `aurora-core` (127), `aurora-db` (100),
+`aurora-supervisor` (833), `aurora-api`
+`turn_details|redact|conversation_tools|export|permission_matrix|retention|delete|hosted|followups::|conversation_lifecycle`
+(328); web vitest of every test file that names the chat components (581); Playwright `tool-details.spec.ts`
+mocked (4); `cargo fmt --all --check`, `clippy -D warnings --all-targets` (core, db, api, supervisor),
+`extract-schema.py --check`, `tsc --noEmit`, eslint on `src/lib/chat` and the new test, `guards/run-all.sh`. All
+passed. No new real run: no harness mapping changed.
 
 **Left for CI:** the full test and build runs.
 

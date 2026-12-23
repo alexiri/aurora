@@ -998,12 +998,16 @@ can come before they finish. The turn stays open until they are done (§Adapter 
 its subagents"), so their lines arrive inside it.
 
 **Folders that hold other conversations** (all conversations of an agent share its home). When a call's input
-or output names a harness's session folder (`.claude/projects`, `.claude/history.jsonl`, `.codex/sessions`,
-`.codex/archived_sessions`, `.codex/shell_snapshots`, `.codex/history.jsonl`, `.aurora/harness`) or an inbox
-folder other than the turn's own (`.aurora/inbox/<turn_id>/`), the supervisor sends one line in place of the
+or output names a folder that is not this conversation's, the supervisor sends one line in place of the
 output: `[not shown: it can hold other conversations]`. The input is sent as it is. One function does it for
-every adapter (`detail::SharedFolders`). A consequence: when claude-code saves a long output to a file under
-`.claude/projects` and prints that path, the call's output is not shown.
+every adapter (`detail::SharedFolders`). Those folders are:
+- `claude-code`'s `.claude/projects/<project>/<session>…` and `/tmp/claude-<uid>/<project>/<session>/…`,
+  unless the session is the current one. A glob, a variable, a missing session part or a `..` after it counts
+  as another session.
+- `.claude/history.jsonl`, `.codex/sessions`, `.codex/archived_sessions`, `.codex/shell_snapshots`,
+  `.codex/history.jsonl` and `.aurora/harness`, always.
+- `.aurora/inbox/<turn_id>/`, unless the turn is the current one or one of this conversation that this
+  supervisor delivered.
 
 ### Adapter `fake`
 
