@@ -146,13 +146,17 @@ impl W {
 
     /// The member redacts one event through the dashboard's route.
     async fn redact(&self, turn: Uuid, seq: i64) {
+        self.redact_as(self.member, turn, seq).await;
+    }
+
+    async fn redact_as(&self, user: Uuid, turn: Uuid, seq: i64) {
         let conversation: Uuid =
             sqlx::query_scalar("SELECT conversation_id FROM turns WHERE id = $1")
                 .bind(turn)
                 .fetch_one(self.h.pool())
                 .await
                 .unwrap();
-        let c = cookie(&self.h.good_session(self.member).await.1);
+        let c = cookie(&self.h.good_session(user).await.1);
         let (s, _, v) = self
             .h
             .send(
@@ -520,6 +524,164 @@ async fn a_reply_to_a_failure_line_reads_the_thread() {
     assert_eq!(m.reply_to_seq, None);
     assert!(m.text.contains("Something went wrong"), "{}", m.text);
     assert!(!m.text.contains("half an answer"), "{}", m.text);
+}
+
+/// What the runner reports for a running turn that says `text` and ends.
+async fn answer(s: &super::failure_line::Scene, turn: &str, text: &str) {
+    s.report(json!({"kind": "turn.events", "turn_id": turn, "events": [
+        {"n": 1, "event": {"kind": "text.delta", "message_id": "m1", "delta": text}}]}))
+        .await;
+    s.report(json!({"kind": "turn.result", "turn_id": turn, "status": "done"}))
+        .await;
+}
+
+/// A reply to the post that carried a file quotes the file, not the answer before it.
+#[tokio::test]
+async fn a_reply_to_a_sent_file_quotes_the_attachment() {
+    let s = scene(all_caps()).await;
+    s.w.post(s.w.integ, "e1", msg("m1", "send the report", None, "B1"))
+        .await;
+    s.w.deliver_posts().await;
+    let turn = s.dispatched().await;
+    s.report(json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    let (auth, replica) = (bearer(&s.runner_token), s.runner_replica.to_string());
+    let (conv, sandbox, boot) = (s.lv.conv.to_string(), s.lv.sb.clone(), s.lv.boot.clone());
+    let (status, _, body) = crate::attachments::raw(
+        &s.w.h,
+        Method::POST,
+        "/v1/runner/attachments",
+        &[
+            ("authorization", auth.as_str()),
+            ("x-aurora-replica", replica.as_str()),
+            ("x-aurora-sandbox", sandbox.as_str()),
+            ("x-aurora-boot", boot.as_str()),
+            ("x-aurora-conversation", conv.as_str()),
+            ("x-aurora-turn", turn.as_str()),
+            ("x-aurora-filename", "report.pdf"),
+            ("content-type", "application/octet-stream"),
+        ],
+        b"%PDF".to_vec(),
+    )
+    .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    answer(&s, &turn, "Here it is.").await;
+    s.w.deliver_posts().await;
+
+    let turn: Uuid = turn.parse().unwrap();
+    s.w.post(
+        s.w.integ,
+        "e2",
+        msg(
+            "m2",
+            "wrong one",
+            Some(&format!("answer-files:{turn}")),
+            "B1",
+        ),
+    )
+    .await;
+    let m = s.w.made("e2").await;
+    assert_eq!(m.reply_to_seq, Some(s.w.seq(turn, "attachment").await));
+    let q = s.w.queued(m.id).await;
+    assert_eq!(q["reply_to"]["excerpt"], "report.pdf", "{q}");
+    assert_eq!(s.w.history_reads().await, 0);
+}
+
+/// A schedule run reports into the person's direct message from a conversation of its own. Its
+/// answer redacted there must not come back through the platform's thread.
+#[tokio::test]
+async fn a_redaction_in_another_conversation_of_the_agent_stops_the_read() {
+    let s = scene(all_caps()).await;
+    s.w.post(s.w.integ, "e1", msg("m1", "remind me daily", None, "B1"))
+        .await;
+    s.w.deliver_posts().await;
+    let turn = s.dispatched().await;
+    s.report(json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    let v = s
+        .runner(
+            "/v1/runner/tool-calls",
+            json!({"sandbox_id": s.lv.sb, "boot_id": s.lv.boot, "call_id": "c1",
+                "conversation_id": s.lv.conv, "turn_id": turn, "tool": "schedule_create",
+                "args": {"name": "daily", "prompt": "p", "cron": "30 8 * * 1-5"}}),
+        )
+        .await;
+    assert_eq!(v["ok"], true, "{v}");
+    s.report(json!({"kind": "turn.result", "turn_id": turn, "status": "done"}))
+        .await;
+    s.w.deliver_posts().await;
+
+    // The schedule fires: the dispatcher hands over its run, which answers.
+    sqlx::query("UPDATE schedules SET next_fire_at = now() - interval '2 days'")
+        .execute(s.w.h.pool())
+        .await
+        .unwrap();
+    s.work().await;
+    sqlx::query(
+        "UPDATE sandboxes s SET home_applied_generation =
+             a.home_sync_generation + w.home_sync_generation + 1
+         FROM agents a JOIN workspaces w ON w.id = a.workspace_id WHERE a.id = s.agent_id",
+    )
+    .execute(s.w.h.pool())
+    .await
+    .unwrap();
+    let run = s.dispatched().await;
+    s.report(json!({"kind": "turn.started", "turn_id": run}))
+        .await;
+    answer(&s, &run, "the secret report").await;
+    s.w.deliver_posts().await;
+
+    let run: Uuid = run.parse().unwrap();
+    let run_conversation: Uuid =
+        sqlx::query_scalar("SELECT conversation_id FROM turns WHERE id=$1")
+            .bind(run)
+            .fetch_one(s.w.h.pool())
+            .await
+            .unwrap();
+    assert_ne!(run_conversation, s.lv.conv);
+    s.w.redact_as(s.w.owner, run, s.w.seq(run, "text").await)
+        .await;
+
+    s.w.post(
+        s.w.integ,
+        "e2",
+        msg("m2", "what was that?", Some(&format!("answer:{run}")), "B1"),
+    )
+    .await;
+    assert_eq!(s.w.history_reads().await, 0);
+    let m = s.w.made("e2").await;
+    assert_eq!(m.reply_to_seq, None);
+    assert_eq!(m.text, format!("{NOT_AVAILABLE}\n\nwhat was that?"));
+    assert!(!s.w.queued(m.id).await.to_string().contains("secret"));
+}
+
+/// A bot account can be taken from one agent and pasted as another's own bot: the direct message
+/// then holds what the person said to the first one.
+#[tokio::test]
+async fn a_bot_that_was_another_agents_reads_no_thread_of_that_space() {
+    let w = dedicated(all_caps()).await;
+    let first = w
+        .exchange("e1", msg("m1", "q for rex", None, "BD1"), "rex's secret")
+        .await;
+    sqlx::query("DELETE FROM channel_presences")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    let max = w.agent("max").await;
+    w.presence(w.integ, max, "dedicated", Some("BD1")).await;
+
+    for (event, root) in [("e2", format!("answer:{first}")), ("e3", "m1".to_owned())] {
+        w.post(w.integ, event, msg(event, "again", Some(&root), "BD1"))
+            .await;
+        let m = w.made(event).await;
+        assert_eq!(m.agent_id, max);
+        assert_eq!(m.reply_to_seq, None, "{event}");
+        assert_eq!(m.text, format!("{NOT_AVAILABLE}\n\nagain"), "{event}");
+        w.deliver_posts().await;
+        w.finish("done", None, None).await;
+        w.deliver_posts().await;
+    }
+    assert_eq!(w.history_reads().await, 0);
 }
 
 /// The quote goes with the message however it reaches the agent: as a turn of its own, and

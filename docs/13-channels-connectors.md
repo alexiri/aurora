@@ -736,12 +736,14 @@ idempotent). Steps:
    (the exchange is already in that thread). Redacted: no quote and no read. Unknown (pruned
    ledger, a tool or schedule post, a failure line, another conversation's message): on the first
    turn of the link only, the thread is read as in step 8 and the block goes in front of the text,
-   **unless** the conversation holds any redacted event (a pruned ledger cannot tell a redacted
-   answer from an unknown message), the platform has no `history`, or the bot is shared and the
-   ledger does not show that the first message was posted for this agent (or another agent has a
-   link on the thread). Then one line says that the earlier message is not available here. Both
-   the lookup and the redaction check are made again under the conversation lock that creates the
-   turn; a redaction made during the read drops what was read.
+   **unless** any conversation of the agent holds a redacted event (a post can come from any of
+   them, and a pruned ledger cannot tell a redacted answer from an unknown message), the platform
+   has no `history`, the bot is dedicated and another agent has a link anywhere in the space (the
+   account was that agent's before), or the bot is shared and the ledger does not show that the
+   first message was posted for this agent (or another agent has a link on the thread). Then one
+   line says that the earlier message is not available here. Both the lookup and the redaction
+   check are made again when the turn is created, under the conversation lock; a redaction made
+   during the read drops what was read.
 8. **Context**: mentioned mid-thread in a newly linked thread and `history`
    available → fetch the last 20 messages (correlated `history.read`) and
    include them in the turn text as a labelled, sanitized "earlier messages

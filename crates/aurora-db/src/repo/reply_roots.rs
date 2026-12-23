@@ -108,16 +108,19 @@ pub async fn event_made_turn_of<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// Whether anything in `conversation` was ever redacted.
-pub async fn has_redaction<'e, E: PgExecutor<'e>>(
+/// Whether anything in any conversation of `agent` was ever redacted. A post can come from any
+/// of them (a schedule run, a message sent from another chat), so the thread it starts may hold
+/// what was redacted there.
+pub async fn agent_has_redaction<'e, E: PgExecutor<'e>>(
     exec: E,
-    conversation: Uuid,
+    agent: Uuid,
 ) -> Result<bool, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM transcript_events
-          WHERE conversation_id = $1 AND redacted_at IS NOT NULL)",
+        "SELECT EXISTS (SELECT 1 FROM conversations c
+          WHERE c.agent_id = $1 AND EXISTS (SELECT 1 FROM transcript_events e
+            WHERE e.conversation_id = c.id AND e.redacted_at IS NOT NULL))",
     )
-    .bind(conversation)
+    .bind(agent)
     .fetch_one(exec)
     .await?)
 }
@@ -156,6 +159,24 @@ pub async fn link_has_turn<'e, E: PgExecutor<'e>>(
     .bind(conversation)
     .bind(link)
     .bind(except)
+    .fetch_one(exec)
+    .await?)
+}
+
+/// Whether an agent other than `agent` has a link anywhere in this space of the integration.
+pub async fn space_has_other_agent<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    space_ref: &str,
+    agent: Uuid,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM thread_links
+          WHERE integration_id = $1 AND space_ref = $2 AND agent_id <> $3)",
+    )
+    .bind(integration)
+    .bind(space_ref)
+    .bind(agent)
     .fetch_one(exec)
     .await?)
 }

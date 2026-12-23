@@ -7,10 +7,10 @@ use crate::hosted::{Live, rig};
 
 pub(super) struct Scene {
     pub(super) w: W,
-    runner_token: String,
-    runner_replica: Uuid,
-    lv: Live,
-    agent: Uuid,
+    pub(super) runner_token: String,
+    pub(super) runner_replica: Uuid,
+    pub(super) lv: Live,
+    pub(super) agent: Uuid,
 }
 
 /// Where the line may replace a "Working…" comment: no reaction and no native status.
@@ -57,7 +57,7 @@ async fn scene_on(caps: Value, presence: &str, bot: Option<&str>) -> Scene {
 }
 
 impl Scene {
-    async fn runner(&self, uri: &str, body: Value) -> Value {
+    pub(super) async fn runner(&self, uri: &str, body: Value) -> Value {
         let auth = bearer(&self.runner_token);
         let replica = self.runner_replica.to_string();
         let (s, _, v) = self

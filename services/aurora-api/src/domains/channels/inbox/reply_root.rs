@@ -120,16 +120,23 @@ pub(super) async fn find(
 }
 
 /// Whether the platform may be asked for a thread whose first message is unknown. A dedicated
-/// bot's direct message holds only its agent. A shared bot's may hold other agents' messages: only
-/// when the ledger shows that the first message was posted for this agent, and no other agent has
-/// a link on the thread.
+/// bot's account may have been another agent's before, and the direct message then holds what the
+/// person and that agent said: no read once another agent has a link anywhere in the space. A
+/// shared bot's direct message may hold other agents' messages: only when the ledger shows that
+/// the first message was posted for this agent, and no other agent has a link on the thread.
 pub(super) async fn may_read(
     conn: &mut PgConnection,
     sender: &Sender,
     t: &Thread<'_>,
 ) -> Result<bool, DbError> {
     if matches!(sender, Sender::Presence { .. }) {
-        return Ok(true);
+        return Ok(!reply_roots::space_has_other_agent(
+            &mut *conn,
+            t.integration,
+            t.space,
+            t.agent,
+        )
+        .await?);
     }
     if reply_roots::thread_has_other_agent(&mut *conn, t.integration, t.space, t.root, t.agent)
         .await?

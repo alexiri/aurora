@@ -390,8 +390,8 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
 
     // 8a. (FIX-389, D-606, C-1287, SEC-214) A reply in a thread of a direct message: the thread's
     // first message is quoted. Only when it is not known here is the platform asked for the
-    // thread, and never in a conversation that holds anything redacted. Decided again under the
-    // lock below, where the turn is made.
+    // thread, and never once any conversation of the agent holds something redacted. Decided
+    // again under the lock below, where the turn is made.
     let thread = (kind == "direct"
         && has_message
         && !platform_thread.is_empty()
@@ -421,7 +421,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
                 .await
                 .retry()?
                 == Root::Unknown
-            && !reply_roots::has_redaction(&mut *conn, conversation.id)
+            && !reply_roots::agent_has_redaction(&mut *conn, agent.id)
                 .await
                 .retry()?
             && reply_root::may_read(&mut conn, &routed.sender, t)
@@ -532,7 +532,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
                     .retry()?
                     {
                         // A redaction since the read drops what was read.
-                        let redacted = reply_roots::has_redaction(&mut *tx, conversation.id)
+                        let redacted = reply_roots::agent_has_redaction(&mut *tx, agent.id)
                             .await
                             .retry()?;
                         let front = thread_read
