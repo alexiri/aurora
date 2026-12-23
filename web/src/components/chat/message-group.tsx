@@ -350,7 +350,15 @@ function BlockView({
     case "bubble":
       return <Bubble ev={block.ev} state={state} convId={convId} side={side} author={author} />;
     case "tools":
-      return <ToolCallGroup calls={block.calls} running={block.running} />;
+      return (
+        <ToolCallGroup
+          calls={block.calls}
+          running={block.running}
+          convId={convId}
+          turnId={block.turnId}
+          version={state.details?.[block.turnId]}
+        />
+      );
     case "after_turn":
       return <AfterTurnFold texts={block.texts} calls={block.calls} />;
     case "memory":

@@ -1093,6 +1093,14 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       `DENY` decision) and **Failed** when a call failed for any other reason
       (both when a group has both). A failed call's row reads `Failed`,
       whatever it had been allowed to do; only a denied one reads `DENY`.
+    - (P6-DETAILS, C-1286) A row whose call has stored details has a
+      disclosure button: **Input** and **Output** in a `CodeBlock`, plain text,
+      each with **Copy**, **Show all** past 20 lines and "N KB left out of the
+      middle" when it was cut. The list of details is read while the group is
+      open, a body when its call is opened. A call without details, and a
+      reader who may not read them, get no button. A line under the group says
+      when a turn's details were removed by a redaction, stopped because the
+      agent read a private chat, or reached their limit.
   - **Interim messages** (FIX-378, D-599, C-1280). What the agent wrote before a
     later tool call stays where it was written, between the tool steps: a
     `text` event with `interim: true` renders as a quieter line (smaller, muted
@@ -1449,6 +1457,7 @@ here, add it here and document it.
 | States | `Loading`, `EmptyState`, `ErrorState` | Every list/query shows one of the three. |
 | Notice | `Notice` (`neutral`, `accent`, `pending`, `danger`) | Inline callout for conflicts, warnings, errors and info. Use `role="alert"` after an action, `role="status"` otherwise. |
 | Quoted text | `QuotedBlock` (`ui/quoted-block.tsx`), `TextViewer` (`ui/text-viewer.tsx`) | (phase 6, P6-CARD-4) Someone else's text shown exactly as written, never markup, in a labelled scrollable box (FIX-331: `QuotedBlock`'s is a labelled group, not a page landmark, since several cards may quote a text of the same name). `QuotedBlock` is the one that stands in a card a person decides from: bounded height with **Show all N lines** (§Text a request proposes). |
+| Code block | `CodeBlock` (`ui/code-block.tsx`) | (P6-DETAILS) Labelled plain text with **Copy**, the first 20 lines and **Show all**, and an optional note; a `TextViewer` underneath, so long lines scroll inside it. |
 | Popover | `Popover`, `PopoverTrigger`, `PopoverContent` (`ui/popover.tsx`, Radix) | (phase 5, P5-AGENT-2) A small non-modal panel anchored to a control (the status rail's Needs-you items). Esc closes it and returns focus to the trigger; use `Menu` for a list of commands and `Dialog` when the content needs the whole screen. |
 | Dialogs | `ConfirmDialog`, `FormDialog`, `Dialog` | Confirmation (with `danger` for destructive confirms) and a dialog around a form; both pin their actions in the dialog's bordered footer. Focus is trapped and returned by Radix. Width comes from `DialogContent`'s `size` prop (`sm` 28 rem default, `md` 34, `lg` 40, `xl` 48, `2xl` 56, `3xl` 80 for a review of several diffs (D-520); always capped at the viewport minus a gutter), never a class. A hand-rolled `role="alertdialog"` is not allowed: use `ConfirmDialog`. (Phase 5, FIX-149, D-272) **Every dialog has a close icon**: `DialogContent` renders a × button (`aria-label="Close"`, `XIcon`, at least a 44 px target on touch) at the right of its title row. The title row stays visible while the body scrolls. Escape and a click on the scrim still dismiss. A view is shown on top of a page only as a `Dialog`, never as a page opened in another browser window (`window.open` is reserved for an OAuth provider's sign-in, C-842, and the terminal's owner-requested **Open in new window**, FIX-138; guard test). |
 | Badges and dots | `Badge`, `StatusDot` | Status pills and dots. They always carry text; tone is `neutral`, `accent`, `pending` or `danger`. |

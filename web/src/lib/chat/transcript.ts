@@ -15,6 +15,8 @@ export interface TranscriptState {
   deltas: Record<string, Delta>;
   /** Latest activity line per turn. */
   activity: Record<string, string>;
+  /** (C-1286) How often `details.changed` came for a turn: an open view re-reads its details. */
+  details?: Record<string, number>;
   /** Attachments whose bytes are gone (C-196), by id: rendered as an "expired" chip, never a link. Optional so older fixtures stay valid. */
   purged?: Record<string, PurgeReason>;
 }
@@ -40,6 +42,10 @@ export function applyEvent(state: TranscriptState, ev: TranscriptEvent): Transcr
     }
     if (ev.type === "activity") {
       return { ...state, activity: { ...state.activity, [str(p.turn_id)]: str(p.line) } };
+    }
+    if (ev.type === "details.changed") {
+      const turnId = str(p.turn_id);
+      return { ...state, details: { ...state.details, [turnId]: (state.details?.[turnId] ?? 0) + 1 } };
     }
     return state; // thinking.delta and unknown ephemerals are not rendered
   }
@@ -93,7 +99,7 @@ export async function loadHistory(
 }
 
 export const STREAM_EVENT_TYPES = [
-  "turn.queued", "turn.started", "text.delta", "thinking.delta", "activity", "text",
+  "turn.queued", "turn.started", "text.delta", "thinking.delta", "activity", "details.changed", "text",
   "tool.started", "tool.finished", "correction", "message.joined", "message.sent_now",
   "followup.steer_requested", "followup.steer_failed", "followup.edited", "followup.cancelled", "turn.send_now_failed",
   "approval.pending", "approval.decided", "approval.expired",
