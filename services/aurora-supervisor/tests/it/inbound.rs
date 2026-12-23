@@ -266,8 +266,61 @@ fn folder_calls(turn: Uuid) -> Vec<HarnessEvent> {
             format!(".aurora/inbox/{turn}/a.txt: mine"),
         ),
         ("plain", "ls".to_owned(), "mine: README.md".to_owned()),
+        // (The session is `sess-1`, this conversation's.)
+        (
+            "own-tasks",
+            "launch".to_owned(),
+            "mine: output_file: /tmp/claude-1000/-workspace/sess-1/tasks/a.output".to_owned(),
+        ),
+        (
+            "own-long",
+            "cat /workspace/.claude/projects/-workspace/sess-1/tool-results/x.txt".to_owned(),
+            "mine".to_owned(),
+        ),
+        (
+            "earlier",
+            format!("cat .aurora/inbox/{}/a.txt", Uuid::from_u128(41)),
+            "mine".to_owned(),
+        ),
+        (
+            "other-tasks",
+            "cat /tmp/claude-1000/-workspace/sess-2/tasks/a.output".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "other-long",
+            "cat .claude/projects/-workspace/sess-10/tool-results/x.txt".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "glob",
+            "cat /tmp/claude-1000/-workspace/*/tasks/*".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "braces",
+            "cat /tmp/claude-1000/-workspace/sess-1{,0}/tasks/a".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "variable",
+            "cat /tmp/claude-$UID/-workspace/x".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "no-session",
+            "ls -R /tmp/claude-1000/-workspace".to_owned(),
+            "theirs".to_owned(),
+        ),
+        (
+            "climbs",
+            "cat .claude/projects/-workspace/sess-1/../sess-2.jsonl".to_owned(),
+            "theirs".to_owned(),
+        ),
     ];
-    let mut out = Vec::new();
+    let mut out = vec![HarnessEvent::SessionRef {
+        session_ref: "sess-1".into(),
+    }];
     for (call, input, output) in calls {
         out.push(detail::tool_input(call, "Bash", &input));
         out.push(detail::tool_output(call, true, &output));
@@ -288,6 +341,14 @@ fn folder_calls(turn: Uuid) -> Vec<HarnessEvent> {
 #[tokio::test]
 async fn output_from_folders_with_other_conversations_is_not_sent() {
     let mut rig = rig().await;
+    // An earlier turn of the same conversation: its inbox folder is this conversation's.
+    rig.deliver(Uuid::from_u128(41), "hello", &[]).await;
+    loop {
+        let m = timeout(T, rig.from_sup.recv()).await.unwrap().unwrap();
+        if m.kind() == "turn.result" {
+            break;
+        }
+    }
     let turn = Uuid::from_u128(42);
     rig.deliver(turn, FOLDERS, &[]).await;
     let mut bodies = Vec::new();
@@ -319,9 +380,11 @@ async fn output_from_folders_with_other_conversations_is_not_sent() {
             );
         }
     }
-    assert_eq!(bodies.len(), 8, "{bodies:?}");
+    assert_eq!(bodies.len(), 18, "{bodies:?}");
     for (call, body) in bodies {
-        let mine = call == "own" || call == "plain";
+        let mine = ["own", "plain", "own-tasks", "own-long", "earlier"]
+            .iter()
+            .any(|c| call == *c);
         assert_eq!(body.contains("mine"), mine, "{call}: {body}");
         assert!(!body.contains("theirs"), "{call}: {body}");
         if !mine {

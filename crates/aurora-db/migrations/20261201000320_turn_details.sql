@@ -18,6 +18,15 @@ CREATE TABLE turn_details (
 );
 CREATE INDEX turn_details_conversation_idx ON turn_details (conversation_id, turn_id, n);
 
+-- What `conversation_read` and `conversation_search` returned something of: a redaction or a
+-- deletion there takes the details of those turns.
+CREATE TABLE turn_reads (
+    turn_id         uuid NOT NULL REFERENCES turns (id) ON DELETE CASCADE,
+    conversation_id uuid NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    PRIMARY KEY (turn_id, conversation_id)
+);
+CREATE INDEX turn_reads_conversation_idx ON turn_reads (conversation_id);
+
 ALTER TABLE turns
     ADD COLUMN details_withheld_at timestamptz,
     ADD COLUMN details_removed_at timestamptz,

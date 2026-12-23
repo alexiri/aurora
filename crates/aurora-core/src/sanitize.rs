@@ -136,9 +136,9 @@ pub fn body(s: &str) -> String {
         ..Masker::default()
     };
     let mut words: Vec<String> = Vec::new();
-    // The next `"` and `'` at or after the last line that left one open; looked up only forwards,
-    // so that all the lines together are searched once.
-    let mut next_quote: [Option<usize>; 2] = [None; 2];
+    // The next closing `"` and `'` (of each level) at or after the last line that left one open;
+    // looked up only forwards, so that all the lines together are searched once.
+    let mut next_quote: [[Option<usize>; LEVELS]; 2] = [[None; LEVELS]; 2];
     let mut line_at = 0;
     for (i, line) in blocked.split('\n').enumerate() {
         if i > 0 {
@@ -170,16 +170,16 @@ pub fn body(s: &str) -> String {
         // never closed ends with its line. The command families end with the line unless it
         // continues.
         if let Some(q) = masker.quoted {
-            let next = &mut next_quote[usize::from(q == '\'')];
+            let next = &mut next_quote[usize::from(q == '\'')][masker.quote_level];
             if next.is_none_or(|at| at < line_end) {
                 *next = Some(
-                    blocked[line_end..]
-                        .find(q)
+                    closing_quote(&blocked[line_end..], q, masker.quote_level)
                         .map_or(usize::MAX, |at| line_end + at),
                 );
             }
             if *next == Some(usize::MAX) {
                 masker.quoted = None;
+                masker.quote_level = 0;
             }
         }
         if !line.trim_end().ends_with('\\') {
@@ -343,8 +343,29 @@ struct Masker {
     pending: Pending,
     /// A masked value that opened a quote: the words up to the closing one belong to it.
     quoted: Option<char>,
+    /// The backslashes in front of that quote (JSON inside a string), at most [`LEVELS`] - 1.
+    quote_level: usize,
     /// Masking a [`body`], where the names of [`NOT_SECRET`] are shown.
     body: bool,
+}
+
+/// JSON nested in strings is followed this deep.
+const LEVELS: usize = 4;
+
+/// Where `q` first closes a value opened behind `level` backslashes: in JSON, also JSON inside a
+/// string, an escaped quote does not close. A single quote has no escapes.
+fn closing_quote(s: &str, q: char, level: usize) -> Option<usize> {
+    s.match_indices(q).map(|(i, _)| i).find(|&i| {
+        if q != '"' {
+            return true;
+        }
+        let escapes = s.as_bytes()[..i]
+            .iter()
+            .rev()
+            .take_while(|b| **b == b'\\')
+            .count();
+        escapes % (2 * (level + 1)) == level
+    })
 }
 
 /// Names that end like a secret's and name a thing: a tracker's issue, a database column. Only
@@ -495,12 +516,21 @@ impl Masker {
                     continue;
                 }
                 Some('{' | '[') => continue,
+                // Masked already: looking for where it ends would search the rest each time.
+                Some('*') if value.starts_with("***") => continue,
                 Some(q @ ('"' | '\'')) => {
                     let inner = &value[1..];
-                    let len = if let Some(close) = inner.find(q) {
-                        inner[..close].trim_end_matches('\\').len()
+                    let len = if let Some(close) = closing_quote(inner, q, open) {
+                        match q {
+                            // Its own backslashes belong to the closing quote.
+                            '"' => close - open,
+                            _ => inner[..close].trim_end_matches('\\').len(),
+                        }
                     } else {
-                        self.quoted = self.quoted.or(Some(q));
+                        if self.quoted.is_none() {
+                            self.quoted = Some(q);
+                            self.quote_level = open.min(LEVELS - 1);
+                        }
                         inner.len()
                     };
                     (colon + 1 + open + 1, len)
@@ -571,8 +601,9 @@ impl Masker {
     /// Pushes what `word` shows as: nothing when it belongs to a masked quoted value.
     fn word(&mut self, word: &str, out: &mut Vec<String>) {
         if let Some(q) = self.quoted {
-            if word.contains(q) {
+            if closing_quote(word, q, self.quote_level).is_some() {
                 self.quoted = None;
+                self.quote_level = 0;
             }
             return;
         }
@@ -664,8 +695,6 @@ impl Masker {
                 w = format!("{}{p}***", &w[..i]);
             }
         }
-        // A credential standing alone (`sk-…`, `ghp_…`, a JWT).
-        w = mask_tokens(w);
         // key=value / key:value pairs (the long flags' `=` form: `--password=x`).
         for sep in ['=', ':'] {
             if let Some(i) = w.find(sep) {
@@ -688,6 +717,9 @@ impl Masker {
         }
         w = self.mask_later_pairs(w);
         w = self.mask_json_pairs(w);
+        // A credential standing alone (`sk-…`, `ghp_…`, a JWT). After the pairs: a name that
+        // looks like one (`xapp-…-token=`) must still name its value a secret.
+        w = mask_tokens(w);
         // A bare header or flag name in front of its value (`Authorization: x`, `Cookie: x`,
         // `X-Api-Key: x` — header names compound: `x-api-key` ends with `-key`).
         let name = word
@@ -844,7 +876,7 @@ enum Pending {
 /// The quote a masked value opened and did not close.
 fn open_quote(value: &str) -> Option<char> {
     let q = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-    (!value[1..].contains(q)).then_some(q)
+    closing_quote(&value[1..], q, 0).is_none().then_some(q)
 }
 
 /// The commands seen so far in a line whose short flags carry credentials.
@@ -1383,6 +1415,7 @@ mod tests {
             "eyJ-",
             "\"token\":1,",
             "password=\"\n",
+            "\"token\":***",
         ] {
             let (small, big) = (cost(unit, 64 * 1024), cost(unit, 256 * 1024));
             assert!(
@@ -1418,6 +1451,49 @@ mod tests {
         assert!(
             !spaced.contains("two") && !spaced.contains("words"),
             "{spaced}"
+        );
+    }
+
+    #[test]
+    fn a_body_masks_a_value_past_its_escaped_quotes() {
+        for (raw, want) in [
+            (
+                r#"{"id":1,"password":"ab\"cd","z":2}"#,
+                r#"{"id":1,"password":"***","z":2}"#,
+            ),
+            (
+                r#"{"id":1,"password":"ab\\","z":2}"#,
+                r#"{"id":1,"password":"***","z":2}"#,
+            ),
+            (
+                r#"{\"id\":1,\"password\":\"ab\\\"cd\",\"z\":2}"#,
+                r#"{\"id\":1,\"password\":\"***\",\"z\":2}"#,
+            ),
+        ] {
+            assert_eq!(body(raw), want);
+        }
+        // Over several words, and as the first pair of its word.
+        for raw in [
+            r#"{"id":1,"password":"ab \"cd ef gh","z":2}"#,
+            r#"{"password":"ab\"cd ef gh"}"#,
+            r#"{"password":"ab \"cd\" ef gh"}"#,
+        ] {
+            let shown = body(raw);
+            assert!(!shown.contains("ef") && !shown.contains("gh"), "{shown}");
+        }
+        // The line after a value that only holds escaped quotes is shown.
+        assert_eq!(
+            body("password=\"ab\\\"\nnext line"),
+            "password=***\nnext line"
+        );
+    }
+
+    #[test]
+    fn a_body_masks_a_pair_whose_name_looks_like_a_token() {
+        let shown = body("xapp-my-secret-token=abc123 done");
+        assert!(
+            !shown.contains("abc123") && shown.ends_with("done"),
+            "{shown}"
         );
     }
 

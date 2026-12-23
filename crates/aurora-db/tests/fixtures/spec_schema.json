@@ -1757,6 +1757,10 @@
       "part",
       "turn_id"
     ],
+    "turn_reads": [
+      "conversation_id",
+      "turn_id"
+    ],
     "turns": [
       "abort_requested_at",
       "agent_id",
@@ -3743,6 +3747,10 @@
       "ok": "boolean null",
       "parent_call_id": "text null",
       "part": "text not null",
+      "turn_id": "uuid not null"
+    },
+    "turn_reads": {
+      "conversation_id": "uuid not null",
       "turn_id": "uuid not null"
     },
     "turns": {

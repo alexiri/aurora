@@ -1119,3 +1119,315 @@ async fn details_changed_is_not_sent_for_a_report_that_did_not_commit() {
     .await;
     assert!(got.is_err(), "a ping for rows that were never committed");
 }
+
+struct Person {
+    cookie: String,
+}
+
+async fn person(r: &Rig, email: &str, ws_role: &str) -> Person {
+    let id = r.h.user(email, false).await;
+    r.h.member(r.org, id, "member", "active").await;
+    r.h.bind_ws(r.ws, id, ws_role).await;
+    let (_, tok) = r.h.good_session(id).await;
+    Person {
+        cookie: cookie(&tok),
+    }
+}
+
+/// A conversation of the agent that every member of the workspace reads.
+async fn shared_conversation(r: &Rig, lv: &Live, name: &str) -> Uuid {
+    let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap();
+    let (_, key) = r.h.api_key(me, r.org, Some(r.ws), false).await;
+    let (s, _, c) =
+        r.h.send(
+            Method::POST,
+            &format!("/v1/agents/{}/conversations", lv.agent),
+            &[("authorization", &bearer(&key))],
+            Some(json!({"external_ref": name})),
+        )
+        .await;
+    assert!(s.is_success(), "{c}");
+    c["id"].as_str().unwrap().parse().unwrap()
+}
+
+/// A turn that `who` starts in `conv`, running.
+async fn turn_of(r: &Rig, lv: &Live, who: &str, conv: Uuid, text: &str) -> String {
+    let (s, v) =
+        r.h.call(
+            who,
+            Method::POST,
+            &format!("/v1/conversations/{conv}/messages"),
+            Some(json!({"text": text})),
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
+    let turn = r.deliver().await["turn_id"].as_str().unwrap().to_owned();
+    start(r, lv, &turn).await;
+    turn
+}
+
+/// The `seq` of the message that started `turn`.
+async fn queued_seq(r: &Rig, turn: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT seq FROM transcript_events WHERE turn_id = $1::uuid AND type = 'turn.queued'",
+    )
+    .bind(turn)
+    .fetch_one(r.h.pool())
+    .await
+    .unwrap()
+}
+
+async fn redact_event(r: &Rig, who: &str, conv: Uuid, seq: i64) {
+    let (s, v) =
+        r.h.call(
+            who,
+            Method::POST,
+            &format!("/v1/conversations/{conv}/events/{seq}/redact"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+}
+
+async fn other_turns_audited(r: &Rig, conv: Uuid) -> Vec<i64> {
+    sqlx::query_scalar(
+        "SELECT (metadata->>'details_other_turns')::bigint FROM audit_log \
+          WHERE action = 'transcript_event.redact' AND target_id = $1 ORDER BY created_at",
+    )
+    .bind(conv.to_string())
+    .fetch_all(r.h.pool())
+    .await
+    .unwrap()
+}
+
+/// A turn with one stored detail, after it read what `read` names, if anything.
+async fn turn_that_read(
+    r: &Rig,
+    lv: &Live,
+    who: &str,
+    conv: Uuid,
+    text: &str,
+    read: Option<(&str, Value)>,
+) -> String {
+    let turn = turn_of(r, lv, who, conv, text).await;
+    if let Some((name, args)) = read {
+        tool(r, lv, conv, &turn, name, args).await;
+    }
+    events(r, lv, &turn, vec![detail(1, "tool_output", "a", "x")]).await;
+    assert_eq!(rows(r, &turn).await, 1, "{text}");
+    done(r, lv, &turn).await;
+    turn
+}
+
+/// A redaction takes the details of the turns that read this conversation, and of no other turn
+/// that merely used a conversation tool; each removal is audited with how many.
+#[tokio::test]
+async fn redaction_takes_only_the_turns_that_read_this_conversation() {
+    let r = rig().await;
+    let (lv, first) = running(&r, "narrow").await;
+    done(&r, &lv, &first).await;
+    let shared = shared_conversation(&r, &lv, "chan-narrow").await;
+    let a = r.cookie.clone();
+    let said = turn_of(&r, &lv, &a, shared, "the pelican password is in the drawer").await;
+    done(&r, &lv, &said).await;
+
+    let b = person(&r, "b@x.io", "member").await;
+    let (s, v) =
+        r.h.call(
+            &b.cookie,
+            Method::POST,
+            &format!("/v1/agents/{}/conversations/direct", lv.agent),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let own: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+    let walrus = turn_of(&r, &lv, &b.cookie, own, "my walrus").await;
+    done(&r, &lv, &walrus).await;
+
+    let search = |q: &str| Some(("conversation_search", json!({"query": q})));
+    let kept = turn_that_read(&r, &lv, &b.cookie, own, "one", search("walrus")).await;
+    let searched = turn_that_read(&r, &lv, &b.cookie, own, "two", search("pelican")).await;
+    let seq = queued_seq(&r, &said).await;
+    let read = Some((
+        "conversation_read",
+        json!({"conversation_id": shared, "seq": seq}),
+    ));
+    let read_it = turn_that_read(&r, &lv, &b.cookie, own, "three", read).await;
+
+    redact_event(&r, &a, shared, seq).await;
+    assert_eq!(rows(&r, &kept).await, 1);
+    assert_eq!(rows(&r, &searched).await, 0);
+    assert_eq!(rows(&r, &read_it).await, 0);
+    assert_eq!(other_turns_audited(&r, shared).await, [2]);
+    // A repeat removes by the same rule, and is audited too.
+    redact_event(&r, &a, shared, seq).await;
+    assert_eq!(rows(&r, &kept).await, 1);
+    assert_eq!(other_turns_audited(&r, shared).await, [2, 2]);
+}
+
+/// Deleting a conversation takes the details of the turns that read it.
+#[tokio::test]
+async fn deleting_a_conversation_takes_the_details_of_the_turns_that_read_it() {
+    let r = rig().await;
+    let (lv, first) = running(&r, "delread").await;
+    done(&r, &lv, &first).await;
+    let shared = shared_conversation(&r, &lv, "chan-delread").await;
+    let a = r.cookie.clone();
+    let said = turn_of(&r, &lv, &a, shared, "the pelican password is in the drawer").await;
+    done(&r, &lv, &said).await;
+    let read = Some(("conversation_search", json!({"query": "pelican"})));
+    let reader = turn_that_read(&r, &lv, &a, lv.conv, "one", read).await;
+    let other = turn_that_read(&r, &lv, &a, lv.conv, "two", None).await;
+
+    let owner = person(&r, "owner@x.io", "owner").await;
+    let (s, v) =
+        r.h.call(
+            &owner.cookie,
+            Method::DELETE,
+            &format!("/v1/conversations/{shared}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 204, "{v}");
+    assert_eq!(rows(&r, &reader).await, 0);
+    assert_eq!(rows(&r, &other).await, 1);
+    let (_, v) = list(&r, &lv, &reader).await;
+    assert_eq!(v["removed"], true, "{v}");
+}
+
+/// A redaction that is under way while a turn reads: either the redaction finds the turn, or the
+/// read returns the redacted message. Never the words and no record of them.
+#[tokio::test]
+async fn a_read_cannot_slip_between_a_redaction_and_its_record() {
+    for name in ["conversation_read", "conversation_search"] {
+        let r = rig().await;
+        let (lv, first) = running(&r, "race").await;
+        done(&r, &lv, &first).await;
+        let shared = shared_conversation(&r, &lv, "chan-race").await;
+        let a = r.cookie.clone();
+        let said = turn_of(&r, &lv, &a, shared, "the pelican password is in the drawer").await;
+        events(&r, &lv, &said, vec![detail(1, "tool_output", "a", "x")]).await;
+        done(&r, &lv, &said).await;
+        let seq = queued_seq(&r, &said).await;
+        let turn = turn_of(&r, &lv, &a, lv.conv, "read it").await;
+        let args = if name == "conversation_read" {
+            json!({"conversation_id": shared, "seq": seq})
+        } else {
+            json!({"query": "pelican"})
+        };
+
+        // Holds the redaction where it has looked for readers and not committed: it waits for
+        // the row of the turn whose details it removes.
+        let mut held = r.h.pool().begin().await.unwrap();
+        sqlx::query("SELECT id FROM turns WHERE id = $1::uuid FOR UPDATE")
+            .bind(&said)
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        let read_done = std::sync::atomic::AtomicBool::new(false);
+        let waiting = async |n: i64| {
+            let w: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                  WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(r.h.pool())
+            .await
+            .unwrap();
+            w >= n
+        };
+        let pause = || tokio::time::sleep(std::time::Duration::from_millis(20));
+        let (_, got, ()) = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            futures::future::join3(
+                redact_event(&r, &a, shared, seq),
+                async {
+                    while !waiting(1).await {
+                        pause().await;
+                    }
+                    let got = tool(&r, &lv, lv.conv, &turn, name, args.clone()).await;
+                    read_done.store(true, std::sync::atomic::Ordering::SeqCst);
+                    got
+                },
+                async {
+                    while !(waiting(2).await || read_done.load(std::sync::atomic::Ordering::SeqCst))
+                    {
+                        pause().await;
+                    }
+                    held.commit().await.unwrap();
+                },
+            ),
+        )
+        .await
+        .expect("the race did not finish");
+        // (The conversation's title is another matter: it is not what a redaction changes.)
+        let value = &got["content"][0]["value"];
+        let said: Vec<String> = [("messages", "text"), ("hits", "snippet")]
+            .iter()
+            .flat_map(|(list, key)| {
+                value[*list]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(move |v| v[*key].to_string())
+            })
+            .collect();
+        assert!(!said.join(" ").contains("drawer"), "{name}: {got}");
+    }
+}
+
+/// A message sent while a turn runs is an event of its own follow-up, but the turn that used it is
+/// the one it was steered into, or the one it became: redacting it takes that turn's details.
+#[tokio::test]
+async fn redacting_a_follow_up_takes_the_details_of_the_turn_that_used_it() {
+    for how in ["delivered", "joined", "promoted"] {
+        let r = rig().await;
+        let (lv, parent) = running(&r, "follow").await;
+        events(&r, &lv, &parent, vec![detail(1, "tool_output", "a", "x")]).await;
+        let v = r.say(lv.conv, "the heron password").await;
+        let followup = v["followup"]["id"].as_str().unwrap().to_owned();
+        let used = if how == "promoted" {
+            done(&r, &lv, &parent).await;
+            let turn = r.deliver().await["turn_id"].as_str().unwrap().to_owned();
+            start(&r, &lv, &turn).await;
+            events(&r, &lv, &turn, vec![detail(1, "tool_output", "b", "heron")]).await;
+            turn
+        } else {
+            let (s, v) = r
+                .user_call(
+                    Method::POST,
+                    &format!("/v1/followups/{followup}/steer"),
+                    None,
+                )
+                .await;
+            assert_eq!(s, 202, "{v}");
+            let items = r.work().await;
+            assert!(
+                items.iter().any(|i| i["kind"] == "turn.message"),
+                "{items:?}"
+            );
+            if how == "joined" {
+                let joined = ev(2, "message.joined", json!({"followup_id": followup}));
+                events(&r, &lv, &parent, vec![joined]).await;
+                let status: String =
+                    sqlx::query_scalar("SELECT status FROM turns WHERE id = $1::uuid")
+                        .bind(&followup)
+                        .fetch_one(r.h.pool())
+                        .await
+                        .unwrap();
+                assert_eq!(status, "joined");
+            }
+            parent.clone()
+        };
+        assert_eq!(rows(&r, &used).await, 1, "{how}");
+
+        let seq = queued_seq(&r, &followup).await;
+        redact_event(&r, &r.cookie, lv.conv, seq).await;
+        assert_eq!(rows(&r, &used).await, 0, "{how}");
+        let (_, v) = list(&r, &lv, &used).await;
+        assert_eq!(v["removed"], true, "{how}: {v}");
+    }
+}

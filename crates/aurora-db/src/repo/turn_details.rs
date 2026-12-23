@@ -2,7 +2,7 @@
 //! `turns` that say why there are none.
 
 use chrono::{DateTime, Utc};
-use sqlx::{PgConnection, PgExecutor};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::DbError;
@@ -107,30 +107,50 @@ pub async fn insert(conn: &mut PgConnection, d: &NewDetail<'_>) -> Result<Insert
     })
 }
 
-/// The turns of `agent` that read conversations (`conversation_read`, `conversation_search`)
-/// since the oldest of `turns` began, with their conversations: what such a read returned is in
-/// their details. The ledger of tool calls is pruned with the request log, and older reads are
-/// not found.
-pub async fn read_since(
+/// Records that `turn` reads `conversations`, before their words are read for it, and returns
+/// those recorded. Their rows are locked first: a redaction or a deletion holds that lock, so
+/// one under way has committed before the read, and a later one finds the record.
+pub async fn record_reads(
+    pool: &PgPool,
+    turn: Uuid,
+    conversations: &[Uuid],
+) -> Result<Vec<Uuid>, DbError> {
+    let mut tx = pool.begin().await?;
+    let found: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM conversations WHERE id = ANY($1) ORDER BY id FOR SHARE")
+            .bind(conversations)
+            .fetch_all(&mut *tx)
+            .await?;
+    sqlx::query(
+        "INSERT INTO turn_reads (turn_id, conversation_id) \
+         SELECT t.id, c.id FROM turns t, unnest($2::uuid[]) AS c (id) WHERE t.id = $1 \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(turn)
+    .bind(&found)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(found)
+}
+
+/// The turns that read `conversation`, each with its own conversation.
+pub async fn readers_of(
     conn: &mut PgConnection,
-    agent: Uuid,
-    turns: &[Uuid],
+    conversation: Uuid,
 ) -> Result<Vec<(Uuid, Uuid)>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT DISTINCT t.id, t.conversation_id \
-           FROM platform_tool_calls c JOIN turns t ON t.id = c.turn_id \
-          WHERE c.agent_id = $1 AND c.tool IN ('conversation_read', 'conversation_search') \
-            AND c.ts >= (SELECT min(created_at) FROM turns WHERE id = ANY($2))",
+        "SELECT t.id, t.conversation_id FROM turn_reads r JOIN turns t ON t.id = r.turn_id \
+          WHERE r.conversation_id = $1",
     )
-    .bind(agent)
-    .bind(turns)
+    .bind(conversation)
     .fetch_all(conn)
     .await?)
 }
 
-/// Locks the turns' rows, oldest first. A redaction takes all the rows it will change in one
-/// such step, before it changes any, so that two of them cannot wait for each other; a report
-/// holds one turn's row and asks for nothing a redaction holds.
+/// Locks the turns' rows, oldest first. A redaction or a deletion takes all the rows it will
+/// change in one such step, before it changes any, so that two of them cannot wait for each
+/// other; a report holds one turn's row and asks for nothing they hold.
 pub async fn lock_turns(conn: &mut PgConnection, turns: &[Uuid]) -> Result<(), DbError> {
     sqlx::query("SELECT id FROM turns WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE")
         .bind(turns)
@@ -226,10 +246,11 @@ pub async fn mark_withheld<'e, E: PgExecutor<'e>>(exec: E, turn: Uuid) -> Result
     Ok(())
 }
 
-/// A redaction: every row of the turns goes, and nothing more is stored for them.
-pub async fn remove(conn: &mut PgConnection, turns: &[Uuid]) -> Result<(), DbError> {
+/// A redaction or a deletion: every row of the turns goes, and nothing more is stored for them.
+/// Returns how many rows went.
+pub async fn remove(conn: &mut PgConnection, turns: &[Uuid]) -> Result<u64, DbError> {
     if turns.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     sqlx::query(
         "UPDATE turns SET details_removed_at = COALESCE(details_removed_at, now()) \
@@ -238,11 +259,11 @@ pub async fn remove(conn: &mut PgConnection, turns: &[Uuid]) -> Result<(), DbErr
     .bind(turns)
     .execute(&mut *conn)
     .await?;
-    sqlx::query("DELETE FROM turn_details WHERE turn_id = ANY($1)")
+    let gone = sqlx::query("DELETE FROM turn_details WHERE turn_id = ANY($1)")
         .bind(turns)
         .execute(&mut *conn)
         .await?;
-    Ok(())
+    Ok(gone.rows_affected())
 }
 
 /// The turns an export after `after_seq` carries details of: those with an event it carries, so

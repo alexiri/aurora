@@ -235,8 +235,27 @@ pub async fn redact(
     {
         detailed.push(*t);
     }
-    // A turn that read conversations since then may hold a copy of what is redacted here.
-    let readers = turn_details::read_since(&mut tx, row.agent_id, &detailed).await?;
+    // A follow-up's events carry its own id; its words are in the details of the turn it was
+    // handed to (also before that is confirmed), or of the turn it became.
+    let mut used = Vec::new();
+    for t in &detailed {
+        let Some(f) = turns::get(&mut *tx, *t)
+            .await?
+            .filter(|f| f.role == "followup")
+        else {
+            continue;
+        };
+        if f.status == "joined" || (f.status == "joining" && f.steer_delivered_at.is_some()) {
+            used.extend(f.parent_turn_id);
+        }
+        if f.status == "promoted" {
+            used.extend(turns::promoted_turn_id(&mut *tx, conversation, f.id).await?);
+        }
+    }
+    detailed.extend(used);
+    // A turn that read this conversation may hold a copy of what is redacted here.
+    let mut readers = turn_details::readers_of(&mut tx, conversation).await?;
+    readers.retain(|(turn, _)| !detailed.contains(turn));
     detailed.extend(readers.iter().map(|(turn, _)| *turn));
     detailed.sort_unstable();
     detailed.dedup();
@@ -262,7 +281,7 @@ pub async fn redact(
     if let Target::Turn(t) = &target {
         lifecycle::scrub_turn_text(&mut tx, *t).await?;
     }
-    turn_details::remove(&mut tx, &detailed).await?;
+    let removed = turn_details::remove(&mut tx, &detailed).await?;
     let mut session_reset = false;
     if req.reset_session {
         // (C-826) Ended here so that the notices and the metric are written; the repository's own
@@ -280,7 +299,8 @@ pub async fn redact(
         session_reset = true;
         service::notify_work(&mut tx).await?;
     }
-    if !done.is_empty() || session_reset {
+    // Every removal is audited, a repeat that reaches other turns' details too.
+    if !done.is_empty() || session_reset || removed > 0 || !readers.is_empty() {
         let ev = AuditEvent::by(c, "transcript_event.redact")
             .org(auth.org_id)
             .workspace(row.workspace_id)
@@ -289,6 +309,8 @@ pub async fn redact(
                 "seqs": done, "types": types, "reason": reason,
                 "turn_id": match &target { Target::Turn(t) => Some(*t), Target::Event(_) => None },
                 "reset_session": session_reset,
+                // How many other turns that read this conversation; never which.
+                "details_other_turns": readers.len(),
             }));
         audit::insert_tx(&mut tx, &ev).await?;
     }

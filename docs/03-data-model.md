@@ -1137,6 +1137,18 @@ one is still counted and a redelivery counts nothing twice.
 | turn_id | uuid pk FK→turns (cascade) | |
 | msgs | jsonb not null default `[]` | answer-rule buffer `[{id,text,reply_to?}]` (text after the turn's last tool call, `10 §Transcript events`); written with each `turn.events` batch, deleted when `turn.result` emits the durable `text` events; spec fix FUP-M4.1 |
 
+### `turn_reads`
+(P6-DETAILS, SEC-213, migration `20261201000320`) Which conversations `conversation_read` and
+`conversation_search` returned something of, per turn, written before their words are read. A redaction or a
+deletion of a conversation removes the details of the turns that read it.
+
+| Column | Type | Notes |
+|---|---|---|
+| turn_id | uuid not null FK→turns (cascade) | pk part |
+| conversation_id | uuid not null FK→conversations (cascade) | pk part; the conversation read |
+| index | (conversation_id) | |
+| primary key | (turn_id, conversation_id) | |
+
 ### `turn_details`
 (P6-DETAILS, C-1286, D-605, migration `20261201000320`) The full parts of a turn (`10 §Details`), never
 transcript events. Deleted with the turn or conversation, and all of a turn's rows when any of its events is

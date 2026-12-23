@@ -38,18 +38,42 @@ pub struct Detail {
     /// The message a subagent's `text` belongs to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
-    /// The places a call's input or output names that can hold other conversations: an inbox
-    /// by its turn's folder, anything else by an empty string. Read from the whole text, before
-    /// the cut; never sent.
+    /// The places a call's input or output names that can hold other conversations. Read from
+    /// the whole text, before the cut; never sent.
     #[serde(skip)]
-    folders: Vec<String>,
+    folders: Named,
+}
+
+/// A folder that may be this conversation's own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Folder {
+    /// A turn's inbox.
+    Inbox(String),
+    /// A harness session, by its reference.
+    Session(String),
+}
+
+/// What [`folders_named`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Named {
+    /// Something that is nobody's own for certain; the search stopped there.
+    foreign: bool,
+    folders: HashSet<Folder>,
+}
+
+impl Named {
+    fn foreign() -> Self {
+        Self {
+            foreign: true,
+            folders: HashSet::new(),
+        }
+    }
 }
 
 /// Where the harnesses keep their sessions, under the home every conversation of an agent
-/// shares.
-const SESSION_FOLDERS: [&str; 7] = [
+/// shares: all but `claude-code`'s, whose paths say which session.
+const SESSION_FOLDERS: [&str; 6] = [
     // claude-code
-    ".claude/projects",
     ".claude/history.jsonl",
     // codex
     ".codex/sessions",
@@ -63,49 +87,143 @@ const SESSION_FOLDERS: [&str; 7] = [
 /// The files people attached, one folder per turn.
 const INBOX: &str = ".aurora/inbox";
 
+/// `claude-code`'s session files: `<root>/<project>/<session>…`.
+const CLAUDE_PROJECTS: &str = ".claude/projects";
+
+/// Its scratch files (a background task's output): `/tmp/claude-<uid>/<project>/<session>/…`.
+const CLAUDE_TMP: &str = "/tmp/claude-";
+
+/// The most distinct folders one body may name before it is taken to name a foreign one.
+const NAMED_MAX: usize = 64;
+
+/// The characters with which a shell names more than one thing, or one it does not say.
+const GLOB: [char; 6] = ['*', '?', '[', '{', '$', '`'];
+
 /// What is sent instead of an output that may show another conversation.
 const NOT_SHOWN: &str = "[not shown: it can hold other conversations]";
 
-fn folders_named(raw: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    if SESSION_FOLDERS.iter().any(|f| raw.contains(f)) {
-        found.push(String::new());
+/// Whether the path that goes on at `from` climbs out again (`..`). The path ends at a space or
+/// a quote; each one is read once, however many places of it are asked about, in order.
+#[derive(Default)]
+struct Climbs {
+    end: usize,
+    last: Option<usize>,
+}
+
+impl Climbs {
+    fn after(&mut self, raw: &str, from: usize) -> bool {
+        if from >= self.end {
+            self.end = raw[from..]
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\''))
+                .map_or(raw.len(), |at| from + at);
+            self.last = raw[from..self.end].rfind("..").map(|at| from + at);
+        }
+        self.last.is_some_and(|at| at >= from)
     }
-    for (at, _) in raw.match_indices(INBOX) {
-        let folder: String = raw[at + INBOX.len()..]
-            .strip_prefix('/')
-            .unwrap_or_default()
-            .chars()
-            .take_while(|c| c.is_ascii_hexdigit() || *c == '-')
-            .collect();
-        if !found.contains(&folder) {
-            found.push(folder);
+}
+
+/// The name at the start of `s` made of `allowed` characters: `None` when there is none, or when
+/// a glob goes on from it.
+fn plain_name(s: &str, allowed: fn(char) -> bool) -> Option<&str> {
+    let end = s.find(|c| !allowed(c)).unwrap_or(s.len());
+    let (name, rest) = s.split_at(end);
+    (!name.is_empty() && !rest.starts_with(GLOB)).then_some(name)
+}
+
+/// The session of `/<project>/<session>` at the start of `s`, with what follows it.
+fn claude_session(s: &str) -> Option<(&str, &str)> {
+    let s = s.strip_prefix('/')?;
+    let project = plain_name(s, |c| {
+        !c.is_whitespace() && !matches!(c, '/' | '"' | '\'' | '\\') && !GLOB.contains(&c)
+    })?;
+    if matches!(project, "." | "..") {
+        return None;
+    }
+    let s = s[project.len()..].strip_prefix('/')?;
+    let session = plain_name(s, |c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))?;
+    Some((session, &s[session.len()..]))
+}
+
+/// The folders `raw` names that can hold other conversations; it stops at the first that is
+/// foreign whoever asks.
+fn folders_named(raw: &str) -> Named {
+    if SESSION_FOLDERS.iter().any(|f| raw.contains(f)) {
+        return Named::foreign();
+    }
+    let mut named = Named::default();
+    for root in [INBOX, CLAUDE_PROJECTS, CLAUDE_TMP] {
+        let mut climbs = Climbs::default();
+        for (at, _) in raw.match_indices(root) {
+            let rest = &raw[at + root.len()..];
+            let found = if root == INBOX {
+                rest.strip_prefix('/')
+                    .and_then(|s| plain_name(s, |c| c.is_ascii_hexdigit() || c == '-'))
+                    .map(|turn| (Folder::Inbox(turn.to_owned()), &rest[1 + turn.len()..]))
+            } else if root == CLAUDE_PROJECTS {
+                claude_session(rest).map(|(s, after)| (Folder::Session(s.to_owned()), after))
+            } else {
+                // `/tmp/claude-notes` is not the harness's.
+                if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    continue;
+                }
+                let uid = rest
+                    .find(|c: char| !c.is_ascii_digit())
+                    .unwrap_or(rest.len());
+                (uid > 0)
+                    .then(|| claude_session(&rest[uid..]))
+                    .flatten()
+                    .map(|(s, after)| (Folder::Session(s.to_owned()), after))
+            };
+            let Some((folder, after)) = found else {
+                return Named::foreign();
+            };
+            if climbs.after(raw, raw.len() - after.len()) {
+                return Named::foreign();
+            }
+            named.folders.insert(folder);
+            if named.folders.len() > NAMED_MAX {
+                return Named::foreign();
+            }
         }
     }
-    found
+    named
 }
 
 /// Keeps what one turn's calls read out of other conversations from being sent. It names no
 /// harness: every detail of every adapter passes through it, a subagent's too.
 #[derive(Debug)]
 pub struct SharedFolders {
-    /// The turn's own inbox folder, whose files are this conversation's.
-    own: String,
+    /// The inbox folders known to be this conversation's: this turn's, and those of the turns
+    /// of it that this supervisor delivered.
+    inboxes: HashSet<String>,
+    /// The harness session of this conversation.
+    session: Option<String>,
     /// The calls whose input named another's.
     calls: HashSet<String>,
 }
 
 impl SharedFolders {
-    pub fn new(turn: uuid::Uuid) -> Self {
+    pub fn new(turns: impl IntoIterator<Item = uuid::Uuid>, session: Option<String>) -> Self {
         Self {
-            own: turn.to_string(),
+            inboxes: turns.into_iter().map(|t| t.to_string()).collect(),
+            session,
             calls: HashSet::new(),
         }
     }
 
-    /// Replaces the output of a call whose input or output names such a folder.
+    /// The harness named its session.
+    pub fn session(&mut self, session: &str) {
+        self.session = Some(session.to_owned());
+    }
+
+    /// Replaces the output of a call whose input or output names a folder that is not this
+    /// conversation's.
     pub fn screen(&mut self, d: &mut Detail) {
-        let named = d.folders.iter().any(|f| *f != self.own);
+        let named = d.folders.foreign
+            || d.folders.folders.iter().any(|f| match f {
+                Folder::Inbox(turn) => !self.inboxes.contains(turn),
+                Folder::Session(session) => self.session.as_ref() != Some(session),
+            });
         match (d.part, &d.call_id) {
             (DetailPart::ToolInput, Some(call)) if named => {
                 self.calls.insert(call.clone());
@@ -237,7 +355,7 @@ fn said(part: DetailPart, parent: &str, message_id: Option<&str>, body: &str) ->
         body,
         cut,
         message_id: message_id.map(str::to_owned),
-        folders: Vec::new(),
+        folders: Named::default(),
     }))
 }
 
@@ -284,6 +402,29 @@ mod tests {
             panic!("not a detail: {e:?}");
         };
         (&d.body, d.cut)
+    }
+
+    /// Looking for folders costs in step with the text, however many of them it names.
+    #[test]
+    fn folders_are_looked_for_in_step_with_the_text() {
+        let cost = |count: usize| {
+            let input: String = (0..count)
+                .map(|i| format!(".aurora/inbox/{i:08x}/a "))
+                .collect();
+            (0..3)
+                .map(|_| {
+                    let at = std::time::Instant::now();
+                    std::hint::black_box(folders_named(&input));
+                    at.elapsed()
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (small, big) = (cost(8_000), cost(32_000));
+        assert!(
+            big < small * 8 + std::time::Duration::from_millis(60),
+            "{small:?} then {big:?}"
+        );
     }
 
     /// A finished thinking block is one detail, beside the unchanged delta; a block with nothing
