@@ -1,4 +1,5 @@
 use super::bus::BusMsg;
+use super::details::{DetailsQuery, TurnDetailBody, TurnDetailsPage};
 use super::dto::*;
 use super::{lifecycle, service};
 use crate::app::AppState;
@@ -38,6 +39,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_conversation))
         .routes(routes!(update_conversation))
         .routes(routes!(list_events))
+        .routes(routes!(list_turn_details))
+        .routes(routes!(get_turn_detail))
         .routes(routes!(stream))
         .routes(routes!(post_message))
         .routes(routes!(abort_turn))
@@ -505,6 +508,37 @@ async fn list_events(
     ))
 }
 
+/// (C-1286) What a turn did in full: its tool calls' inputs and outputs, without the bodies.
+#[utoipa::path(get, path = "/conversations/{id}/turns/{turn}/details", operation_id = "listTurnDetails", tag = "conversations",
+    params(("id" = Uuid, Path, description = "Conversation id"), ("turn" = Uuid, Path, description = "Turn id"), DetailsQuery),
+    responses((status = 200, body = TurnDetailsPage), (status = 400, body = ErrorEnvelope),
+        (status = 403, description = "details_emergency", body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn list_turn_details(
+    c: Caller,
+    State(s): State<AppState>,
+    Path((id, turn)): Path<(Uuid, Uuid)>,
+    Query(q): Query<DetailsQuery>,
+) -> Result<Json<TurnDetailsPage>, ApiError> {
+    Ok(Json(super::details::list(&s, &c, id, turn, &q).await?))
+}
+
+/// (C-1286) One detail with its whole body (plain text).
+#[utoipa::path(get, path = "/conversations/{id}/turns/{turn}/details/{detail_id}", operation_id = "getTurnDetail", tag = "conversations",
+    params(("id" = Uuid, Path, description = "Conversation id"), ("turn" = Uuid, Path, description = "Turn id"),
+        ("detail_id" = Uuid, Path, description = "Detail id")),
+    responses((status = 200, body = TurnDetailBody), (status = 403, description = "details_emergency", body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn get_turn_detail(
+    c: Caller,
+    State(s): State<AppState>,
+    Path((id, turn, detail)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<TurnDetailBody>, ApiError> {
+    Ok(Json(super::details::get(&s, &c, id, turn, detail).await?))
+}
+
 /// Send a message: starts a turn, or becomes a follow-up when a turn is active.
 #[utoipa::path(post, path = "/conversations/{id}/messages", operation_id = "postConversationMessage", tag = "conversations",
     params(("id" = Uuid, Path, description = "Conversation id"),
@@ -691,6 +725,8 @@ struct Stream_ {
     /// (FIX-262, C-1165) A session opened this stream, so it may ride an emergency grant. A
     /// stream opened with an API key reads on its holder's own access only.
     session: bool,
+    /// [`Stream_::own_reader`], for a second.
+    own: Option<(tokio::time::Instant, bool)>,
 }
 
 /// (Verify LOW-3) See [`Stream_.window`].
@@ -711,6 +747,23 @@ impl Stream_ {
             self.buf.push_back(e);
         }
         self.closing = true;
+    }
+
+    /// (C-1286, SEC-213) Whether the viewer reads on their own access, not through an
+    /// emergency grant: only then do `thinking.delta` and `details.changed` reach them. A
+    /// failed check is "no".
+    async fn own_reader(&mut self) -> bool {
+        if let Some((at, own)) = self.own
+            && at.elapsed() < Duration::from_secs(1)
+        {
+            return own;
+        }
+        let own = matches!(
+            aurora_db::authz::can_see_conversation_id(&self.s.pool, self.user, self.conv).await,
+            Ok(true)
+        );
+        self.own = Some((tokio::time::Instant::now(), own));
+        own
     }
 
     /// (Verify LOW-3) The dedup-hour gate before any content frame: inside the caller's window
@@ -867,6 +920,7 @@ async fn stream(
         dirty: true,
         window: WindowState::Unknown,
         session: c.is_session(),
+        own: None,
     };
     let events = futures::stream::unfold(st, |mut st| async move {
         loop {
@@ -889,12 +943,20 @@ async fn stream(
                     }
                     Ok(BusMsg::Delta { conversation, turn, kind, message_id, reply_to, text }) => {
                         if conversation == st.conv {
+                            // (C-1286) Thinking and the details ping are not for an emergency
+                            // reader.
+                            if matches!(kind.as_str(), "thinking.delta" | "details.changed")
+                                && !st.own_reader().await
+                            {
+                                continue;
+                            }
                             // (Verify LOW-3) Deltas are content: the dedup gate comes first.
                             if !st.ensure_recorded().await {
                                 continue;
                             }
                             let payload = match kind.as_str() {
                                 "activity" => serde_json::json!({"turn_id": turn, "line": text}),
+                                "details.changed" => serde_json::json!({"turn_id": turn}),
                                 "event.redacted" => {
                                     serde_json::json!({"seq": text.parse::<i64>().unwrap_or(0)})
                                 }
@@ -931,6 +993,9 @@ async fn stream(
                         Err(broadcast::error::RecvError::Lagged(_)) => true,
                         Err(broadcast::error::RecvError::Closed) => false,
                     };
+                    if relevant {
+                        st.own = None;
+                    }
                     if relevant && st.lost_visibility().await {
                         st.close_access_changed();
                     }

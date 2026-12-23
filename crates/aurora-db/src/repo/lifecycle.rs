@@ -105,6 +105,24 @@ pub async fn delete_conversation(conn: &mut PgConnection, id: Uuid) -> Result<De
         enqueue_purge(&mut *conn, agent, Some(id), r).await?;
         session_purged = true;
     }
+    // (C-1286, SEC-213) What other turns read here is in their details; those go too. Before
+    // the cascade, which takes the record of what was read.
+    let readers: Vec<Uuid> = super::turn_details::readers_of(&mut *conn, id)
+        .await?
+        .into_iter()
+        .filter(|(_, c)| *c != id)
+        .map(|(t, _)| t)
+        .collect();
+    if !readers.is_empty() {
+        let mut locked: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM turns WHERE conversation_id = $1")
+                .bind(id)
+                .fetch_all(&mut *conn)
+                .await?;
+        locked.extend(&readers);
+        super::turn_details::lock_turns(&mut *conn, &locked).await?;
+        super::turn_details::remove(&mut *conn, &readers).await?;
+    }
     sqlx::query("DELETE FROM conversations WHERE id = $1")
         .bind(id)
         .execute(&mut *conn)

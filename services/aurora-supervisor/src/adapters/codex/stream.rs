@@ -20,6 +20,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::adapters::{provider_error, skill_use};
+use crate::detail;
 use crate::harness::HarnessEvent;
 
 const SUMMARY_MAX: usize = 120;
@@ -159,6 +160,7 @@ impl StreamMapper {
                     out.events.push(HarnessEvent::ThinkingDelta {
                         delta: t.to_owned(),
                     });
+                    out.events.push(detail::thinking(None, t));
                 }
             }
             Some("command_execution") => {
@@ -171,6 +173,8 @@ impl StreamMapper {
                         // (C-1175) Codex reads a skill with a shell command.
                         skill: skill_use::of_command(unwrap_shell(cmd), super::SKILLS_DIR),
                     });
+                    out.events
+                        .push(detail::tool_input(id, "shell", unwrap_shell(cmd)));
                 }
                 if completed {
                     let code = i.get("exit_code").and_then(Value::as_i64);
@@ -180,6 +184,7 @@ impl StreamMapper {
                         .get("aggregated_output")
                         .and_then(Value::as_str)
                         .unwrap_or_default();
+                    out.events.push(detail::tool_output(id, ok, text));
                     out.events.push(HarnessEvent::ToolFinished {
                         call_id: id.to_owned(),
                         ok,
@@ -196,12 +201,15 @@ impl StreamMapper {
                         .get("arguments")
                         .and_then(Value::as_object)
                         .map_or(0, serde_json::Map::len);
+                    let args = i.get("arguments").unwrap_or(&Value::Null);
+                    let input = detail::tool_input(id, &name, &detail::input_text(&name, args));
                     out.events.push(HarnessEvent::ToolStarted {
                         call_id: id.to_owned(),
                         summary: format!("{name} ({n} args)"),
                         name,
                         skill: None,
                     });
+                    out.events.push(input);
                 }
                 if completed {
                     let failed = i.get("status").and_then(Value::as_str) == Some("failed")
@@ -221,6 +229,11 @@ impl StreamMapper {
                                 .map(str::to_owned)
                         })
                         .unwrap_or_default();
+                    let whole = i
+                        .pointer("/result/content")
+                        .map(detail::content_text)
+                        .unwrap_or_else(|| text.clone());
+                    out.events.push(detail::tool_output(id, !failed, &whole));
                     out.events.push(HarnessEvent::ToolFinished {
                         call_id: id.to_owned(),
                         ok: !failed,
@@ -245,6 +258,13 @@ impl StreamMapper {
                     summary: summary.clone(),
                     skill: None,
                 });
+                // Codex names the changed files, not their diffs.
+                let changes = i.get("changes").cloned().unwrap_or(Value::Null);
+                out.events.push(detail::tool_input(
+                    id,
+                    "apply_patch",
+                    &detail::input_text("apply_patch", &changes),
+                ));
                 out.events.push(HarnessEvent::ToolFinished {
                     call_id: id.to_owned(),
                     ok: i.get("status").and_then(Value::as_str) != Some("failed"),
@@ -389,6 +409,8 @@ mod tests {
             ev.extend(r.events);
             term = term.or(r.terminal);
         }
+        // The details beside these events have their own tests (`crate::detail`).
+        ev.retain(|e| !matches!(e, HarnessEvent::Detail(_)));
         (ev, term)
     }
 

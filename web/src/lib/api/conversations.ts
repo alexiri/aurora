@@ -14,6 +14,7 @@ import type { components } from "./schema";
 import { unwrap } from "./unwrap";
 
 export type Turn = components["schemas"]["Turn"];
+export type TurnDetail = components["schemas"]["TurnDetail"];
 export type Followup = components["schemas"]["Followup"];
 /** (FIX-225, C-1154) What the caller may do with a waiting follow-up now: a button shows only when its flag is true. */
 export type FollowupControls = components["schemas"]["FollowupControls"];
@@ -193,6 +194,11 @@ export const chatApi = {
   },
   redact: (id: string, seq: number, body: { reason?: string; reset_session?: boolean }) =>
     unwrap(api.POST("/v1/conversations/{id}/events/{seq}/redact", { params: { path: { id, seq } }, body })),
+  // (C-1286) What a turn did in full; the bodies one at a time.
+  details: (id: string, turn: string, after: number, parent?: string) =>
+    unwrap(api.GET("/v1/conversations/{id}/turns/{turn}/details", { params: { path: { id, turn }, query: { after, limit: 500, parent } } })),
+  detail: (id: string, turn: string, detailId: string) =>
+    unwrap(api.GET("/v1/conversations/{id}/turns/{turn}/details/{detail_id}", { params: { path: { id, turn, detail_id: detailId } } })),
   events: (id: string, afterSeq: number) =>
     unwrap(api.GET("/v1/conversations/{id}/events", { params: { path: { id }, query: { after_seq: afterSeq, limit: 500 } } })),
   /** `idempotencyKey` (RFE-018): the same key on a retry returns the first result instead of a second message. */

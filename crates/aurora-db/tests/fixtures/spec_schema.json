@@ -1743,12 +1743,33 @@
       "msgs",
       "turn_id"
     ],
+    "turn_details": [
+      "at",
+      "body",
+      "call_id",
+      "conversation_id",
+      "cut",
+      "id",
+      "n",
+      "name",
+      "ok",
+      "parent_call_id",
+      "part",
+      "turn_id"
+    ],
+    "turn_reads": [
+      "conversation_id",
+      "turn_id"
+    ],
     "turns": [
       "abort_requested_at",
       "agent_id",
       "boot_id",
       "ceiling_warned_at",
       "conversation_id",
+      "details_capped_at",
+      "details_removed_at",
+      "details_withheld_at",
       "dispatch_lease_until",
       "dispatched_at",
       "door",
@@ -3714,12 +3735,33 @@
       "msgs": "jsonb not null",
       "turn_id": "uuid not null"
     },
+    "turn_details": {
+      "at": "timestamptz not null",
+      "body": "text not null",
+      "call_id": "text null",
+      "conversation_id": "uuid not null",
+      "cut": "bigint null",
+      "id": "uuid not null",
+      "n": "bigint not null",
+      "name": "text null",
+      "ok": "boolean null",
+      "parent_call_id": "text null",
+      "part": "text not null",
+      "turn_id": "uuid not null"
+    },
+    "turn_reads": {
+      "conversation_id": "uuid not null",
+      "turn_id": "uuid not null"
+    },
     "turns": {
       "abort_requested_at": "timestamptz null",
       "agent_id": "uuid",
       "boot_id": "uuid null",
       "ceiling_warned_at": "timestamptz null",
       "conversation_id": "uuid",
+      "details_capped_at": "timestamptz null",
+      "details_removed_at": "timestamptz null",
+      "details_withheld_at": "timestamptz null",
       "dispatch_lease_until": "timestamptz null",
       "dispatched_at": "timestamptz null",
       "door": "jsonb not null",

@@ -19,6 +19,7 @@
 use serde_json::{Value, json};
 
 use crate::adapters::skill_use;
+use crate::detail;
 use crate::harness::HarnessEvent;
 
 const SUMMARY_MAX: usize = 120;
@@ -179,18 +180,22 @@ impl StreamMapper {
             "bash" => skill_use::of_shell(input, super::SKILLS_DIR),
             _ => None,
         };
+        let body = detail::input_text(&name, input.unwrap_or(&Value::Null));
+        let detail_in = detail::tool_input(call, &name, &body);
         out.events.push(HarnessEvent::ToolStarted {
             call_id: call.to_owned(),
             summary: summary(&name, &state),
             name,
             skill,
         });
+        out.events.push(detail_in);
         let ok = state.get("status").and_then(Value::as_str) == Some("completed");
         let text = state
             .get("output")
             .or_else(|| state.get("error"))
             .and_then(Value::as_str)
             .unwrap_or_default();
+        out.events.push(detail::tool_output(call, ok, text));
         out.events.push(HarnessEvent::ToolFinished {
             call_id: call.to_owned(),
             ok,
@@ -352,7 +357,12 @@ mod tests {
         let (mut ev, mut all) = (Vec::new(), Vec::new());
         for l in lines {
             let r = m.map_line(l);
-            ev.extend(r.events.clone());
+            ev.extend(
+                r.events
+                    .clone()
+                    .into_iter()
+                    .filter(|e| !matches!(e, HarnessEvent::Detail(_))),
+            );
             all.push(r);
         }
         (ev, all)

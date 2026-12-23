@@ -20,7 +20,7 @@ use aurora_core::limits::{
 use aurora_db::authz::WorkspaceAuth;
 use aurora_db::repo::conversations::{self as convs, ConversationRow};
 use aurora_db::repo::lifecycle::{self, Deleted};
-use aurora_db::repo::{transcript, turns};
+use aurora_db::repo::{transcript, turn_details, turns};
 use aurora_db::{DbError, PgPool};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -224,6 +224,43 @@ pub async fn redact(
     if !may {
         return Err(forbidden());
     }
+    // (C-1286, SEC-213) A secret worth redacting is likely in the tool calls too: redacting any
+    // event of a turn, or the turn, removes all of its details, and no later report adds any.
+    let mut detailed: Vec<Uuid> = events.iter().filter_map(|e| e.turn_id).collect();
+    // (A turn of this conversation only, also one whose events are all gone.)
+    if let Target::Turn(t) = &target
+        && turns::get(&mut *tx, *t)
+            .await?
+            .is_some_and(|x| x.conversation_id == conversation)
+    {
+        detailed.push(*t);
+    }
+    // A follow-up's events carry its own id; its words are in the details of the turn it was
+    // handed to (also before that is confirmed), or of the turn it became.
+    let mut used = Vec::new();
+    for t in &detailed {
+        let Some(f) = turns::get(&mut *tx, *t)
+            .await?
+            .filter(|f| f.role == "followup")
+        else {
+            continue;
+        };
+        if f.status == "joined" || (f.status == "joining" && f.steer_delivered_at.is_some()) {
+            used.extend(f.parent_turn_id);
+        }
+        if f.status == "promoted" {
+            used.extend(turns::promoted_turn_id(&mut *tx, conversation, f.id).await?);
+        }
+    }
+    detailed.extend(used);
+    // A turn that read this conversation may hold a copy of what is redacted here.
+    let mut readers = turn_details::readers_of(&mut tx, conversation).await?;
+    readers.retain(|(turn, _)| !detailed.contains(turn));
+    detailed.extend(readers.iter().map(|(turn, _)| *turn));
+    detailed.sort_unstable();
+    detailed.dedup();
+    // Before any turn's row is changed below.
+    turn_details::lock_turns(&mut tx, &detailed).await?;
     let mut done = Vec::new();
     let mut types = Vec::new();
     let mut quoting: Vec<i64> = Vec::new();
@@ -244,6 +281,7 @@ pub async fn redact(
     if let Target::Turn(t) = &target {
         lifecycle::scrub_turn_text(&mut tx, *t).await?;
     }
+    let removed = turn_details::remove(&mut tx, &detailed).await?;
     let mut session_reset = false;
     if req.reset_session {
         // (C-826) Ended here so that the notices and the metric are written; the repository's own
@@ -261,7 +299,8 @@ pub async fn redact(
         session_reset = true;
         service::notify_work(&mut tx).await?;
     }
-    if !done.is_empty() || session_reset {
+    // Every removal is audited, a repeat that reaches other turns' details too.
+    if !done.is_empty() || session_reset || removed > 0 || !readers.is_empty() {
         let ev = AuditEvent::by(c, "transcript_event.redact")
             .org(auth.org_id)
             .workspace(row.workspace_id)
@@ -270,6 +309,8 @@ pub async fn redact(
                 "seqs": done, "types": types, "reason": reason,
                 "turn_id": match &target { Target::Turn(t) => Some(*t), Target::Event(_) => None },
                 "reset_session": session_reset,
+                // How many other turns that read this conversation; never which.
+                "details_other_turns": readers.len(),
             }));
         audit::insert_tx(&mut tx, &ev).await?;
     }
@@ -280,6 +321,12 @@ pub async fn redact(
             .conversation_bus
             .publish_redacted(&state.pool, conversation, *seq)
             .await;
+    }
+    // Open chats of the turns that read it drop what they loaded.
+    for (turn, conversation) in readers {
+        state
+            .conversation_bus
+            .details_changed(&state.pool, conversation, turn);
     }
     Ok(RedactResult {
         redacted_seqs: done,
@@ -642,8 +689,19 @@ pub async fn export(
         0
     };
     let limit = i64::try_from(EXPORT_MAX_BYTES).unwrap_or(i64::MAX);
-    if n_events > EXPORT_MAX_EVENTS
-        || approx.saturating_add(att_bytes) > limit
+    // (C-1286) Details go with the export of those who read on their own access, never an
+    // emergency reader's, and count against the same limits.
+    let detailed = read.own().is_some();
+    let (n_details, detail_bytes) = if detailed {
+        turn_details::export_size(&mut conn, id, after).await?
+    } else {
+        (0, 0)
+    };
+    if n_events.saturating_add(n_details) > EXPORT_MAX_EVENTS
+        || approx
+            .saturating_add(att_bytes)
+            .saturating_add(detail_bytes)
+            > limit
         || (zip_files && atts.len() >= zip::MAX_ENTRIES)
     {
         return Err(too_large());
@@ -671,7 +729,7 @@ pub async fn export(
                    "content_type": a.content_type, "direction": a.direction, "purged": a.purged})
         })
         .collect();
-    let doc = json!({
+    let mut doc = json!({
         "format": "aurora.conversation.v1",
         "exported_at": chrono::Utc::now(),
         "conversation": conv,
@@ -679,6 +737,9 @@ pub async fn export(
         "events": events,
         "attachments": att_json,
     });
+    if detailed {
+        doc["details"] = Value::Array(turn_details::export_rows(&mut conn, id, after).await?);
+    }
     let json_bytes = serde_json::to_vec(&doc).map_err(|_| ApiError::internal("Export failed."))?;
     if json_bytes.len() as u64 > EXPORT_MAX_BYTES {
         return Err(too_large());

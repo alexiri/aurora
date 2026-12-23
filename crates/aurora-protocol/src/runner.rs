@@ -22,6 +22,8 @@ use crate::vocab::{BoundedString, OPEN_VOCAB_MAX};
 pub const MAX_REPORTS_PER_BATCH: usize = 200;
 /// Max serialized size of a `POST /reports` body (1 MiB).
 pub const MAX_REPORTS_BODY: usize = 1024 * 1024;
+/// (C-1286, D-605) The most bytes one `detail` event's `body` takes as a JSON string.
+pub const DETAIL_BODY_MAX: usize = 64 * 1024;
 /// Max `wait_secs` of `POST /work`.
 pub const MAX_WAIT_SECS: u32 = limits::RUNNER_POLL_WAIT.as_secs() as u32;
 /// Provisional bound for free-text error/status messages (not in the limits registry).
@@ -1444,7 +1446,8 @@ pub struct HomeUsage {
 /// Harness event as carried on the wire. `12` lists the event kinds (text
 /// delta, thinking delta, activity, tool started/finished, correction, message
 /// joined, sent-now, session ref, usage, done, error) but not their fields, so
-/// the payload is kept open.
+/// the payload is kept open. Kind `detail` (C-1286) carries one full part of a turn
+/// (`part`, `body`, `cut?`, …); an API that does not know it ignores it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct HarnessEventWire {
     pub kind: Code,

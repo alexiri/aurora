@@ -1,7 +1,7 @@
 //! Supervisor core: turn execution over the channel and a harness adapter
 //! (`docs/12-supervisor-harness.md` §Process model and startup, §Harness interface).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,6 +36,8 @@ use crate::tools::{ToolHub, ToolsConfig};
 
 const ABORT_GRACE: Duration = Duration::from_secs(5);
 const MAX_ERROR_MESSAGE: usize = 2_000;
+/// (SEC-213) How many turns of a conversation are remembered for their inbox folders.
+const INBOX_TURNS: usize = 256;
 
 #[derive(Debug, Clone)]
 pub struct SupervisorConfig {
@@ -192,6 +194,9 @@ pub struct Supervisor {
     hub: Arc<ToolHub>,
     procs: Arc<ProcessManager>,
     inbox: Inbox,
+    /// (SEC-213) The turns delivered for each conversation, the latest [`INBOX_TURNS`]: their
+    /// inbox folders are known to be that conversation's.
+    delivered: HashMap<Uuid, VecDeque<Uuid>>,
     /// (RFE-010) Session purges received in the home sync, executed before any turn is accepted.
     pending_purges: Vec<(Uuid, String, Option<String>)>,
     /// (P4-HAR, D-153) Adapter of another harness, for the purge of a session it created.
@@ -379,6 +384,7 @@ impl Supervisor {
             db_turns: crate::pgrelay::DbTurns::new(cfg.boot_token.clone()),
             db_relay: None,
             inbox: Inbox::new(&cfg.working_dir),
+            delivered: HashMap::new(),
             home,
             hub,
             procs,
@@ -1291,7 +1297,13 @@ impl Supervisor {
             abort: Arc::new(Notify::new()),
             pending_steers: Arc::default(),
         };
+        let delivered = self.delivered.entry(d.conversation_id).or_default();
+        delivered.push_back(d.turn_id);
+        if delivered.len() > INBOX_TURNS {
+            delivered.pop_front();
+        }
         let task = TurnTask {
+            inbox_turns: delivered.iter().copied().collect(),
             turn_id: d.turn_id,
             conversation_id: d.conversation_id,
             epoch: d.session.epoch,
@@ -1519,6 +1531,8 @@ impl Supervisor {
 }
 
 struct TurnTask {
+    /// (SEC-213) This conversation's inbox folders, this turn's among them.
+    inbox_turns: Vec<Uuid>,
     turn_id: Uuid,
     conversation_id: Uuid,
     epoch: u64,
@@ -1699,6 +1713,12 @@ impl TurnTask {
         u64,
     ) {
         let mut n = 0u64;
+        // (C-1286) Details dropped for want of room in this turn.
+        let mut dropped_details = 0u64;
+        // (SEC-213) Other conversations' files are under the same home.
+        let session = self.session.lock().await.session_ref();
+        let mut shared =
+            crate::detail::SharedFolders::new(self.inbox_turns.iter().copied(), session);
         let mut tick = interval(self.progress);
         tick.tick().await;
         let mut abort_deadline: Option<Instant> = None;
@@ -1739,9 +1759,13 @@ impl TurnTask {
                             TurnStatus::Failed
                         }, if aborted { None } else { Some(classify_error(&c)) }, if aborted { None } else { Some(message) }, None),
                         Some(HarnessEvent::SessionRef { session_ref }) => {
+                            shared.session(&session_ref);
                             self.report_session(Some(session_ref)).await;
                         }
-                        Some(ev) => {
+                        Some(mut ev) => {
+                            if let HarnessEvent::Detail(d) = &mut ev {
+                                shared.screen(d);
+                            }
                             if let HarnessEvent::MessageJoined { followup_id } = &ev {
                                 let was_pending = self.pending_steers.lock().is_ok_and(|mut p| p.remove(followup_id));
                                 if was_pending {
@@ -1752,8 +1776,22 @@ impl TurnTask {
                                 }
                             }
                             if let Some(wire) = ev.to_wire() {
-                                n += 1;
-                                self.send(SupervisorToRunner::TurnEvent(TurnEvent { turn_id: self.turn_id, n, event: wire })).await;
+                                let msg = SupervisorToRunner::TurnEvent(TurnEvent { turn_id: self.turn_id, n: n + 1, event: wire });
+                                // (C-1286) A detail never makes the turn wait: with no room it
+                                // is dropped, and its number is used by the next event.
+                                if matches!(ev, HarnessEvent::Detail(_)) {
+                                    if self.out.try_send_detail(msg) {
+                                        n += 1;
+                                    } else {
+                                        dropped_details += 1;
+                                        if dropped_details.is_power_of_two() {
+                                            tracing::warn!(turn = %self.turn_id, dropped_details, "the channel is busy; a tool detail was dropped");
+                                        }
+                                    }
+                                } else {
+                                    n += 1;
+                                    self.send(msg).await;
+                                }
                             }
                         }
                     }
@@ -1819,6 +1857,8 @@ fn background_wire(work: &[BackgroundWork]) -> aurora_protocol::runner::HarnessE
 fn number_idle(events: &[HarnessEvent], next: &mut u64) -> Vec<NumberedEvent> {
     events
         .iter()
+        // (C-1286) Work after the turn has no details.
+        .filter(|e| !matches!(e, HarnessEvent::Detail(_)))
         .filter_map(HarnessEvent::to_wire)
         .map(|event| {
             let n = *next;
