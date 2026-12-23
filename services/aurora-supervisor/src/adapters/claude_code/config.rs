@@ -496,6 +496,13 @@ fn push_attachments(s: &mut String, paths: &[std::path::PathBuf]) {
 }
 
 /// One stdin line (stream-json input) carrying the user message.
+/// [`user_message_line`] with the line's `uuid`: the CLI repeats it in its echo (probed with
+/// 2.1.319), which is how a turn knows its own message.
+pub fn turn_message_line(text: &str, uuid: &str) -> String {
+    json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": [{ "type": "text", "text": text }] } })
+        .to_string()
+}
+
 pub fn user_message_line(text: &str) -> String {
     json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } })
         .to_string()

@@ -12,12 +12,13 @@
 //! --verbose --include-partial-messages --permission-mode bypassPermissions --strict-mcp-config
 //! --mcp-config '<json>' [--effort L] [--resume <session id>]`, cwd `/workspace`, cleared
 //! environment. Each turn writes one stream-json user message to stdin and reads stdout until the
-//! `result` line (see [`stream`] for the mapping). Abort kills the child; the next turn restarts it
-//! with `--resume <session id>`. `release` kills the idle child and keeps the session id.
+//! `result` of its own run and of the subagents it started (see [`stream`] for the mapping and
+//! [`turn`] for what ends a turn). Abort kills the child; the next turn restarts it with
+//! `--resume <session id>`. `release` kills the idle child and keeps the session id.
 //!
 //! `steer` is `true` (FIX-225, probed against 2.1.318 and 2.1.319): a second user line written to
 //! stdin during a run is handed to the model at the next tool boundary and the run goes on to its
-//! single `result`; `--replay-user-messages` makes the CLI echo each user line it takes, which is
+//! single `result` (between two runs of a held turn it is a run of its own); `--replay-user-messages` makes the CLI echo each user line it takes, which is
 //! the join. The same line to an idle CLI would start a run, so `steer()` refuses between turns and
 //! the turn's end kills a CLI still holding an unechoed steer (see [`Pump::close_to_steers`]).
 //! `background_tool` is `false`: the stream-json mode has no interface that moves a running tool to
@@ -32,6 +33,7 @@ pub mod config;
 pub mod launcher;
 pub mod stream;
 mod sweep;
+pub mod turn;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -49,6 +51,7 @@ use crate::harness::{
 use crate::nofollow;
 use launcher::{ChildIo, ChildProcs, Launcher, ProcessLauncher};
 use stream::StreamMapper;
+use turn::{Signal, TurnState};
 
 /// **A bump runs the conformance suite by hand with `AURORA_CLAUDE_BIN` at the new binary**,
 /// `tests/model_router_cases` above all (D-528(r), `docs/12 §Model router`): it pins the CLI's
@@ -73,6 +76,7 @@ const IDLE_WATCH: Duration = Duration::from_secs(30 * 60);
 const IDLE_TICK: Duration = Duration::from_millis(100);
 /// (FIX-265) With no background work left and no run open, how long the child must have been
 /// silent before the watch ends: a command's end is followed by the child's own run about it.
+/// (FIX-390) Also how long a turn held for a subagent waits, silent, for the run about its end.
 const IDLE_SETTLE: Duration = Duration::from_secs(10);
 /// (FIX-253, part B) The bound on the events one watch keeps for the next drain. An idle child's
 /// own run is short; the bound only keeps a runaway child from growing the buffer without end.
@@ -82,6 +86,8 @@ const IDLE_BUFFER: usize = 256;
 pub struct ClaudeCodeAdapter {
     launcher: Arc<dyn Launcher>,
     hold_timeout: Duration,
+    /// How long a held turn waits, silent, for a run that may never come.
+    settle: Duration,
     /// Directory holding the CLI's `.claude/` state; `None` = `$HOME`.
     config_home: Option<std::path::PathBuf>,
 }
@@ -97,6 +103,7 @@ impl ClaudeCodeAdapter {
         Self {
             launcher,
             hold_timeout: DEFAULT_HOLD,
+            settle: IDLE_SETTLE,
             config_home: None,
         }
     }
@@ -111,6 +118,12 @@ impl ClaudeCodeAdapter {
     #[must_use]
     pub fn hold_timeout(mut self, d: Duration) -> Self {
         self.hold_timeout = d;
+        self
+    }
+
+    #[must_use]
+    pub fn settle(mut self, d: Duration) -> Self {
+        self.settle = d;
         self
     }
 }
@@ -162,6 +175,7 @@ impl HarnessAdapter for ClaudeCodeAdapter {
             opts,
             launcher: self.launcher.clone(),
             hold_timeout: self.hold_timeout,
+            settle: self.settle,
             live: None,
             running: Arc::new(AtomicBool::new(false)),
             abort: None,
@@ -274,6 +288,7 @@ pub struct ClaudeSession {
     opts: SessionOptions,
     launcher: Arc<dyn Launcher>,
     hold_timeout: Duration,
+    settle: Duration,
     session_ref: Arc<StdMutex<Option<String>>>,
     live: Option<Live>,
     running: Arc<AtomicBool>,
@@ -430,7 +445,10 @@ struct Pump {
     session_ref: Arc<StdMutex<Option<String>>>,
     abort: Arc<Notify>,
     hold_timeout: Duration,
+    settle: Duration,
     user_line: String,
+    /// The `uuid` written on `user_line`.
+    user_uuid: String,
     usage_base: stream::Baseline,
     steers: stream::Steers,
     backgrounds: stream::BackgroundSink,
@@ -451,6 +469,7 @@ impl Pump {
         let mut lines = self.lines.lock().await;
         let mut mapper = StreamMapper::with_baseline(self.usage_base.clone(), self.steers.clone())
             .with_backgrounds(self.backgrounds.clone());
+        let mut turn = TurnState::new(self.user_uuid.clone());
         if !self.ready.load(Ordering::SeqCst) {
             let started = Instant::now();
             let mut deadline = started + self.hold_timeout.min(INIT_GRACE);
@@ -483,7 +502,14 @@ impl Pump {
                     }
                 }
                 if let Some(t) = m.terminal {
-                    return t;
+                    // A run about an earlier turn's task (a resumed session) ends nothing.
+                    match m.signal {
+                        Some(Signal::Result {
+                            about: Some(_),
+                            usage,
+                        }) => turn.add_usage(usage),
+                        _ => return t,
+                    }
                 }
             }
         }
@@ -497,10 +523,13 @@ impl Pump {
             s.accepting = true;
         }
         loop {
+            let may_give_up = turn.may_give_up();
             let line = tokio::select! {
                 biased;
                 () = self.abort.notified() => return aborted(),
                 l = lines.recv() => l,
+                // Silence after the message was answered: the run still awaited is not coming.
+                () = tokio::time::sleep(self.settle), if may_give_up => return turn.done(),
             };
             let Some(line) = line else {
                 return self.exited();
@@ -514,12 +543,22 @@ impl Pump {
                 }
             }
             self.note_ref(&m.events);
-            for e in m.events {
+            // A terminal line that is no `result` (an overlong line) ends the turn as it is.
+            let broken = match &m.signal {
+                Some(Signal::Result { .. }) => {
+                    mapper.reset_turn();
+                    None
+                }
+                _ => m.terminal.clone(),
+            };
+            let steer_waiting = self.steers.lock().is_ok_and(|s| !s.pending.is_empty());
+            let step = turn.apply(m.events, m.signal, m.terminal, steer_waiting);
+            for e in step.events {
                 if self.tx.send(e).await.is_err() {
                     return aborted(); // receiver gone
                 }
             }
-            if let Some(t) = m.terminal {
+            if let Some(t) = broken.or(step.end) {
                 return t;
             }
         }
@@ -591,6 +630,7 @@ impl HarnessSession for ClaudeSession {
         let (tx, rx) = mpsc::channel(64);
         let abort = Arc::new(Notify::new());
         self.abort = Some(abort.clone());
+        let user_uuid = uuid::Uuid::now_v7().to_string();
         let pump = Pump {
             tx: tx.clone(),
             lines: live.lines.clone(),
@@ -600,7 +640,9 @@ impl HarnessSession for ClaudeSession {
             session_ref: self.session_ref.clone(),
             abort,
             hold_timeout: self.hold_timeout,
-            user_line: config::user_message_line(&config::render_turn(&input)),
+            settle: self.settle,
+            user_line: config::turn_message_line(&config::render_turn(&input), &user_uuid),
+            user_uuid,
             usage_base: live.usage_base.clone(),
             steers: live.steers.clone(),
             backgrounds: live.backgrounds.clone(),

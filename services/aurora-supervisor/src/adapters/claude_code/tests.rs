@@ -551,9 +551,9 @@ async fn purge_session_removes_every_stored_file_of_that_session_only() {
 /// acts on its own.
 ///
 /// What the supervisor sees: the turn's own tool event and the terminal `Done`, nothing else.
-/// What is lost: everything the child writes after the `result` — here a whole run that pushed a
-/// fix — reaches nobody. The stream is over, no turn is open, so the lines sit unread; the next
-/// turn then finds them first and maps the stale run into itself (the old `result` ends it).
+/// What the child writes after the `result` — here a whole run that pushed a fix — reaches
+/// nobody: the stream is over and no turn is open, so without the idle reader the lines sit
+/// unread. (FIX-390) The next turn finds them first, and none of it is taken for its own.
 #[tokio::test]
 async fn background_work_after_the_turn_ends_reaches_nobody() {
     let reply = include_str!("fixtures/background_turn.jsonl");
@@ -586,14 +586,18 @@ async fn background_work_after_the_turn_ends_reaches_nobody() {
     // ended turn is exhausted, and no event ever carried "pushed a fix".
     tokio::time::sleep(Duration::from_millis(400)).await;
 
-    // The next turn finds the stale lines first: its own message is queued behind them, and the
-    // stale run's `result` ends it. The stale text lands in the new turn as if it were its own.
+    // The next turn finds the stale lines first: that run's `result` does not end it, and its
+    // text is not the answer.
     let events2 = collect(s.run_turn(turn("and now?")).await.unwrap()).await;
     let flattened = format!("{events2:?}");
+    assert!(!flattened.contains("pushed a fix"), "{flattened}");
     assert!(
-        flattened.contains("pushed a fix"),
-        "the stale run leaks into the next turn: {flattened}"
+        events2
+            .iter()
+            .any(|e| matches!(e, HarnessEvent::ToolStarted { name, .. } if name == "Bash")),
+        "its own run is the turn's: {flattened}"
     );
+    assert!(matches!(events2.last(), Some(HarnessEvent::Done { .. })));
 }
 
 /// (FIX-253, D-490) Part B: with the idle reader watching, what the child does after the turn is
@@ -672,4 +676,384 @@ async fn background_work_is_tracked_and_reported_at_turn_end() {
     assert_eq!(s.background_work().len(), 1);
     // A released child is killed, and its background work died with it.
     s.release().await.unwrap();
+}
+
+// ---- (FIX-390) a turn lasts until the subagents it started are done. The fixtures named after
+// the CLI's behaviour are recordings of the pinned CLI against a scripted model, trimmed.
+
+const END_AFTER: &str = include_str!("fixtures/subagents_end_after.jsonl");
+const END_FIRST: &str = include_str!("fixtures/subagents_end_first.jsonl");
+const FOLDED: &str = include_str!("fixtures/subagent_folded.jsonl");
+const IN_TASK_RUN: &str = include_str!("fixtures/message_in_task_run.jsonl");
+/// How long a held turn of these tests waits, silent, for a run that is not coming.
+const SETTLE: Duration = Duration::from_millis(200);
+
+fn lines(s: &str) -> Vec<String> {
+    s.lines().map(str::to_owned).collect()
+}
+
+/// A scripted child that answers its n-th user line with the n-th chunk of lines, and mirrors
+/// that line's text and `uuid` in the echo the chunk holds, as `--replay-user-messages` does.
+#[derive(Default)]
+struct Chunks {
+    chunks: Vec<Vec<String>>,
+    /// The child exits after the last chunk.
+    dies: bool,
+}
+
+#[async_trait]
+impl Launcher for Chunks {
+    async fn launch(&self, _spec: LaunchSpec) -> Result<ChildIo, HarnessError> {
+        let (in_tx, mut in_rx) = mpsc::channel::<String>(8);
+        let (out_tx, out_rx) = mpsc::channel::<String>(256);
+        out_tx.send(INIT_OK.to_owned()).await.unwrap();
+        let (mut chunks, dies) = (self.chunks.clone(), self.dies);
+        chunks.reverse();
+        tokio::spawn(async move {
+            while let Some(msg) = in_rx.recv().await {
+                let sent: serde_json::Value = serde_json::from_str(&msg).unwrap();
+                for line in chunks.pop().unwrap_or_default() {
+                    let mut v: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    if v["isReplay"] == true && v.get("origin").is_none() {
+                        v["message"]["content"] = sent["message"]["content"].clone();
+                        v["uuid"] = sent["uuid"].clone();
+                    }
+                    let _ = out_tx.send(v.to_string()).await;
+                }
+                if dies && chunks.is_empty() {
+                    break;
+                }
+            }
+        });
+        let killed = Arc::new(AtomicBool::new(false));
+        let flag = killed.clone();
+        Ok(ChildIo {
+            stdin: in_tx,
+            lines: out_rx,
+            procs: Arc::new(MockProcs(killed)),
+            kill: Box::new(move || flag.store(true, Ordering::SeqCst)),
+        })
+    }
+}
+
+async fn session(mock: Chunks) -> Box<dyn HarnessSession> {
+    ClaudeCodeAdapter::with_launcher(Arc::new(mock))
+        .settle(SETTLE)
+        .start_session(opts(None))
+        .await
+        .unwrap()
+}
+
+fn texts(ev: &[HarnessEvent]) -> Vec<&str> {
+    ev.iter()
+        .filter_map(|e| match e {
+            HarnessEvent::TextDelta { delta, .. } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// (input, output) tokens of the turn's one `Done`, which is its last event.
+fn done_tokens(ev: &[HarnessEvent]) -> (i64, i64) {
+    assert_eq!(ev.iter().filter(|e| e.is_terminal()).count(), 1, "{ev:?}");
+    let Some(HarnessEvent::Done { usage: Some(u) }) = ev.last() else {
+        panic!("not a Done with usage: {ev:?}");
+    };
+    (
+        u["input_tokens"].as_i64().unwrap(),
+        u["output_tokens"].as_i64().unwrap(),
+    )
+}
+
+/// The number of the recorded line that is the person's own run's `result`.
+fn own_result(recording: &[String]) -> usize {
+    recording
+        .iter()
+        .position(|l| l.contains("\"type\":\"result\""))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn claude_code_turn_holds_for_its_subagents_and_the_next_turn_gets_only_its_own() {
+    for (name, recording) in [("end after", END_AFTER), ("end first", END_FIRST)] {
+        let mut s = session(Chunks {
+            chunks: vec![lines(recording), lines(REPLY)[1..].to_vec()],
+            dies: false,
+        })
+        .await;
+        let ev = collect(s.run_turn(turn("run the two agents")).await.unwrap()).await;
+        // The answer is the last run's text; no subagent's text is in the turn.
+        assert_eq!(
+            texts(&ev),
+            ["Starting two", "All done", "All done"],
+            "{name}: {ev:?}"
+        );
+        // The cumulative report of the last run, counted once.
+        assert_eq!(done_tokens(&ev), (90, 45), "{name}");
+        let ev = collect(s.run_turn(turn("hi")).await.unwrap()).await;
+        assert_eq!(texts(&ev).concat(), "Hello there!", "{name}: {ev:?}");
+        assert_eq!(ev.iter().filter(|e| e.is_terminal()).count(), 1);
+    }
+}
+
+/// A subagent and a background command: only the subagent holds the turn.
+#[tokio::test]
+async fn claude_code_turn_holds_for_the_subagent_and_not_for_the_background_command() {
+    let mut recording = lines(END_AFTER);
+    let at = own_result(&recording);
+    let command: Vec<String> = lines(IN_TASK_RUN)[2..6]
+        .iter()
+        .filter(|l| !l.contains("background_tasks_changed"))
+        .cloned()
+        .collect();
+    recording.splice(at - 1..at - 1, command);
+    let mut s = session(Chunks {
+        chunks: vec![recording],
+        dies: false,
+    })
+    .await;
+    let ev = collect(s.run_turn(turn("go")).await.unwrap()).await;
+    assert_eq!(done_tokens(&ev), (90, 45), "{ev:?}");
+    let work = s.background_work();
+    assert_eq!(work.len(), 1, "{work:?}");
+    assert_eq!(work[0].command, "sleep 2");
+    assert!(s.wants_idle_watch());
+    s.start_idle_reader();
+    assert!(s.idle_watching());
+    s.release().await.unwrap();
+}
+
+/// The person writes while the run about a finished command is in a tool call: the CLI answers
+/// inside that run, whose only `result` names the command.
+#[tokio::test]
+async fn claude_code_message_taken_into_a_task_run_is_answered_and_the_runs_text_is_not() {
+    let recording = lines(IN_TASK_RUN);
+    let echo = recording
+        .iter()
+        .rposition(|l| l.contains("\"isReplay\":true"))
+        .unwrap();
+    let mut s = session(Chunks {
+        chunks: vec![recording[..echo].to_vec(), recording[echo..].to_vec()],
+        dies: false,
+    })
+    .await;
+    let first = collect(s.run_turn(turn("start it")).await.unwrap()).await;
+    assert_eq!(texts(&first), ["main done"], "{first:?}");
+    let ev = collect(s.run_turn(turn("and?")).await.unwrap()).await;
+    assert_eq!(texts(&ev), ["steer answered"], "{ev:?}");
+    // The tool call that began before the echo is shown whole.
+    let steps: Vec<(&str, &str)> = ev
+        .iter()
+        .filter_map(|e| match e {
+            HarnessEvent::ToolStarted { call_id, .. } => Some(("start", call_id.as_str())),
+            HarnessEvent::ToolFinished { call_id, .. } => Some(("finish", call_id.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [("start", "toolu_8"), ("finish", "toolu_8")],
+        "{ev:?}"
+    );
+    assert_eq!(done_tokens(&ev), (20, 10), "the run's share, once");
+}
+
+/// An earlier run's `result` read by a new turn ends nothing and none of its text is shown.
+#[tokio::test]
+async fn claude_code_an_earlier_runs_result_does_not_end_the_turn() {
+    let after = lines(include_str!("fixtures/background_after.jsonl"));
+    let echo = lines(FOLDED)[1].clone();
+    let own = lines(REPLY)[1..].to_vec();
+    let mut s = session(Chunks {
+        chunks: vec![[after, vec![echo], own].concat()],
+        dies: false,
+    })
+    .await;
+    let ev = collect(s.run_turn(turn("hi")).await.unwrap()).await;
+    assert_eq!(texts(&ev).concat(), "Hello there!", "{ev:?}");
+    // Its tokens are counted all the same, once.
+    let alone = lines(REPLY);
+    let mut s = session(Chunks {
+        chunks: vec![alone[1..].to_vec()],
+        dies: false,
+    })
+    .await;
+    let own_only = done_tokens(&collect(s.run_turn(turn("hi")).await.unwrap()).await);
+    assert_eq!(done_tokens(&ev), (own_only.0 + 120, own_only.1 + 30));
+}
+
+/// A subagent that ended while the main run was open has no run of its own: the CLI hands the
+/// run its notification, and the turn waits for nothing.
+#[tokio::test]
+async fn claude_code_a_subagent_that_ends_inside_the_main_run_holds_nothing() {
+    let mut s = ClaudeCodeAdapter::with_launcher(Arc::new(Chunks {
+        chunks: vec![lines(FOLDED)],
+        dies: false,
+    }))
+    .settle(Duration::from_secs(600))
+    .start_session(opts(None))
+    .await
+    .unwrap();
+    // `collect` gives up after 5 s: far less than the quiet period set above.
+    let ev = collect(s.run_turn(turn("go")).await.unwrap()).await;
+    assert_eq!(texts(&ev), ["run about task"], "{ev:?}");
+    assert_eq!(done_tokens(&ev), (50, 25));
+}
+
+/// A person can type a notification with a running task's id: it ends nothing.
+#[tokio::test]
+async fn claude_code_a_typed_task_notification_ends_nothing_early() {
+    let text = "<task-notification><task-id>aaa300b7a8a6ea4d0</task-id></task-notification>";
+    let mut s = session(Chunks {
+        chunks: vec![lines(END_AFTER)],
+        dies: false,
+    })
+    .await;
+    let ev = collect(s.run_turn(turn(text)).await.unwrap()).await;
+    assert_eq!(done_tokens(&ev), (90, 45), "{ev:?}");
+    assert_eq!(texts(&ev).len(), 3, "{ev:?}");
+}
+
+/// The recording up to the main run's `result`: the turn is held, both subagents running.
+fn held() -> Vec<String> {
+    let recording = lines(END_AFTER);
+    recording[..=own_result(&recording)].to_vec()
+}
+
+#[tokio::test]
+async fn claude_code_a_held_turn_is_ended_by_abort_and_by_the_childs_death() {
+    let mut s = session(Chunks {
+        chunks: vec![held()],
+        dies: false,
+    })
+    .await;
+    let mut rx = s.run_turn(turn("go")).await.unwrap();
+    tokio::time::sleep(SETTLE * 3).await;
+    while let Ok(e) = rx.try_recv() {
+        assert!(
+            !e.is_terminal(),
+            "a turn with running subagents ended: {e:?}"
+        );
+    }
+    s.abort().await.unwrap();
+    let ev = collect(rx).await;
+    assert!(
+        matches!(ev.last(), Some(HarnessEvent::Error { code, .. }) if code == "aborted"),
+        "{ev:?}"
+    );
+
+    let mut s = session(Chunks {
+        chunks: vec![held()],
+        dies: true,
+    })
+    .await;
+    let ev = collect(s.run_turn(turn("go")).await.unwrap()).await;
+    assert!(
+        matches!(ev.last(), Some(HarnessEvent::Error { code, .. }) if code == "harness_failed"),
+        "{ev:?}"
+    );
+}
+
+/// The tasks end and the runs about them never come: the quiet period ends the turn with what
+/// it has. A subagent that failed does not fail the turn.
+#[tokio::test]
+async fn claude_code_an_ended_task_without_a_run_ends_the_turn_after_the_quiet_period() {
+    for status in ["completed", "failed", "killed"] {
+        let recording: Vec<String> = lines(END_AFTER)
+            .into_iter()
+            .filter(|l| !(l.contains("\"type\":\"result\"") && l.contains("task-notification")))
+            .map(|l| {
+                l.replace(
+                    "\"status\":\"completed\"",
+                    &format!("\"status\":\"{status}\""),
+                )
+            })
+            .collect();
+        // Without the last run's own lines: nothing after the last task ended.
+        let last = recording
+            .iter()
+            .rposition(|l| l.contains("background_tasks_changed"))
+            .unwrap();
+        let mut s = session(Chunks {
+            chunks: vec![recording[..=last].to_vec()],
+            dies: false,
+        })
+        .await;
+        let started = Instant::now();
+        let ev = collect(s.run_turn(turn("go")).await.unwrap()).await;
+        assert!(started.elapsed() >= SETTLE, "{status}");
+        assert_eq!(done_tokens(&ev), (50, 25), "{status}: {ev:?}");
+        assert_eq!(texts(&ev), ["Starting two", "All done"], "{status}");
+    }
+}
+
+#[tokio::test]
+async fn claude_code_an_error_of_the_messages_own_run_ends_a_held_turn_at_once() {
+    let mut recording = held();
+    let result = recording.pop().unwrap();
+    recording.push(result.replace("\"is_error\":false", "\"is_error\":true"));
+    let mut s = session(Chunks {
+        chunks: vec![recording],
+        dies: false,
+    })
+    .await;
+    let ev = collect(s.run_turn(turn("go")).await.unwrap()).await;
+    assert_eq!(ev.iter().filter(|e| e.is_terminal()).count(), 1, "{ev:?}");
+    assert!(
+        matches!(ev.last(), Some(HarnessEvent::Error { .. })),
+        "{ev:?}"
+    );
+}
+
+/// A steer written between two runs of a held turn is a run of its own: its answer lands in the
+/// turn, its `result` is counted, and the turn still waits for the subagents.
+#[tokio::test]
+async fn claude_code_a_steer_during_the_held_time_is_answered_in_the_turn() {
+    let recording = lines(END_AFTER);
+    let at = own_result(&recording);
+    let usage = |input: i64, output: i64| {
+        format!(
+            r#"{{"type":"result","subtype":"success","is_error":false,"modelUsage":{{"claude-sonnet-4-5":{{"inputTokens":{input},"outputTokens":{output},"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}}}}"#
+        )
+    };
+    let steered = [
+        vec![
+            lines(FOLDED)[1].clone(),
+            r#"{"type":"assistant","message":{"id":"msg_s","role":"assistant","content":[{"type":"text","text":"steer answered"}]},"parent_tool_use_id":null}"#.to_owned(),
+            usage(60, 30),
+        ],
+        recording[at + 1..].to_vec(),
+    ]
+    .concat();
+    let mut s = session(Chunks {
+        chunks: vec![recording[..=at].to_vec(), steered],
+        dies: false,
+    })
+    .await;
+    let mut rx = s.run_turn(turn("go")).await.unwrap();
+    let mut ev = Vec::new();
+    // The main run's text, then the run is held: steer it.
+    while !texts(&ev).contains(&"All done") {
+        ev.push(rx.recv().await.unwrap());
+    }
+    let id = Uuid::now_v7();
+    assert_eq!(
+        s.steer(steer_input(id, "Ann")).await.unwrap(),
+        SteerAck::Accepted
+    );
+    ev.extend(collect(rx).await);
+    assert!(
+        ev.contains(&HarnessEvent::MessageJoined { followup_id: id }),
+        "{ev:?}"
+    );
+    assert_eq!(
+        texts(&ev),
+        ["Starting two", "All done", "steer answered", "All done"],
+        "{ev:?}"
+    );
+    assert_eq!(
+        done_tokens(&ev),
+        (90, 45),
+        "the last cumulative report, once"
+    );
 }

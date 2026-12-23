@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::turn::{self, Signal, TASK_ENDED};
 use crate::adapters::{provider_error, skill_use};
 use crate::harness::HarnessEvent;
 
@@ -41,6 +42,8 @@ pub struct Mapped {
     pub init: Option<InitInfo>,
     /// Set for the `result` line; always a `Done` or `Error`.
     pub terminal: Option<HarnessEvent>,
+    /// What the line says about the turn's end.
+    pub signal: Option<Signal>,
 }
 
 /// Per model: input, output, cache-read, cache-write tokens, as of the child's last `result`.
@@ -129,9 +132,6 @@ impl Backgrounds {
 }
 
 pub type BackgroundSink = Arc<StdMutex<Backgrounds>>;
-
-/// The statuses of `task_notification` and `task_updated` that end a task.
-const TASK_ENDED: [&str; 4] = ["completed", "failed", "killed", "stopped"];
 
 fn trunc(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
@@ -222,16 +222,32 @@ impl StreamMapper {
         match v.get("type").and_then(Value::as_str) {
             Some("system") if v.get("subtype").and_then(Value::as_str) == Some("init") => {
                 self.init(&v, &mut out);
+                out.signal = Some(Signal::RunStarted);
             }
-            Some("system") => self.task(&v),
+            Some("system") => {
+                self.task(&v);
+                out.signal = turn::signal(&v);
+            }
             Some("stream_event") => {
                 if let Some(e) = v.get("event") {
                     self.stream_event(e, &mut out);
                 }
             }
             Some("assistant") => self.assistant(&v, &mut out),
-            Some("user") => self.user(&v, &mut out),
-            Some("result") => out.terminal = Some(self.result(&v)),
+            Some("user") => {
+                self.user(&v, &mut out);
+                out.signal = turn::signal(&v);
+            }
+            Some("result") => {
+                // Taken for every result, so that a failed run's tokens are not carried into
+                // the next one.
+                let usage = self.turn_usage(&v);
+                out.signal = Some(Signal::Result {
+                    about: turn::about_task(&v),
+                    usage: usage.clone(),
+                });
+                out.terminal = Some(self.result(&v, usage));
+            }
             _ => {}
         }
         out
@@ -458,9 +474,7 @@ impl StreamMapper {
         }
     }
 
-    fn result(&mut self, v: &Value) -> HarnessEvent {
-        // Taken for every result, so that a failed turn's tokens are not carried into the next one.
-        let usage = self.turn_usage(v);
+    fn result(&mut self, v: &Value, usage: Option<Value>) -> HarnessEvent {
         let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
         let refusal = self.stop_reason.as_deref() == Some("refusal");
         if refusal && !is_error {
