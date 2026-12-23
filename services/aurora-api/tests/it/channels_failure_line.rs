@@ -5,8 +5,8 @@
 use super::*;
 use crate::hosted::{Live, rig};
 
-struct Scene {
-    w: W,
+pub(super) struct Scene {
+    pub(super) w: W,
     runner_token: String,
     runner_replica: Uuid,
     lv: Live,
@@ -22,7 +22,7 @@ fn placeholder_caps() -> Value {
 }
 
 /// A running agent `rex` on an organization key, its owner's chat account linked, bound to `C1`.
-async fn scene(caps: Value) -> Scene {
+pub(super) async fn scene(caps: Value) -> Scene {
     scene_on(caps, "shared", None).await
 }
 
@@ -77,7 +77,7 @@ impl Scene {
         v
     }
 
-    async fn work(&self) -> Vec<Value> {
+    pub(super) async fn work(&self) -> Vec<Value> {
         let v = self
             .runner(
                 "/v1/runner/work",
@@ -87,7 +87,7 @@ impl Scene {
         v["items"].as_array().unwrap().clone()
     }
 
-    async fn report(&self, mut body: Value) {
+    pub(super) async fn report(&self, mut body: Value) {
         body["report_id"] = json!(Uuid::now_v7());
         body["sandbox_id"] = json!(self.lv.sb);
         body["boot_id"] = json!(self.lv.boot);
@@ -98,7 +98,7 @@ impl Scene {
     }
 
     /// The dispatcher hands the waiting turn to the runner.
-    async fn dispatched(&self) -> String {
+    pub(super) async fn dispatched(&self) -> String {
         let items = self.work().await;
         let turn = items
             .iter()

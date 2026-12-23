@@ -5072,6 +5072,13 @@ not know a key refuses the package (`min_core`).
   ("Details:") and the AI keys link only in a 1:1 direct message with a person who can use the agent's workspace; names
   in a notice are escaped data (`13 §5.2`).
 
+- C-1287 **A platform reply in a direct message is a quote-reply** (as built, FIX-389, D-606, SEC-214; `13 §5.1` step
+  7, `10 §Quote-reply`). No migration, no route, no schema or connector change. A turn made by a `message.posted` with a
+  `thread_ref` in a direct conversation may carry `reply_to_seq`, so its `turn.queued` (`door: "channel"`) has
+  `reply_to` as in C-725. Without a quotable target the stored `text` may start with the "earlier messages" block of
+  C-1181, or with the line "[The person replied to an earlier message that is not available here. Ask about it if it
+  matters.]".
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

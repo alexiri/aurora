@@ -137,6 +137,46 @@ describe("message actions", () => {
   });
 });
 
+describe("a reply made on a chat platform", () => {
+  it("shows the quote strip above the person's bubble (turn.queued with door channel)", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(404, {})));
+    const row = {
+      kind: "group",
+      key: "g2",
+      side: "person",
+      name: "Ann",
+      ts: "2026-11-14T10:00:00Z",
+      door: "channel",
+      blocks: [
+        {
+          kind: "bubble",
+          ev: {
+            seq: 12,
+            type: "turn.queued",
+            ts: "2026-11-14T10:00:00Z",
+            payload: {
+              turn_id: "t2",
+              door: "channel",
+              speaker_label: "Ann",
+              text: "try again",
+              reply_to: { seq: 7, author_label: "Daneel", author_kind: "agent", at: "2026-11-14T09:00:00Z", excerpt: "You have no access." },
+            },
+          },
+        },
+      ],
+    } as unknown as Row & { kind: "group" };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MessageGroup row={row} state={state} wsId="w" base="/o/a/w/b" convId="c1" agent={{ id: "ag", name: "Daneel" } as never} />
+      </QueryClientProvider>,
+    );
+    const strip = screen.getByTestId("quote-strip");
+    expect(strip.textContent).toContain("Daneel");
+    expect(strip.textContent).toContain("You have no access.");
+    expect(screen.getByText("try again")).toBeTruthy();
+  });
+});
+
 describe("composer reply", () => {
   function mount(answers: Array<() => Response>) {
     const sent: Array<{ text: string; reply_to?: { seq: number } }> = [];
