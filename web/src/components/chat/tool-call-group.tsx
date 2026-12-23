@@ -3,11 +3,10 @@
 import { useId, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { ChevronDownIcon, WrenchIcon } from "@/components/ui/icons";
-import type { TurnDetail } from "@/lib/api/conversations";
+import { WrenchIcon, ChevronDownIcon } from "@/components/ui/icons";
 import { formatDuration, toolGroupSummary, type ToolCall } from "@/lib/chat/layout";
 
-import { CallDetails, useTurnDetails } from "./tool-call-details";
+import { CallDetails, DisclosureButton, pairCalls, useTurnDetails, type CallPair } from "./tool-call-details";
 
 const TONE = { ALLOW: "accent", HELD: "neutral", DENY: "danger", TOOL: "neutral" } as const;
 
@@ -40,14 +39,9 @@ export function ToolCallGroup({
   }
   const finished = calls.filter((c) => c.ok !== null).length;
   // Who may not read details (403) gets no control and no note.
-  const details = useTurnDetails(convId, turnId, open, `${version}:${calls.length}:${finished}`);
-  const byCall = new Map<string, { input?: TurnDetail; output?: TurnDetail }>();
-  for (const d of details.data?.items ?? []) {
-    if (!d.call_id || (d.part !== "tool_input" && d.part !== "tool_output")) continue;
-    const found = byCall.get(d.call_id) ?? {};
-    found[d.part === "tool_input" ? "input" : "output"] = d;
-    byCall.set(d.call_id, found);
-  }
+  const live = `${version}:${calls.length}:${finished}`;
+  const details = useTurnDetails(convId, turnId, open, live);
+  const byCall = pairCalls(details.data?.items ?? []);
   return (
     <details
       open={open}
@@ -62,7 +56,7 @@ export function ToolCallGroup({
       </summary>
       <ul className="divide-y divide-line border-t border-line">
         {calls.map((c) => (
-          <CallRow key={c.callId} call={c} convId={convId} detail={byCall.get(c.callId)} />
+          <CallRow key={c.callId} call={c} convId={convId} detail={byCall.get(c.callId)} version={live} />
         ))}
       </ul>
       {details.data?.removed ? <Note>The details of this turn were removed by a redaction.</Note> : null}
@@ -76,7 +70,7 @@ function Note({ children }: { children: string }) {
   return <p className="border-t border-line px-3 py-2 text-xs text-muted">{children}</p>;
 }
 
-function CallRow({ call: c, convId, detail }: { call: ToolCall; convId: string; detail?: { input?: TurnDetail; output?: TurnDetail } }) {
+function CallRow({ call: c, convId, detail, version }: { call: ToolCall; convId: string; detail?: CallPair; version: string }) {
   const [shown, setShown] = useState(false);
   const panel = useId();
   return (
@@ -93,21 +87,12 @@ function CallRow({ call: c, convId, detail }: { call: ToolCall; convId: string; 
           {c.ok === null ? "running…" : c.durationMs !== null ? formatDuration(c.durationMs) : c.ok ? "done" : "failed"}
         </span>
         {detail ? (
-          <button
-            type="button"
-            aria-expanded={shown}
-            aria-controls={panel}
-            aria-label={`${shown ? "Hide" : "Show"} input and output: ${c.summary || c.name}`}
-            onClick={() => setShown((v) => !v)}
-            className="-my-1 inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-subtle hover:text-ink md:size-8"
-          >
-            <ChevronDownIcon aria-hidden="true" className={shown ? "rotate-180" : ""} />
-          </button>
+          <DisclosureButton shown={shown} controls={panel} what={c.summary || c.name} onToggle={() => setShown((v) => !v)} />
         ) : null}
       </div>
       {detail && shown ? (
         <div id={panel} className="mt-2">
-          <CallDetails convId={convId} input={detail.input} output={detail.output} />
+          <CallDetails convId={convId} input={detail.input} output={detail.output} version={version} />
         </div>
       ) : null}
     </li>

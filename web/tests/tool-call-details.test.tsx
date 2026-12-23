@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ToolCallGroup } from "@/components/chat/tool-call-group";
@@ -124,6 +124,49 @@ describe("a tool call's details (P6-DETAILS)", () => {
     wrap(group(false));
     await new Promise((r) => setTimeout(r, 20));
     expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("opens a subagent's thread under its call, one level at a time", async () => {
+    const row = (id: string, part: string, call: string | null, extra: Record<string, unknown> = {}) =>
+      item(id, part, { call_id: call, preview: `${id} preview`, name: part === "tool_input" ? "Agent" : null, ...extra });
+    const threads: Record<string, ReturnType<typeof row>[]> = {
+      "": [row("d1", "tool_input", "k1", { children: 3 })],
+      k1: [
+        row("p1", "prompt", null),
+        row("m1", "text", null),
+        row("i2", "tool_input", "k2", { children: 1 }),
+      ],
+      k2: [row("m2", "text", null)],
+    };
+    const bodies: Record<string, string> = {
+      d1: "{}",
+      p1: "Find the *bug*",
+      m1: "I found **it** ![x](https://evil.example/x.png)",
+      m2: "The third says hello",
+      i2: "{}",
+    };
+    mockFetch({
+      [LIST]: (req) => page(threads[new URL(req.url, "http://x").searchParams.get("parent") ?? ""] ?? []),
+      ...Object.fromEntries(Object.entries(bodies).map(([id, body]) => [`${LIST}/${id}`, () => json(200, { ...item(id, "text"), body })])),
+    });
+    wrap(group());
+    fireEvent.click(await screen.findByRole("button", { name: "Show input and output: ls -la" }));
+
+    const thread = await screen.findByRole("region", { name: "Subagent" });
+    // The task is plain text; what the subagent wrote is Markdown without pictures.
+    expect(await within(thread).findByRole("region", { name: "Task" })).toHaveTextContent("Find the *bug*");
+    expect((await within(thread).findByText("it")).tagName).toBe("STRONG");
+    expect(thread.querySelector("img")).toBeNull();
+    fireEvent.click(within(thread).getByRole("button", { name: "Show input and output: i2 preview" }));
+    expect(within(thread).getByText("running…")).toBeInTheDocument();
+
+    fireEvent.click(within(thread).getByRole("button", { name: "Open its subagent" }));
+    expect(await screen.findByText("The third says hello")).toBeInTheDocument();
+    // The deeper level replaces the thread: still one indent, with a way back.
+    expect(screen.getAllByRole("region", { name: "Subagent" })).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "Task" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("region", { name: "Task" })).toBeInTheDocument();
   });
 
   it("counts the stream's details.changed for the turn", () => {

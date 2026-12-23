@@ -1101,6 +1101,11 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       reader who may not read them, get no button. A line under the group says
       when a turn's details were removed by a redaction, stopped because the
       agent read a private chat in this or an earlier turn, or reached their limit.
+    - (P6-DETAILS) A call that started a subagent opens, under its input and
+      output, into the subagent's thread: its **Task**, what it wrote (the
+      interim-message Markdown, without images) and its calls, which open the
+      same way. The thread is indented once; a subagent of a subagent replaces
+      it, with **Back**.
   - **Interim messages** (FIX-378, D-599, C-1280). What the agent wrote before a
     later tool call stays where it was written, between the tool steps: a
     `text` event with `interim: true` renders as a quieter line (smaller, muted

@@ -26,13 +26,17 @@ const item = (n: number, part: string, over: Record<string, unknown> = {}) => ({
 });
 
 async function serveDetails(page: Page) {
-  const list = [item(1, "tool_input"), item(2, "tool_output", { cut: 12288 })];
+  const list = [item(1, "tool_input", { children: 2 }), item(2, "tool_output", { cut: 12288 })];
+  const under = { call_id: null, parent_call_id: "k1" };
+  const thread = [item(3, "prompt", under), item(4, "text", under)];
+  const bodies: Record<string, string> = { d1: COMMAND, d2: OUTPUT, d3: COMMAND, d4: `Found **it** ${"y".repeat(200)}` };
   await page.route("**/v1/conversations/*/turns/*/details**", (route) => {
-    const last = new URL(route.request().url()).pathname.split("/").pop();
-    const found = list.find((d) => d.id === last);
+    const url = new URL(route.request().url());
+    const last = url.pathname.split("/").pop() ?? "";
+    const found = [...list, ...thread].find((d) => d.id === last);
     const body = found
-      ? { ...found, body: found.n === 1 ? COMMAND : OUTPUT }
-      : { items: list, next_after: 2, capped: false, removed: false, withheld: false };
+      ? { ...found, body: bodies[found.id] }
+      : { items: url.searchParams.get("parent") ? thread : list, next_after: 4, capped: false, removed: false, withheld: false };
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
   });
 }
@@ -57,6 +61,10 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(log.getByRole("button", { name: "Hide input and output: cargo test" })).toHaveAttribute("aria-expanded", "true");
 
       await expect(log.getByRole("region", { name: "Input" })).toContainText("cargo test --");
+      // The subagent's thread, under the call: long words wrap or scroll inside it.
+      const thread = log.getByRole("region", { name: "Subagent" });
+      await expect(thread.getByRole("region", { name: "Task" })).toContainText("cargo test --");
+      await expect(thread.locator("strong")).toHaveText("it");
       const output = log.getByRole("region", { name: "Output" });
       await expect(output).toContainText("line 20 ");
       await expect(output).not.toContainText("line 21 ");

@@ -195,8 +195,8 @@ export const chatApi = {
   redact: (id: string, seq: number, body: { reason?: string; reset_session?: boolean }) =>
     unwrap(api.POST("/v1/conversations/{id}/events/{seq}/redact", { params: { path: { id, seq } }, body })),
   // (C-1286) What a turn did in full; the bodies one at a time.
-  details: (id: string, turn: string, after: number) =>
-    unwrap(api.GET("/v1/conversations/{id}/turns/{turn}/details", { params: { path: { id, turn }, query: { after, limit: 500 } } })),
+  details: (id: string, turn: string, after: number, parent?: string) =>
+    unwrap(api.GET("/v1/conversations/{id}/turns/{turn}/details", { params: { path: { id, turn }, query: { after, limit: 500, parent } } })),
   detail: (id: string, turn: string, detailId: string) =>
     unwrap(api.GET("/v1/conversations/{id}/turns/{turn}/details/{detail_id}", { params: { path: { id, turn, detail_id: detailId } } })),
   events: (id: string, afterSeq: number) =>
