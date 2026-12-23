@@ -607,6 +607,11 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
             .all(|i| i["code"] != "app_tool_inert"),
         "{before}"
     );
+    // The transcript listener runs, as in the service: it writes the card's closing event. Started
+    // before there is anything to tell it, and listening before the upgrade: it writes only what
+    // it is told about.
+    aurora_api::domains::approvals::transcript::spawn(w.h.state.clone());
+    let _listening = w.h.state.approval_bus.subscribe(w.h.pool()).await.unwrap();
     let waiting = waiting_row(&w, "gitlab", custom, conn, "create_issue", false).await;
 
     // The shipped package, with every file of its folder.
@@ -669,8 +674,6 @@ async fn gitlab_2_0_0_converts_from_1_20_0() {
     assert!(kinds.contains(&"role_added"), "{kinds:?}");
     assert!(kinds.contains(&"route_added"), "{kinds:?}");
 
-    // The transcript listener runs, as in the service: it writes the card's closing event.
-    aurora_api::domains::approvals::transcript::spawn(w.h.state.clone());
     let (s, b) = a.act(&v["id"], "approve").await;
     assert_eq!(s, 200, "{b}");
 

@@ -278,6 +278,12 @@ const OWN: &[(&str, &[&str])] = &[
     ("/conversations/{id}/archive", &["post"]),
     ("/conversations/{id}/unarchive", &["post"]),
     ("/conversations/{id}/events/{seq}/redact", &["post"]),
+    // (SEC-213) What the agent did in full: the transcript's readers without the emergency reader.
+    ("/conversations/{id}/turns/{turn}/details", &["get"]),
+    (
+        "/conversations/{id}/turns/{turn}/details/{detail_id}",
+        &["get"],
+    ),
     ("/conversations/{id}/attachments", &["post"]),
     ("/conversations/{id}/continue", &["post"]),
     ("/conversations/{id}/followups", &["get"]),
