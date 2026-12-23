@@ -110,83 +110,286 @@ pub fn one_line(s: &str, max: usize) -> String {
 /// `password=`, `token=`, `secret=`, `key=` style pairs. Defence in depth: the sources (Kubernetes
 /// events, scheduler and registry messages, supervisor errors) do not carry secrets by design.
 pub fn reason(s: &str, max: usize) -> String {
-    const SECRET_KEYS: [&str; 8] = [
-        "password",
-        "passwd",
-        "token",
-        "secret",
-        "apikey",
-        "api_key",
-        "key",
-        "authorization",
-    ];
-    // (FIX-253 review) Long flags whose value is a credential, and the short flags read in their
-    // command family only (`mysql -p…`, `curl -u …`): the bare `-p` of `ls -p` is not a password.
-    const SECRET_FLAGS: [&str; 7] = [
-        "--token",
-        "--password",
-        "--passwd",
-        "--secret",
-        "--api-key",
-        "--apikey",
-        "--passphrase",
-    ];
-    // (FIX-265) Environment names end in the secret word with or without a separator
-    // (`PGPASSWORD`, `MYSQL_PWD`, `GHTOKEN`); read for the `=` form only.
-    const ENV_ENDINGS: [&str; 7] = [
-        "password", "passwd", "pwd", "token", "secret", "key", "sshpass",
-    ];
-    // The words that name a scheme behind `Authorization:`; the credential follows them.
-    const SCHEMES: [&str; 7] = [
-        "bearer",
-        "basic",
-        "token",
-        "apikey",
-        "digest",
-        "bot",
-        "negotiate",
-    ];
-    fn secret_name(k: &str, keys: &[&str; 8]) -> bool {
-        keys.iter()
-            .any(|s| k == *s || k.ends_with(&format!("_{s}")) || k.ends_with(&format!("-{s}")))
-    }
     let (line, cut) = whole_words(s, max.saturating_mul(2).max(64));
-    // The command families the short flags are read in: the command may appear anywhere
-    // (`&& mysql …`, `/usr/bin/curl …`).
-    let mut family = Families::default();
+    let mut masker = Masker::default();
     let mut out: Vec<String> = Vec::new();
-    let mut pending = Pending::Nothing;
-    // A masked value that opened a quote: the words up to the closing one belong to it.
-    let mut quoted: Option<char> = None;
     for word in line.split(' ') {
-        if let Some(q) = quoted {
-            if word.contains(q) {
-                quoted = None;
+        masker.word(word, &mut out);
+    }
+    let mut masked = out.join(" ");
+    if cut {
+        masked.push('…');
+    }
+    clamp(masked, max)
+}
+
+/// (D-605) [`reason`]'s credential masking over a body that keeps its lines and spacing: a tool
+/// input or output, a subagent's text, thinking. It also masks private-key blocks, and removes
+/// ANSI escape sequences and stripped characters. Nothing is clamped; [`cut_body`] does that,
+/// **after** this, so a cut cannot halve a credential out of recognition.
+pub fn body(s: &str) -> String {
+    let plain = strip_ansi(s);
+    let blocked = mask_private_keys(&plain);
+    let mut out = String::with_capacity(blocked.len());
+    let mut masker = Masker::default();
+    let mut words: Vec<String> = Vec::new();
+    for (i, line) in blocked.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        // A quote left open by a masked value ends with its line, and the command families end
+        // with it unless it continues.
+        masker.quoted = None;
+        let mut rest = line;
+        while !rest.is_empty() {
+            let word_at = rest
+                .find(|c: char| !c.is_whitespace())
+                .unwrap_or(rest.len());
+            let (space, tail) = rest.split_at(word_at);
+            let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+            let (word, next) = tail.split_at(end);
+            rest = next;
+            if word.is_empty() {
+                out.push_str(space);
+                continue;
             }
-            continue;
+            words.clear();
+            masker.word(word, &mut words);
+            if let Some(w) = words.first() {
+                out.push_str(space);
+                out.push_str(w);
+            }
+        }
+        if !line.trim_end().ends_with('\\') {
+            masker.family = Families::default();
+        }
+    }
+    out
+}
+
+/// `s` without ANSI escape sequences and without [`is_stripped`] characters (newlines, tabs and
+/// carriage returns stay).
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            match chars.next() {
+                // CSI: up to the final byte.
+                Some('[') => {
+                    for d in chars.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&d) {
+                            break;
+                        }
+                    }
+                }
+                // OSC: up to BEL or ESC \.
+                Some(']') => {
+                    while let Some(d) = chars.next() {
+                        if d == '\u{7}' {
+                            break;
+                        }
+                        if d == '\u{1b}' {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else if c == '\n' || c == '\t' || c == '\r' || !is_stripped(c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Private-key blocks (`-----BEGIN … PRIVATE KEY-----` to `-----END … -----`) become `***`
+/// between their markers. A block with no end is masked to the end of the text, one with no
+/// beginning (the text was cut there) from its start.
+fn mask_private_keys(s: &str) -> std::borrow::Cow<'_, str> {
+    const MARK: &str = "PRIVATE KEY";
+    if !s.contains(MARK) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut from = 0;
+    loop {
+        let rest = &s[from..];
+        let begin = key_marker(rest, "-----BEGIN ");
+        let end = key_marker(rest, "-----END ");
+        match (begin, end) {
+            (Some((b0, b1)), end) if end.is_none_or(|(e0, _)| e0 > b0) => {
+                out.push_str(&rest[..b1]);
+                out.push_str("***");
+                match end {
+                    Some((e0, e1)) => {
+                        out.push_str(&rest[e0..e1]);
+                        from += e1;
+                    }
+                    None => return std::borrow::Cow::Owned(out),
+                }
+            }
+            (_, Some((e0, e1))) => {
+                out.push_str("***");
+                out.push_str(&rest[e0..e1]);
+                from += e1;
+            }
+            _ => {
+                out.push_str(rest);
+                return std::borrow::Cow::Owned(out);
+            }
+        }
+    }
+}
+
+/// The byte range of the first `prefix … PRIVATE KEY-----` marker in `s`.
+fn key_marker(s: &str, prefix: &str) -> Option<(usize, usize)> {
+    let mut at = 0;
+    while let Some(i) = s[at..].find(prefix).map(|i| at + i) {
+        let after = i + prefix.len();
+        let close = s[after..].find("-----").map(|j| after + j);
+        if let Some(j) = close
+            && j - after <= 64
+            && s[after..j].contains("PRIVATE KEY")
+        {
+            return Some((i, j + 5));
+        }
+        at = after;
+    }
+    None
+}
+
+/// The bytes `s` takes as a JSON string, quotes included.
+pub fn json_len(s: &str) -> usize {
+    2 + s.chars().map(json_char_len).sum::<usize>()
+}
+
+fn json_char_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        c if u32::from(c) < 0x20 => 6,
+        c => c.len_utf8(),
+    }
+}
+
+/// Where the middle of a cut body was.
+const CUT_MARK: &str = "\n[…]\n";
+
+/// (D-605) `s` unchanged when it takes at most `max` bytes as a JSON string; else its start and
+/// its end, three to one, with a marker between, and the number of bytes left out.
+pub fn cut_body(s: String, max: usize) -> (String, u64) {
+    if json_len(&s) <= max {
+        return (s, 0);
+    }
+    let room = max.saturating_sub(json_len(CUT_MARK));
+    let mut head_room = room / 4 * 3;
+    let mut head_end = 0;
+    for (i, c) in s.char_indices() {
+        let n = json_char_len(c);
+        if n > head_room {
+            break;
+        }
+        head_room -= n;
+        head_end = i + c.len_utf8();
+    }
+    let mut tail_room = room - room / 4 * 3;
+    let mut tail_start = s.len();
+    for (i, c) in s.char_indices().rev() {
+        let n = json_char_len(c);
+        if n > tail_room || i < head_end {
+            break;
+        }
+        tail_room -= n;
+        tail_start = i;
+    }
+    let cut = (tail_start - head_end) as u64;
+    let out = format!("{}{CUT_MARK}{}", &s[..head_end], &s[tail_start..]);
+    (out, cut)
+}
+
+/// The state of credential masking across the words of a text.
+#[derive(Default)]
+struct Masker {
+    family: Families,
+    pending: Pending,
+    /// A masked value that opened a quote: the words up to the closing one belong to it.
+    quoted: Option<char>,
+}
+
+const SECRET_KEYS: [&str; 8] = [
+    "password",
+    "passwd",
+    "token",
+    "secret",
+    "apikey",
+    "api_key",
+    "key",
+    "authorization",
+];
+// (FIX-253 review) Long flags whose value is a credential, and the short flags read in their
+// command family only (`mysql -p…`, `curl -u …`): the bare `-p` of `ls -p` is not a password.
+const SECRET_FLAGS: [&str; 7] = [
+    "--token",
+    "--password",
+    "--passwd",
+    "--secret",
+    "--api-key",
+    "--apikey",
+    "--passphrase",
+];
+// (FIX-265) Environment names end in the secret word with or without a separator
+// (`PGPASSWORD`, `MYSQL_PWD`, `GHTOKEN`); read for the `=` form only.
+const ENV_ENDINGS: [&str; 7] = [
+    "password", "passwd", "pwd", "token", "secret", "key", "sshpass",
+];
+// The words that name a scheme behind `Authorization:`; the credential follows them.
+const SCHEMES: [&str; 7] = [
+    "bearer",
+    "basic",
+    "token",
+    "apikey",
+    "digest",
+    "bot",
+    "negotiate",
+];
+
+fn secret_name(k: &str, keys: &[&str; 8]) -> bool {
+    keys.iter()
+        .any(|s| k == *s || k.ends_with(&format!("_{s}")) || k.ends_with(&format!("-{s}")))
+}
+
+impl Masker {
+    /// Pushes what `word` shows as: nothing when it belongs to a masked quoted value.
+    fn word(&mut self, word: &str, out: &mut Vec<String>) {
+        if let Some(q) = self.quoted {
+            if word.contains(q) {
+                self.quoted = None;
+            }
+            return;
         }
         let lower = word.to_ascii_lowercase();
-        family.note(&lower);
-        match pending {
+        self.family.note(&lower);
+        match self.pending {
             Pending::Header => {
                 // `Authorization: Basic x`: the scheme word is shown, its credential masked.
                 if SCHEMES.contains(&lower.as_str()) || lower == "bearer:" {
                     out.push(word.to_owned());
-                    continue;
+                    return;
                 }
-                pending = Pending::Nothing;
-                quoted = open_quote(word);
+                self.pending = Pending::Nothing;
+                self.quoted = open_quote(word);
                 out.push("***".into());
-                continue;
+                return;
             }
             Pending::Value => {
                 // A scheme word as a flag's value is masked too, and so is what follows it.
                 if lower != "bearer" && lower != "basic" {
-                    pending = Pending::Nothing;
+                    self.pending = Pending::Nothing;
                 }
-                quoted = open_quote(word);
+                self.quoted = open_quote(word);
                 out.push("***".into());
-                continue;
+                return;
             }
             Pending::Nothing => {}
         }
@@ -197,13 +400,13 @@ pub fn reason(s: &str, max: usize) -> String {
             let value = &word[value_at..];
             let bare = value.trim_matches(['"', '\'']).to_ascii_lowercase();
             if bare.is_empty() || SCHEMES.contains(&bare.as_str()) {
-                pending = Pending::Header;
+                self.pending = Pending::Header;
                 out.push(word.to_owned());
             } else {
-                quoted = open_quote(value);
+                self.quoted = open_quote(value);
                 out.push(format!("{}***", &word[..value_at]));
             }
-            continue;
+            return;
         }
         // A word that only mentions the header (a JSON body, a URL) is masked like any other
         // word below; when it ends in the name or a scheme, the following word is masked too.
@@ -214,22 +417,22 @@ pub fn reason(s: &str, max: usize) -> String {
         };
         // `Bearer:` announces a credential as `Bearer` does.
         if lower == "bearer" || lower == "basic" || lower.trim_matches(['"', '\'']) == "bearer:" {
-            pending = Pending::Header;
+            self.pending = Pending::Header;
             out.push(word.to_owned());
-            continue;
+            return;
         }
         if SECRET_FLAGS.contains(&lower.as_str()) {
-            pending = Pending::Value;
+            self.pending = Pending::Value;
             out.push(word.to_owned());
-            continue;
+            return;
         }
-        if let Some(short) = family.flag(word) {
+        if let Some(short) = self.family.flag(word) {
             if short.value_follows {
-                pending = Pending::Value;
+                self.pending = Pending::Value;
             }
-            quoted = short.quoted;
+            self.quoted = short.quoted;
             out.push(short.shown);
-            continue;
+            return;
         }
         let mut w = word.to_owned();
         // URL userinfo.
@@ -266,7 +469,7 @@ pub fn reason(s: &str, max: usize) -> String {
                     || (sep == '='
                         && (ENV_ENDINGS.iter().any(|e| k.ends_with(e)) || k == "passphrase"));
                 if !w[i + 1..].is_empty() && secret {
-                    quoted = quoted.or_else(|| open_quote(&w[i + 1..]));
+                    self.quoted = self.quoted.or_else(|| open_quote(&w[i + 1..]));
                     w = format!("{}{sep}***", &w[..i]);
                 }
             }
@@ -289,6 +492,10 @@ pub fn reason(s: &str, max: usize) -> String {
             let secret = secret_name(&k, &SECRET_KEYS)
                 || ENV_ENDINGS.iter().any(|e| k.ends_with(e))
                 || k == "passphrase";
+            // (A long word of many pairs is looked at once per secret one only.)
+            if !secret {
+                continue;
+            }
             // The value ends where the next pair begins; an `&` of its own belongs to it.
             let value = &w[i + 1..];
             let len = value
@@ -299,8 +506,8 @@ pub fn reason(s: &str, max: usize) -> String {
                         .starts_with('=')
                 })
                 .map_or(value.len(), |(j, _)| j);
-            if secret && len > 0 && !value[..len].starts_with("***") {
-                quoted = quoted.or_else(|| open_quote(&value[..len]));
+            if len > 0 && !value[..len].starts_with("***") {
+                self.quoted = self.quoted.or_else(|| open_quote(&value[..len]));
                 w.replace_range(i + 1..i + 1 + len, "***");
             }
         }
@@ -309,22 +516,24 @@ pub fn reason(s: &str, max: usize) -> String {
         let name = word
             .trim_matches(|c: char| c == '\'' || c == '"')
             .to_ascii_lowercase();
-        if name.ends_with(':')
-            && (secret_name(name.trim_end_matches(':'), &SECRET_KEYS)
-                || name.trim_end_matches(':') == "cookie")
-        {
-            pending = Pending::Header;
+        if name.ends_with(':') {
+            let field = name.trim_end_matches(':');
+            // A JSON field (`"password": …`) keeps its closing quote. A bare `"key":` is far
+            // more often an issue or map key than a credential.
+            let quoted_field = field.trim_end_matches(['"', '\'']);
+            let json = quoted_field != field && quoted_field != "key";
+            if secret_name(field, &SECRET_KEYS)
+                || field == "cookie"
+                || (json && (secret_name(quoted_field, &SECRET_KEYS) || quoted_field == "cookie"))
+            {
+                self.pending = Pending::Header;
+            }
         }
         if mentions {
-            pending = Pending::Header;
+            self.pending = Pending::Header;
         }
         out.push(w);
     }
-    let mut masked = out.join(" ");
-    if cut {
-        masked.push('…');
-    }
-    clamp(masked, max)
 }
 
 /// A character of a key, a token or a pair's name.
@@ -397,8 +606,9 @@ fn authorization_header(word: &str) -> Option<usize> {
 }
 
 /// What [`reason`] still has to mask in the words that follow.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 enum Pending {
+    #[default]
     Nothing,
     /// A flag's value.
     Value,
@@ -898,6 +1108,67 @@ mod tests {
             reason(&format!("curl https://bob:{long}@host/x"), 32),
             "curl…"
         );
+    }
+
+    #[test]
+    fn a_body_keeps_its_lines_and_spacing() {
+        let s = "{\n  \"a\": 1,\n\n\n  \"b\":\t[ ]\r\n}";
+        assert_eq!(body(s), s);
+    }
+
+    #[test]
+    fn a_body_masks_credentials_line_by_line() {
+        let json = body("{\n  \"password\": \"hunter2 and more\",\n  \"user\": \"bob\"\n}");
+        assert!(
+            !json.contains("hunter2") && !json.contains("more"),
+            "{json}"
+        );
+        assert!(json.contains("\"user\": \"bob\""), "{json}");
+        assert_eq!(body("{\"key\": \"PROJ-1\"}"), "{\"key\": \"PROJ-1\"}");
+        let env = body("DB_HOST=db\nPGPASSWORD=s3cretpw\nAPI_TOKEN=abc123\nNAME=x");
+        assert_eq!(env, "DB_HOST=db\nPGPASSWORD=***\nAPI_TOKEN=***\nNAME=x");
+        let http = body("GET /x HTTP/1.1\nAuthorization: Bearer abcdef123456\nHost: h");
+        assert_eq!(http, "GET /x HTTP/1.1\nAuthorization: Bearer ***\nHost: h");
+        // A JSON string that holds an `.env` file.
+        let written = body("{\"content\": \"A=1\\nTOKEN=zzz999\"}");
+        assert!(!written.contains("zzz999"), "{written}");
+    }
+
+    #[test]
+    fn a_body_masks_private_key_blocks_also_cut_ones() {
+        let key = "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIEsecretmaterial\n-----END RSA PRIVATE KEY-----\nz";
+        let got = body(key);
+        assert!(!got.contains("secretmaterial"), "{got}");
+        assert!(got.starts_with("a\n") && got.ends_with("\nz"), "{got}");
+        assert!(!body("-----BEGIN PRIVATE KEY-----\nMIIEhalf").contains("MIIEhalf"));
+        assert!(!body("MIIEtail\n-----END PRIVATE KEY-----\nok").contains("MIIEtail"));
+        assert_eq!(
+            body("a PRIVATE KEY is mentioned"),
+            "a PRIVATE KEY is mentioned"
+        );
+    }
+
+    #[test]
+    fn a_body_has_no_ansi_or_hidden_characters() {
+        assert_eq!(body("\u{1b}[31mred\u{1b}[0m \u{202e}x\u{7}"), "red x");
+    }
+
+    #[test]
+    fn a_body_is_cut_by_its_size_as_json_and_keeps_both_ends() {
+        let short = "é\n\"".repeat(10);
+        assert_eq!(cut_body(short.clone(), 1_000), (short, 0));
+        // Multi-byte text and characters that grow when escaped.
+        for unit in ["é", "\n", "\u{1}", "€\"\\"] {
+            let long = format!("START{}END", unit.repeat(40_000));
+            let (out, cut) = cut_body(long.clone(), 64 * 1024);
+            assert!(json_len(&out) <= 64 * 1024, "{unit:?} {}", json_len(&out));
+            assert!(out.starts_with("START") && out.ends_with("END"), "{unit:?}");
+            assert_eq!(
+                cut as usize,
+                long.len() - (out.len() - CUT_MARK.len()),
+                "{unit:?}"
+            );
+        }
     }
 
     #[test]

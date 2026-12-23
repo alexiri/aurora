@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::adapters::{provider_error, skill_use};
+use crate::detail;
 use crate::harness::HarnessEvent;
 
 /// Name of the MCP server the adapter configures.
@@ -405,6 +406,11 @@ impl StreamMapper {
                         summary: summarize(name, input),
                         skill: loaded_skill(name, input),
                     });
+                    out.events.push(detail::tool_input(
+                        call_id,
+                        name,
+                        &detail::input_text(name, input),
+                    ));
                 }
                 _ => {}
             }
@@ -450,6 +456,12 @@ impl StreamMapper {
             {
                 bg.finished(Some(call_id).filter(|c| !c.is_empty()), None);
             }
+            let whole = b
+                .get("content")
+                .map(detail::content_text)
+                .unwrap_or_default();
+            out.events
+                .push(detail::tool_output(call_id, !failed, &whole));
             out.events.push(HarnessEvent::ToolFinished {
                 call_id: call_id.to_owned(),
                 ok: !failed,

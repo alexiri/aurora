@@ -185,6 +185,9 @@ pub enum HarnessEvent {
     Usage {
         usage: Value,
     },
+    /// (C-1286) One full part of a tool call (wire kind `detail`), beside the short events.
+    /// Dropped, never awaited, when the channel is busy.
+    Detail(Box<crate::detail::Detail>),
     /// Terminal.
     Done {
         usage: Option<Value>,
@@ -249,6 +252,7 @@ impl HarnessEvent {
             }
             Self::SentNow => ("message.sent_now", json!({})),
             Self::Usage { usage } => ("usage", json!({ "usage": usage })),
+            Self::Detail(d) => ("detail", serde_json::to_value(d).ok()?),
             Self::SessionRef { .. } | Self::Done { .. } | Self::Error { .. } => return None,
         };
         let Value::Object(mut data) = data else {

@@ -566,7 +566,8 @@ async fn background_work_after_the_turn_ends_reaches_nobody() {
     let adapter = ClaudeCodeAdapter::with_launcher(Arc::new(mock));
     let mut s = adapter.start_session(opts(None)).await.unwrap();
 
-    let events = collect(s.run_turn(turn("run the e2e suite")).await.unwrap()).await;
+    let mut events = collect(s.run_turn(turn("run the e2e suite")).await.unwrap()).await;
+    events.retain(|e| !matches!(e, HarnessEvent::Detail(_)));
     assert_eq!(events.len(), 3, "{events:?}");
     assert!(
         matches!(&events[0], HarnessEvent::ToolStarted { name, summary, .. }

@@ -1,0 +1,287 @@
+//! (C-1286, D-605) The `detail` events: the whole of a tool call, beside the short `tool.started`
+//! and `tool.finished` events, which stay as they are. Every adapter builds them here, so each
+//! body is masked and cut the same way, and only here does a body leave the sandbox.
+
+use aurora_core::sanitize;
+use aurora_protocol::runner::DETAIL_BODY_MAX;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::harness::HarnessEvent;
+
+/// What one `detail` event is a part of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetailPart {
+    ToolInput,
+    ToolOutput,
+}
+
+/// The `data` of a `detail` event. `cut` is the number of bytes left out of `body`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Detail {
+    pub part: DetailPart,
+    pub call_id: Option<String>,
+    pub parent_call_id: Option<String>,
+    pub name: Option<String>,
+    pub ok: Option<bool>,
+    pub body: String,
+    pub cut: Option<u64>,
+}
+
+/// The longest input read for one body. Longer ones keep both ends of it: masking and the cut
+/// to [`DETAIL_BODY_MAX`] only ever keep a fraction of this.
+const READ_MAX: usize = 512 * 1024;
+
+/// Masked, then cut: a cut must not halve a credential out of recognition.
+fn prepare(raw: &str) -> (String, Option<u64>) {
+    if raw.contains('\0') {
+        return (format!("[binary, {}]", kib(raw.len())), None);
+    }
+    let (masked, mut cut) = if raw.len() <= READ_MAX {
+        (sanitize::body(raw), 0)
+    } else {
+        let head = raw.floor_char_boundary(READ_MAX / 2);
+        let tail = raw.ceil_char_boundary(raw.len() - READ_MAX / 2);
+        let joined = format!(
+            "{}\n{}",
+            sanitize::body(&raw[..head]),
+            sanitize::body(&raw[tail..])
+        );
+        (joined, (tail - head) as u64)
+    };
+    let (body, more) = sanitize::cut_body(masked, DETAIL_BODY_MAX);
+    cut += more;
+    (body, (cut > 0).then_some(cut))
+}
+
+/// `48 KB` (never `0 KB`).
+pub fn kib(bytes: usize) -> String {
+    format!("{} KB", bytes.div_ceil(1024).max(1))
+}
+
+/// The text of a tool result's content: a string, or blocks. Text blocks as they are, an image or
+/// other binary block as one line that says what it was.
+pub fn content_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a
+            .iter()
+            .map(|b| match b.get("type").and_then(Value::as_str) {
+                Some("text") => b
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                Some(kind @ ("image" | "audio" | "resource" | "document")) => {
+                    let data = b
+                        .pointer("/source/data")
+                        .or_else(|| b.get("data"))
+                        .or_else(|| b.pointer("/resource/blob"))
+                        .and_then(Value::as_str);
+                    match data {
+                        Some(d) => format!("[{kind}, {}]", kib(d.len() / 4 * 3)),
+                        None => format!("[{kind}]"),
+                    }
+                }
+                _ => b
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map_or_else(|| "[other content]".to_owned(), str::to_owned),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Null => String::new(),
+        other => serde_json::to_string_pretty(other).unwrap_or_default(),
+    }
+}
+
+/// The input of a call as text: a shell command as it is, anything else as pretty JSON.
+pub fn input_text(name: &str, input: &Value) -> String {
+    let shell = matches!(name, "Bash" | "bash" | "shell" | "developer__shell");
+    match input.get("command").and_then(Value::as_str) {
+        Some(command) if shell => command.to_owned(),
+        _ => match input {
+            Value::Null => String::new(),
+            v => serde_json::to_string_pretty(v).unwrap_or_default(),
+        },
+    }
+}
+
+pub fn tool_input(call_id: &str, name: &str, body: &str) -> HarnessEvent {
+    let (body, cut) = prepare(body);
+    HarnessEvent::Detail(Box::new(Detail {
+        part: DetailPart::ToolInput,
+        call_id: Some(call_id.to_owned()),
+        parent_call_id: None,
+        name: Some(name.to_owned()),
+        ok: None,
+        body,
+        cut,
+    }))
+}
+
+pub fn tool_output(call_id: &str, ok: bool, body: &str) -> HarnessEvent {
+    let (body, cut) = prepare(body);
+    HarnessEvent::Detail(Box::new(Detail {
+        part: DetailPart::ToolOutput,
+        call_id: Some(call_id.to_owned()),
+        parent_call_id: None,
+        name: None,
+        ok: Some(ok),
+        body,
+        cut,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn body_of(e: &HarnessEvent) -> (&str, Option<u64>) {
+        let HarnessEvent::Detail(d) = e else {
+            panic!("not a detail: {e:?}");
+        };
+        (&d.body, d.cut)
+    }
+
+    /// Every adapter: an input and an output over the 120 characters of a summary reach `detail`
+    /// whole, and `tool.started`/`tool.finished` stay as short as before.
+    #[test]
+    fn every_adapter_sends_the_whole_input_and_output() {
+        use crate::adapters::{claude_code, codex, goose, opencode, pi};
+        let cmd = format!("echo {}", "a".repeat(400));
+        let out = format!("first line\n{}", "b".repeat(400));
+        let (c, o) = (json!(cmd), json!(out));
+        let claude = vec![
+            json!({"type":"assistant","message":{"id":"m","content":[{"type":"tool_use",
+                "id":"t1","name":"Bash","input":{"command":c}}]}}),
+            json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1",
+                "content":o}]}}),
+        ];
+        let codex = vec![json!({"type":"item.completed","item":{"id":"t1",
+            "type":"command_execution","command":c,"aggregated_output":o,"exit_code":0,
+            "status":"completed"}})];
+        let pi = vec![
+            json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"bash",
+                "args":{"command":c}}),
+            json!({"type":"tool_execution_end","toolCallId":"t1","toolName":"bash",
+                "result":{"content":[{"type":"text","text":o}]},"isError":false}),
+        ];
+        let goose = vec![
+            json!({"type":"message","message":{"id":"m1","role":"assistant","content":[{
+                "type":"toolRequest","id":"t1","toolCall":{"status":"success",
+                "value":{"name":"shell","arguments":{"command":c}}}}]}}),
+            json!({"type":"message","message":{"id":"m2","role":"user","content":[{
+                "type":"toolResponse","id":"t1","toolResult":{"status":"success",
+                "value":{"content":[{"type":"text","text":o}]}}}]}}),
+        ];
+        let opencode = vec![
+            json!({"type":"tool_use","sessionID":"ses_a","part":{"type":"tool",
+            "tool":"bash","callID":"t1","state":{"status":"completed","input":{"command":c},
+            "output":o}}}),
+        ];
+        let mut claude_m = claude_code::stream::StreamMapper::new();
+        let mut codex_m = codex::stream::StreamMapper::new();
+        let mut pi_m = pi::stream::StreamMapper::new(Default::default());
+        let mut goose_m = goose::stream::StreamMapper::new("m1");
+        let mut opencode_m = opencode::stream::StreamMapper::new("m1", None);
+        let mut run = |lines: &[Value], f: &mut dyn FnMut(&str) -> Vec<HarnessEvent>| {
+            lines
+                .iter()
+                .flat_map(|l| f(&l.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let all = [
+            (
+                "claude-code",
+                run(&claude, &mut |l| claude_m.map_line(l).events),
+            ),
+            ("codex", run(&codex, &mut |l| codex_m.map_line(l).events)),
+            ("pi", run(&pi, &mut |l| pi_m.map_line(l).events)),
+            ("goose", run(&goose, &mut |l| goose_m.map_line(l).events)),
+            (
+                "opencode",
+                run(&opencode, &mut |l| opencode_m.map_line(l).events),
+            ),
+        ];
+        for (harness, events) in all {
+            let body = |part: DetailPart| {
+                events.iter().find_map(|e| match e {
+                    HarnessEvent::Detail(d) if d.part == part => Some(d.body.clone()),
+                    _ => None,
+                })
+            };
+            assert_eq!(
+                body(DetailPart::ToolInput).as_deref(),
+                Some(&*cmd),
+                "{harness}"
+            );
+            assert_eq!(
+                body(DetailPart::ToolOutput).as_deref(),
+                Some(&*out),
+                "{harness}"
+            );
+            let short = events.iter().all(|e| match e {
+                HarnessEvent::ToolStarted { summary, .. } => summary.chars().count() < 140,
+                HarnessEvent::ToolFinished { summary, .. } => {
+                    summary.as_ref().is_some_and(|s| s.chars().count() < 140)
+                }
+                _ => true,
+            });
+            assert!(short, "{harness}: {events:?}");
+        }
+    }
+
+    #[test]
+    fn a_body_is_masked_before_it_is_cut() {
+        // The token sits where the cut falls: cut first, its front half would survive.
+        let token = format!("aub_{}", "s".repeat(200));
+        let raw = format!(
+            "{}\ntoken={token}\n{}",
+            "x ".repeat(24_600),
+            "y ".repeat(40_000)
+        );
+        let e = tool_output("t", true, &raw);
+        let (body, cut) = body_of(&e);
+        assert!(!body.contains("sssss"), "a part of the token is left");
+        assert!(cut.is_some());
+        assert!(sanitize::json_len(body) <= DETAIL_BODY_MAX);
+    }
+
+    #[test]
+    fn a_very_long_input_keeps_both_ends_and_says_how_much_is_gone() {
+        let raw = format!("BEGIN{}END", "é".repeat(600_000));
+        let e = tool_output("t", true, &raw);
+        let (body, cut) = body_of(&e);
+        assert!(body.starts_with("BEGIN") && body.ends_with("END"));
+        assert!(cut.unwrap() > 1_000_000);
+    }
+
+    #[test]
+    fn binary_and_image_content_becomes_a_line() {
+        let e = tool_output("t", true, "a\0b");
+        assert_eq!(body_of(&e), ("[binary, 1 KB]", None));
+        let blocks = json!([{"type": "text", "text": "see"},
+            {"type": "image", "source": {"type": "base64", "data": "A".repeat(65_536)}}]);
+        assert_eq!(content_text(&blocks), "see\n[image, 48 KB]");
+    }
+
+    #[test]
+    fn a_shell_command_is_text_and_other_input_is_pretty_json() {
+        let cmd = json!({"command": "ls -l\npwd", "description": "d"});
+        assert_eq!(input_text("Bash", &cmd), "ls -l\npwd");
+        assert!(input_text("mcp__aurora__x", &cmd).contains("\"description\": \"d\""));
+    }
+
+    #[test]
+    fn the_wire_form_is_kind_detail_without_empty_fields() {
+        let w = tool_input("c1", "Read", "{}").to_wire().unwrap();
+        assert_eq!(w.kind.as_str(), "detail");
+        assert_eq!(
+            Value::Object(w.data),
+            json!({"part": "tool_input", "call_id": "c1", "name": "Read", "body": "{}"})
+        );
+    }
+}

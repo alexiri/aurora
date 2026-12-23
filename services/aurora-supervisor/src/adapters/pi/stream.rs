@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::adapters::skill_use;
+use crate::detail;
 use crate::harness::HarnessEvent;
 
 const SUMMARY_MAX: usize = 120;
@@ -270,6 +271,12 @@ impl StreamMapper {
             summary: tool_summary(name, v.get("args")),
             skill,
         });
+        let args = v.get("args").unwrap_or(&Value::Null);
+        out.events.push(detail::tool_input(
+            id,
+            name,
+            &detail::input_text(name, args),
+        ));
     }
 
     fn tool_end(&mut self, v: &Value, out: &mut Mapped) {
@@ -282,9 +289,15 @@ impl StreamMapper {
         };
         self.open_tools.remove(i);
         let text = text_of(v.pointer("/result/content"));
+        let ok = !v.get("isError").and_then(Value::as_bool).unwrap_or(false);
+        let whole = v
+            .pointer("/result/content")
+            .map(detail::content_text)
+            .unwrap_or_default();
+        out.events.push(detail::tool_output(id, ok, &whole));
         out.events.push(HarnessEvent::ToolFinished {
             call_id: id.to_owned(),
-            ok: !v.get("isError").and_then(Value::as_bool).unwrap_or(false),
+            ok,
             summary: (!text.is_empty()).then(|| trunc(text.trim_end(), SUMMARY_MAX)),
         });
     }
@@ -361,7 +374,11 @@ mod tests {
         let (mut ev, mut term) = (Vec::new(), None);
         for l in lines {
             let r = m.map_line(l);
-            ev.extend(r.events);
+            ev.extend(
+                r.events
+                    .into_iter()
+                    .filter(|e| !matches!(e, HarnessEvent::Detail(_))),
+            );
             term = term.or(r.terminal);
         }
         (ev, term)

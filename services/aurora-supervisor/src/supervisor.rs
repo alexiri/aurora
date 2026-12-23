@@ -1699,6 +1699,8 @@ impl TurnTask {
         u64,
     ) {
         let mut n = 0u64;
+        // (C-1286) Details dropped for want of room in this turn.
+        let mut dropped_details = 0u64;
         let mut tick = interval(self.progress);
         tick.tick().await;
         let mut abort_deadline: Option<Instant> = None;
@@ -1752,8 +1754,22 @@ impl TurnTask {
                                 }
                             }
                             if let Some(wire) = ev.to_wire() {
-                                n += 1;
-                                self.send(SupervisorToRunner::TurnEvent(TurnEvent { turn_id: self.turn_id, n, event: wire })).await;
+                                let msg = SupervisorToRunner::TurnEvent(TurnEvent { turn_id: self.turn_id, n: n + 1, event: wire });
+                                // (C-1286) A detail never makes the turn wait: with no room it
+                                // is dropped, and its number is used by the next event.
+                                if matches!(ev, HarnessEvent::Detail(_)) {
+                                    if self.out.try_send_detail(msg) {
+                                        n += 1;
+                                    } else {
+                                        dropped_details += 1;
+                                        if dropped_details.is_power_of_two() {
+                                            tracing::warn!(turn = %self.turn_id, dropped_details, "the channel is busy; a tool detail was dropped");
+                                        }
+                                    }
+                                } else {
+                                    n += 1;
+                                    self.send(msg).await;
+                                }
                             }
                         }
                     }
@@ -1819,6 +1835,8 @@ fn background_wire(work: &[BackgroundWork]) -> aurora_protocol::runner::HarnessE
 fn number_idle(events: &[HarnessEvent], next: &mut u64) -> Vec<NumberedEvent> {
     events
         .iter()
+        // (C-1286) Work after the turn has no details.
+        .filter(|e| !matches!(e, HarnessEvent::Detail(_)))
         .filter_map(HarnessEvent::to_wire)
         .map(|event| {
             let n = *next;
