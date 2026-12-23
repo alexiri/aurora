@@ -50,6 +50,8 @@ pub struct ApiError {
     /// everywhere.
     details: Option<Box<Value>>,
     retry_after_secs: Option<u64>,
+    /// The database refused a value (SQLSTATE class 22). Never serialized.
+    data_exception: bool,
 }
 
 #[derive(Serialize)]
@@ -95,6 +97,7 @@ impl ApiError {
             message: message.into(),
             details: None,
             retry_after_secs: None,
+            data_exception: false,
         })
     }
 
@@ -113,7 +116,20 @@ impl ApiError {
             message: message.into(),
             details: None,
             retry_after_secs: None,
+            data_exception: false,
         }
+    }
+
+    /// Marks an error whose cause is a value the database refused: the same data fails again.
+    #[must_use]
+    pub fn with_data_exception(mut self) -> Self {
+        self.data_exception = true;
+        self
+    }
+
+    /// See [`with_data_exception`](Self::with_data_exception).
+    pub fn is_data_exception(&self) -> bool {
+        self.data_exception
     }
 
     #[must_use]

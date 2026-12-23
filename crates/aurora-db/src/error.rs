@@ -43,6 +43,13 @@ impl DbError {
         }
     }
 
+    /// A value the database cannot hold: SQLSTATE class 22 (data exception). Narrower than
+    /// [`refused_data`](Self::refused_data): a constraint violation is not one.
+    pub fn data_exception(&self) -> bool {
+        matches!(self, Self::Other(sqlx::Error::Database(db))
+            if db.code().is_some_and(|c| c.starts_with("22")))
+    }
+
     /// The SQLSTATE or violation kind and the constraint's name: safe to log, unlike the
     /// server's message, which can quote a value.
     pub fn refusal_kind(&self) -> String {

@@ -152,6 +152,15 @@ are dropped.
 
 `turns.last_event_n` is maintained by the API for event idempotency.
 
+(FIX-392, SEC-215) **What the database cannot store.** The API removes U+0000 from every string
+of a report's body, object keys included, before reading it (`/tool-calls`, `/memory-writes` and
+`/watch-arms` too). A report whose handler still fails with a database data error (SQLSTATE class
+22) is rolled back, logged at `error` (report id, kind, sandbox; no content) and answered
+`invalid` with `detail: "unstorable"`; the other reports of the batch are applied, and the sender
+drops that one. Every other failure is a 5xx for the whole batch, sent again. A turn whose
+`turn.result` is refused gets no more progress and ends `failed` / `turn_stalled` after
+`TURN_STALL`.
+
 ---
 
 ## W6 — Supervisor channel (WebSocket)

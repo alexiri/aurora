@@ -10,6 +10,7 @@ mod avatar_blob_refs_migration;
 mod channel_space_rules;
 mod conversations_threads_migration;
 mod counters_build;
+mod data_exception;
 mod db;
 mod deletion;
 mod display_name_edited_migration;

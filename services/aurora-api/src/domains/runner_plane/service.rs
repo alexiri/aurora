@@ -172,6 +172,17 @@ pub async fn reports(
     for r in &req.reports {
         let res = match apply(s, runner, replica, r).await {
             Ok(res) => res,
+            // (FIX-392, SEC-215) The same values would fail again, and the runner has one queue
+            // for all its sandboxes: refuse this report (its transaction is rolled back) and go on.
+            Err(e) if e.is_data_exception() => {
+                tracing::error!(
+                    report_id = %r.report_id,
+                    kind = r.body.kind(),
+                    sandbox_id = %r.sandbox_id,
+                    "a report holds a value that cannot be stored; dropped"
+                );
+                result(r.report_id, ReportStatus::Invalid, Some("unstorable"))
+            }
             Err(e) => {
                 tracing::warn!(error = %e.code(), "report apply failed");
                 return Err(e);
