@@ -89027,7 +89027,7 @@
           },
           "part": {
             "type": "string",
-            "description": "`tool_input`, `tool_output`, or, of a subagent, `prompt` or `text`."
+            "description": "`tool_input`, `tool_output`, `thinking`, or, of a subagent, `prompt` or `text`."
           },
           "preview": {
             "type": "string",

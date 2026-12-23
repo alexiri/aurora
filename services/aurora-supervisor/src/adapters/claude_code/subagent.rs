@@ -28,6 +28,13 @@ pub(super) fn details(v: &Value, parent: &str) -> Vec<HarnessEvent> {
                     out.push(detail::text(parent, message_id, t));
                 }
             }
+            (Some("assistant"), Some("thinking")) => {
+                if let Some(t) = b.get("thinking").and_then(Value::as_str)
+                    && !t.is_empty()
+                {
+                    out.push(detail::thinking(Some(parent), t));
+                }
+            }
             (Some("assistant"), Some("tool_use")) => {
                 let call_id = b.get("id").and_then(Value::as_str).unwrap_or_default();
                 let name = b.get("name").and_then(Value::as_str).unwrap_or("tool");

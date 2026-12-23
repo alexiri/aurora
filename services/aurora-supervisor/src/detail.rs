@@ -19,6 +19,8 @@ pub enum DetailPart {
     Text,
     /// The task a subagent was given.
     Prompt,
+    /// One finished block of thinking.
+    Thinking,
 }
 
 /// The `data` of a `detail` event. `cut` is the number of bytes left out of `body`.
@@ -153,6 +155,15 @@ fn said(part: DetailPart, parent: &str, message_id: Option<&str>, body: &str) ->
     }))
 }
 
+/// One finished block of thinking, the turn's own or (with `parent`) a subagent's.
+pub fn thinking(parent: Option<&str>, body: &str) -> HarnessEvent {
+    let mut event = said(DetailPart::Thinking, "", None, body);
+    if let HarnessEvent::Detail(d) = &mut event {
+        d.parent_call_id = parent.map(str::to_owned);
+    }
+    event
+}
+
 /// A subagent's call or result, filed under the call that started the subagent.
 pub fn under(mut event: HarnessEvent, parent: &str) -> HarnessEvent {
     if let HarnessEvent::Detail(d) = &mut event {
@@ -185,6 +196,63 @@ mod tests {
             panic!("not a detail: {e:?}");
         };
         (&d.body, d.cut)
+    }
+
+    /// A finished thinking block is one detail, beside the unchanged delta; a block with nothing
+    /// to read (empty, signed only, redacted) sends none. goose and opencode report no thinking.
+    #[test]
+    fn a_finished_thinking_block_is_one_detail() {
+        use crate::adapters::{claude_code, codex, pi};
+        let said = |events: Vec<HarnessEvent>| -> Vec<(Option<String>, String)> {
+            events
+                .into_iter()
+                .filter_map(|e| match e {
+                    HarnessEvent::Detail(d) if d.part == DetailPart::Thinking => {
+                        Some((d.parent_call_id, d.body))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let blocks = json!([
+            {"type":"thinking","thinking":"first\nthen token=s3cr3t-value","signature":"x"},
+            {"type":"thinking","thinking":"","signature":"x"},
+            {"type":"redacted_thinking","data":"ZZZ"},
+            {"type":"thinking","thinking":"hidden","redacted":true},
+        ]);
+        let mut claude = claude_code::stream::StreamMapper::new();
+        let line = |parent: Value| {
+            json!({"type":"assistant","parent_tool_use_id":parent,
+                "message":{"id":"m","content":[blocks[0], blocks[1], blocks[2]]}})
+            .to_string()
+        };
+        let main = claude.map_line(&line(Value::Null)).events;
+        assert!(
+            main.iter()
+                .any(|e| matches!(e, HarnessEvent::ThinkingDelta { .. })),
+            "the delta still goes: {main:?}"
+        );
+        for (events, parent) in [
+            (main, None),
+            (claude.map_line(&line(json!("t9"))).events, Some("t9")),
+        ] {
+            let got = said(events);
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert_eq!(got[0].0.as_deref(), parent);
+            assert!(got[0].1.starts_with("first\nthen token="), "{got:?}");
+            assert!(!got[0].1.contains("s3cr3t"), "{got:?}");
+        }
+        let mut pi_m = pi::stream::StreamMapper::new(Default::default());
+        let end = json!({"type":"message_end","message":{"role":"assistant",
+            "content":[blocks[0], blocks[1], blocks[3]]}});
+        assert_eq!(said(pi_m.map_line(&end.to_string()).events).len(), 1);
+        let mut codex_m = codex::stream::StreamMapper::new();
+        let item = json!({"type":"item.completed","item":{"id":"r","type":"reasoning",
+            "text":"summary"}});
+        assert_eq!(
+            said(codex_m.map_line(&item.to_string()).events),
+            [(None, "summary".to_owned())]
+        );
     }
 
     /// Every adapter: an input and an output over the 120 characters of a summary reach `detail`

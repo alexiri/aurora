@@ -384,13 +384,17 @@ impl StreamMapper {
                         });
                     }
                 }
-                Some("thinking") if !streamed => {
+                // A redacted block is another type, a signed-only one has no text: nothing.
+                Some("thinking") => {
                     if let Some(t) = b.get("thinking").and_then(Value::as_str)
                         && !t.is_empty()
                     {
-                        out.events.push(HarnessEvent::ThinkingDelta {
-                            delta: t.to_owned(),
-                        });
+                        if !streamed {
+                            out.events.push(HarnessEvent::ThinkingDelta {
+                                delta: t.to_owned(),
+                            });
+                        }
+                        out.events.push(detail::thinking(None, t));
                     }
                 }
                 Some("tool_use") => {

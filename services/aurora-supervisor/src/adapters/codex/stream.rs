@@ -160,6 +160,7 @@ impl StreamMapper {
                     out.events.push(HarnessEvent::ThinkingDelta {
                         delta: t.to_owned(),
                     });
+                    out.events.push(detail::thinking(None, t));
                 }
             }
             Some("command_execution") => {
@@ -408,6 +409,8 @@ mod tests {
             ev.extend(r.events);
             term = term.or(r.terminal);
         }
+        // The details beside these events have their own tests (`crate::detail`).
+        ev.retain(|e| !matches!(e, HarnessEvent::Detail(_)));
         (ev, term)
     }
 

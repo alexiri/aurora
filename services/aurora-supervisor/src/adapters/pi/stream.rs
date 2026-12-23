@@ -145,7 +145,7 @@ impl StreamMapper {
             }
             Some("message_start") => self.message_start(&v, &mut out),
             Some("message_update") => self.message_update(&v, &mut out),
-            Some("message_end") => self.message_end(&v),
+            Some("message_end") => self.message_end(&v, &mut out),
             Some("tool_execution_start") => self.tool_start(&v, &mut out),
             Some("tool_execution_end") => self.tool_end(&v, &mut out),
             Some("auto_retry_start") => {
@@ -222,10 +222,25 @@ impl StreamMapper {
         }
     }
 
-    fn message_end(&mut self, v: &Value) {
+    fn message_end(&mut self, v: &Value, out: &mut Mapped) {
         let Some(m) = v.get("message") else { return };
         if m.get("role").and_then(Value::as_str) != Some("assistant") {
             return;
+        }
+        // The finished thinking blocks; a redacted or signed-only one says nothing.
+        for b in m
+            .get("content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if b.get("type").and_then(Value::as_str) == Some("thinking")
+                && b.get("redacted").and_then(Value::as_bool) != Some(true)
+                && let Some(t) = b.get("thinking").and_then(Value::as_str)
+                && !t.is_empty()
+            {
+                out.events.push(detail::thinking(None, t));
+            }
         }
         if m.get("stopReason").and_then(Value::as_str) == Some("error") {
             let e = m

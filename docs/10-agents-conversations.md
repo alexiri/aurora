@@ -645,7 +645,7 @@ its last tool call is written as durable `text` events (not interim) before the 
 ### Details (P6-DETAILS, D-605, C-1286, SEC-213)
 
 Beside the transcript, a turn keeps what its agent did in full, for the dashboard's chat only: each tool
-call's input and output, and of a subagent what the harness prints of it (its task, text and calls, filed
+call's input and output, each finished block of thinking, and of a subagent what the harness prints of it (its task, text, thinking and calls, filed
 under the call that started it; `12` says which harness prints what). Details are a **separate stream and a
 separate table** (`turn_details`, `03 §6`).
 They never become transcript events, so `tool.started`, `tool.finished`, `text` and their 200-character

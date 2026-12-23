@@ -37,7 +37,7 @@ pub struct TurnDetail {
     pub id: Uuid,
     pub turn_id: Uuid,
     pub n: i64,
-    /// `tool_input`, `tool_output`, or, of a subagent, `prompt` or `text`.
+    /// `tool_input`, `tool_output`, `thinking`, or, of a subagent, `prompt` or `text`.
     pub part: String,
     pub call_id: Option<String>,
     pub parent_call_id: Option<String>,
@@ -205,6 +205,7 @@ pub async fn store(
     let Some(part) = text(d, "part").filter(|p| match *p {
         "tool_input" | "tool_output" => true,
         "text" | "prompt" => parented,
+        "thinking" => true,
         _ => false,
     }) else {
         return Ok(false);

@@ -949,6 +949,9 @@ command is the command text, other input pretty JSON; a picture or other binary 
 | `codex` 0.167.0 | `collab_tool_call` items (`spawn_agent` with the prompt, `wait` with the final message); nothing from inside. Aurora maps none of these items, so there is no step for them. | Nothing. |
 | `pi` | Has no subagents. | — |
 
+**Thinking** (one `thinking` detail per finished block): `claude-code` (subagents included), `pi` and `codex`
+(a summary) send it; a redacted or signed-only block sends nothing; `goose` and `opencode` report none.
+
 Claude Code starts subagents in the background by default: the call returns at once and the turn's `result`
 can come before they finish. What arrives after it is not part of the turn (FIX-390).
 

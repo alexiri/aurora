@@ -467,19 +467,26 @@ async fn anywhere(r: &Rig, needle: &str) -> Vec<String> {
 async fn a_detail_reaches_no_other_surface() {
     let r = rig().await;
     let (lv, turn) = running(&r, "canary").await;
-    events(
-        &r,
-        &lv,
-        &turn,
-        one_call(
-            "Looking.",
-            &format!("echo {CANARY}-in"),
-            &format!("{CANARY}-out"),
-        ),
-    )
-    .await;
+    let mut all = one_call(
+        "Looking.",
+        &format!("echo {CANARY}-in"),
+        &format!("{CANARY}-out"),
+    );
+    // A subagent's text and a finished block of thinking, its own and the turn's.
+    for (n, part, parent) in [
+        (7, "text", Some("c1")),
+        (8, "thinking", Some("c1")),
+        (9, "thinking", None),
+    ] {
+        all.push(ev(
+            n,
+            "detail",
+            json!({"part": part, "parent_call_id": parent, "body": format!("{CANARY}-{part}")}),
+        ));
+    }
+    events(&r, &lv, &turn, all).await;
     done(&r, &lv, &turn).await;
-    assert_eq!(rows(&r, &turn).await, 2);
+    assert_eq!(rows(&r, &turn).await, 5);
     // No row of any other table: transcript, search, timeline, channel operations, webhooks,
     // notifications, audit, evals, memory.
     assert_eq!(anywhere(&r, CANARY).await, Vec::<String>::new());
