@@ -123,6 +123,7 @@ mod plugins_upgrade;
 mod policy;
 mod preview_auth;
 mod previews;
+mod report_storage;
 mod resolve_administer;
 mod route_inventory;
 mod runner_plane;

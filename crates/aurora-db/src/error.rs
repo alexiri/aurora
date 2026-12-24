@@ -43,6 +43,19 @@ impl DbError {
         }
     }
 
+    /// The row itself cannot be stored: SQLSTATE class 22 (data exception), or a check, not-null
+    /// (23502) or foreign-key violation. Narrower than [`refused_data`](Self::refused_data): a
+    /// unique violation, like the rest of class 23, can be a race.
+    pub fn unstorable(&self) -> bool {
+        match self {
+            Self::CheckViolation { .. } | Self::ForeignKeyViolation { .. } => true,
+            Self::Other(sqlx::Error::Database(db)) => db
+                .code()
+                .is_some_and(|c| c.starts_with("22") || c == "23502"),
+            _ => false,
+        }
+    }
+
     /// The SQLSTATE or violation kind and the constraint's name: safe to log, unlike the
     /// server's message, which can quote a value.
     pub fn refusal_kind(&self) -> String {

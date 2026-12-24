@@ -12,7 +12,8 @@ use aurora_db::repo::hosted::{self, ProcessUpsert, SandboxFacts};
 use aurora_db::repo::turn_details;
 use aurora_db::repo::turns::{self, Created};
 use aurora_protocol::runner::{
-    HarnessEventWire, NumberedEvent, Report, ReportBody, ReportResult, ReportStatus,
+    HarnessEventWire, NumberedEvent, ProcessStatus, Report, ReportBody, ReportResult, ReportStatus,
+    TurnStatus,
 };
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -256,6 +257,14 @@ pub async fn apply(
             )
         }
         ReportBody::ProcessState(ps) => {
+            // (FIX-392) Refused before anything of the report is stored.
+            if ps
+                .processes
+                .iter()
+                .any(|p| matches!(p.state, ProcessStatus::Other(_)))
+            {
+                return Ok(Some(res(r, ReportStatus::Invalid, Some("unknown_state"))));
+            }
             for p in &ps.processes {
                 let Ok(id) = Uuid::parse_str(&p.process_id) else {
                     return Ok(Some(res(r, ReportStatus::Invalid, Some("bad_process_id"))));
@@ -1039,6 +1048,10 @@ async fn result(
     r: &Report,
     tr: &aurora_protocol::runner::TurnResult,
 ) -> Result<ReportResult, ApiError> {
+    // (FIX-392) The turn stays running and ends as a stalled one does.
+    if matches!(tr.status, TurnStatus::Other(_)) {
+        return Ok(res(r, ReportStatus::Invalid, Some("unknown_status")));
+    }
     let turn = tr.turn_id;
     let t = match own_turn(tx, facts, r, turn).await? {
         Ok(t) => t,

@@ -7,6 +7,7 @@ use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::response::{IntoResponse, Response};
 use http::{StatusCode, header, request::Parts};
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use serde_path_to_error::Segment;
 
 pub struct Json<T>(pub T);
@@ -49,34 +50,82 @@ fn pointer(path: &serde_path_to_error::Path) -> String {
     out
 }
 
+/// The raw bytes of a request that says it is JSON.
+async fn json_bytes<S: Send + Sync>(req: Request, state: &S) -> Result<Bytes, ApiError> {
+    if !is_json(&req) {
+        return Err(ApiError::invalid_field(
+            "Content-Type must be application/json.",
+            "",
+            "expected Content-Type: application/json",
+        ));
+    }
+    Bytes::from_request(req, state).await.map_err(|e| {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ApiError::too_large("Request body too large.")
+        } else {
+            ApiError::invalid_request("Could not read request body.", vec![])
+        }
+    })
+}
+
+fn read<'de, T, D>(de: D) -> Result<T, ApiError>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    serde_path_to_error::deserialize(de).map_err(|e| {
+        ApiError::invalid_field(
+            "Invalid request body.",
+            pointer(e.path()),
+            e.inner().to_string(),
+        )
+    })
+}
+
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Json<T> {
     type Rejection = ApiError;
 
     async fn from_request(req: Request, state: &S) -> Result<Self, ApiError> {
-        if !is_json(&req) {
-            return Err(ApiError::invalid_field(
-                "Content-Type must be application/json.",
-                "",
-                "expected Content-Type: application/json",
-            ));
-        }
-        let bytes = Bytes::from_request(req, state).await.map_err(|e| {
-            if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                ApiError::too_large("Request body too large.")
-            } else {
-                ApiError::invalid_request("Could not read request body.", vec![])
-            }
-        })?;
+        let bytes = json_bytes(req, state).await?;
+        read(&mut serde_json::Deserializer::from_slice(&bytes)).map(Json)
+    }
+}
+
+/// (FIX-392, SEC-215) [`Json`] for what comes out of a sandbox: U+0000, which the database
+/// stores neither in `text` nor in `jsonb`, is removed from every string and object key before
+/// the body is read as `T`, so fields this build does not name are covered too.
+pub struct StorableJson<T>(pub T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for StorableJson<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, ApiError> {
+        let bytes = json_bytes(req, state).await?;
         let mut de = serde_json::Deserializer::from_slice(&bytes);
-        serde_path_to_error::deserialize(&mut de)
-            .map(Json)
-            .map_err(|e| {
-                ApiError::invalid_field(
-                    "Invalid request body.",
-                    pointer(e.path()),
-                    e.inner().to_string(),
-                )
-            })
+        // JSON can only spell U+0000 as this escape: a body without it is read as it is.
+        if !bytes.windows(6).any(|w| w == br"\u0000") {
+            return read(&mut de).map(Self);
+        }
+        let mut value: Value = read(&mut de)?;
+        remove_nul(&mut value);
+        read(value).map(Self)
+    }
+}
+
+fn remove_nul(value: &mut Value) {
+    match value {
+        Value::String(s) => s.retain(|c| c != '\0'),
+        Value::Array(items) => items.iter_mut().for_each(remove_nul),
+        Value::Object(map) => {
+            *map = std::mem::take(map)
+                .into_iter()
+                .map(|(key, mut v)| {
+                    remove_nul(&mut v);
+                    (key.replace('\0', ""), v)
+                })
+                .collect();
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
 

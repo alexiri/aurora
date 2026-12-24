@@ -3,6 +3,7 @@ use super::service;
 use crate::app::AppState;
 use crate::http::json::Json;
 use crate::http::json::Path;
+use crate::http::json::StorableJson;
 use aurora_core::ApiError;
 use aurora_protocol::common::Validate;
 use aurora_protocol::runner::*;
@@ -57,7 +58,7 @@ async fn work(
 async fn reports(
     c: RunnerCtx,
     State(s): State<AppState>,
-    Json(req): Json<ReportsRequest>,
+    StorableJson(req): StorableJson<ReportsRequest>,
 ) -> Result<Json<ReportsResponse>, ApiError> {
     Ok(Json(service::reports(&s, &c.runner, c.replica, req).await?))
 }
@@ -91,7 +92,7 @@ async fn release(
 async fn tool_calls(
     c: RunnerCtx,
     State(s): State<AppState>,
-    Json(req): Json<aurora_protocol::tools::ToolCall>,
+    StorableJson(req): StorableJson<aurora_protocol::tools::ToolCall>,
 ) -> Result<Json<aurora_protocol::tools::ToolResult>, ApiError> {
     Ok(Json(
         crate::domains::tools::service::tool_call(&s, &c.runner, req).await?,
@@ -101,7 +102,7 @@ async fn tool_calls(
 async fn memory_writes(
     c: RunnerCtx,
     State(s): State<AppState>,
-    Json(req): Json<MemoryWriteRequest>,
+    StorableJson(req): StorableJson<MemoryWriteRequest>,
 ) -> Result<Json<MemoryWriteResponse>, ApiError> {
     Ok(Json(
         crate::domains::memory::memory_write(&s, &c.runner, req).await?,
@@ -111,7 +112,7 @@ async fn memory_writes(
 async fn watch_arms(
     c: RunnerCtx,
     State(s): State<AppState>,
-    Json(req): Json<WatchArmRequest>,
+    StorableJson(req): StorableJson<WatchArmRequest>,
 ) -> Result<Json<WatchArmResponse>, ApiError> {
     Ok(Json(
         crate::domains::hosted::watches::arm(&s, &c.runner, req).await?,
