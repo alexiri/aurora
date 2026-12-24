@@ -9,10 +9,10 @@ goes back to the brief that owns it, with a change list precise enough to act on
 this brief re-checks **only those items**. **Repeat until every item is Match**, or the owner accepts a
 difference in writing.
 
-The owner's words (2026-11-20): "add a Brief at the end to verify all the changes are done correctly and they
-match the mockups and recommendations faithfully. If they don't, they need to be sent back and iterated on
-until they do." And: "make sure the briefs include links to the artifact/screenshots/mockups so they can
-reproduce them reliably the first time."
+The owner's request (2026-11-20): a brief at the end verifies that all the changes are done correctly and match the
+mockups and recommendations faithfully; where they do not, they are sent back and iterated on until they do. The
+briefs also include links to the artifacts, screenshots and mockups, so that the work can be reproduced reliably the
+first time.
 
 This brief is a review. It does not implement features. Small fixes (Scope 7) are allowed only where no lane
 owns the file.
@@ -249,8 +249,8 @@ with search and the two groups (workspace-9); schedule presets start at **Every 
 
 ### G. Count badges in the navigation (owner, 2026-11-20)
 
-The owner: "make sure the numerical badges of pending tasks in the menu … actually work, I think some were supposed
-to be implemented already and I don't see them working." Check **every** count badge end to end, on a real stack, as
+The owner asked to make sure that the numerical badges of pending tasks in the menu actually work, since some that
+were supposed to be implemented already were not seen working. Check **every** count badge end to end, on a real stack, as
 a person would meet them. A badge that is missing, wrong, stale or shown to someone who cannot act is **Needs changes**
 and goes back to its owner brief like any other row.
 
@@ -288,7 +288,7 @@ the owner brief; when the owner brief has already merged and its lane closed, th
 
 ### H. The tests moved with the UI (owner, 2026-11-20)
 
-The owner: "I don't want a ton of broken tests because a button was renamed and the tests look for the old label."
+The owner requires that renaming something, such as a button, must not leave tests broken for still expecting the old label.
 Every brief carries the section "Tests move with the UI". Check, for the whole set, as registry rows `H1`…`H5`:
 - **H1** master's GitHub CI is green on the merge of every P5-REFINE brief (`gh run list --branch master`); any red run
   caused by a test that still expected old UI is a send-back to the brief that caused it (list the run ids).
@@ -334,8 +334,8 @@ Run heavy commands only through `/home/alex/orca/workspaces/aurora/heavy.sh`. Gi
 
 ## Tests move with the UI (owner, 2026-11-20 — binding)
 
-The owner: "Make sure the briefs not only change the website, but also the tests that test it! I don't want a ton of
-broken tests because a button was renamed and the tests look for the old label." (P5-REFINE-1 merged with old labels
+The owner requires that the briefs change not only the website but also the tests that test it, so that renaming
+something, such as a button, does not leave tests broken for still expecting the old label. (P5-REFINE-1 merged with old labels
 in tests, and master's CI broke until the CI Watcher fixed it in `ee7bfa0d`.) So, in **every commit** of this brief:
 
 1. **Find every test that sees what you change.** Before committing a change to visible text, a label, an

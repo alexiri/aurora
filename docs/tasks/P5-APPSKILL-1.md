@@ -2,10 +2,10 @@
 
 ## Goal
 
-Owner, 2026-11-22 (D-452, D-453): "Change of D-295: recipes may include scripts. there's no difference
-between adding the script as text to the recipe and shipping an executable version already." and
-"'guides' and 'skills' are basically the same thing … eliminate the concept of guides and replace it
-with skills, which is more common. So, now apps can ship with skills after all."
+Decided by the owner, 2026-11-22 (D-452, D-453). D-295 changes: recipes may include scripts, since there is no
+difference between adding a script as text to a recipe and shipping an executable version. Guides and skills are
+basically the same thing, so the concept of guides is removed and replaced with skills, the more common one. Apps
+can therefore ship skills after all.
 
 Today (P5-GUIDE) a package's agent content is `agent.guide[]`: reference files and text-only recipes
 under `agent/<app_id>/`, projected into `.aurora/apps/<app_id>/`. After this brief a package ships

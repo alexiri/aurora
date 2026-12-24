@@ -1,7 +1,7 @@
 # Dev environments: kind + Helm vs podman compose (OPS-017)
 
-Question (owner, 2026-11-08): "do we really need a podman compose dev option if we can run the kubernetes
-setup with kind? can we maintain just the kubernetes setup and use that for local testing/dev?"
+Question (2026-11-08): whether a podman compose dev option is needed when the Kubernetes setup runs
+with kind, or whether only the Kubernetes setup is maintained and used for local testing and development.
 **Answer: yes. Compose is removed (decision I-42); kind + the Helm chart is the only containerized setup.**
 Host-process `just dev` stays for the inner loop. No blocker was found: CI never used compose
 (`.github/workflows/ci.yml` has no reference), and every script or doc that did is migrated (list at the end).

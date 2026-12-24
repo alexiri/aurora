@@ -2,9 +2,9 @@
 
 ## Goal
 
-Owner, 2026-11-21 (D-448): "Skill libraries need to support any git repo, not just things on github. It
-shouldn't require a Github account to be configured, it should work the same as importing apps from
-external repos … Drop the Github requirement and accept a git URL like for addons."
+Decided by the owner, 2026-11-21 (D-448): skill libraries support any git repository, not just GitHub ones. They do
+not require a GitHub account to be configured and work the same as importing apps from external repositories: drop the
+GitHub requirement and accept a git URL, as for addons.
 
 Today (P4-GSL, D-148/D-149) a library is `{ connection_id, repo, ref, path }`: an **org-scoped app
 connection** of a package with a manifest `library` block (only the built-in `github` and `gitlab` have

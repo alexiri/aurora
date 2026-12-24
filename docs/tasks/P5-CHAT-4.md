@@ -1,8 +1,7 @@
 # P5-CHAT-4: Message search — API and chat UI — **medium–large, phase 5, Rust then Next.js**
 
 ## Goal
-The owner (2026-11-14): "we're probably going to need that search API too, right? add it as another phase 5
-task." Today the conversation list filters loaded titles on the client and nothing searches message text
+Requested by the owner (2026-11-14): the search API is needed too, as another phase 5 task. Today the conversation list filters loaded titles on the client and nothing searches message text
 (`14` "Agent chat": "there is no search API"). Decisions D-229, D-230; contracts C-727 (route), C-728 (agent
 tools).
 
@@ -51,7 +50,7 @@ predicate inside the query, never as a post-filter").
    text never returned), OpenAPI + `schema.d.ts`.
 
 ## Part C — Agent tools (Rust, `rust-developer`, after Part A; may share Part A's lane)
-The owner: "shouldn't the agent be able to search its own conversations? that would improve memory"
+The agent can search its own conversations too, which the owner proposed as a way to improve memory
 (D-230; contract C-728 — read it whole).
 1. Two `PlatformTool` registry entries, family "Conversations": `conversation_search` and
    `conversation_read`, on Part A's index and query builder (one query module, two callers: the route and

@@ -13,8 +13,8 @@ in several places:
    tick, and Done had nothing to try. The manifest has no short text for people.
 3. **Twelve builtin apps waited for approval in the dev image** before anyone could connect anything.
    The owner decided that apps shipped with Aurora, and their updates, arrive approved (D-381).
-4. **A health line said "Works" from a passed test or a setting.** The owner: "There's nothing worse
-   than getting an error and see the interface telling you that it works." Real use and tests share one
+4. **A health line said "Works" from a passed test or a setting.** The owner's point was that
+   nothing is worse than getting an error while the interface says that it works. Real use and tests share one
    `last_check_*` pair today.
 5. **Every agent page showed "Large/Medium/Small is not set" warnings.** A new person can't act on
    them; the admin who can set roles never sees them (D-385).

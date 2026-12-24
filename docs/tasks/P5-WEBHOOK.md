@@ -8,10 +8,9 @@
 
 ## Goal
 
-Owner, 2026-11-15: "We should have an addon that allows agents to trigger external webhooks. The full
-webhook URL would be the secret, so this should be handled similar to the ICS addon. When configuring
-the addon, the user will probably need to specify the remote URL to hit and the shape of the contents,
-so agents know what's expected on the other end."
+Requested by the owner, 2026-11-15: an addon that lets agents trigger external webhooks. The full webhook URL is the
+secret, so it is handled like the ICS addon. When configuring the addon, the user will probably need to give the remote
+URL to call and the shape of the contents, so that agents know what the other end expects.
 
 Typical receivers: Slack, Discord, Mattermost and Google Chat incoming webhooks; Microsoft Teams
 *Workflows* ("when a webhook request is received"); ntfy; Home Assistant automations; n8n, Zapier,
@@ -297,8 +296,8 @@ written to the request log), which a receiver can use to drop duplicates.
 6. `https` only: **yes**.
 7. Follow redirects: **yes**, as described.
 8. Examples and presets: **yes**, both the example picker and the presets.
-9. `aurora-agent`: **yes, and from the first version**. "Everything should be exposed through
-   `aurora-agent`" (P5-WEBHOOK-3; no `webhooks.json`).
+9. `aurora-agent`: **yes, and from the first version**. Everything is to be exposed through
+   `aurora-agent` (P5-WEBHOOK-3; no `webhooks.json`).
 10. Limits: **yes**, 30 a minute and 500 a day, **configurable** at instance, org and connection
     level (C-912).
 

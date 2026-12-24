@@ -2,7 +2,7 @@
 
 ## Owner
 
-The owner's go for P6-GITLAB2 ("Ok, go. Use sonnet subagents for the gruntwork, then review and merge"). P6-GL2-4B built the dashboard of `14 §17` and, as its brief required, reported each API field it needed and did not find instead of working around it. The Opus review of P6-GL2-4B (its screenshots) found two wording faults on the raw card. This brief closes both.
+The owner's go for P6-GITLAB2 (Sonnet subagents do the routine work, followed by review and merge). P6-GL2-4B built the dashboard of `14 §17` and, as its brief required, reported each API field it needed and did not find instead of working around it. The Opus review of P6-GL2-4B (its screenshots) found two wording faults on the raw card. This brief closes both.
 
 ## The rule this serves
 

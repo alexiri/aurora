@@ -1,7 +1,7 @@
 # P5-WEBHOOK-3: Outgoing webhook — every webhook is an `aurora-agent` operation (owner, 2026-11-15, phase 5, D-320(g), C-911, SEC-127)
 
 ## Why
-Owner, 2026-11-15: "everything should be exposed through `aurora-agent`". An agent discovers and calls
+Decided by the owner, 2026-11-15: everything is exposed through `aurora-agent`. An agent discovers and calls
 the person's webhooks with the one in-sandbox command (P5-GUIDE-6):
 - `aurora-agent list webhook`;
 - `aurora-agent describe webhook send_ops_alerts`;

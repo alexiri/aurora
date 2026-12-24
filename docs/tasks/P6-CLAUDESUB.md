@@ -1,9 +1,9 @@
 # P6-CLAUDESUB: A person's Claude Team or Enterprise subscription as an AI key — **proposal — phase 6, later**
 
 > **Status: proposal (2026-11-29), waiting for the owner's word to start.** The owner chose to store the
-> subscription token like any other AI key (option A) and confirmed it is allowed for CERN's use: "Option A is
-> allowed under the CERN license agreement for our enterprise license. Write a detailed brief of how to implement it
-> and leave it for phase 6, to be implemented at a later date." (D-529). Q-P6-CSUB-1..9 below are open, each with
+> subscription token like any other AI key (option A) and confirmed it is allowed for CERN's use: option A is
+> allowed under the CERN license agreement for CERN's enterprise license. The owner asked for a detailed brief of how
+> to implement it, left for phase 6, to be implemented at a later date (D-529). Q-P6-CSUB-1..9 below are open, each with
 > a recommendation. Like the other proposals, this one takes no C, SEC or migration numbers until its spec batch.
 
 ## Goal

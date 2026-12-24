@@ -3,9 +3,9 @@
 ## Why
 
 An agent working against CERN's Monit Grafana (`monit-grafana.cern.ch`) struggled. It then wrote
-itself a skill recording what it had learned (owner, 2026-11-22: "improve the Grafana app so it's
-easier for agents to use … it includes details on how to use the Grafana app which all agents will
-struggle to relearn"). Its findings, checked against the package as merged in P5-GRAFANA:
+itself a skill recording what it had learned (the owner asked on 2026-11-22 to make the Grafana app easier
+for agents to use, since that skill holds details on using the app which every agent would otherwise struggle to
+relearn). Its findings, checked against the package as merged in P5-GRAFANA:
 
 1. **The proxy query tools fail on that instance.** Every `prometheus_*` and `loki_*` tool goes
    through `/api/datasources/proxy/uid/<uid>/…`. Monit answers `HTTP 308` with a `Location` on the

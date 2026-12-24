@@ -18,8 +18,8 @@ where their own text changes.
 > an earlier paragraph below still says "recipe" or "guide file" it is describing P5-GUIDE as
 > first built, and §3, §4, §5, §6, §7, §9 and §10 win.
 
-**Amendment of 2026-11-15 (owner: "I don't like every app filling the context … I'd like more of
-a code mode approach", and "spec out fixing the MCP bridge's issues the same way").** Four
+**Amendment of 2026-11-15 (requested: apps no longer all fill the context, in favour of more of
+a code mode approach, and the MCP bridge's issues are fixed the same way).** Four
 changes, all in this document:
 
 1. The instruction file **always** lists apps as one line each; nothing a plugin writes is in it
@@ -37,7 +37,7 @@ changes, all in this document:
 
 ## 1. Why this exists, and why it is not "Code Mode"
 
-The owner asked (2026-11-13) whether Aurora should adopt *Code Mode* (Anthropic, "Code execution
+The question (2026-11-13) was whether Aurora should adopt *Code Mode* (Anthropic, "Code execution
 with MCP"; Cloudflare; the UTCP `code-mode` library; the Rust gateway Skarn). Code Mode removes
 two costs of agents that use many MCP tools: every tool definition is loaded into the context up
 front, and every intermediate result passes through the model. The fix is to present tools as a
@@ -811,7 +811,7 @@ index of a large API is the operations file, searched with `aurora-agent` (§10a
 The *search* and *execute* verbs of Code Mode, on the sandbox the agent already has, for both
 kinds of things an agent can call: the operations of its **connected apps** and Aurora's own
 **platform tools**. One command, so that one `search` answers "how do I do X" whichever kind X
-is (owner, 2026-11-15: "Do we need both?" — no). `aurora-agent` is a subcommand of the
+is (owner, 2026-11-15: both are not needed). `aurora-agent` is a subcommand of the
 `aurora-supervisor` binary (`aurora-supervisor agent …`), installed in the sandbox image as the
 wrapper `/opt/aurora/bin/aurora-agent` (`11 §Sandbox image`). It holds no credential and adds no
 privilege (SEC-118, SEC-119).

@@ -5,7 +5,7 @@
 > **P6-MIX-1** (API) → **P6-MIX-2** (router and adapters) ∥ **P6-MIX-3** (web) → **P6-MIX-4** (translation). Where
 > the spec batch differs from this proposal, D-528 says so: the owner's answers of 2026-11-29 keep the subagent model
 > a pointer to a size (D-468(b) narrowed), send **every** agent's model traffic through the router with no fallback,
-> keep the router invisible to people ("Transparently … the user doesn't even realize the router is there"), and
+> keep the router invisible to people (it works transparently; they do not even realize it is there), and
 > accept translation on by default; the crate is found at 0.4.0 with a changed API. The text below is kept as the
 > owner accepted it on 2026-11-22.
 >

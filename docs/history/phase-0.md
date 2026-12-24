@@ -2,7 +2,7 @@
 
 Phase 0 closed 2026-11-08 (`aeb93903`, AUDIT-001, `docs/audit/phase0-exit.md`). The task graph below also holds two later rows, TEST-021 and FIX-057, that were filed there and counted in phase 5.
 
-Moved **verbatim** from `docs/PROGRESS.md` and `docs/FEATURES.md` on 2026-11-15, when PROGRESS was cut down to the current and next phase (owner request). Nothing was reworded; only section headings were added or levelled. References such as "§Phase 4 tasks", "§Summary by phase" or "the next-free note" point at PROGRESS.md as it was then (`git show a7998616:docs/PROGRESS.md`). This file is frozen: corrections go in PROGRESS.md, FEATURES.md or a new decision, not here.
+Moved **verbatim** from `docs/PROGRESS.md` and `docs/FEATURES.md` on 2026-11-15, when PROGRESS was cut down to the current and next phase (owner request). Nothing was reworded in the move; only section headings were added or levelled. References such as "§Phase 4 tasks", "§Summary by phase" or "the next-free note" point at PROGRESS.md as it was then (`git show a7998616:docs/PROGRESS.md`). This file is frozen: corrections go in PROGRESS.md, FEATURES.md or a new decision, not here.
 
 ## Milestone status
 

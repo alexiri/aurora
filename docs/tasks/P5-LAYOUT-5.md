@@ -2,8 +2,8 @@
 
 ## Goal
 
-The owner, on the workspace Agents page: "the things that are set for me and I can't do anything about aren't useful
-here, hide them. Why isn't the BYO configuration in settings?"
+On the workspace Agents page, the owner asked to hide what is set for them and cannot be changed, as it is not useful
+there, and asked why the BYO configuration is not in Settings.
 
 Today the top of the Agents page carries a scope-ladder block: a caps heading "Set for you by an Aurora administrator", a
 card "Bring-your-own agents · [lock] Set for you by an Aurora administrator · Nobody can create BYO agents", and a
@@ -113,7 +113,7 @@ All paths under `web/src/`, master 55b1bdb8.
 
 ## Tests move with the UI (owner, 2026-11-20 — binding)
 
-The owner: "I don't want a ton of broken tests because a button was renamed and the tests look for the old label." In
+The owner requires that renaming something, such as a button, must not leave tests broken for still expecting the old label. In
 **every commit** of this brief:
 
 1. **Find every test that sees what you change**: search `web/tests/**`, `web/e2e/**` (mocked **and** `production`

@@ -2,7 +2,7 @@
 
 ## Owner
 
-"I'm a bit worried about the gitlab app being so tool-heavy." … "This sounds perfect. I accept all your recommendations." (D-572, D-573). The brief review (D-574) split the former P6-GL2-4: the API is P6-GL2-4A, this is the dashboard.
+The owner was concerned that the GitLab app is so tool-heavy, and accepted the design with all its recommendations (D-572, D-573). The brief review (D-574) split the former P6-GL2-4: the API is P6-GL2-4A, this is the dashboard.
 
 ## The rule this serves
 

@@ -10,7 +10,7 @@
 
 ## Goal
 
-Owner, 2026-11-18: sandboxes "already take a bit to deploy"; asked for a **pool of warm sandboxes**.
+Owner, 2026-11-18: sandboxes already take a while to deploy; asked for a **pool of warm sandboxes**.
 The aim is that a person who writes to a parked agent does not wait for its computer to start.
 
 Companions already briefed: FIX-175 (the sandbox image pre-pulled on every sandbox node, so no start pays

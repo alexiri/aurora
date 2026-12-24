@@ -2,8 +2,8 @@
 
 ## Goal
 
-Owner, 2026-11-21 (D-449): "It should also be possible to configure it at the Instance level, not just at
-the org level."
+Decided by the owner, 2026-11-21 (D-449): libraries can also be configured at the instance level, not just at the
+organization level.
 
 After P5-SKLIB-1 a library is an organization's `{ label, url, ref, path, token }`. This brief lets an
 **instance admin** set up a library for the whole installation: every organization sees it beside its

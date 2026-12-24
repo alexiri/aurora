@@ -1,10 +1,10 @@
 # P6-CHANLIST: Where agents answer — channel allow and deny lists and a member limit — **specified — phase 6**
 
-> **Status: specified (2026-11-30).** The owner asked how to limit an agent connected to Mattermost to certain
-> channels, and noticed that the shared bot answers anyone who mentions it in ~town-square. Owner (D-534): "We should
-> probably have an instance/org/workspace wide allow and deny list of channels"; "for a default member limit, let's go
-> with 100 users (but configurable to tighten it at every level)"; "denied channels stay silent"; "start
-> implementation as soon as the briefs are written". The spec is `13 §5.15` (normative: where this file and `13`
+> **Status: specified (2026-11-30).** The need: a way to limit an agent connected to Mattermost to certain
+> channels; the owner also noticed that the shared bot answers anyone who mentions it in ~town-square. Decided by the owner
+> (D-534): channel allow and deny lists at instance, organization and workspace level; a default member limit of 100
+> users, configurable to tighten it at every level; denied channels stay silent; implementation starts as soon as the
+> briefs are written. The spec is `13 §5.15` (normative: where this file and `13`
 > differ, `13` wins), C-1223..C-1227, SEC-184, migration `20261201000307`. Briefs: P6-CHL-1..3. FIX-313 (D-535, C-1228)
 > makes the "not set up" replies private and runs first.
 

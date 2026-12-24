@@ -1,16 +1,15 @@
 # P6-GITLAB2: GitLab 2.0 and GitHub 3.0, tools as capabilities — **proposal — phase 6**
 
-> **Status: proposal (2026-12-06), design accepted (D-572); the six questions answered the same day (D-573: "4. Do
-> it in this brief. All other recommendations accepted": every recommendation, and a push's branches are part of
-> this step, not a later one). Next: the spec batch and the briefs, then the owner's go to build.** How it came
-> about, the same
+> **Status: proposal (2026-12-06), design accepted (D-572); the six questions answered the same day (D-573:
+> question 4 is done in this brief and all other recommendations are accepted: every recommendation, and a push's
+> branches are part of this step, not a later one). Next: the spec batch and the briefs, then the owner's go to
+> build.** How it came about, the same
 > day: the owner asked for an approve tool (FIX-352), an unapprove tool (FIX-353) and a group-wide merge request
-> search (FIX-354), each a release of the GitLab app; on why approving was refused at all: "I'm wondering if that's
-> really the right call now, it's not very code-mode, is it?"; on more search tools: "I'm a bit worried about the
-> gitlab app being so tool-heavy"; then: "We can take the opportunity to rethink the gitlab app completely and go
-> for a 2.0. I'm not worried about existing grants, they can change." On the design below: "This sounds perfect. I
-> accept all your recommendations, and yes, GitHub needs to move in the same step. Go ahead and write up the
-> proposal."
+> search (FIX-354), each a release of the GitLab app; on why approving was refused at all, the owner doubted that
+> this was still the right call, as it is not very code-mode; on more search tools, the owner was concerned that the
+> GitLab app is so tool-heavy; then proposed rethinking the GitLab app completely as a 2.0, existing grants being free
+> to change. The owner accepted the design below with all its recommendations, decided that GitHub moves in the same
+> step, and asked for the proposal to be written.
 
 ## Goal
 A person decides about **what an agent may do** on GitLab or GitHub (comment, review, change code, merge), in about
@@ -230,7 +229,7 @@ Enterprise alike:
   cards. To revisit if GitLab retires REST routes.
 
 ## Questions for the owner (all answered 2026-12-06, D-573)
-The owner: "4. Do it in this brief. All other recommendations accepted." So: Q-P6-GL2-1 (a), -2 (a), -3 (a), -5 (a),
+The owner decided to do question 4 in this brief and accepted all other recommendations. So: Q-P6-GL2-1 (a), -2 (a), -3 (a), -5 (a),
 -6 (a); and for Q-P6-GL2-4 more than was recommended: a push's branches are part of this step (§9), and GitLab 2.0.0
 and GitHub 3.0.0 ship with it, not a later brief. The questions as they were asked:
 

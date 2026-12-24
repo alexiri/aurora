@@ -1,6 +1,6 @@
 # P2-UI-5b: Chat v2 fits a 1280×800 window; person messages are plain text by design
 
-## Decisions (owner, 2026-11-09, "go on": the coordinator's recommendations)
+## Decisions (owner, 2026-11-09: the coordinator's recommendations, approved)
 1. **Compact header on the Chat tab.** At 1280×800 the agent page scrolls slightly: header + tabs ≈ 280 px plus the chat panel's 560 px minimum. On the Chat tab only, compact the agent header so that the page does not scroll at **1280×800** and the composer stays put. For example: handle and badges on the title line, avatar 32 px, the "Freeze agent" action moved into the header's overflow menu, and less vertical padding. The other tabs keep today's header. Use the same components and tokens, no one-off styles.
 2. **Both sides render as Markdown** (owner, 2026-11-09, overriding the earlier plain-text recommendation), as `docs/14` already says.
    - Person messages use the **same safe Markdown mode** as agent messages: no raw HTML, sanitised links, and nothing the CSP would block.

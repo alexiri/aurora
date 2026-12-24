@@ -1,10 +1,9 @@
 # P5-CHAT-0: Chat as a messaging client — design boards and the `14` spec — **medium, phase 5, Opus**
 
 ## Goal
-The owner (2026-11-14): "for phase 5, we need to make the chat interface much nicer. it should be something
-more like mattermost, allowing me to reply to a specific message (helps the agent understand the context
-better), add formatting, attach files, etc. note there's a chat interface redesign also in the pipeline, so
-sync with that." Decision D-228; contracts C-725 (quote-reply), C-726 (files-only message).
+Requested by the owner (2026-11-14), for phase 5: make the chat interface much nicer, more like Mattermost, with
+replies to a specific message (which helps the agent understand the context), formatting, attached files and so on,
+in step with the chat interface redesign also planned. Decision D-228; contracts C-725 (quote-reply), C-726 (files-only message).
 
 This task designs it **on the same canvas as the P5-AGENT redesign** and writes the normative `14` text, so
 P5-CHAT-2 and P5-CHAT-3 build from boards and spec, as P5-AGENT-2 does.

@@ -2,7 +2,7 @@
 
 ## Goal
 
-The owner, on Apps & accounts › Accounts: "Accounts should be displayed as boxes, not rows, just like apps are." Today
+Requested on Apps & accounts › Accounts: accounts are displayed as boxes, not rows, just like apps. Today
 each account is a full-width bordered row stacked in one column (`<ul className="space-y-3">`), so at 1920 px a row
 holds an icon, a name and one pill across 1100 px of empty card. The Apps tab next to it is a grid of cards.
 
@@ -95,7 +95,7 @@ All paths under `web/src/`, master 55b1bdb8.
 
 ## Tests move with the UI (owner, 2026-11-20 — binding)
 
-The owner: "I don't want a ton of broken tests because a button was renamed and the tests look for the old label." In
+The owner requires that renaming something, such as a button, must not leave tests broken for still expecting the old label. In
 **every commit** of this brief:
 
 1. **Find every test that sees what you change**: search `web/tests/**`, `web/e2e/**` (mocked **and** `production`

@@ -1,9 +1,10 @@
 # P6-CARD-4: card lookups keep parking and "allow for a while"; a long proposal is shown in full without a two-page card (phase 6; owner D-551)
 
 ## Owner (2026-12-04, D-551)
-- "Card lookups: change the core, if it's really needed. I don't want to lose parking or "allow for a while". the lookup can be
-  done when the request is initially received, it doesn't have to be redone after the parking."
-- "Cut proposal: a, show the full text over several rows. careful with the UI, though, make sure the card doesn't become 2 pages long."
+- Card lookups: change the core only if it is really needed. Parking and "allow for a while" must not be lost. The
+  lookup is done when the request is first received and does not have to be redone after parking.
+- Cut proposal: option a, the full text is shown over several rows, with care in the UI that the card does not become
+  two pages long.
 
 ## Start
 This branch (`alexiri/p6-card-4`, from local master) must first take the two finished, unmerged lanes: merge `alexiri/p6-card-3`

@@ -2,8 +2,8 @@
 
 ## Goal
 
-The owner, on Approvals with nothing waiting: "the example looks a lot like something the user actually has to act on.
-Hide it in a collapsible section, like the Skills page." Today, under "Nothing is waiting for you.", the sample card
+On Approvals with nothing waiting, the owner pointed out that the example looks a lot like something the person
+actually has to act on, and asked to hide it in a collapsible section, like on the Skills page. Today, under "Nothing is waiting for you.", the sample card
 (P5-REFINE-16, workspace-11, rec 10) is drawn open with the amber `pending-line` border, a live-looking question and three
 working buttons; its only hint is a small caps label above it. Amber means "needs you" everywhere else (D-384).
 
@@ -77,7 +77,7 @@ All paths under `web/src/`, master 55b1bdb8.
 
 ## Tests move with the UI (owner, 2026-11-20 — binding)
 
-The owner: "I don't want a ton of broken tests because a button was renamed and the tests look for the old label." In
+The owner requires that renaming something, such as a button, must not leave tests broken for still expecting the old label. In
 **every commit** of this brief:
 
 1. **Find every test that sees what you change**: search `web/tests/**`, `web/e2e/**` (mocked **and** `production`

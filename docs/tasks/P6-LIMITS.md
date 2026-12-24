@@ -5,8 +5,8 @@
 > questions are `Q-P6-LIM-n` at the end; the recommendations are the coordinator's.
 >
 > **Owner answers, 2026-11-15 (D-276):** (Q-P6-LIM-2) **abuse limits only**: no billing, prices, plans or
-> spending budgets. (Q-P6-LIM-9) the abuse CERN GitLab sees is "people running too many long gitlab jobs,
-> basically using runners as free compute". So **sandbox compute time is the core of this spec**: see
+> spending budgets. (Q-P6-LIM-9) the abuse CERN GitLab sees is people running too many long GitLab jobs,
+> basically using runners as free compute. So **sandbox compute time is the core of this spec**: see
 > *Compute time first* below. The order of the briefs and the catalogue are adjusted accordingly, and a new
 > question Q-P6-LIM-10 follows from it.
 > **2026-11-28 (D-518(k)):** Q-P6-LIM-1, 3..8 and 10 are answered as recommended below.
@@ -19,9 +19,9 @@
 
 ## Goal
 
-Owner, 2026-11-14: "usage limits (to protect from the kind of abuse our gitlab gets): runtime of
-sandboxes, number of schedules, rate limiting of expensive endpoints, etc. we need knobs to turn when
-load is too high."
+Requested by the owner, 2026-11-14: usage limits, to protect against the kind of abuse the organization's GitLab gets:
+runtime of sandboxes, number of schedules, rate limiting of expensive endpoints and so on. There must be knobs to turn
+when load is too high.
 
 The GitLab abuse pattern is free compute used for something else (mining, scraping, spam), automation
 that never stops (scheduled pipelines nobody looks at), sign-up and API floods. Aurora hands every user a
@@ -158,7 +158,7 @@ real usage: `runtime_daily` gives the distribution).
 > `hosted.home_idle_retention_days`, section `agents`), notices 7 and 1 days ahead. The text below is the
 > original proposal.
 
-Owner, 2026-11-29: "I wonder if we should also delete volumes from agents that haven't been used in a while."
+On 2026-11-29 the owner raised whether volumes of agents that have not been used in a while should also be deleted.
 
 Today an agent's home volume lives as long as the agent. Only deleting the agent, its workspace or its org removes it
 (`11 §Reconcile`). Sleeping and freezing keep it, and nothing expires it, so storage (10 GiB per agent by default, a
@@ -314,8 +314,8 @@ subtrees from the start (or P6-LIM-1 first with flat orgs and the tree adding an
 - **Q-P6-LIM-8** Build the org tree before limits, or limits first (flat orgs) with subtree counting added by
   the tree? *Recommended: limits framework first — it is the more urgent protection; the tree then adds
   ancestor counting in P6-ORG-1.*
-- **Q-P6-LIM-9** **Answered 2026-11-15 (D-276(c)): "people running too many long gitlab jobs, basically using
-  runners as free compute".** Which abuse has CERN GitLab actually seen that we should design against
+- **Q-P6-LIM-9** **Answered 2026-11-15 (D-276(c)): people running too many long GitLab jobs, basically using
+  runners as free compute.** Which abuse has CERN GitLab actually seen that we should design against
   explicitly? → *Compute time first*.
 - **Q-P6-LIM-10** (new, from D-276(c)) Should only a **person's** engagement restart the background cap, so a
   schedule or webhook firing every few minutes can no longer keep a sandbox awake indefinitely? An automation

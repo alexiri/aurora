@@ -1,10 +1,9 @@
 # P5-DEDUP-1: find and remove duplicated Rust code
 
-**Owner, 2026-11-18.** "There are probably many other things that are duplicated and could do with
-shared primitives. Write briefs for searching for and fixing those duplications: one on the rust
-side and another on the web side. These tasks should probably run in parallel, on their own fresh
-lanes and with some parallelization, at least to identify duplicated code. The goal is to reduce
-the overall lines of code." The owner's example that prompted this was FIX-173: nine hand-written
+**Request, 2026-11-18.** Many other things are probably duplicated and could use shared primitives.
+Write briefs for finding and fixing those duplications, one on the Rust side and one on the web side,
+to run in parallel on their own fresh lanes, with some parallel work at least to identify duplicated
+code. The goal is to reduce the overall lines of code. The example that prompted this was FIX-173: nine hand-written
 secret inputs, which now become one `SecretInput`. Decision: **D-376**. The web side is
 **P5-DEDUP-2**. It runs at the same time in its own lane and shares no files with this one.
 

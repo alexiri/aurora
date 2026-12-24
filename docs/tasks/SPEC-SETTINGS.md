@@ -7,9 +7,9 @@
 > scope. Sections below are updated accordingly.
 
 ## Goal
-Owner, 2026-11-13: "why is instance governance only at the helm level? I'd like to move as many config
-options as possible from helm to the app, except for those that require genuinely different kubernetes
-configuration."
+Requested by the owner, 2026-11-13, since instance governance was only at the Helm level: move as many
+configuration options as possible from Helm into the app, except those that require genuinely different Kubernetes
+configuration.
 
 Today every instance-wide setting is TOML configuration (`crates/aurora-config`, `15 §Configuration
 reference`) rendered from Helm values (`23`), read at startup; the dashboard shows a few of them read-only

@@ -7,7 +7,7 @@ Whatever differs goes back to P5-NAV-1's lane (or a FIX once that lane has close
 act on; re-check **only those items** after the fix; **repeat until every row is Match**, or the owner accepts a
 difference in writing. This brief is a review; it does not implement (small direct fixes: see Scope 5).
 
-The owner (2026-11-27): "write briefs for nav-2a and nav-3, plus their reviews."
+Requested by the owner (2026-11-27): briefs for nav-2a and nav-3, plus their reviews.
 
 ## Linked requirements
 

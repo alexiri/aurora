@@ -3,7 +3,7 @@
 ## Why
 The owner (2026-11-14), after P5-ICS (read-only links) and P5-CALINV (invitations):
 
-> "do Invitations and CalDAV app. Letting a person point their own password at a server they choose doesn't seem like a security issue, so I think it's fine. I'm assuming the agent will still not see either piece of information due to a trick like with ICS?"
+Build Invitations and the CalDAV app. Letting a person point their own password at a server they choose was not considered a security issue and is approved. The expectation to confirm: the agent still sees neither piece of information, by the same kind of mechanism as for ICS.
 
 CalDAV (RFC 4791) gives real read **and** write: events in a date range, server-side recurrence expansion, and create/change/delete of single events with ETags so a concurrent edit is never overwritten. Most servers sign in with a username and an **app password**, with no OAuth and no admin. That covers iCloud, Fastmail, Nextcloud, mailbox.org, Posteo, Zimbra, SOGo, Radicale, Baïkal and Synology.
 

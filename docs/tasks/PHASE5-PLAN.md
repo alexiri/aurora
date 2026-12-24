@@ -53,7 +53,7 @@ The twenty briefs run in four fixed waves (D-352, D-353; PROGRESS §Execution or
 - **Migrations:** P5-IA-1 has `20261201000244`; P5-UX-5, P5-UX-11, P5-UX-14 and P5-UX-17 take the next free number when they start.
 - **End check:** when wave 3 is done, the vocabulary test's exempt-file list (P5-IA-5, C-974) is empty.
 
-### Redesign first (owner 2026-11-17: "prioritize these tasks")
+### Redesign first (owner 2026-11-17: these tasks are prioritized)
 
 The seven redesign briefs left after P5-UX-14 go ahead of every other queued task:
 - `p5-agent`: **P5-UX-6 → P5-UX-10** (both ready: their dependencies are merged), then P4-EVAL-2..4.

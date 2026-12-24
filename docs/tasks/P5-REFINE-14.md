@@ -359,8 +359,8 @@ Targeted only. Heavy commands through `/home/alex/orca/workspaces/aurora/heavy.s
 
 ## Tests move with the UI (owner, 2026-11-20 — binding)
 
-The owner: "Make sure the briefs not only change the website, but also the tests that test it! I don't want a ton of
-broken tests because a button was renamed and the tests look for the old label." (P5-REFINE-1 merged with old labels
+The owner requires that the briefs change not only the website but also the tests that test it, so that renaming
+something, such as a button, does not leave tests broken for still expecting the old label. (P5-REFINE-1 merged with old labels
 in tests, and master's CI broke until the CI Watcher fixed it in `ee7bfa0d`.) So, in **every commit** of this brief:
 
 1. **Find every test that sees what you change.** Before committing a change to visible text, a label, an

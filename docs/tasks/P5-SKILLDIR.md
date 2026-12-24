@@ -2,9 +2,9 @@
 
 ## Goal
 
-Owner, 2026-11-22: "what if we kept the projection as is, to `<harness skills dir>/<name>/`, added an
-environment variable `$SKILLS_DIR=<harness skills dir>/` and then we can just have the skills reference
-`$SKILLS_DIR/myskill/scripts/helper.sh`? this seems simpler". The problem: Aurora writes each skill into
+Proposed by the owner, 2026-11-22, as the simpler option: keep the projection as it is, to
+`<harness skills dir>/<name>/`, add an environment variable `$SKILLS_DIR=<harness skills dir>/`, and have skills
+reference `$SKILLS_DIR/myskill/scripts/helper.sh`. The problem: Aurora writes each skill into
 the harness's own folder (`.claude/skills` for claude-code, `.codex/skills/aurora` for codex,
 `.agents/skills` for pi, goose and opencode; `services/aurora-api/src/domains/hosted/home.rs:21`). A skill
 that ships a helper script and names its path (`~/.claude/skills/foo/scripts/helper.sh`) works on one

@@ -2,8 +2,8 @@
 
 ## Goal
 
-Owner, 2026-11-21 (D-450): "setting up all the UI/UX to add/update/approve skills repos", after dropping
-the GitHub requirement (P5-SKLIB-1) and adding instance libraries (P5-SKLIB-2).
+Requested by the owner, 2026-11-21 (D-450): all the UI and UX to add, update and approve skill repositories, after
+the GitHub requirement was dropped (P5-SKLIB-1) and adding instance libraries (P5-SKLIB-2).
 
 Today the organization's Agents › Skills › Libraries page has a one-step **Connect a repository** dialog
 that asks for an organization connection and `owner/name` (P5-SKLIB-1 swapped those two fields for an

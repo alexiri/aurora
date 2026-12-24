@@ -2,14 +2,14 @@
 
 ## Owner (2026-12-23)
 
-"I'm not sure I like not being able to see the full tool call and output, or follow the subagent chats. I can see all of
-those details with Orca.dev, and it's good to see what the agent actually did and its internal monologue. … what's the
-actual privacy problem, when the user can already talk to the agent and see its output?"
+The owner objected to not being able to see the full tool call and output, or to follow the subagent chats: other tools
+such as Orca.dev show all of these, and it is good to see what the agent actually did and its internal monologue. The
+owner saw no actual privacy problem in this, since the person can already talk to the agent and see its output.
 
 Asked to confirm showing full tool input and output, subagent threads and thinking to **everyone who can see the
-conversation, including workspace owners in members' direct chats**, with thinking stored, the owner answered: "yes, I
-confirm". This is the explicit confirmation that widening a restriction needs (D-539). It covers those readers and the
-web chat, nothing else.
+conversation, including workspace owners in members' direct chats**, with thinking stored, the owner confirmed it. This
+is the explicit confirmation that widening a restriction needs (D-539). It covers those readers and the web chat,
+nothing else.
 
 Decision D-605, contract C-1286, SEC-213, migration `20261201000320`.
 

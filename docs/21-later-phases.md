@@ -234,8 +234,8 @@ tokens), group → workspace access bindings, group identities in policy
 ## Phase 5 — Apps for agents: skills, the app folder and tools on demand
 
 **Specified (P5-GUIDE-1..7, owner 2026-11-13 and 2026-11-15, D-170..D-172, D-295..D-298, SEC-91,
-SEC-117..SEC-120, C-640..C-657); `24-apps-for-agents.md` is normative.** The owner asked whether to
-adopt Code Mode (and the Rust gateway Skarn). It does not apply as such: apps are not MCP tools,
+SEC-117..SEC-120, C-640..C-657); `24-apps-for-agents.md` is normative.** Adopting Code Mode (and
+the Rust gateway Skarn) was considered. It does not apply as such: apps are not MCP tools,
 and agents already run code against app APIs in their sandbox (D-170). What is built is the part
 that transfers, extended on 2026-11-15 toward Code Mode's *search* and *execute* verbs:
 
@@ -271,7 +271,7 @@ home sync, guides for BYO agents.
 
 ### The harness chooses models (phase 5, P5-MODELS, owner 2026-11-15, D-302..D-304) — specified
 
-Owner: "does it really need to limit Claude's options to only that model/provider?"
+Question raised: whether Claude's options really had to be limited to that one model and provider.
 
 - **The default model.** The agent's model becomes the **default** the harness starts with. The
   harness, its subagents and its background requests may use any model governance allows **on the same
@@ -298,11 +298,10 @@ instructions`, `§Usage and metering`, `§Evals`; `12 §Harness interface`, `§A
 ### Agents, accounts and access; one structure for every level (phase 5, P5-UX and P5-IA, owner 2026-11-15, D-321..D-354) — specified
 
 Owner, after three walkthroughs on the kind cluster (a new user, a team lead setting up apps, the
-instance owner): "the experience of figuring out how to connect their agent to things and how they have
-to configure their workspace is entirely too complicated"; "figuring out how to configure apps is really
-confusing"; "we want a coherent user experience". A design review of the first specs followed, and the
-owner adopted all of it (D-343): "eliminate as much accidental complexity as possible and make Aurora
-simple to understand and to use".
+instance owner): working out how to connect an agent to things and how to configure the workspace was
+far too complicated, configuring apps was confusing, and a coherent user experience was wanted. A
+design review of the first specs followed, and the owner adopted all of it (D-343): eliminate as much
+accidental complexity as possible and make Aurora simple to understand and to use.
 
 The model, in five sentences: an agent works on its own computer and thinks with an AI model; it can use
 the accounts you connect for it (apps, other websites, an AI key); for each account you choose its access
@@ -328,8 +327,8 @@ Twenty briefs in four fixed waves (D-352, D-353): FIX-159, P5-IA-1..5, P5-UX-1..
 `14 §Agents, accounts and access`; `04 §Workspace access by e-mail`, `§New-user placement`; `05`;
 `07 §Authoring`; `09 §3.4`, `§6`; `03 §Planned changes`; `02 §Limits`; `15 §Instance settings`;
 `17` (SEC-128..SEC-132); `API_CONTRACTS` "P5-UX and P5-IA". Design reference: the canvas “Aurora —
-agents, accounts and access” (D-354, `14 §Visual design` › “Redesign canvas (phase 5)”). Owner,
-2026-11-16: “the redesign is good to go”; merged to master the same day.
+agents, accounts and access” (D-354, `14 §Visual design` › “Redesign canvas (phase 5)”). Approved
+2026-11-16; merged to master the same day.
 ## Phase 6 — Proposals (owner, 2026-11-14; not specified, not started)
 
 Also in phase 6, already specified: the **S3-compatible blob store** (P4-S3, D-120; moved from phase 5
@@ -357,8 +356,8 @@ by the owner 2026-11-15, D-318), see *S3-compatible blob store* under §Other la
   background starts before touching interactive chat, switchable live from Admin › Limits and from the
   CLI. Admin/Org/My usage views and abuse signals (report-only). **Abuse control only, not billing, plans or
   budgets (owner, D-276(b))**. Open questions Q-P6-LIM-1, 3..8, 10.
-- **Warm starts — proposed (`docs/tasks/P6-WARMPOOL.md`; owner, 2026-11-18, "a pool of warm
-  sandboxes").** A pool of generic pre-started sandboxes does not fit: the home volume, the boot
+- **Warm starts — proposed (`docs/tasks/P6-WARMPOOL.md`; owner, 2026-11-18, a pool of warm
+  sandboxes).** A pool of generic pre-started sandboxes does not fit: the home volume, the boot
   identity, the size and the runtime class are fixed when a sandbox is created. Proposed instead: measure
   start time per phase (metric, Admin › Runners); start the agent's sandbox on the first keystroke in its
   composer (a wake demand like the terminal's, which never evicts, never waits for capacity, is budgeted
@@ -393,8 +392,8 @@ by the owner 2026-11-15, D-318), see *S3-compatible blob store* under §Other la
   locked, but cannot change or delete it, through its tools or by editing the file; people still can. Locked memories
   count toward the cap, travel in the export and can arrive locked from a template. They are built just before the
   agent templates.
-- **Tool problems reported by agents — proposed (`docs/tasks/P6-FRICTION.md`; owner, 2026-11-22, "a tool for
-  lodging complaints").** After a task, an agent that struggled with a platform tool, an app operation, a skill,
+- **Tool problems reported by agents — proposed (`docs/tasks/P6-FRICTION.md`; owner, 2026-11-22, a tool for
+  lodging complaints).** After a task, an agent that struggled with a platform tool, an app operation, a skill,
   `aurora-agent` or its computer reports what it tried, what happened and how it got around it (on-demand tool
   `friction_report`; evidence linked from the turn's failed requests). Reports are grouped into one issue per
   problem by a deterministic fingerprint and ranked by distinct agents. The dashboards triage them like Sentry's

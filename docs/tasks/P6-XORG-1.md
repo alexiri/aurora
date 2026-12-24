@@ -1,6 +1,6 @@
 # P6-XORG-1: agent links across organizations — data, the predicate, settings, authorization, audit, the API (phase 6; owner D-543)
 
-> **Owner confirmed (2026-12-02, D-549): "I accept all the recommendations of P6-XORGLINKS".** This feature loosens the
+> **Owner confirmed (2026-12-02, D-549): all the recommendations of P6-XORGLINKS are accepted.** This feature loosens the
 > organization boundary on the owner's explicit word (D-539); the loosening is only what these briefs say and nothing wider.
 
 Read `docs/tasks/P6-XORGLINKS.md` in full (the goal, how links and peer tasks work today, and why the boundary exists) and

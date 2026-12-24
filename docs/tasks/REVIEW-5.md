@@ -1,6 +1,6 @@
 # REVIEW-5: Independent review of the whole codebase (owner, 2026-11-13)
 
-Owner request: "Review all changes since `09e955c9` … no way to trust what the other model did. Prepare spec files for any changes or fixes … the specs may be wrong too, fix them also if needed", then "Review all the previous commits too".
+Owner request: review all changes since `09e955c9`, because the other model's work could not be taken on trust, and prepare spec files for any changes or fixes; the specs may be wrong too and are fixed as needed. Then a further request to review all the earlier commits too.
 
 ## How it was done
 - **Wave 1** — everything merged after `09e955c9` (phase 4, 243 commits, ~100k added lines), read at `83615626`: thirteen reviewers (SCIM and identity; groups and authorization; grants and parameter matching; counters and gateway wire; previews and relay; streams and terminal; sandbox lifecycle and Codex; skill libraries; placement, config and migrations; two dashboard reviewers; ops; an evidence sweep).

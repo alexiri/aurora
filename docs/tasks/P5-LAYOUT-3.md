@@ -2,7 +2,7 @@
 
 ## Goal
 
-The owner: "In the Overview, make the agents be displayed as boxes instead of rows. Same in the Agents page." Today the
+Requested: the Overview displays agents as boxes instead of rows, and so does the Agents page. Today the
 workspace Overview lists agents as rows in one bordered list, and the Agents page as full-width `ListRow`s; on a wide
 screen each row is a name and a handle across the whole page. `docs/14` §Screens already says Overview's agents "show as
 a card grid"; the code drifted.
@@ -87,7 +87,7 @@ All paths under `web/src/`, master 55b1bdb8.
 
 ## Tests move with the UI (owner, 2026-11-20 — binding)
 
-The owner: "I don't want a ton of broken tests because a button was renamed and the tests look for the old label." In
+The owner requires that renaming something, such as a button, must not leave tests broken for still expecting the old label. In
 **every commit** of this brief:
 
 1. **Find every test that sees what you change**: search `web/tests/**`, `web/e2e/**` (mocked **and** `production`

@@ -158,7 +158,7 @@ Words are the mockup's unless noted. "Matches" always means both themes at 1256 
      button, accent outline when a Settings page is open (the same highlight the "…" has today, the `triggerClass` in `agent-page.tsx`).
      At 390 px the button keeps its label; the tab row and the button wrap into two rows, never one clipped row.
    - **The button opens the Settings page directly** (on Instructions; a BYO agent the same). **Coordinator's decision,
-     2026-11-20:** the owner accepted layer-above rec 3 ("Ok, add Settings button"), and D-408 records it: Settings is
+     2026-11-20:** the owner accepted layer-above rec 3 (add a Settings button), and D-408 records it: Settings is
      one page with a sub-nav, and **Pause and Delete sit in a danger zone at the bottom of the Settings page**, not in a
      menu. The chat-5 mockup still draws the old menu; follow the mockup only for the button's look (outline, gear,
      label, accent outline while a Settings page is open), not for the menu. The sub-nav items carry the mockup's
@@ -378,8 +378,8 @@ Targeted only. Heavy commands through `heavy.sh`.
 
 ## Tests move with the UI (owner, 2026-11-20 — binding)
 
-The owner: "Make sure the briefs not only change the website, but also the tests that test it! I don't want a ton of
-broken tests because a button was renamed and the tests look for the old label." (P5-REFINE-1 merged with old labels
+The owner requires that the briefs change not only the website but also the tests that test it, so that renaming
+something, such as a button, does not leave tests broken for still expecting the old label. (P5-REFINE-1 merged with old labels
 in tests, and master's CI broke until the CI Watcher fixed it in `ee7bfa0d`.) So, in **every commit** of this brief:
 
 1. **Find every test that sees what you change.** Before committing a change to visible text, a label, an

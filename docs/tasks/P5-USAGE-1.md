@@ -4,7 +4,7 @@
 
 Build `GET /v1/workspaces/{ws}/usage`, specified but never built (D-138 moved it to phase 5 with P4-LLM, which did not build it). It reports, per
 workspace, agent, UTC day and model: turns, turn time, sandbox awake time and the four token
-counters. No cost (owner: "let's forget cost for now and just track tokens and time").
+counters. No cost (owner: leave cost out for now and track only tokens and time).
 
 ## Linked requirements
 

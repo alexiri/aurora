@@ -1,8 +1,9 @@
 # P6-BOTTOKEN: give an agent an existing Mattermost bot by pasting its token (phase 6; owner 2026-12-01; D-541, C-1233, SEC-185, migration `20261201000308`)
 
 ## Why
-Owner, 2026-12-01: "How can I give my agent its own mattermost token so it can chat without reusing the shared bot?
-I thought this was possible." Then: "schedule the 'pasting an existing bot token' feature to be implemented now".
+Requested by the owner, 2026-12-01: a way to give an agent its own Mattermost token, so that it can chat without
+reusing the shared bot (this had been understood to be possible already). The "pasting an existing bot token" feature
+is scheduled for implementation now.
 
 Today an agent's own Mattermost bot (a **dedicated** presence, `13 §5.7`) is always **created** by Aurora:
 `presence.provision` calls `POST /api/v4/bots`, adds the bot to the team and mints its token with the connection's

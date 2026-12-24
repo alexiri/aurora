@@ -7,8 +7,9 @@ use, grouped by key, and the readiness view says which key each size uses (`docs
 D-468). P6-MIX-1 already moved the Instructions tab to the v2 shape with the default key only; this brief builds the
 real pickers.
 
-**The owner's guiding idea** (D-528(p)): "the user can select different models from different keys for large, medium,
-small. Transparently. Everything goes through the router, and the user doesn't even realize the router is there." So the
+**The owner's guiding idea** (D-528(p)): the person can select different models from different keys for large, medium
+and small, transparently; everything goes through the router, and the person does not even realize that the router is
+there. So the
 person picks a key and a model for each size, and that is all they see. Nothing on any page names the component that
 carries the requests; errors and readiness speak of sizes, keys and models; no internal prefixed id is ever shown.
 **Subagents use** stays as it is: a pointer to a size (D-528(c)).

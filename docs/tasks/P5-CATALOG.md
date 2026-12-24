@@ -1,8 +1,8 @@
 # P5-CATALOG: five more built-in apps — Grafana, Zoom, ServiceNow, Foreman, Rundeck (phase 5, after the UX work)
 
-Owner request (2026-11-20): "We need to develop some more apps … Look around to see what's out there and
-what would make sense for each app", then "Prepare briefs for Grafana, Zoom, ServiceNow, Foreman, Rundeck,
-to be implemented after all the current UX work is done." Decisions: **D-428** (this wave), D-429 (Grafana),
+Owner request (2026-11-20): develop more apps, looking at what exists and what would make sense for each; then
+prepare briefs for Grafana, Zoom, ServiceNow, Foreman and Rundeck, to be implemented after all the current UX work is
+done. Decisions: **D-428** (this wave), D-429 (Grafana),
 D-430 (Zoom), D-431 (ServiceNow), D-432 (Foreman), D-433 (Rundeck); invariant **SEC-145**.
 
 | Brief | Package | Hosting | Connect | Hook |

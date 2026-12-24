@@ -17,9 +17,9 @@ workspaces. UX review 4 found:
   - has no icons or separators;
   - shows the admin's login "alice" instead of "Alice Admin".
 
-The owner commented on the switcher proposal twice. First: "I'm not sure how well this single dropdown
-is going to scale with many orgs and many Workspaces per org." Then: "Make the find look for Workspaces
-or orgs."
+The owner commented on the switcher proposal twice: first, doubting that a single dropdown would scale
+with many organizations and many Workspaces per organization; then asking that the find box look for both
+Workspaces and organizations.
 
 ## Linked requirements
 

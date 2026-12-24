@@ -16,12 +16,12 @@
 
 ## Goal
 
-Owner, 2026-11-21: "agent templates. Instance owner could add an external GitHub repo with various precooked
-configuration options for a new agent, including prompts, sets of tools, skills, etc. A workspace owners could create a
-new agent from one of these templates, fill in secrets for the preselected tools and be good to go. … common agents that
-people could instantiate for themselves, like a schedule manager (indico+calendar), a service monitoring agent
-(Jira+grafana+gitlab), etc. Once the template is deployed, they could tweak it to their liking, but it saves them the
-initial gruntwork."
+Requested by the owner, 2026-11-21: agent templates. The instance owner can add an external GitHub repository with
+various ready-made configuration options for a new agent, including prompts, sets of tools, skills and so on. Workspace
+owners can create a new agent from one of these templates, fill in secrets for the preselected tools and be ready to go.
+These are common agents that people can instantiate for themselves, such as a schedule manager (Indico and calendar) or
+a service monitoring agent (Jira, Grafana and GitLab). Once a template is deployed they can adjust it as they like, but
+it saves them the initial routine work.
 
 Owner, 2026-11-22 (D-456):
 - templates come from any (https) git repo, not only github ones through the app;
@@ -40,9 +40,9 @@ A template sets an agent up in one guided step. Everything a person can already 
 and confirmed by the person: name, instructions, skills, memories, schedules, webhooks, and accounts with their access.
 Afterwards the agent is an ordinary agent.
 
-Owner, 2026-11-22 (D-458): "make sure agent templates also include some sort of description or text explaining what
-the agent is designed for, etc. so the humans can decide if they're interested in deploying it or not. this could
-very well be just a README.md in the agent template subfolder."
+Requested by the owner, 2026-11-22 (D-458): agent templates also include a description explaining what the agent is
+designed for, so that people can decide whether they want to deploy it. It can simply be a `README.md` in the agent
+template's subfolder.
 
 ## What it builds on
 

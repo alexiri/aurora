@@ -7,7 +7,7 @@ The owner wrote four Indico skills against indico.cern.ch and keeps them in the 
 `indico-book-recurring-room`, `indico-meeting-prep`, `indico-search-talks-and-files`, three of them with
 scripts. They know more than the built-in package's guide did. For example, the old recipe searched once
 per building, where one search without `building` joined with the cached room list is the right way. The
-owner asked whether they should "really be added to the indico app"; with D-452 and D-453 they can be.
+owner raised adding them to the Indico app; with D-452 and D-453 they can be.
 
 This brief moves the **Indico knowledge** of those skills, scripts included, into the built-in `indico`
 package as app skills. Everything that belongs to one person or to CERN stays in the owner's library.
@@ -168,7 +168,7 @@ parameter only as a whole segment, so the export paths take `categories=12.json`
 - `book_room` needs the person's Indico login and Indico does not expose it through `/api/user/`: the skill says to ask
   (or look in earlier bookings), it cannot be automatic.
 - "Is not a meeting room" is read from room `comments`; there is no structured field, so it relies on the text.
-- The owner's "agenda in CodiMD can't be read" note became a generic "an external notes tool that needs a sign-in".
+- The owner's note that an agenda in CodiMD cannot be read became a generic "an external notes tool that needs a sign-in".
 
 ### Security notes (for the Orchestrator's review)
 

@@ -1,7 +1,7 @@
 # P6-ENCODED-PATHS: address a GitLab project (and a file in a folder) by its path — **proposal, phase 6**
 
-> **Status: proposal (2026-11-21).** Owner, 2026-11-21, answering the FIX-216 finding: "numeric IDs ok
-> for now, write brief to improve this later" (D-451). Nothing here is decided. No C-, SEC- or migration
+> **Status: proposal (2026-11-21).** Owner, 2026-11-21, answering the FIX-216 finding: numeric IDs are
+> acceptable for now, with a brief to improve this later (D-451). Nothing here is decided. No C-, SEC- or migration
 > numbers are taken yet; the spec batch takes them from PROGRESS's next-free note. Open questions are
 > `Q-P6-ENC-n` at the end; the recommendations are the coordinator's. **Security-sensitive: an Opus spec
 > pass and an Orchestrator security review before merge.** Don't start until the owner says so.

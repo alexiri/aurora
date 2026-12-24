@@ -9,8 +9,8 @@ selected version a **diff** against the one before, with **Restore this version*
 
 The diff is the **shared `DiffView`** (`web/src/components/ui/diff-view.tsx`, `web/src/lib/line-diff.ts`, built by
 FIX-250 for the template review and already used by the skill-library update review). **Do not build another diff
-component** (owner's comment on the review, 2026-11-27: "make sure you don't reimplement the component to view these
-diffs, or you create one shared one"). If `DiffView` lacks something the mockup needs (a "+3 added · −2 removed in this
+component** (owner's comment on the review, 2026-11-27: the component that views these diffs is not reimplemented, or
+one shared one is created). If `DiffView` lacks something the mockup needs (a "+3 added · −2 removed in this
 version" summary, a compact header), extend it there, for every caller.
 
 Decisions: **D-496**, **D-497(d)** (names and "via", never e-mails). Contracts: **C-1170** (revision fields), **C-1177**

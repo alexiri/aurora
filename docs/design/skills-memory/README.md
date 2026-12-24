@@ -1,7 +1,6 @@
 # Skills & Memory review — the design package (read this first)
 
-The owner accepted every proposal of the Skills & Memory review on 2026-11-27 (**D-496**: "everything in your proposals in
-the artifacts looks great"). This folder is the complete, offline copy of that review. **It is the visual and textual
+The owner accepted every proposal of the Skills & Memory review on 2026-11-27 (**D-496**). This folder is the complete, offline copy of that review. **It is the visual and textual
 target of the P5-MEMORY-1..5 and P5-SKILLS-1..5 briefs.** Nothing here needs a network or a claude.ai login: the owner's
 artifact (<https://claude.ai/artifact/7JhM1jESJLZmBR8G7r41ZW>, private) holds the same content, but workers cannot open
 it and do not need to.

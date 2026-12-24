@@ -144,7 +144,7 @@ does not outrank 300 agents that each hit the problem once.
 **Retention.** A report is deleted after `FRICTION_REPORT_RETENTION` (90 days), and with its conversation,
 agent or organization. The issue's counters keep their totals. An issue lives until an admin deletes it.
 
-#### Triage (owner, 2026-11-29: "something like Sentry issues"; D-526)
+#### Triage (owner, 2026-11-29: modelled on Sentry issues; D-526)
 
 Every issue has one of three statuses. A new issue is `unresolved`.
 

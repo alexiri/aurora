@@ -2,8 +2,8 @@
 
 ## Goal
 
-The owner, looking at Apps & accounts at 1920 px: "we're wasting lots of horizontal space, what's the point of limiting
-things with `.max-w-page`?" Most list and detail pages are capped at `max-w-page` (1160 px, `--container-page: 72.5rem`
+Looking at Apps & accounts at 1920 px, the owner pointed out that much horizontal space is wasted and questioned the
+point of the `.max-w-page` limit. Most list and detail pages are capped at `max-w-page` (1160 px, `--container-page: 72.5rem`
 in `web/src/app/globals.css`), so on a wide screen a third of the content area stays empty while the Agents page and the
 agent page (FIX-129) already span it.
 
@@ -27,7 +27,7 @@ or a list of cards reads fine at any width if the grid adds columns. So:
 
 ## Wave and order
 
-- After **P5-REFINE-20** has passed (the owner: "to be done after the UX review passes").
+- After **P5-REFINE-20** has passed (the owner asked for this work to follow the UX review passing).
 - **Lane A** first: P5-LAYOUT-1 → P5-LAYOUT-2 → P5-LAYOUT-3. P5-LAYOUT-2 and -3 need `CardGrid` from this brief.
 - Lane B (P5-LAYOUT-5 → P5-LAYOUT-4) runs beside it. `components/approvals/approvals-view.tsx` is touched by this brief
   (one class) and by P5-LAYOUT-4: whichever merges second rebases.
@@ -106,7 +106,7 @@ All paths under `web/src/`, master 55b1bdb8.
 
 ## Tests move with the UI (owner, 2026-11-20 — binding)
 
-The owner: "I don't want a ton of broken tests because a button was renamed and the tests look for the old label." In
+The owner requires that renaming something, such as a button, must not leave tests broken for still expecting the old label. In
 **every commit** of this brief:
 
 1. **Find every test that sees what you change**: search `web/tests/**`, `web/e2e/**` (mocked **and** `production`

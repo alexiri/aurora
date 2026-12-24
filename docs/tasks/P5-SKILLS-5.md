@@ -7,8 +7,8 @@ its After mockup and its proposal text. Whatever does not match goes back to the
 precise enough to act on; the owning lane fixes it and this brief re-checks **only those items**. **Repeat until every
 item is Match**, or the owner accepts a difference in writing.
 
-The owner (2026-11-27): "Add a brief at the end of each part (memory and skills) to compare the work done with the
-original mockups and order more work if needed."
+Requested by the owner (2026-11-27): a brief at the end of each part (memory and skills) that compares the work done
+with the original mockups and orders more work if needed.
 
 This brief is a review. It does not implement features (small direct fixes: Scope 6).
 

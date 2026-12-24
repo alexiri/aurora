@@ -4,8 +4,8 @@
 
 After P5-POLISH-1..10 are merged, walk the real app as the review did and compare each screen with its
 "After" mockup. Check that UX review 4's problems are gone, and send back precise changes for whatever
-still differs. The owner asked for this step explicitly: "review all the changes, compare them to the
-mockups on the artifacts and send back any needed changes."
+still differs. The owner asked for this step explicitly: review all the changes, compare them with the
+mockups on the artifacts and send back any needed changes.
 
 This brief is a review, not an implementation. Small fixes in an area nobody is editing may be made
 directly (see Scope 5). Everything else goes back to the Orchestrator as a list of changes for the

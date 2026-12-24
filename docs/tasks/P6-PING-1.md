@@ -1,7 +1,7 @@
 # P6-PING-1: Issue trackers as channels — the core: `item.addressed`, linking by SSO username, silence and 🙊, context and replies, the `can_own` attach, the presence's app connection, the rotation write-back and the gateway's re-read, token expiry; and the same rules on Mattermost (phase 6, P6-PINGS, D-493..D-495, D-519, C-1180..C-1187, SEC-175, SEC-176)
 
 ## Why
-The owner wants a tag of an agent's own GitLab or Jira account ("`@nightmanager` fix this please" in a comment, an
+The owner wants a tag of an agent's own GitLab or Jira account (an `@nightmanager` mention with a request in a comment, an
 assignment, a review request) to wake the agent, and the answer to appear where the tag was
 (`docs/tasks/P6-PINGS.md`). GitLab and Jira become built-in channel connectors (P6-PING-2 and P6-PING-3). This brief
 builds everything they share in the core, the gateway and the fake connector, so the two connector lanes only speak

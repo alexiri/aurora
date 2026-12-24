@@ -3,7 +3,7 @@
 ## Decision (owner, Q9, D-78, 2026-11-08)
 The contract step of RFE-004's expand → migrate → contract: drop the column `users.password_hash` and the table `email_tokens`. They have been unused since phase 1 (OIDC-only sign-in, P1-005). The phase-1 migration `20261110000001_oidc_only_sign_in.sql` cleared the hashes and stopped every read and write.
 
-The owner said this specific drop needs **no further confirmation**: there is no user data to lose.
+Decided by the owner: this specific drop needs **no further confirmation**, since there is no user data to lose.
 
 ## Scope
 1. **One migration** (next timestamp after `20261116000001`): `ALTER TABLE users DROP COLUMN password_hash;` and `DROP TABLE email_tokens;`, plus its index if it isn't dropped with the table.

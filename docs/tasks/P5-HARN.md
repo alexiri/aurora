@@ -4,8 +4,8 @@
 
 Add three harnesses next to `claude-code` and `codex`: **Pi** (`pi`, https://github.com/earendil-works/pi),
 **goose** (`goose`, https://github.com/aaif-goose/goose) and **OpenCode** (`opencode`,
-https://github.com/anomalyco/opencode). Owner, 2026-11-17: "they should all get the same treatment as Claude,
-but Claude remains the default" (D-361). Each one gets everything `claude-code` has today. That covers
+https://github.com/anomalyco/opencode). Decided by the owner, 2026-11-17: they all get the same treatment as Claude,
+and Claude remains the default (D-361). Each one gets everything `claude-code` has today. That covers
 selection per agent, its dialects, instructions and skills, platform tools and `aurora-agent`, the default
 model with roles and per-model usage (when the harness has a slot for them), session resume and purge,
 switching, provider-error classification, the conformance suites, the default sandbox image, the web

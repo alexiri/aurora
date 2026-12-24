@@ -10,7 +10,7 @@ change: it still adds the key by host, and the router names which key (`docs/tas
 **Every agent goes through the router** (owner, 2026-11-29, D-528(d): one path for everyone), single-key agents
 included, on every harness. So this lane carries every hosted agent's model traffic: the single-key case must be proved
 as fully as the mixed one, and a router that fails must fail the turn, never fall back. **And nobody sees it** (owner,
-D-528(p): "Everything goes through the router, and the user doesn't even realize the router is there."): no message it
+D-528(p): everything goes through the router, and the person does not even realize it is there): no message it
 produces names it.
 
 Read first:
@@ -216,8 +216,8 @@ compared.
   of `personal:claude-opus-4-5` equals the unprefixed id's, prompt-cache markers are present. `count_tokens` was not
   asked for in any probe; the router forwards it like any path (unit test).
 
-**The owner's answer (2026-11-29, D-528(r)):** "Use that key on every anthropic route. Let the router benefit from cache
-and so on, if technically possible." The two leftover differences are accepted, and merging without a live Anthropic
+**The owner's answer (2026-11-29, D-528(r)):** use that key on every Anthropic route, and let the router benefit from caching
+and the like where technically possible. The two leftover differences are accepted, and merging without a live Anthropic
 check.
 
 **As built for the answer** (`adapters::claude_code::config::sends_first_party`, `router/first_party.rs`):

@@ -2,10 +2,11 @@
 
 > **Status: proposal (2026-12-02), owner's go to write it up (D-546); owner's answers 2026-12-02 (D-547): every
 > recommendation accepted (see Answers below); briefs P6-CARD-1..3 written 2026-12-02, owner's go to build; P6-CARD-1
-> in progress.** Owner, on the apply-suggestion card that cannot show what will be committed: "Indico confirmaciones
-> for room bookings also show internal room IDs instead of the room name, and the user has to trust that the agent is
-> doing what it's supposed to. We'd need to make the core aware of every app and how to talk to all APIs, that doesn't
-> really scale or make sense. There's no other way, is there?" Then: "Yes, write that proposal and add it to phase 6."
+> in progress.** On the apply-suggestion card that cannot show what will be committed, the owner pointed out that
+> Indico confirmations for room bookings also show internal room IDs instead of the room name, so the person has to
+> trust that the agent is doing what it is supposed to; making the core aware of every app and how to talk to all APIs
+> would not scale or make sense, and asked whether there was another way. The owner then asked for this proposal to be
+> written and added to phase 6.
 
 ## Goal
 An approval card for a write names **what the request acts on**, in words a person can check, without the core
@@ -125,7 +126,7 @@ learning any app's API. The app's package says how to read the name, and the gat
   - (b) Indico only.
   - (c) Every built-in package in one go.
 
-## Answers (owner, 2026-12-02, D-547: "All recommendations accepted")
+## Answers (owner, 2026-12-02, D-547: all recommendations accepted)
 - Q-P6-CARD-1: (a) the gateway runs the declared lookups. Q-P6-CARD-2: (a) "not verified", still approvable; a tool may
   set `lookup_required`. Q-P6-CARD-3: (a) any approver of the workspace sees what the package declares. Q-P6-CARD-4: (a)
   re-read at release; a changed answer asks again. Q-P6-CARD-6: (a) Indico first, then one sweep of the built-in packages.

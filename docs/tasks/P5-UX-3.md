@@ -4,7 +4,7 @@
 
 Replace "make a connection on one page, then find the agent's Access tab and give it access" with one
 dialog that ends with the agent able to use the app. The owner singled this direction out after the
-first walkthrough ("I really like … one Connect journey per app").
+first walkthrough, liking the idea of one Connect journey per app.
 
 A person chooses **which app** (or another website), **what the agent may do** (Read only, Ask before
 changes, Change without asking), and signs in with the one way that works for them. The account and the

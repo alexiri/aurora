@@ -116,8 +116,8 @@ People lookup over **CERN's central LDAP service** (`xldap.cern.ch`, LDAPS :636,
 the service officially offers anonymous read access to FIM/AD user and e-group data; the CERN
 SSO-walled phonebook web UI is out of scope).
 
-Use cases (owner): find a person's **e-mail address**; "where does so-and-so work" / "where is
-their office"; **who is someone's boss** (manager chain). Explicitly out of scope (owner):
+Use cases (owner): find a person's **e-mail address**; where a person works and where their
+office is; **who is someone's boss** (manager chain). Explicitly out of scope (owner):
 contract status, nationality.
 
 ### Transport: the LDAP tool lane

@@ -2,10 +2,10 @@
 
 ## Owner (2026-12-09)
 
-"We should be able to delete volumes from agents that haven't been used in a given amount of time (say, 30 days by
-default?). This would allow us to reclaim storage space that isn't actively used, and the agent doesn't actually lose
-memories or skills because those are in the database anyway." Then: "yes, 30 days default, warnings at 7 and 1 days.
-then give it to Orchestrator to start implementing it."
+Requested: volumes of agents that have not been used for a given time (suggested default 30 days) can be deleted, to
+reclaim storage space that is not actively used; the agent loses no memories or skills, since those are in the database.
+The owner then decided on a default of 30 days with warnings at 7 and 1 days, and for the Orchestrator to start
+implementing it.
 
 Decision **D-593** (amends D-523: on by default at 30 days, notices 7 and 1 days ahead, built now on its own as an
 instance setting, before the limits framework), contract **C-1277**, invariant **SEC-206**, migration

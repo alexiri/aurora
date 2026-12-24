@@ -3,13 +3,9 @@
 ## Why
 The owner (2026-11-14):
 
-> "There's a simple way to export your Outlook calendar in read-only mode that gives you a ICS file … Perhaps this would be a simple way to give at least read-only access to the user's calendar, an addon … where the user puts in their secret ICS link."
->
-> "This would be simpler than the full microsoft-365 app because it doesn't require an oauth client to be defined, which I can't get without full official permission from our microsoft admins."
->
-> "We could in fact do the same thing for Google and other calendar providers! Maybe a generic ICS calendar app, then?"
->
-> "Why do we have to hardcode each provider? Why not just have the user give us a name (`Private calendar`) and the full URL? Then the gateway could just swap the entire URL in the request … [otherwise] we need to add each possible URL source by hand, including self-hosted calendar servers, etc. It's just not scalable."
+Outlook can export a calendar read-only as an ICS file. An addon where the person puts in their secret ICS link would be a simple way to give at least read-only access to their calendar. It is simpler than the full `microsoft-365` app, which needs an OAuth client that can only be had with official permission from the organization's Microsoft administrators.
+
+The same works for Google and other calendar providers, so it should be a generic ICS calendar app. No provider is hardcoded: the person gives a name (`Private calendar`) and the full URL, and the gateway swaps in the entire URL on the request. Adding each possible source by hand, self-hosted calendar servers included, would not scale.
 
 Today `microsoft-365` and `google-workspace` both need an OAuth client registered by the organization's administrators. A published calendar link (Outlook *Publish a calendar*, Google *Secret address in iCal format*, iCloud public calendar, Proton, Fastmail, Nextcloud, an on-premises Exchange…) needs nobody's permission. It is just a URL that works like a password.
 
@@ -101,7 +97,7 @@ The mechanism is generic (`secret_link`), so a later package (private RSS/Atom f
   - Upstream 404/410 become 404 `link_not_found`; guard or policy refusals become 403 `link_destination_refused`.
   - The echo check (FIX-104) uses the stored URL and its path-with-query, raw and percent-encoded, as needles; a match gives 502 `upstream_echoed_credential`.
 - **Logs and traces:** the request log, approval summaries, traces (SEC-88) and every error carry the synthetic host, the connection id and the real **host** only. The real path and query appear nowhere.
-- **Cache** (owner, 2026-11-14: "cache the results for a bit … so that we don't hit the server if the agent keeps downloading it"):
+- **Cache** (owner, 2026-11-14: results are cached for a while, so that the server is not hit if the agent keeps downloading):
   - **What is kept:** a complete `200` body, in the replica's memory, for `SECRET_LINK_CACHE_TTL` = 300 s. It is keyed by `(connection_id, credential version)`; the lane uses whatever already changes on reconnect, such as the credential's `updated_at` or a secret version.
   - **Bound:** `SECRET_LINK_CACHE_MAX_BYTES` = 64 MiB per replica, least recently used evicted. A body over the response cap is never cached.
   - **Order:** admission (grant, policy, approvals, Read only) runs **before** the lookup, every time.

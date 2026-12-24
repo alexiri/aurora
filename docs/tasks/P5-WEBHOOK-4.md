@@ -1,8 +1,8 @@
 # P5-WEBHOOK-4: Outgoing webhook — dashboard: connect steps, presets, example picker, editor, preview, Send test, settings (owner, 2026-11-15, phase 5, D-320(f), C-909, C-912, C-913)
 
 ## Why
-"When configuring the addon, the user will probably need to specify the remote URL to hit and the shape
-of the contents, so agents know what's expected on the other end" (owner, 2026-11-15). The owner wants
+When configuring the addon, the user will probably need to give the remote URL to call and the shape
+of the contents, so that agents know what the other end expects (owner, 2026-11-15). The owner wants
 both the presets and the example picker in the first version (D-320(f)), so that a non-developer can
 describe a receiver's payload in a few clicks.
 

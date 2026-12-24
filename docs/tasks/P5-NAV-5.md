@@ -8,7 +8,7 @@ tables and D-508. Whatever differs goes back to the owning brief's lane (or a FI
 change list; re-check **only those items** after the fix; **repeat until every row is Match**, or the owner accepts a
 difference in writing. This brief is a review; it does not implement (small direct fixes: Scope 5).
 
-The owner (2026-11-27): "write briefs for nav-2a and nav-3, plus their reviews. All your proposed decisions are accepted."
+Requested by the owner (2026-11-27): briefs for nav-2a and nav-3, plus their reviews. All the proposed decisions were accepted.
 
 ## Linked requirements
 

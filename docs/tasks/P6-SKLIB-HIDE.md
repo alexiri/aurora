@@ -1,7 +1,7 @@
 # P6-SKLIB-HIDE: an organization hides a shared (instance) skill library — **proposal, phase 6**
 
-> **Status: proposal (2026-11-21).** Owner, 2026-11-21, answering Q-SKLIB-1 ("may an organization hide
-> an instance library from its people?"): "not yet, write brief to improve this later". P5-SKLIB-2 ships
+> **Status: proposal (2026-11-21).** Owner, 2026-11-21, answering Q-SKLIB-1 (may an organization hide
+> an instance library from its people?): not yet, with a brief to improve this later. P5-SKLIB-2 ships
 > with every organization seeing every active instance library (D-449(b)). Nothing here is decided. No
 > D-, C-, SEC- or migration numbers are taken yet; the spec batch takes them from PROGRESS's next-free
 > note. Open questions are `Q-P6-HIDE-n` at the end; the recommendations are the coordinator's. Depends on

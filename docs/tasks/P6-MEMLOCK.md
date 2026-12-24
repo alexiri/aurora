@@ -1,8 +1,8 @@
 # P6-MEMLOCK: Locked memories — a person locks a memory so the agent can read it but not change or delete it; people still edit it; export and templates carry the lock (owner, 2026-11-22, phase 6, D-463, D-464, C-1148..C-1151, SEC-151)
 
 ## Why
-The owner wants memories the agent cannot change (2026-11-22: "it may be useful to have 'read-only' memories that
-the agent can't modify"). Today every memory is the agent's to rewrite. `memory_save` and `memory_delete` work on any
+The owner wants memories the agent cannot change (2026-11-22: it may be useful to have "read-only" memories that
+the agent cannot modify). Today every memory is the agent's to rewrite. `memory_save` and `memory_delete` work on any
 key, the projected `memory/<key>.md` is `0644`, and the harvest uploads any edited file. A person can see from the
 revision author that the agent overwrote their text, but nothing prevents it.
 

@@ -18,9 +18,9 @@
 
 ## Goal
 
-Owner, 2026-11-27: "if we start to use separate accounts for gitlab, jira, etc., it would be nice if
-regular pings in the platform (ie, a `@agent fix this please` in a gitlab comment) would be able to reach
-the agent somehow, so it wakes up and react."
+Requested by the owner, 2026-11-27: once separate accounts are used for GitLab, Jira and so on, ordinary pings on the
+platform (for example a `@agent` mention with a request in a GitLab comment) should reach the agent, so that it wakes
+up and reacts.
 
 An agent gets its own account on GitLab and on Jira, for example `@nightmanager`. When someone tags that
 account, the agent wakes up and gets a turn. Tagging includes a mention in a comment or description, being
@@ -72,7 +72,7 @@ DM. The rules for shared spaces apply: D-192 cards without details, and attribut
 
 ### What wakes the agent
 
-The owner's answer to Q4 is "anything that tags the agent directly". That means:
+The owner's answer to Q4 is that anything tagging the agent directly wakes it. That means:
 
 - **A mention** in a comment or a description. This stays `message.posted` with `bot_mentioned: true`.
 - **Being assigned, asked to review, or added as an approver.** These carry no message, so contract v1
@@ -101,7 +101,7 @@ without it never sends `item.addressed`.
 1. **Echo guard** (unchanged): anything the agent's own account wrote is ignored. That includes the comments
    it posts through its app connection. Other agents' accounts aren't linked to people, so they are
    strangers (rule 4). Two agents can't wake each other in a loop.
-2. **Linking by SSO username** (owner, Q1: "SSO usernames match across all apps"). This is a new
+2. **Linking by SSO username** (owner, Q1: SSO usernames match across all apps). This is a new
    integration opt-in, `sso_username_autolink`, set by an org owner or admin like
    `verified_email_autolink` (`13 §5.9`). For an unlinked author, the core links the platform account to an
    Aurora user when **all** of these hold:
@@ -155,7 +155,7 @@ without it never sends `item.addressed`.
   no buttons and no `approve <code>` (`commands: false`). Approvers are reached by e-mail and push as today.
   No narration cards are posted in these spaces (Q-P6-PING-10, D-495): a tracker comment is not a chat
   line, and the steps are on the dashboard.
-- **Approval of the answer itself.** The owner answered Q3: "nothing new is needed". Note what that covers:
+- **Approval of the answer itself.** The owner answered Q3: nothing new is needed. Note what that covers:
   - The posted answer is the conversation's reply, as on Mattermost. It is not an app tool call, so the
     app's approval rules don't hold it back.
   - What the agent does through its app connection keeps its approval rules: comments it writes itself,
@@ -183,7 +183,7 @@ without it never sends `item.addressed`.
 
 ### One token, rotated (owner, Q7, D-494)
 
-Owner, 2026-11-27: "Store the token only once and rotate it in the first version."
+Decided by the owner, 2026-11-27: the token is stored only once and rotated, already in the first version.
 
 **The presence has no credential of its own. It points at an app connection.**
 - The token is the credential of one app connection: the GitLab app's or the Jira Data Center app's
@@ -350,7 +350,7 @@ issue must not be able to merge, close, reassign or ping a whole group.
 | Q-P6-PING-4 | What wakes the agent? | **Answered (D-493(d)):** anything that tags the agent directly: mentions, assignments, review requests, approver requests, reviews of its merge requests. |
 | Q-P6-PING-5 | Who may attach such a presence? | **Answered (D-493(e)):** `can_own`. |
 | Q-P6-PING-6 | To-dos with no person behind them (a failed pipeline or a conflict on the agent's own merge request): do they wake it? | **Answered (D-495(a)): not in the first version.** No speaker means no access check. The agent can watch its own pipelines with a schedule or a watch. Revisit with a "creator" rule like schedules have. |
-| Q-P6-PING-7 | One token for the presence and the app connection? | **Answered (D-494):** "Store the token only once and rotate it in the first version." The presence points at a token-kind app connection, and the connector rotates the token and writes it back (§One token, rotated). |
+| Q-P6-PING-7 | One token for the presence and the app connection? | **Answered (D-494):** the token is stored only once and rotated in the first version. The presence points at a token-kind app connection, and the connector rotates the token and writes it back (§One token, rotated). |
 | Q-P6-PING-8 | Jira Cloud too? | **Answered (D-495(b)): Jira Data Center first** (what CERN runs). Cloud has other auth, account ids instead of usernames, hidden e-mails and ADF text. It would be the same connector type with a variant, in a follow-up. |
 | Q-P6-PING-9 | A linked organization member without access: silent, but still a reach request to the owners? | **Answered (D-495(c)): yes.** Nothing on the platform, a `pending` reach grant and the owners told, as on Mattermost. Unlinked authors create nothing. |
 | Q-P6-PING-10 | Narration cards in these spaces? | **Answered (D-495(d)): no.** The answer only; the steps are on the dashboard. |

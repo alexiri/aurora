@@ -86,8 +86,8 @@ workspace "Default". On a shared instance that is wrong: users should land where
 instance admin decided, as members, with their own workspace if the admin wants one.
 
 **What an instance admin configures** (Admin → **Sign-up & placement**; dashboard only,
-no config key (owner, 2026-11-09: "roles in Helm values, everything else through the
-interface"); stored in the database, audited):
+no config key (decided 2026-11-09: roles in Helm values, everything else through the
+interface); stored in the database, audited):
 
 | Setting | Meaning |
 |---|---|
@@ -1490,11 +1490,11 @@ A workspace owner (`can_own`) can give a person access by e-mail without being a
   `PENDING_ACCESS_TTL` (30 days); at most `PENDING_ACCESS_MAX` (50) per workspace.
 - **A pending row never makes anyone an org member.** Entering the org stays with placement (open
   sign-up into the default org) and org invitations by owners/admins. A workspace owner who is not
-  an org owner/admin can never let a non-member into the organization (owner, D-328: Q-UX-1 "no",
+  an org owner/admin can never let a non-member into the organization (owner, D-328: Q-UX-1 answered no,
   with no org setting to allow it).
 - One exact address per request, rate-limited (`invite` class) and audited; there is no member
   search for workspace owners. The answer says whether that one address was added or is pending
-  (owner, D-328: Q-UX-2 "yes").
+  (owner, D-328: Q-UX-2 answered yes).
 - The API accepts the roles above. The dashboard's **Add people** offers **Member** and **Owner**
   (Owner only for someone already in the organization), and **Approver** only in a workspace that
   already has an approver (D-352; `14 §Agents, accounts and access` §10).

@@ -2,7 +2,7 @@
 
 Phase 3 closed 2026-11-10 (AUDIT-003, `docs/audit/phase3-exit.md`). Its planning is in `phase-1-2.md` (planning review of 2026-11-08).
 
-Moved **verbatim** from `docs/PROGRESS.md` and `docs/FEATURES.md` on 2026-11-15, when PROGRESS was cut down to the current and next phase (owner request). Nothing was reworded; only section headings were added or levelled. References such as "§Phase 4 tasks", "§Summary by phase" or "the next-free note" point at PROGRESS.md as it was then (`git show a7998616:docs/PROGRESS.md`). This file is frozen: corrections go in PROGRESS.md, FEATURES.md or a new decision, not here.
+Moved **verbatim** from `docs/PROGRESS.md` and `docs/FEATURES.md` on 2026-11-15, when PROGRESS was cut down to the current and next phase (owner request). Nothing was reworded in the move; only section headings were added or levelled. References such as "§Phase 4 tasks", "§Summary by phase" or "the next-free note" point at PROGRESS.md as it was then (`git show a7998616:docs/PROGRESS.md`). This file is frozen: corrections go in PROGRESS.md, FEATURES.md or a new decision, not here.
 
 ## Phase 3 tasks
 

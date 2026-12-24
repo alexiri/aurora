@@ -2,8 +2,8 @@
 
 ## Goal
 
-The owner asked, on 2026-11-15: "does it really need to limit Claude's options to only that
-model/provider?" The answer (D-302) is that the agent's model becomes the harness's **default**. The
+Question raised by the owner, 2026-11-15: must Claude's options be limited to only that
+model and provider? The answer (D-302) is that the agent's model becomes the harness's **default**. The
 harness may use any model governance allows on the same endpoint. **Model roles** (`large`, `medium`,
 `small`) name those other models, so that Claude Code's aliases resolve to real models on LiteLLM,
 Bedrock and Vertex endpoints. This task builds the backend side: configuration, the agent fields,

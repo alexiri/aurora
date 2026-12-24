@@ -97,8 +97,8 @@ them; you only send them.
 function.
 
 ### 5a. Transparent to people (D-528(p))
-The owner: "the user can select different models from different keys for large, medium, small. Transparently. Everything
-goes through the router, and the user doesn't even realize the router is there." So:
+The owner's requirement: the person can select different models from different keys for large, medium and small,
+transparently; everything goes through the router, and the person does not even realize that the router is there. So:
 - no message, notice, audit summary or response text this lane writes names the router; errors and notices speak of
   sizes, keys and models (the 422 messages of C-1207, the drop and restart notices of C-1208: "<Size> (<model> from <key
   name>) …");

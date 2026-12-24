@@ -10,8 +10,8 @@
 
 ## Goal
 
-Owner, 2026-11-14: "org hierarchy: we should be able to create nested orgs. We could, for example, have
-an org per department, with suborgs per group, etc."
+Requested by the owner, 2026-11-14: an organization hierarchy, so that organizations can be nested; for example one
+organization per department, with sub-organizations per group and so on.
 
 At CERN that is *Instance → IT department → IT-CD group → IT-CD-CLI section*. Each level wants its own
 admins, its own credentials (a department LiteLLM account, a group's GitLab connection), its own policy

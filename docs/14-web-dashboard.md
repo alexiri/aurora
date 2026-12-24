@@ -97,7 +97,7 @@ where a mock-up and this section disagree, this section wins).
 
 **Redesign canvas (phase 5, P5-UX and P5-IA, D-354).** The reference for the phase-5 redesign is the
 design canvas **“Aurora — agents, accounts and access”**,
-<https://claude.ai/artifact/3UwmUgrhh6MLCsfqdhTFmQ> (owner, 2026-11-16: “the redesign is good to go”).
+<https://claude.ai/artifact/3UwmUgrhh6MLCsfqdhTFmQ> (approved 2026-11-16).
 Every UI developer and designer working on a P5-UX or P5-IA brief, or on any dashboard screen after
 them, starts there.
 - **What it holds:** 64 boards on six pages (Read me, Workspace, Agent, Organization, Administration,
@@ -2611,9 +2611,9 @@ structure for every level". Members don't see Manage, D-508(e).)
 
 ### Usage (phase 5, P5-USAGE-2, D-359, D-360, C-1000, C-1003..C-1006)
 
-What agents used: AI tokens, the turns they answered, and how long their computers were awake. Owner,
-2026-11-17: "add dashboards, at agent, workspace, and instance level. No use collecting data nobody can
-see.", then "yes, add an organization-level view too". No cost is shown anywhere (D-359(a)). One view,
+What agents used: AI tokens, the turns they answered, and how long their computers were awake. Requested
+2026-11-17: dashboards at agent, workspace and instance level, since data nobody can see is not worth
+collecting, then an organization-level view too. No cost is shown anywhere (D-359(a)). One view,
 `UsageView`, serves the four places; it uses the
 tokens, the shared primitives and two new ones (C-1005); both themes; no horizontal scroll at 390 px.
 

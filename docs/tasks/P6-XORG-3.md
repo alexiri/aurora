@@ -1,7 +1,7 @@
 # P6-XORG-3: an organization admin can pick any organization by name as a link partner (phase 6; owner D-552)
 
 ## Owner (2026-12-04, D-552)
-"Naming partner organizations: Organization names aren't sensitive, showing them is absolutely fine."
+Naming partner organizations: organization names are not sensitive, so showing them is approved.
 
 ## Why
 P6-XORG-2 found that `agent_links_cross_org.partners` holds bare ids and no route names an organization the admin is not a member of,

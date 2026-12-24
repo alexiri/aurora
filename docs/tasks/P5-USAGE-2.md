@@ -2,10 +2,10 @@
 
 ## Goal
 
-Show the usage P5-USAGE-1 records (owner: "add dashboards, at agent, workspace, and instance level. No
-use collecting data nobody can see."). It covers tokens, turns, turn time and awake time, with no cost.
+Show the usage P5-USAGE-1 records (owner: add dashboards at agent, workspace and instance level, since
+collected data is of no use if nobody can see it). It covers tokens, turns, turn time and awake time, with no cost.
 There is one `UsageView` in four places: Activity › Usage in a workspace, a Usage card on an agent's
-Computer page, the organization's Data › Usage (owner: "yes, add an organization-level view too"), and
+Computer page, the organization's Data › Usage (owner: an organization-level view is added too), and
 Administration › Data › Usage.
 
 ## Linked requirements

@@ -1,7 +1,7 @@
 # SPEC-P4a: Normative spec for the phase-4 groundwork batch (P4-B1 + P4-HAR + P4-GRANTS)
 
 ## Goal
-The owner selected every phase-4 item, in the proposed batch order (Q10, 2026-11-09: "continue implementing everything that's left"). Phase-4 designs in `docs/21` are design-level only: no tables, routes, config keys, limits or SEC invariants. Write the **normative spec** for the first batch so implementation can be briefed from it. Specification only; no code.
+The owner selected every phase-4 item, in the proposed batch order (Q10, 2026-11-09: implementation of everything left is to continue). Phase-4 designs in `docs/21` are design-level only: no tables, routes, config keys, limits or SEC invariants. Write the **normative spec** for the first batch so implementation can be briefed from it. Specification only; no code.
 
 Items (one commit each, prefix `SPEC-P4a: <item>`):
 1. **P4-CNT — shared rate-limit counters.** A `CounterStore` seam replacing the per-replica in-memory counters of the gateway rate limiter and the API limiter (D-05 documents the N× approximation it removes). Backends: **in-memory** (today's behaviour, the default, single replica), **Postgres**, and **Redis** (optional, behind config). Specify: the trait semantics (fixed/sliding window, atomic increment-and-check, TTL), which limiters use it, config keys, what happens when the backend is unreachable (fail-open or fail-closed **per limiter**, with the reason; security-relevant limiters such as sign-in and BYO admission must not fail open), metrics, the Postgres table if any, Helm values, and tests.

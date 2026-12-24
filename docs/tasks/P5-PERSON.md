@@ -5,7 +5,7 @@ Owner, 2026-11-20 (D-402). Agents don't know who they are talking to. A turn rea
 `<speaker_label> (<door>): <text>`. The prompt has no e-mail, no chat handle, no time zone and no local
 time. A schedule run says only `Schedule (schedule)`, so the agent can't tell whose schedule it is. The
 owner's cases:
-- A daily schedule "Give me my daily wakeup call over mattermost …" ran every morning and finished `done`,
+- A daily schedule asking for a wake-up call over Mattermost ran every morning and finished `done`,
   but nothing was sent. The schedule was created in the dashboard, so it has no origin thread. In the run,
   "me" pointed at nobody: `send_message` takes `here`, an anchor alias, a `find_recipient` id or an exact
   handle, and the agent knew none of them for the owner.

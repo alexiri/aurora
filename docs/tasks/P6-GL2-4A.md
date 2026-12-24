@@ -2,7 +2,7 @@
 
 ## Owner
 
-"We can take the opportunity to rethink the gitlab app completely and go for a 2.0. I'm not worried about existing grants, they can change." Answers D-573: every recommendation. The brief review (D-574) split the former P6-GL2-4 into this API brief and P6-GL2-4B (the dashboard), and added the three places where per-endpoint tool ids live outside grants (waiting approvals, stored history, agent templates).
+The owner proposed rethinking the GitLab app completely as a 2.0, existing grants being free to change. Answers D-573: every recommendation. The brief review (D-574) split the former P6-GL2-4 into this API brief and P6-GL2-4B (the dashboard), and added the three places where per-endpoint tool ids live outside grants (waiting approvals, stored history, agent templates).
 
 ## The rule this serves
 
