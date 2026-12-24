@@ -56,16 +56,19 @@ export function ToolCallGroup({
         <ChevronDownIcon aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
       </summary>
       <ul className="divide-y divide-line border-t border-line">
-        {calls.map((c) => (
-          <Fragment key={c.callId}>
-            {thinking.get(c.callId)?.map((d) => (
-              <li key={d.id} className="min-w-0 px-3">
-                <ThinkingRow convId={convId} detail={d} />
-              </li>
-            ))}
-            <CallRow call={c} convId={convId} detail={byCall.get(c.callId)} version={live} />
-          </Fragment>
-        ))}
+        {calls.map((c) => {
+          const before = thinking.get(c.callId);
+          return (
+            <Fragment key={c.callId}>
+              {before ? (
+                <li className="min-w-0 px-3">
+                  <ThinkingRow convId={convId} blocks={before} />
+                </li>
+              ) : null}
+              <CallRow call={c} convId={convId} detail={byCall.get(c.callId)} version={live} />
+            </Fragment>
+          );
+        })}
       </ul>
       {details.data?.removed ? <Note>The details of this turn were removed by a redaction.</Note> : null}
       {details.data?.withheld ? <Note>No details from here on: the agent read a private chat in this conversation.</Note> : null}

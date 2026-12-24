@@ -1110,6 +1110,9 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       before the step that followed it, or above the turn's answer. While the
       turn runs it streams from `thinking.delta`, then shows the stored block in
       the same place. No thinking, or a reader who may not read details: no row.
+      Consecutive blocks are one row, which opens to all of them in order; only a
+      step or a message between them starts another (FIX-394), in a subagent's
+      thread too.
       A turn's rows are asked for once it has been on screen.
   - **Interim messages** (FIX-378, D-599, C-1280). What the agent wrote before a
     later tool call stays where it was written, between the tool steps: a

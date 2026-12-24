@@ -206,6 +206,54 @@ describe("thinking (P6-DETAILS)", () => {
     expect(screen.queryByText("first")).toBeNull();
   });
 
+  it("folds a run of blocks into one row: before a step, after the last one, and what still streams (FIX-394)", async () => {
+    const rows = [
+      thought("h1", "Look first"),
+      thought("h2", "Then read"),
+      item("d1", "tool_input"),
+      item("d2", "tool_output"),
+      thought("h3", "All read"),
+      thought("h4", "Now answer"),
+    ];
+    const bodies = Object.fromEntries(
+      rows.filter((r) => r.part === "thinking").map((r) => [`${LIST}/${r.id}`, () => json(200, { ...r, body: r.preview })]),
+    );
+    mockFetch({ [LIST]: () => page(rows), ...bodies });
+    const { unmount } = wrap(group());
+    fireEvent.click(await screen.findByText("Thinking"));
+    const first = await screen.findByText("Look first");
+    expect(first.compareDocumentPosition(await screen.findByText("Then read"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.queryByText("All read")).toBeNull();
+    unmount();
+
+    wrap(<TurnThinking convId="c1" turnId="t1" live={[{ text: "One more thing to check" }, { text: "And another" }]} />);
+    await vi.waitFor(() => expect(screen.getAllByText("Thinking")).toHaveLength(1));
+    fireEvent.click(screen.getByText("Thinking"));
+    for (const text of ["All read", "Now answer", "One more thing to check", "And another"]) {
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    }
+    expect(screen.getAllByText("Thinking")).toHaveLength(1);
+  });
+
+  it("folds a subagent's run of blocks into one row, and starts a new one after a step (FIX-394)", async () => {
+    const thread = [
+      thought("h1", "Look first"),
+      thought("h2", "Then read"),
+      item("i2", "tool_input", { call_id: "k2", preview: "ls" }),
+      thought("h3", "While it runs"),
+      item("o2", "tool_output", { call_id: "k2" }),
+      thought("h4", "All read"),
+    ];
+    mockFetch({
+      [LIST]: (req) => page(new URL(req.url, "http://x").searchParams.get("parent") ? thread : [item("d1", "tool_input", { children: 6 })]),
+      [`${LIST}/d1`]: () => json(200, { ...item("d1", "tool_input"), body: "{}" }),
+    });
+    wrap(group());
+    fireEvent.click(await screen.findByRole("button", { name: "Show input and output: ls -la" }));
+    const region = await screen.findByRole("region", { name: "Subagent" });
+    await vi.waitFor(() => expect(within(region).getAllByText("Thinking")).toHaveLength(2));
+  });
+
   it("shows what streams until the stored row covers it, once", async () => {
     const stored: unknown[] = [];
     mockFetch({ [LIST]: () => page(stored) });

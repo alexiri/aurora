@@ -103,14 +103,17 @@ export function placeThinking(items: TurnDetail[]) {
   return { before, after };
 }
 
-/** One block of thinking, folded. `detail` is the stored one; `text` is what has streamed so far. */
-export function ThinkingRow({ convId, detail, text }: { convId: string; detail?: TurnDetail; text?: string }) {
+/**
+ * The thinking between two steps, folded into one row however many blocks it came in. A block is a stored one, or
+ * the text that has streamed so far.
+ */
+export function ThinkingRow({ convId, blocks }: { convId: string; blocks: (TurnDetail | string)[] }) {
   const [open, setOpen] = useState(false);
-  const shown = (body: string) => (
-    <div className="mt-1 min-w-0 break-words border-l-2 border-line pl-3 text-xs text-ink-2">
+  const shown = (body: string, cut?: number | null) => (
+    <>
       <Markdown source={body} images={false} />
-      {detail?.cut ? <p className="text-muted">{cutNote(detail.cut)}</p> : null}
-    </div>
+      {cut ? <p className="text-muted">{cutNote(cut)}</p> : null}
+    </>
   );
   return (
     <details open={open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)} className="group/thinking min-w-0">
@@ -118,9 +121,31 @@ export function ThinkingRow({ convId, detail, text }: { convId: string; detail?:
         Thinking
         <ChevronDownIcon aria-hidden="true" className="shrink-0 group-open/thinking:rotate-180" />
       </summary>
-      {open ? detail ? <Body convId={convId} detail={detail} label="Thinking" render={shown} /> : shown(text ?? "") : null}
+      {open ? (
+        <div className="mt-1 min-w-0 space-y-2 break-words border-l-2 border-line pl-3 text-xs text-ink-2">
+          {/* Keyed by position: a stored block takes the streamed one's place. */}
+          {blocks.map((b, i) => (
+            <div key={i} className="min-w-0">
+              {typeof b === "string" ? shown(b) : <Body convId={convId} detail={b} label="Thinking" render={(body) => shown(body, b.cut)} />}
+            </div>
+          ))}
+        </div>
+      ) : null}
     </details>
   );
+}
+
+/** A thread's rows with each run of thinking as one entry. An output shows with its call, so it ends no run. */
+function threadRows(items: TurnDetail[]): (TurnDetail | TurnDetail[])[] {
+  const rows: (TurnDetail | TurnDetail[])[] = [];
+  for (const d of items) {
+    if (d.part === "tool_output") continue;
+    const last = rows.at(-1);
+    if (d.part !== "thinking") rows.push(d);
+    else if (Array.isArray(last)) last.push(d);
+    else rows.push([d]);
+  }
+  return rows;
 }
 
 const collapsed = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -172,18 +197,11 @@ export function TurnThinking({
   const { seen, ref } = useSeen();
   const list = useTurnDetails(convId, turnId, seen, `${version}`);
   const items = list.data?.items ?? [];
-  const stored = placeThinking(items).after;
-  const streaming = uncovered(live, items);
-  const any = stored.length + streaming.length > 0;
+  const blocks = [...placeThinking(items).after, ...uncovered(live, items)];
+  const any = blocks.length > 0;
   return (
     <div ref={ref} className={any ? "min-w-0 max-w-chat-card" : "!m-0 h-0"}>
-      {/* Keyed by position: a stored row takes the streamed one's place, open or folded as it was. */}
-      {stored.map((d, i) => (
-        <ThinkingRow key={i} convId={convId} detail={d} />
-      ))}
-      {streaming.map((text, i) => (
-        <ThinkingRow key={stored.length + i} convId={convId} text={text} />
-      ))}
+      {any ? <ThinkingRow convId={convId} blocks={blocks} /> : null}
     </div>
   );
 }
@@ -221,9 +239,9 @@ function SubagentThread({ convId, turnId, callId, version }: { convId: string; t
       </div>
       {list.isPending ? <p className="text-xs text-muted">Loading the subagent…</p> : null}
       {list.isError ? <p className="text-xs text-danger-ink">The subagent could not be loaded.</p> : null}
-      {(list.data?.items ?? []).map((d) => {
+      {threadRows(list.data?.items ?? []).map((d) => {
+        if (Array.isArray(d)) return <ThinkingRow key={d[0].id} convId={convId} blocks={d} />;
         if (d.part === "prompt") return <Body key={d.id} convId={convId} detail={d} label="Task" />;
-        if (d.part === "thinking") return <ThinkingRow key={d.id} convId={convId} detail={d} />;
         if (d.part === "text")
           return (
             <Body
