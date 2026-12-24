@@ -814,8 +814,9 @@ and `type` and structural ids (`turn_id`, `followup_id`, `followup_of`,
 "redacted_at": …, "redacted_by": <label>, "reason"?: … }`; `transcript_events.
 redacted_at/redacted_by_user_id` are set. A redacted `turn.queued` also scrubs
 `turns.text`, any `turn_answer_buffers` of that turn and the title of a tagged tracker
-item in its door (`door.item.title`, `door.location.item.title`; the reference and
-address stay); a redacted `attachment`
+item in its door (`door.item.title`, `door.location.item.title`, and
+`door.location.item.source_branch`, which some trackers name after the title; the
+reference and address stay); a redacted `attachment`
 event leaves the file (delete it with the attachment route, `RFE-015`). `POST
 /v1/turns/{id}/redact` redacts every event of a turn. Redacting any event of a turn also
 deletes all of the turn's details (§Details), in the same transaction. Authorization: the person
@@ -835,6 +836,14 @@ fresh session without the secret (the agent forgets the conversation).
   both `turn.queued` events and the follow-up's `followup.edited` events in the same
   transaction, with their quotes, and `redacted_seqs`, the audit row and the published
   events name them all. The caller must be allowed for every turn involved.
+  The two are linked by the promoted turn's `turn.queued` event (`promoted_from`).
+  Where an older redaction removed that key, the time of the promotion decides, only if
+  exactly one follow-up and one turn of that time have no link; one transaction (a
+  freeze, a suspension) can promote several, and then nothing is paired.
+- **An edit is its follow-up's.** A `followup.edited` event is filed under the turn that
+  was running. Redacting that turn leaves other messages' edits alone, and redacting one
+  edit event needs the follow-up's author (or an owner, or the direct user), not the
+  running turn's.
 - **Title.** When a person's message is redacted and the title is automatic
   (`title_source = 'auto'`), the conversation is named again, in the same transaction,
   from the first message that still has text; with none it has no title. A title a
@@ -842,7 +851,9 @@ fresh session without the secret (the agent forgets the conversation).
   again on `event.redacted`.
 - **Again.** Redacting an event that is already redacted removes copies an earlier
   version left behind, and is audited when it removes something. The dashboard offers
-  no redaction of a redacted message, so this is through the API.
+  no redaction of a redacted message, so this is through the API. A `followup.edited`
+  event redacted by an older version no longer names its follow-up: redacting it again
+  completes nothing; redact the follow-up's `turn.queued` event.
 - **Not reached:** messages already on chat platforms or sent by email, backups, the
   harness's session (`reset_session`), what an agent wrote in its answers, memories or
   files, and the other copies listed in `17` (SEC-216).

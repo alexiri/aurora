@@ -353,14 +353,16 @@ pub async fn write_redaction(
 }
 
 /// Scrub the stored copies of a turn's words (a redacted `turn.queued`): its text, its answer
-/// buffer, and the title of a tagged tracker item in its door (the reference and address stay).
+/// buffer, and the title of a tagged tracker item in its door, also as the source branch named
+/// after it (the reference and address stay).
 /// Returns whether there was anything to remove.
 pub async fn scrub_turn_text(conn: &mut PgConnection, turn: Uuid) -> Result<bool, DbError> {
     let row = sqlx::query(
-        "UPDATE turns SET text = '', door = (door #- '{item,title}') #- '{location,item,title}',
-                updated_at = now()
+        "UPDATE turns SET text = '', updated_at = now(), door = ((door #- '{item,title}')
+                #- '{location,item,title}') #- '{location,item,source_branch}'
          WHERE id = $1 AND (text <> '' OR door #> '{item,title}' IS NOT NULL
-                OR door #> '{location,item,title}' IS NOT NULL)",
+                OR door #> '{location,item,title}' IS NOT NULL
+                OR door #> '{location,item,source_branch}' IS NOT NULL)",
     )
     .bind(turn)
     .execute(&mut *conn)
@@ -375,22 +377,54 @@ pub async fn scrub_turn_text(conn: &mut PgConnection, turn: Uuid) -> Result<bool
     Ok(row.rows_affected() + buffer.rows_affected() > 0)
 }
 
-/// The turns that are one message with `turn`: a follow-up and the turn it was promoted to,
-/// which was created in the transaction that stamped `promoted_at` (so their times are equal).
-/// Read from the rows, not the events: a redaction may have removed what the events said.
-/// Empty when `turn` is neither.
+/// The turns that are one message with `turn`: a follow-up and the turn it was promoted to.
+/// Empty when `turn` is neither, or when its other half cannot be told for certain.
+///
+/// The link is the promoted turn's `turn.queued` event (`promoted_from`). Redactions before the
+/// marker kept that key removed it; the two rows were written by one transaction (`promoted_at`
+/// = the turn's `created_at`), but one transaction can promote several follow-ups (a freeze, a
+/// suspension), so the times count only when exactly one follow-up and one turn of that time
+/// are left without such a link. A redaction is never guessed.
 pub async fn promoted_pair(
     conn: &mut PgConnection,
     conversation: Uuid,
     turn: Uuid,
 ) -> Result<Vec<Uuid>, DbError> {
+    let linked: Option<(String, Uuid)> = sqlx::query_as(
+        "SELECT payload->>'promoted_from', turn_id FROM transcript_events
+         WHERE conversation_id = $1 AND type = 'turn.queued' AND turn_id IS NOT NULL
+           AND payload->>'promoted_from' IS NOT NULL
+           AND (turn_id = $2 OR payload->>'promoted_from' = $2::text)
+         ORDER BY seq LIMIT 1",
+    )
+    .bind(conversation)
+    .bind(turn)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some((from, t)) = linked {
+        return Ok(Uuid::parse_str(&from).map_or_else(|_| Vec::new(), |f| vec![f, t]));
+    }
     let pair: Option<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT f.id, t.id FROM turns f
-           JOIN turns t ON t.conversation_id = f.conversation_id AND t.role = 'turn'
-                AND t.created_at = f.promoted_at
-                AND t.speaker_user_id IS NOT DISTINCT FROM f.speaker_user_id
-         WHERE f.conversation_id = $1 AND f.role = 'followup' AND f.status = 'promoted'
-           AND (f.id = $2 OR t.id = $2)",
+        "WITH at AS (
+           SELECT CASE WHEN role = 'followup' THEN promoted_at ELSE created_at END AS time
+             FROM turns WHERE conversation_id = $1 AND id = $2),
+         f AS (
+           SELECT x.id, x.speaker_user_id FROM turns x, at
+            WHERE x.conversation_id = $1 AND x.role = 'followup' AND x.status = 'promoted'
+              AND x.promoted_at = at.time
+              AND NOT EXISTS (SELECT 1 FROM transcript_events e
+                    WHERE e.conversation_id = $1 AND e.type = 'turn.queued'
+                      AND e.payload->>'promoted_from' = x.id::text)),
+         t AS (
+           SELECT x.id, x.speaker_user_id FROM turns x, at
+            WHERE x.conversation_id = $1 AND x.role = 'turn' AND x.created_at = at.time
+              AND NOT EXISTS (SELECT 1 FROM transcript_events e
+                    WHERE e.conversation_id = $1 AND e.type = 'turn.queued' AND e.turn_id = x.id
+                      AND (e.redacted_at IS NULL OR e.payload->>'promoted_from' IS NOT NULL)))
+         SELECT f.id, t.id FROM f, t
+          WHERE (SELECT count(*) FROM f) = 1 AND (SELECT count(*) FROM t) = 1
+            AND f.speaker_user_id IS NOT DISTINCT FROM t.speaker_user_id
+            AND (f.id = $2 OR t.id = $2)",
     )
     .bind(conversation)
     .bind(turn)

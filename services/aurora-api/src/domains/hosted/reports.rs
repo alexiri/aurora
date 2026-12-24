@@ -56,6 +56,21 @@ fn str_of<'a>(m: &'a serde_json::Map<String, Value>, k: &str) -> Option<&'a str>
     m.get(k).and_then(Value::as_str)
 }
 
+/// How much of a reported summary is read and masked; the stored line is 200 characters.
+const SUMMARY_READ: usize = 8 * 1024;
+
+/// A reported tool summary as one masked line. The `"{name}: "` it begins with is not masked
+/// with it: a tool named `…_token` or `…_key` would read as a header that names a credential.
+fn summary_line(name: &str, summary: &str) -> String {
+    let rest = summary
+        .strip_prefix(name)
+        .and_then(|r| r.strip_prefix(": "))
+        .filter(|_| !name.is_empty());
+    let (prefix, rest) = summary.split_at(rest.map_or(0, |r| summary.len() - r.len()));
+    let masked = sanitize::body_head_within(rest, SUMMARY_READ);
+    sanitize::one_line(&format!("{prefix}{masked}"), 200)
+}
+
 /// Entry point for report kinds owned by this module; `None` = not handled here.
 pub async fn apply(
     s: &AppState,
@@ -526,15 +541,15 @@ async fn idle_events(
                 json!({"turn_id": turn,
                     "call_id": clip(str_of(d, "call_id").unwrap_or(""), 128),
                     "name": clip(str_of(d, "name").unwrap_or(""), 128),
-                    "summary": sanitize::one_line(
-                        &sanitize::reason(str_of(d, "summary").unwrap_or(""), 200), 200)}),
+                    "summary": summary_line(
+                        str_of(d, "name").unwrap_or(""), str_of(d, "summary").unwrap_or(""))}),
             ),
             "tool.finished" => {
                 let mut p = json!({"turn_id": turn,
                     "call_id": clip(str_of(d, "call_id").unwrap_or(""), 128),
                     "ok": d.get("ok").and_then(Value::as_bool).unwrap_or(false)});
                 if let Some(sm) = str_of(d, "summary") {
-                    p["summary"] = json!(sanitize::one_line(&sanitize::reason(sm, 200), 200));
+                    p["summary"] = json!(summary_line("", sm));
                 }
                 ("after_turn.tool_end", p)
             }
@@ -964,7 +979,8 @@ async fn one_event(
             let p = json!({"turn_id": turn,
                 "call_id": clip(str_of(d, "call_id").unwrap_or(""), 128),
                 "name": clip(str_of(d, "name").unwrap_or(""), 128),
-                "summary": sanitize::one_line(&sanitize::body(str_of(d, "summary").unwrap_or("")), 200)});
+                "summary": summary_line(
+                    str_of(d, "name").unwrap_or(""), str_of(d, "summary").unwrap_or(""))});
             conv::append_event(tx, cid, Some(turn), "tool.started", &p).await?;
         }
         "tool.finished" => {
@@ -972,7 +988,7 @@ async fn one_event(
                 "call_id": clip(str_of(d, "call_id").unwrap_or(""), 128),
                 "ok": d.get("ok").and_then(Value::as_bool).unwrap_or(false)});
             if let Some(sm) = str_of(d, "summary") {
-                p["summary"] = json!(sanitize::one_line(&sanitize::body(sm), 200));
+                p["summary"] = json!(summary_line("", sm));
             }
             conv::append_event(tx, cid, Some(turn), "tool.finished", &p).await?;
         }

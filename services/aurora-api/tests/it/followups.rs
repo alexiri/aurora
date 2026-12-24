@@ -1585,3 +1585,179 @@ async fn redacting_again_completes_what_an_earlier_redaction_left() {
         assert_eq!(after, rows, "{half}");
     }
 }
+
+// ---- FIX-393 review: which follow-up became which turn; whose edit is whose ------------------
+
+impl W {
+    /// Freezes the agent: every turn ends, and each waiting follow-up is promoted and ended in
+    /// turn, all in one transaction.
+    async fn freeze(&self) {
+        let uri = format!("/v1/agents/{}/freeze", self.lv.agent);
+        let (s, v) = self
+            .call(
+                &self.owner,
+                Method::POST,
+                &uri,
+                Some(json!({"reason": "t"})),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+    }
+
+    async fn became(&self, followup: Uuid) -> Uuid {
+        sqlx::query_scalar(
+            "SELECT turn_id FROM transcript_events WHERE conversation_id = $1
+             AND type = 'turn.queued' AND payload->>'promoted_from' = $2",
+        )
+        .bind(self.conv)
+        .bind(followup.to_string())
+        .fetch_one(self.r.h.pool())
+        .await
+        .unwrap()
+    }
+
+    /// The text of the turn row, and whether its `turn.queued` event is redacted.
+    async fn words(&self, turn: Uuid) -> (String, bool) {
+        sqlx::query_as(
+            "SELECT t.text, e.redacted_at IS NOT NULL FROM turns t
+             JOIN transcript_events e ON e.turn_id = t.id AND e.type = 'turn.queued'
+             WHERE t.id = $1",
+        )
+        .bind(turn)
+        .fetch_one(self.r.h.pool())
+        .await
+        .unwrap()
+    }
+
+    /// What a redaction did before: the event's marker without `promoted_from`, the turn's text.
+    async fn redact_as_before(&self, turn: Uuid) {
+        let seq = self.queued_seq(turn).await;
+        let mut tx = self.r.h.pool().begin().await.unwrap();
+        aurora_db::repo::lifecycle::write_redaction(
+            &mut tx,
+            self.conv,
+            seq,
+            &json!({"turn_id": turn, "redacted": true, "redacted_by": "Someone"}),
+            Some(self.a.id),
+        )
+        .await
+        .unwrap();
+        aurora_db::repo::lifecycle::scrub_turn_text(&mut tx, turn)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
+/// A freeze promotes several follow-ups in one transaction, so their turns share a creation
+/// time. Each follow-up is still redacted with its own turn and no other.
+#[tokio::test]
+async fn follow_ups_promoted_by_a_freeze_are_each_redacted_with_their_own_turn() {
+    let words = ["alpha marlin", "beta walrus", "gamma swordfish"];
+    for (target, half) in [
+        (0, "followup"),
+        (0, "promoted"),
+        (2, "followup"),
+        (2, "promoted"),
+    ] {
+        let case = format!("{half} {target}");
+        let w = world(true).await;
+        let mut f = Vec::new();
+        for text in words {
+            f.push(w.followup(&w.a, text).await);
+        }
+        w.freeze().await;
+        let mut t = Vec::new();
+        for f in &f {
+            t.push(w.became(*f).await);
+        }
+        let (s, v) = w.redact_event(&w.a, w.queued_seq(w.turn).await).await;
+        assert_eq!(s, 200, "{v}");
+
+        let of = if half == "followup" { &f } else { &t };
+        let (s, v) = w.redact_event(&w.a, w.queued_seq(of[target]).await).await;
+        assert_eq!(s, 200, "{case}: {v}");
+        for (i, text) in words.iter().enumerate() {
+            for turn in [f[i], t[i]] {
+                let want = if i == target {
+                    (String::new(), true)
+                } else {
+                    ((*text).to_owned(), false)
+                };
+                assert_eq!(w.words(turn).await, want, "{case}: {text}");
+            }
+        }
+        let next = if target == 0 { words[1] } else { words[0] };
+        assert_eq!(w.title().await, next, "{case}");
+        w.assert_gone(words[target]).await;
+    }
+}
+
+/// Without the events' link, the times decide only when one follow-up and one turn are left.
+#[tokio::test]
+async fn an_old_redaction_is_completed_only_when_its_other_half_is_certain() {
+    for both_unlinked in [true, false] {
+        let w = world(true).await;
+        let f1 = w.followup(&w.a, "alpha marlin").await;
+        let f2 = w.followup(&w.a, "beta walrus").await;
+        w.freeze().await;
+        let (t1, t2) = (w.became(f1).await, w.became(f2).await);
+        w.redact_as_before(t1).await;
+        if both_unlinked {
+            w.redact_as_before(t2).await;
+        }
+        let (s, v) = w.redact_event(&w.a, w.queued_seq(t1).await).await;
+        assert_eq!(s, 200, "{v}");
+        let kept = ("alpha marlin".to_owned(), false);
+        if both_unlinked {
+            // Two candidates on each side: nothing but the target.
+            assert_eq!(v["redacted_seqs"], json!([]), "{v}");
+            assert_eq!(w.words(f1).await, kept);
+        } else {
+            assert_eq!(w.words(f1).await, (String::new(), true));
+        }
+        assert_eq!(w.words(f2).await, ("beta walrus".to_owned(), false));
+    }
+}
+
+/// An edit of a waiting follow-up is filed under the running turn but is its author's: redacting
+/// that turn leaves it, and only its author (or an owner) redacts it.
+#[tokio::test]
+async fn an_edit_belongs_to_the_follow_up_not_to_the_running_turn() {
+    let w = world(true).await;
+    let f = w.followup(&w.b, "bob walrus").await;
+    let (s, v) = w.edit(&w.b, f, "bob swordfish").await;
+    assert_eq!(s, 200, "{v}");
+    let edit: i64 = sqlx::query_scalar(
+        "SELECT seq FROM transcript_events WHERE conversation_id = $1 AND type = 'followup.edited'",
+    )
+    .bind(w.conv)
+    .fetch_one(w.r.h.pool())
+    .await
+    .unwrap();
+    let edit_redacted = || async {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT redacted_at IS NOT NULL FROM transcript_events
+             WHERE conversation_id = $1 AND seq = $2",
+        )
+        .bind(w.conv)
+        .bind(edit)
+        .fetch_one(w.r.h.pool())
+        .await
+        .unwrap()
+    };
+
+    let (s, v) = w.redact_turn(&w.a, w.turn).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(!edit_redacted().await, "another person's edit");
+    assert_eq!(w.words(f).await, ("bob swordfish".to_owned(), false));
+
+    let (s, v) = w.redact_event(&w.a, edit).await;
+    assert_eq!(s, 403, "{v}");
+    assert!(!edit_redacted().await);
+    let (s, v) = w.redact_event(&w.b, edit).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(edit_redacted().await);
+    assert_eq!(w.words(f).await, (String::new(), true));
+    w.assert_gone("swordfish").await;
+}

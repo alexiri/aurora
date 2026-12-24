@@ -976,7 +976,8 @@ The web terminal gets `pi`, `goose` and `opencode` wrappers like `claude` and `c
 
 (FIX-393) The one-line `summary` of `tool.started` and `tool.finished` has its credentials masked
 (`aurora_core::sanitize`, as a detail) **before** the adapter cuts it to 120 characters, and the core
-masks it again when it stores the event. Other text is unchanged.
+masks it again when it stores the event: the first 8 KiB, ending at a word, and without the
+`"{name}: "` it begins with (a tool named `…_token` is not a header). Other text is unchanged.
 
 All five adapters send a `tool_input` and a `tool_output` detail (`16 §W5`) beside the unchanged `tool.started`
 and `tool.finished`, from what the harness prints; none reads a harness's own database or session files. A shell

@@ -19,7 +19,7 @@ use aurora_core::limits::{
 };
 use aurora_db::authz::WorkspaceAuth;
 use aurora_db::repo::conversations::{self as convs, ConversationRow};
-use aurora_db::repo::lifecycle::{self, Deleted};
+use aurora_db::repo::lifecycle::{self, Deleted, EventRef};
 use aurora_db::repo::{transcript, turn_details, turns};
 use aurora_db::{DbError, PgPool};
 use serde_json::{Map, Value, json};
@@ -181,8 +181,16 @@ pub enum Target {
     Turn(Uuid),
 }
 
+/// The follow-up a `followup.edited` event is of (an older redaction's marker names none).
+fn edited(e: &EventRef) -> Option<Uuid> {
+    e.payload["followup_id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+}
+
 /// Redact one event or every event of a turn. Authority: the author of the event's turn, the
-/// direct user of a direct conversation, or `can_own`, always limited to conversations the caller
+/// direct user of a direct conversation, or `can_own` (an edit of a follow-up is its follow-up's,
+/// whatever turn it is filed under), always limited to conversations the caller
 /// can see. Idempotent and irreversible.
 pub async fn redact(
     state: &AppState,
@@ -224,14 +232,10 @@ pub async fn redact(
                 messages.push(*t);
             }
         }
-        Target::Event(_) => messages.extend(events.iter().filter_map(|e| {
-            match e.ty.as_str() {
-                "turn.queued" => e.turn_id,
-                "followup.edited" => e.payload["followup_id"]
-                    .as_str()
-                    .and_then(|s| Uuid::parse_str(s).ok()),
-                _ => None,
-            }
+        Target::Event(_) => messages.extend(events.iter().filter_map(|e| match e.ty.as_str() {
+            "turn.queued" => e.turn_id,
+            "followup.edited" => edited(e),
+            _ => None,
         })),
     }
     for m in messages.clone() {
@@ -239,13 +243,31 @@ pub async fn redact(
     }
     messages.sort_unstable();
     messages.dedup();
-    // Who authored the turn(s) the events belong to.
+    // The edit of a waiting follow-up is filed under the turn that was running, but holds the
+    // follow-up's words: redacting that turn leaves another message's edit alone.
+    if matches!(target, Target::Turn(_)) {
+        events.retain(|e| {
+            e.ty != "followup.edited" || edited(e).is_some_and(|f| messages.contains(&f))
+        });
+    }
+    // Whose each event is: the speaker of its turn, or of the follow-up an edit is of.
     let mut authors: Vec<Option<Uuid>> = Vec::new();
-    for tid in events.iter().filter_map(|e| e.turn_id) {
-        let a = turns::get(&mut *tx, tid)
-            .await?
-            .and_then(|t| t.speaker_user_id);
-        authors.push(a);
+    for e in &events {
+        let of = if e.ty == "followup.edited" {
+            edited(e)
+        } else if let Some(t) = e.turn_id {
+            Some(t)
+        } else {
+            continue;
+        };
+        let speaker = match of {
+            Some(t) => turns::get(&mut *tx, t)
+                .await?
+                .filter(|x| x.conversation_id == conversation)
+                .and_then(|x| x.speaker_user_id),
+            None => None,
+        };
+        authors.push(speaker);
     }
     // Every row of a message must be the caller's: nobody else's is reached through a pair.
     let mut message_authors: Vec<Option<Uuid>> = Vec::new();
@@ -269,7 +291,12 @@ pub async fn redact(
     }
     // (C-1286, SEC-213) A secret worth redacting is likely in the tool calls too: redacting any
     // event of a turn, or the turn, removes all of its details, and no later report adds any.
-    let mut detailed: Vec<Uuid> = events.iter().filter_map(|e| e.turn_id).collect();
+    // (An edit is its follow-up's event, not one of the turn it is filed under.)
+    let mut detailed: Vec<Uuid> = events
+        .iter()
+        .filter(|e| e.ty != "followup.edited")
+        .filter_map(|e| e.turn_id)
+        .collect();
     // (Both halves of a message, and a targeted turn whose events are all gone.)
     detailed.extend(&messages);
     // The other events that hold the same words.

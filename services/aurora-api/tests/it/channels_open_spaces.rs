@@ -1451,7 +1451,7 @@ async fn redacting_a_tagged_turn_removes_the_items_title_everywhere() {
     w.link(w.integ, "U1", w.member).await;
     let mut p = addressed("U1", "assigned", "grp/proj#1", "rotate swordfish", None);
     p["location"] = json!({"item": {"kind": "issue", "label": "#1", "title": "rotate swordfish",
-        "url": format!("{SERVER}/grp/proj/-/issues/1")}});
+        "url": format!("{SERVER}/grp/proj/-/issues/1"), "source_branch": "1-rotate-swordfish"}});
     let (s, v) = tag(&w, "t1", "item.addressed", p).await;
     assert_eq!(s, 200, "{v}");
     run_with_history(&w, 1, json!([])).await;
@@ -1495,4 +1495,62 @@ async fn redacting_a_tagged_turn_removes_the_items_title_everywhere() {
         .await;
     assert_eq!(s, 200, "{export}");
     assert!(!export.to_string().contains("swordfish"), "{export}");
+}
+
+/// Messages of a bot have no user: follow-ups promoted together by a freeze are still paired
+/// with their own turns.
+#[tokio::test]
+async fn follow_ups_without_a_user_are_redacted_with_their_own_turn() {
+    let w = world().await;
+    let a = w.agent("rex").await;
+    w.presence(w.integ, a, "dedicated", Some("BD1")).await;
+    sqlx::query("INSERT INTO reach_grants (id, agent_id, integration_id, subject_kind, subject_ref, subject_label, state) VALUES ($1,$2,$3,'person','BOT7','b','approved')")
+        .bind(Uuid::now_v7()).bind(a).bind(w.integ).execute(w.h.pool()).await.unwrap();
+    for (id, text) in [("e1", "first"), ("e2", "walrus"), ("e3", "swordfish")] {
+        let mut p = dm("BOT7", text, "BD1");
+        p["author"]["kind"] = json!("bot");
+        p["message_ref"] = json!(id);
+        w.post(w.integ, id, p).await;
+    }
+    let owner = cookie(&w.h.good_session(w.owner).await.1);
+    let (s, _, v) =
+        w.h.send(
+            Method::POST,
+            &format!("/v1/agents/{a}/freeze"),
+            &hd(&owner),
+            Some(json!({"reason": "t"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let (turn, conv): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT id, conversation_id FROM turns WHERE role = 'turn' AND text LIKE '%swordfish%'
+           AND speaker_user_id IS NULL",
+    )
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    let (s, _, v) =
+        w.h.send(
+            Method::POST,
+            &format!("/v1/turns/{turn}/redact"),
+            &hd(&owner),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let left = |words: &'static str| {
+        let pool = w.h.pool().clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM turns WHERE conversation_id = $1 AND strpos(text, $2) > 0",
+            )
+            .bind(conv)
+            .bind(words)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(left("swordfish").await, 0);
+    assert_eq!(left("walrus").await, 2, "the follow-up and its turn");
 }

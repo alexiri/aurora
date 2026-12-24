@@ -470,10 +470,17 @@ async fn a_reported_summary_is_masked_in_the_event_the_card_and_the_timeline() {
     sqlx::query(AGE).execute(r.h.pool()).await.unwrap();
     let harmless = "Bash: git show 3f2a9c1b7d4e8f0a1b2c3d4e5f60718293a4b5c6 550e8400-e29b-41d4-a716-446655440000 OPS-123 claude-sonnet-4-5-20250929";
     let secretful = "Bash: curl https://bob:hunter2pw@git.example/x password=abc";
+    // A tool whose name ends like a credential's: the name is no header.
+    let named = "mcp__aurora__get_secret";
+    let by_name = format!("{named}: /srv/notes password=abc");
     let mut events = Vec::new();
-    for (call, summary) in [("c1", harmless), ("c2", secretful)] {
+    for (call, name, summary) in [
+        ("c1", "Bash", harmless),
+        ("c2", "Bash", secretful),
+        ("c3", named, by_name.as_str()),
+    ] {
         for event in [
-            json!({"kind": "tool.started", "call_id": call, "name": "Bash", "summary": summary}),
+            json!({"kind": "tool.started", "call_id": call, "name": name, "summary": summary}),
             json!({"kind": "tool.finished", "call_id": call, "ok": true, "summary": summary}),
         ] {
             events.push(json!({"n": events.len() + 1, "event": event}));
@@ -492,14 +499,16 @@ async fn a_reported_summary_is_masked_in_the_event_the_card_and_the_timeline() {
     .fetch_all(r.h.pool())
     .await
     .unwrap();
-    assert_eq!(stored.len(), 4, "{stored:?}");
+    assert_eq!(stored.len(), 6, "{stored:?}");
     assert_eq!(&stored[..2], [harmless, harmless]);
-    for s in &stored[2..] {
+    for s in &stored[2..4] {
         assert!(
             s.starts_with("Bash: curl https://***@git.example/x password=***"),
             "{s}"
         );
     }
+    // (The finished event carries no name, so only the call's own line is read by it.)
+    assert_eq!(stored[4], format!("{named}: /srv/notes password=***"));
     let cards: Vec<Value> = sqlx::query_scalar(
         "SELECT payload FROM channel_ops WHERE dedupe_key LIKE 'narr:%' ORDER BY created_at, id",
     )

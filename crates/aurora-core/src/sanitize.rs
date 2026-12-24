@@ -192,14 +192,24 @@ pub fn body(s: &str) -> String {
 /// How much of a text [`body_head`] reads.
 const HEAD_MAX: usize = 64 * 1024;
 
-/// [`body`] over the head of a text that is then cut to a short line. A longer text is read up to
-/// the end of a word, so that the reading itself leaves no half credential behind.
+/// [`body`] over the head of a text that is then cut to a short line.
 pub fn body_head(s: &str) -> String {
-    if s.len() <= HEAD_MAX {
+    body_head_within(s, HEAD_MAX)
+}
+
+/// [`body`] over at most `max` bytes of `s`. A longer text is read up to the end of a word, so
+/// that the reading itself leaves no half credential behind; one with no word ending in reach is
+/// only `…`.
+pub fn body_head_within(s: &str, max: usize) -> String {
+    if s.len() <= max {
         return body(s);
     }
-    let head = &s[..s.floor_char_boundary(HEAD_MAX)];
-    body(&head[..head.rfind(char::is_whitespace).unwrap_or(0)])
+    let head = &s[..s.floor_char_boundary(max)];
+    let words = &head[..head.rfind(char::is_whitespace).unwrap_or(0)];
+    if words.trim().is_empty() {
+        return "…".to_owned();
+    }
+    body(words)
 }
 
 /// `s` without ANSI escape sequences and without [`is_stripped`] characters (newlines, tabs and
@@ -1133,6 +1143,8 @@ mod tests {
         let head = body_head(&text);
         assert!(head.starts_with("password=*** a a"), "{}", &head[..40]);
         assert!(!head.contains("bob:"), "a half address is left");
+        assert_eq!(body_head(&"x".repeat(HEAD_MAX + 1)), "…");
+        assert_eq!(body_head(&format!("\n{}", "x".repeat(HEAD_MAX))), "…");
     }
 
     #[test]
