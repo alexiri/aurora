@@ -7,7 +7,7 @@
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
     },
-    "version": "0.3.5"
+    "version": "0.3.6"
   },
   "paths": {
     "/v1/access-requests/{id}/dismiss": {
