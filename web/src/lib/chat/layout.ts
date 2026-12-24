@@ -1,4 +1,4 @@
-import type { Conversation, TranscriptEvent } from "@/lib/api/conversations";
+import type { Conversation, ConversationFolder, TranscriptEvent } from "@/lib/api/conversations";
 import { displayTimeZone } from "@/lib/format-date";
 
 import { personName } from "@/lib/workspace-name";
@@ -162,11 +162,41 @@ export function groupConversations(convs: Conversation[]): ListGroups {
 /** (C-1074) The folder's line: "Morning summary · 3 runs". */
 export const folderRunsLabel = (name: string, count: number): string => `${name} · ${count} ${count === 1 ? "run" : "runs"}`;
 
-/** Client-side title filter (there is no search API). */
+/** Every word of the query is somewhere in the text: "nightly 23 dec" finds "Nightly check · 23 Dec 06:00". */
+function matchesWords(text: string, query: string): boolean {
+  const t = text.toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((w) => t.includes(w));
+}
+
+/** Client-side title filter; message text is searched by the API. */
 export function filterConversations(convs: Conversation[], query: string): Conversation[] {
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
   if (!q) return convs;
-  return convs.filter((c) => conversationTitle(c).toLowerCase().includes(q));
+  return convs.filter((c) => matchesWords(conversationTitle(c), q));
+}
+
+export interface FolderMatch {
+  folder: ConversationFolder;
+  /** The runs the query finds by their own title, newest first; `null` when the whole folder is meant (no query, or its name matches). */
+  runs: Conversation[] | null;
+}
+
+/** The folders to show for a title query: those whose name matches, and those with a run whose title (it has the date) matches. */
+export function filterFolders(folders: ConversationFolder[], runs: Conversation[], query: string): FolderMatch[] {
+  const q = query.trim();
+  return folders.flatMap((folder): FolderMatch[] => {
+    if (!q || matchesWords(folder.name, q)) return [{ folder, runs: null }];
+    const found = sortByActivity(filterConversations(runs.filter((c) => c.automation?.id === folder.id), q));
+    return found.length > 0 ? [{ folder, runs: found }] : [];
+  });
+}
+
+/** How many runs of an automation (and how many automations) the list shows at first, and how many more "Show more" adds. */
+export const LIST_STEP = 10;
+
+/** The first `shown` items, and the selected one wherever it is, so what is open is always in the list. */
+export function firstItems<T extends { id: string }>(items: T[], shown: number, selectedId: string | null): T[] {
+  return items.filter((x, i) => i < shown || x.id === selectedId);
 }
 
 // -------------------------------------------------------------------------------------- transcript

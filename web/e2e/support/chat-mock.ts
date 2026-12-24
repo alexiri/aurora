@@ -182,7 +182,9 @@ export async function mockChat(page: Page, fx: Fixture = DEFAULT) {
       if (url.searchParams.get("automation") === "only") {
         return json({ items: (fx.runs ?? []).filter((c) => c.automation?.id === url.searchParams.get("automation_id")), next_cursor: null });
       }
-      return json({ items: url.searchParams.get("archived") === "true" ? fx.archived : fx.active, next_cursor: null });
+      if (url.searchParams.get("archived") === "true") return json({ items: fx.archived, next_cursor: null });
+      // Without `automation=none` the run threads are in the list too.
+      return json({ items: url.searchParams.get("automation") === "none" ? fx.active : [...fx.active, ...(fx.runs ?? [])], next_cursor: null });
     }
     // (P5-REFINE-11, C-1074) The automation folders: the spec's own, or none.
     if (method === "GET" && p === `/v1/agents/${agent.id}/conversation-folders`) return json({ items: fx.folders ?? [], next_cursor: null });

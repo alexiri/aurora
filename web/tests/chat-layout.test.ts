@@ -176,6 +176,9 @@ describe("conversation list", () => {
     expect(filterConversations(all, "ROOM").map((c) => c.id)).toEqual(["1"]);
     expect(filterConversations(all, "direct").map((c) => c.id)).toEqual(["3"]);
     expect(filterConversations(all, "  ")).toHaveLength(3);
+    // Every word, in any order and with anything between them.
+    expect(filterConversations(all, "notes release").map((c) => c.id)).toEqual(["2"]);
+    expect(filterConversations(all, "release room")).toEqual([]);
     expect(conversationTitle(all[2])).toBe("Direct chat");
   });
 

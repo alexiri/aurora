@@ -189,6 +189,84 @@ describe("run threads folded under their automation (D-409, C-1074)", () => {
     expect(folder).toHaveAttribute("aria-expanded", "true");
   });
 
+  // (FIX-395) 25 runs, newest first: r25 on 25 Nov … r1 on 1 Nov.
+  const run = (n: number) =>
+    conv(`r${n}`, "schedule", { title: "Nightly check", title_source: "automation", automation: { kind: "schedule", id: "s1", name: "Nightly check", deleted: false }, run_at: AT(n), last_activity_at: AT(n) });
+  const runs = Array.from({ length: 25 }, (_, i) => run(25 - i));
+  const nightly = { kind: "schedule", id: "s1", name: "Nightly check", deleted: false, thread_count: 25, last_activity_at: AT(25), last_result: "answered" };
+  const many = (folders: unknown[] = [nightly]) =>
+    mock({
+      "POST /v1/agents/a1/conversations/direct": () => json(200, chats[0]),
+      "GET /v1/agents/a1/conversations": (c) =>
+        json(200, { items: c.search.includes("automation=only") ? runs : c.search.includes("automation=none") ? chats : [...chats, ...runs], next_cursor: null }),
+      "GET /v1/agents/a1/conversation-folders": () => json(200, { items: folders, next_cursor: null }),
+    });
+  const runRows = (nav: HTMLElement) =>
+    within(nav).queryAllByRole("button", { name: /^Nightly check · \d{1,2} Nov/ }).map((b) => /\d{1,2} Nov/.exec(b.textContent ?? "")?.[0]);
+
+  it("shows the newest 10 runs; Show more adds 10 at a time, moves the focus to the first new one and ends with the list", async () => {
+    many();
+    tab();
+    const nav = await screen.findByRole("navigation", { name: "Conversations" });
+    const folder = await within(nav).findByRole("button", { name: /Nightly check · 25 runs/ });
+    fireEvent.click(folder);
+    const more = await within(nav).findByRole("button", { name: "Show 10 more runs of Nightly check" });
+    expect(runRows(nav)).toHaveLength(10);
+    expect(runRows(nav)[9]).toBe("16 Nov");
+    fireEvent.click(more);
+    expect(runRows(nav)).toHaveLength(20);
+    expect(document.activeElement?.id).toBe("conversation-r15");
+    fireEvent.click(within(nav).getByRole("button", { name: "Show 5 more runs of Nightly check" }));
+    expect(runRows(nav)).toHaveLength(25);
+    expect(within(nav).queryByRole("button", { name: /^Show \d+ more/ })).toBeNull();
+    // Closed and opened again, it starts at 10.
+    fireEvent.click(folder);
+    fireEvent.click(folder);
+    expect(runRows(nav)).toHaveLength(10);
+  });
+
+  it("keeps the open run in the list when it is older than the shown ones", async () => {
+    window.history.replaceState(null, "", "/?c=r3");
+    many();
+    tab();
+    const nav = await screen.findByRole("navigation", { name: "Conversations" });
+    // The open run's folder opens by itself.
+    await waitFor(() => expect(runRows(nav)).toHaveLength(11));
+    expect(runRows(nav)[10]).toBe("3 Nov");
+    expect(within(nav).getByRole("button", { name: /^Nightly check · 3 Nov/ })).toHaveAttribute("aria-current", "true");
+  });
+
+  it("the search box finds a run that is not shown, by its date, and offers it as a suggestion", async () => {
+    many();
+    tab();
+    const nav = await screen.findByRole("navigation", { name: "Conversations" });
+    await within(nav).findByRole("button", { name: /Nightly check · 25 runs/ });
+    const box = within(nav).getByRole("combobox");
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "nightly 4 nov" } });
+    // Every word: 4, 14 and 24 Nov.
+    expect(await within(nav).findByText("3 runs match")).toBeTruthy();
+    expect(runRows(nav)).toEqual(["24 Nov", "14 Nov", "4 Nov"]);
+    expect(within(nav).getByRole("option", { name: /Nightly check · 24 Nov/ })).toBeTruthy();
+    fireEvent.change(box, { target: { value: "" } });
+    await waitFor(() => expect(runRows(nav)).toHaveLength(0));
+    expect(within(nav).getByRole("button", { name: /Nightly check · 25 runs/ })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("caps the automations the same way, and the search box finds the ones not shown", async () => {
+    many(Array.from({ length: 13 }, (_, i) => ({ ...nightly, id: `f${i}`, name: `Reminder ${i + 1}`, thread_count: 1 })));
+    tab();
+    const nav = await screen.findByRole("navigation", { name: "Conversations" });
+    await within(nav).findByRole("button", { name: "Show 3 more automations" });
+    expect(within(nav).getAllByRole("button", { name: /^Reminder/ })).toHaveLength(10);
+    fireEvent.change(within(nav).getByRole("combobox"), { target: { value: "reminder 13" } });
+    expect(within(nav).getAllByRole("button", { name: /^Reminder/ }).map((b) => b.id)).toEqual(["folder-f12"]);
+    fireEvent.change(within(nav).getByRole("combobox"), { target: { value: "" } });
+    fireEvent.click(within(nav).getByRole("button", { name: "Show 3 more automations" }));
+    expect(within(nav).getAllByRole("button", { name: /^Reminder/ })).toHaveLength(13);
+    expect(document.activeElement?.id).toBe("folder-f10");
+  });
+
   it("marks a folder whose automation was deleted", async () => {
     mock({
       "POST /v1/agents/a1/conversations/direct": () => json(200, chats[0]),

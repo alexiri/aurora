@@ -48,7 +48,7 @@ export function SearchBox({
   onTextChange: (t: string) => void;
   chips: Chip[];
   onChipsChange: (c: Chip[]) => void;
-  /** Loaded conversations: the title matches and the `in:` list. */
+  /** Every conversation of the list, run threads included: the title matches and the `in:` list. */
   conversations: Conversation[];
   onSelectConversation: (id: string) => void;
   /** Enter on "Search messages for …": the box's current text and chips (the parent extracts a last filter word). */

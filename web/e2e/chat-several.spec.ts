@@ -30,6 +30,13 @@ const withFolder = (): Fixture => ({
   runs: [run(1, 1), run(2, 2), run(3, 3)],
 });
 
+// (FIX-395) An automation with 25 runs.
+const withManyRuns = (): Fixture => {
+  const fx = withFolder();
+  return { ...fx, folders: [{ ...fx.folders![0], thread_count: 25 }], runs: Array.from({ length: 25 }, (_, i) => run(i + 1, i + 1)) };
+};
+const RUN_ROW = /^Morning summary · \d{1,2} \w{3} \d\d:\d\d/;
+
 const stopped = (): Fixture => {
   const events: Ev[] = [
     { seq: 1, type: "turn.queued", ts: new Date(Date.now() - 60_000).toISOString(), payload: { turn_id: "t1", speaker_label: "Ada Lovelace", door: "dashboard", text: "Write me a really long story about a lighthouse keeper." } },
@@ -79,6 +86,28 @@ for (const scheme of ["light", "dark"] as const) {
       expect(await serious(page)).toEqual([]);
     });
 
+    test("25 runs: the newest 10 show, Show more adds the rest, and the search box finds one that is not shown", async ({ page }) => {
+      await openChat(page, scheme, withManyRuns(), `?c=${MINE.id}`);
+      const list = page.getByRole("navigation", { name: "Conversations" });
+      await list.getByRole("button", { name: /Morning summary · 25 runs/ }).click();
+      await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(10);
+      const more = list.getByRole("button", { name: "Show 10 more runs of Morning summary" });
+      await more.scrollIntoViewIfNeeded();
+      expect(await serious(page)).toEqual([]);
+      await more.click();
+      await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(20);
+      await expect(list.getByRole("button", { name: RUN_ROW }).nth(10)).toBeFocused();
+      await list.getByRole("button", { name: "Show 5 more runs of Morning summary" }).click();
+      await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(25);
+      // The oldest run, by its date, with the folder closed again.
+      await list.getByRole("button", { name: /Morning summary · 25 runs/ }).click();
+      const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date(Date.now() - 25 * 86_400_000));
+      await list.getByRole("combobox").fill(`morning ${day}`);
+      await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(1);
+      await expect(list.getByText("1 run matches")).toBeVisible();
+      expect(await serious(page)).toEqual([]);
+    });
+
     test("Stop leaves 'You stopped this answer' under the partial answer", async ({ page }) => {
       await openChat(page, scheme, stopped(), `?c=${MINE.id}`);
       await expect(page.getByText(/Chapter 1\. Mara climbed/)).toBeVisible();
@@ -99,6 +128,17 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(list.getByRole("button", { name: /^Morning summary · \d{1,2} \w{3} \d\d:\d\d/ })).toHaveCount(3);
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       expect(await serious(page)).toEqual([]);
+    });
+
+    test("Show more fits at 390 px and is a full touch target", async ({ page }) => {
+      await openChat(page, scheme, withManyRuns());
+      await page.getByRole("button", { name: "Back to conversations" }).click();
+      const list = page.getByRole("navigation", { name: "Conversations" });
+      await list.getByRole("button", { name: /Morning summary · 25 runs/ }).click();
+      const more = list.getByRole("button", { name: "Show 10 more runs of Morning summary" });
+      await more.scrollIntoViewIfNeeded();
+      expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
     });
 
     test("Stop's mark fits at 390 px", async ({ page }) => {

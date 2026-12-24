@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ComponentType, type KeyboardEvent, type ReactNode, type SVGProps } from "react";
+import { flushSync } from "react-dom";
 
 import { Avatar } from "@/components/agent-avatar";
 import { ConversationActions, lifecycleError, refreshConversations } from "@/components/agents/conversation-actions";
@@ -14,7 +15,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { Tooltip } from "@/components/ui/toolbar";
 import { chatApi, useConversations, type Conversation, type ConversationFolder } from "@/lib/api/conversations";
 import { useStoppedTurns } from "@/lib/chat/stopped";
-import { conversationTitle, folderRunsLabel, isOwnDirect, isWorking, kindLabel, listTime, type ListGroups } from "@/lib/chat/layout";
+import { conversationTitle, firstItems, folderRunsLabel, isOwnDirect, isWorking, kindLabel, LIST_STEP, listTime, type FolderMatch, type ListGroups } from "@/lib/chat/layout";
 import { cn } from "@/lib/utils";
 import { personName } from "@/lib/workspace-name";
 
@@ -240,12 +241,55 @@ export function ConversationRow({
   );
 }
 
+/** "Show 10 more" under a capped part of the list: it adds the next rows and moves the focus to the first of them. */
+function ShowMore<T extends { id: string }>({
+  items,
+  shown,
+  onShownChange,
+  selectedId,
+  what,
+  rowId,
+  className,
+}: {
+  items: T[];
+  shown: number;
+  onShownChange: (shown: number) => void;
+  selectedId: string | null;
+  /** What the rows are, for assistive technology: "runs of Morning summary". */
+  what: string;
+  /** The DOM id of an item's row button. */
+  rowId: (item: T) => string;
+  className?: string;
+}) {
+  const now = new Set(firstItems(items, shown, selectedId));
+  const added = firstItems(items, shown + LIST_STEP, selectedId).filter((x) => !now.has(x));
+  if (added.length === 0) return null;
+  return (
+    <div className={className}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="min-h-11 w-full md:min-h-9"
+        aria-label={`Show ${added.length} more ${what}`}
+        onClick={() => {
+          flushSync(() => onShownChange(shown + LIST_STEP));
+          document.getElementById(rowId(added[0]))?.focus();
+        }}>
+        Show {added.length} more
+      </Button>
+    </div>
+  );
+}
+
 /**
  * (D-409, C-1074) An automation's folder: "Morning summary · 3 runs", opening to its run threads (each titled with its
- * date). The threads load when the folder opens.
+ * date), the newest ten first. The threads load when the folder opens. With `matches` (a title search that finds some of
+ * its runs) it is open and holds only those.
  */
 function FolderRow({
   folder,
+  matches,
   agentId,
   selectedId,
   defaultOpen,
@@ -254,6 +298,7 @@ function FolderRow({
   onGone,
 }: {
   folder: ConversationFolder;
+  matches: Conversation[] | null;
   agentId: string;
   selectedId: string | null;
   defaultOpen: boolean;
@@ -262,7 +307,9 @@ function FolderRow({
   onGone?: (id: string) => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const threads = useConversations(agentId, false, { automation: "only", automationId: folder.id, enabled: open });
+  const [shown, setShown] = useState(LIST_STEP);
+  const threads = useConversations(agentId, false, { automation: "only", automationId: folder.id, enabled: open && !matches });
+  const runs = matches ?? threads.data?.items ?? [];
   const Glyph = (KIND[folder.kind] ?? KIND.api).icon;
   const tint = (KIND[folder.kind] ?? KIND.api).tint;
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
@@ -272,7 +319,10 @@ function FolderRow({
         type="button"
         id={`folder-${folder.id}`}
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setOpen((o) => !o);
+          setShown(LIST_STEP);
+        }}
         className="flex min-h-14 w-full items-center gap-3 rounded-control px-2.5 py-2 text-left hover:bg-subtle">
         <span aria-hidden="true" className={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full", tint)}>
           <Glyph width={18} height={18} />
@@ -284,17 +334,18 @@ function FolderRow({
             {folder.deleted ? <GoneChip kind={folder.kind} actionId={`folder-${folder.id}`} /> : null}
           </span>
           <span className="line-clamp-2 break-words text-xs text-muted">
-            {folder.deleted ? goneLine(folder.kind) : `${folder.kind === "webhook" ? "Webhook" : "Schedule"} · ${whenOf(folder.last_activity_at, now)}`}
+            {matches ? `${matches.length} ${matches.length === 1 ? "run matches" : "runs match"}` : folder.deleted ? goneLine(folder.kind) : `${folder.kind === "webhook" ? "Webhook" : "Schedule"} · ${whenOf(folder.last_activity_at, now)}`}
           </span>
         </span>
         <Chevron aria-hidden="true" width={16} height={16} className="shrink-0 text-muted" />
       </button>
       {open ? (
         <div className="space-y-0.5">
-          {threads.isPending ? <p className="py-2 pl-8 text-xs text-muted">Loading runs…</p> : null}
-          {(threads.data?.items ?? []).map((c) => (
+          {!matches && threads.isPending ? <p className="py-2 pl-8 text-xs text-muted">Loading runs…</p> : null}
+          {firstItems(runs, shown, selectedId).map((c) => (
             <ConversationRow key={c.id} conversation={c} selected={selectedId === c.id} now={now} onSelect={() => onSelect(c.id)} agentId={agentId} onGone={onGone} nested />
           ))}
+          <ShowMore items={runs} shown={shown} onShownChange={setShown} selectedId={selectedId} what={`runs of ${folder.name}`} rowId={(c) => `conversation-${c.id}`} className="ml-6" />
         </div>
       ) : null}
     </div>
@@ -333,8 +384,8 @@ export function ConversationList({
   newChatBusy?: boolean;
   /** Why New chat failed (the limit of chats), in words. */
   newChatError?: string | null;
-  /** (C-1074) The agent's schedules and webhooks that have run threads (Active list only). */
-  folders?: ConversationFolder[];
+  /** (C-1074) The agent's schedules and webhooks that have run threads (Active list only), with the runs a title search found. */
+  folders?: FolderMatch[];
   /** The selected conversation's automation: its folder opens. */
   selectedAutomationId?: string | null;
   /** A conversation was deleted from a row's menu. */
@@ -359,7 +410,9 @@ export function ConversationList({
   className?: string;
 }) {
   const { mine, others, memberDirects } = groups;
-  const shownFolders = archived ? [] : folders;
+  const [foldersShown, setFoldersShown] = useState(LIST_STEP);
+  const allFolders = (archived ? [] : folders).map((f) => ({ ...f, id: f.folder.id }));
+  const shownFolders = firstItems(allFolders, foldersShown, selectedAutomationId);
   const rows = (items: Conversation[]) =>
     items.map((c) => (
       <ConversationRow
@@ -445,16 +498,19 @@ export function ConversationList({
             <p className="px-2.5 pb-1 text-label font-semibold uppercase tracking-label text-muted">Automations</p>
             {shownFolders.map((f) => (
               <FolderRow
-                key={`${f.kind}:${f.id}`}
-                folder={f}
+                // A folder that a search opened is a row of its own: clearing the search brings the usual one back.
+                key={`${f.folder.kind}:${f.id}:${f.runs ? "found" : ""}`}
+                folder={f.folder}
+                matches={f.runs}
                 agentId={agentId}
                 selectedId={selectedId}
-                defaultOpen={selectedAutomationId === f.id}
+                defaultOpen={f.runs !== null || selectedAutomationId === f.id}
                 now={now}
                 onSelect={onSelect}
                 onGone={onGone}
               />
             ))}
+            <ShowMore items={allFolders} shown={foldersShown} onShownChange={setFoldersShown} selectedId={selectedAutomationId} what="automations" rowId={(f) => `folder-${f.id}`} />
           </div>
         ) : null}
         {memberDirects.length > 0 ? (

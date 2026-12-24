@@ -748,7 +748,10 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     list asks `automation=none`: the person's own chats come first, newest first, then group and API conversations, then **Automations**
     (`GET …/conversation-folders`): one row per schedule or webhook, **"Morning summary · 3 runs"**, opening (the threads load then,
     `automation=only&automation_id=`) to its run threads, each titled **"Morning summary · 19 Nov 09:00"** (a deleted automation is marked
-    "Schedule deleted" / "Webhook deleted"); other members' direct chats (owners) stay in their own group. A row is the title, a line
+    "Schedule deleted" / "Webhook deleted"). (FIX-395) An open folder shows its newest **10** runs; **Show 10 more** under them adds the
+    next ones (it says how many it adds, moves the focus to the first of them, and goes away at the end of the list), and closing the
+    folder goes back to 10. The Automations group shows its first 10 automations the same way. The open run, and the automation it
+    belongs to, are always listed, however old. Other members' direct chats (owners) stay in their own group. A row is the title, a line
     ("You and Daneel · 23:50" today, "Yesterday", "17 Nov") and the row's **"…" menu**: **Rename**, **Archive**, a separator, **Delete this
     conversation…** (danger ink, the typed confirmation). **Rename** edits the title in the row (Enter saves with "Saved", Esc cancels;
     `PATCH /v1/conversations/{id}`; an empty title goes back to the first message); only the person's own chats can be renamed (a run
@@ -1383,8 +1386,9 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     "P5-CHAT · Search").
     - The list pane's filter is a search box (`type="search"`, label "Search
       conversations and messages", placeholder "Search", `SearchIcon`, a Clear
-      button once it holds text). Typing filters the loaded list by title, as
-      before, and opens a `SuggestionList` under the box: first "Search
+      button once it holds text). Typing filters the list by title (every
+      word typed, in any order; FIX-395: every active run thread too, shown or
+      not: its folder opens with only the runs that match, "3 runs match"), and opens a `SuggestionList` under the box: first "Search
       messages for “<text>”" (Enter), then "Conversations" (titles that match,
       which select the conversation), then "Narrow the search" (`from:` me,
       agent or others; `in:` a conversation; `has:file`; `after:`, `before:`,

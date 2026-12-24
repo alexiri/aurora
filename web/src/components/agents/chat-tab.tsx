@@ -24,7 +24,7 @@ import { lifecycleError, refreshConversations } from "./conversation-actions";
 import { useRetention } from "@/lib/api/org";
 import { useVerb } from "@/lib/palette-verb";
 import { writeUrl } from "@/lib/url-state";
-import { conversationTitle, filterConversations, groupConversations, isOwnDirect, sortByActivity, type ListGroups } from "@/lib/chat/layout";
+import { conversationTitle, filterConversations, filterFolders, groupConversations, isOwnDirect, sortByActivity, type ListGroups } from "@/lib/chat/layout";
 
 import type { AgentPageId } from "./sections";
 import { useRailExpanded } from "./status-rail/rail-state";
@@ -197,11 +197,11 @@ export function ChatTab({
   const directConv = direct.data && typeof direct.data.id === "string" ? direct.data : null;
   const convs = useMemo(() => list.data?.items ?? [], [list.data]);
   const activeConvs = useMemo(() => activeList.data?.items ?? [], [activeList.data]);
-  const folders = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const all = folderList.data?.items ?? [];
-    return q ? all.filter((f) => f.name.toLowerCase().includes(q)) : all;
-  }, [folderList.data, query]);
+  // Every run thread, also the ones the list does not show: the search box finds them by title.
+  const runs = useMemo(() => activeConvs.filter((c) => c.automation), [activeConvs]);
+  const folders = useMemo(() => filterFolders(folderList.data?.items ?? [], runs, query), [folderList.data, runs, query]);
+  // The person's chats come before the runs, so a frequent automation does not push them out of the suggestions.
+  const searchable = useMemo(() => (archived ? convs : [...convs, ...runs]), [archived, convs, runs]);
   // The conversation list carries `active_turn` but is not streamed: look again while the page is visible.
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -391,7 +391,7 @@ export function ChatTab({
               onTextChange={setQuery}
               chips={chips}
               onChipsChange={changeChips}
-              conversations={convs}
+              conversations={searchable}
               onSelectConversation={(id) => {
                 setQuery("");
                 select(id);
