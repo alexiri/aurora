@@ -35,7 +35,8 @@ const withManyRuns = (): Fixture => {
   const fx = withFolder();
   return { ...fx, folders: [{ ...fx.folders![0], thread_count: 25 }], runs: Array.from({ length: 25 }, (_, i) => run(i + 1, i + 1)) };
 };
-const RUN_ROW = /^Morning summary · \d{1,2} \w{3} \d\d:\d\d/;
+/** A run's row is its date and time; the folder above it has the name. */
+const RUN_ROW = /^\d{1,2} \w{3}( \d{4})? \d\d:\d\d/;
 
 const stopped = (): Fixture => {
   const events: Ev[] = [
@@ -82,7 +83,7 @@ for (const scheme of ["light", "dark"] as const) {
       const folder = list.getByRole("button", { name: /Morning summary · 3 runs/ });
       await expect(folder).toHaveAttribute("aria-expanded", "false");
       await folder.click();
-      await expect(list.getByRole("button", { name: /^Morning summary · \d{1,2} \w{3} \d\d:\d\d/ })).toHaveCount(3);
+      await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(3);
       expect(await serious(page)).toEqual([]);
     });
 
@@ -92,6 +93,8 @@ for (const scheme of ["light", "dark"] as const) {
       await list.getByRole("button", { name: /Morning summary · 25 runs/ }).click();
       await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(10);
       const more = list.getByRole("button", { name: "Show 10 more runs of Morning summary" });
+      // One line each, also in the narrow pane.
+      for (const row of await list.getByRole("button", { name: RUN_ROW }).all()) expect((await row.boundingBox())!.height).toBeLessThanOrEqual(48);
       await more.scrollIntoViewIfNeeded();
       expect(await serious(page)).toEqual([]);
       await more.click();
@@ -125,7 +128,7 @@ for (const scheme of ["light", "dark"] as const) {
       const list = page.getByRole("navigation", { name: "Conversations" });
       await expect(list.getByRole("button", { name: "New chat" })).toBeVisible();
       await list.getByRole("button", { name: /Morning summary · 3 runs/ }).click();
-      await expect(list.getByRole("button", { name: /^Morning summary · \d{1,2} \w{3} \d\d:\d\d/ })).toHaveCount(3);
+      await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(3);
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       expect(await serious(page)).toEqual([]);
     });
@@ -183,13 +186,12 @@ for (const width of [1256, 1600]) {
       const chevron = await folderRow.locator("svg").last().boundingBox();
       expect(c!.x + c!.width).toBeLessThanOrEqual(chevron!.x);
       await folderRow.click();
-      // Each run row's own title ends with its date and time ("… · 19 Nov 09:00"), never cut by a clamp.
-      // Anchored on the title: each run row also has its own "Actions for Morning summary · …" menu button.
-      const rows = list.getByRole("button", { name: /^Morning summary · \d{1,2} \w{3} \d\d:\d\d/ });
+      // Each run row is its date and time ("19 Nov 09:00") on one line, never cut.
+      const rows = list.getByRole("button", { name: RUN_ROW });
       await expect(rows).toHaveCount(3);
       for (let i = 0; i < 3; i++) {
         const r = rows.nth(i);
-        await expect(r.getByText(/· \d{1,2} \w{3} \d\d:\d\d$/)).toBeVisible();
+        await expect(r.getByText(/^\d{1,2} \w{3}( \d{4})? \d\d:\d\d$/)).toBeVisible();
         const title = r.locator("span.text-sm").first();
         expect(await title.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
       }

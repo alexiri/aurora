@@ -747,7 +747,8 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     The Chat tab opens the person's **latest active chat** (`POST …/direct`, never an archived one) or creates the first. The Active
     list asks `automation=none`: the person's own chats come first, newest first, then group and API conversations, then **Automations**
     (`GET …/conversation-folders`): one row per schedule or webhook, **"Morning summary · 3 runs"**, opening (the threads load then,
-    `automation=only&automation_id=`) to its run threads, each titled **"Morning summary · 19 Nov 09:00"** (a deleted automation is marked
+    `automation=only&automation_id=`) to its run threads (title "Morning summary · 19 Nov 09:00"; FIX-396: in the folder a row is only **"19 Nov 09:00"**, under the
+    automation's name, with a second line only for **Working** or "Last active Yesterday" when someone went on with it on a later day; a deleted automation is marked
     "Schedule deleted" / "Webhook deleted"). (FIX-395) An open folder shows its newest **10** runs; **Show 10 more** under them adds the
     next ones (it says how many it adds, moves the focus to the first of them, and goes away at the end of the list), and closing the
     folder goes back to 10. The Automations group shows its first 10 automations the same way. The open run, and the automation it
@@ -941,7 +942,8 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       P5-CHAT-4, C-727: the filter becomes a search box, placeholder "Search",
       that still filters titles as you type and searches message text on Enter;
       see **Message search** below.)
-    - A row is at least 56 px high. It shows a round 36 px kind tile (one
+    - A row is at least 56 px high (a run in an automation's folder is one
+      line, at least 44 px, without a tile; FIX-396). It shows a round 36 px kind tile (one
       icon and tint per `kind`: direct, group, schedule, webhook, watch, peer,
       api), the title (`title`, or a kind label such as "Direct chat"), the
       kind as a muted second line, and `last_activity_at` on the right (the

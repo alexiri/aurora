@@ -15,7 +15,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { Tooltip } from "@/components/ui/toolbar";
 import { chatApi, useConversations, type Conversation, type ConversationFolder } from "@/lib/api/conversations";
 import { useStoppedTurns } from "@/lib/chat/stopped";
-import { conversationTitle, firstItems, folderRunsLabel, isOwnDirect, isWorking, kindLabel, LIST_STEP, listTime, type FolderMatch, type ListGroups } from "@/lib/chat/layout";
+import { conversationTitle, firstItems, folderRunsLabel, isOwnDirect, isWorking, kindLabel, LIST_STEP, listTime, searchTime, type FolderMatch, type ListGroups } from "@/lib/chat/layout";
 import { cn } from "@/lib/utils";
 import { personName } from "@/lib/workspace-name";
 
@@ -66,6 +66,12 @@ function lineOf(c: Conversation, agentName: string | undefined, now: Date): stri
   return when ? `${kindLabel(c.kind)} · ${when}` : kindLabel(c.kind);
 }
 
+/** A run's second line, only when it says something its own time does not: someone went on with the run on a later day. */
+function laterLine(c: Conversation, now: Date): string | null {
+  if (!c.run_at || !c.last_activity_at || startOfDay(new Date(c.last_activity_at)) <= startOfDay(new Date(c.run_at))) return null;
+  return `Last active ${whenOf(c.last_activity_at, now)}`;
+}
+
 /** (schedules-7) The amber chip beside the title of a conversation whose schedule or webhook is gone. */
 function GoneChip({ kind, actionId }: { kind: string; actionId: string }) {
   // Amber is AttentionChip (D-384): the row itself is the action beside it (open it, or delete it from its menu).
@@ -105,7 +111,7 @@ export function ConversationRow({
   agentName?: string;
   /** The conversation was deleted from the row's menu. */
   onGone?: (id: string) => void;
-  /** A run thread inside its automation's folder. */
+  /** A run thread inside its automation's folder, which has the name and the icon: the row is its time, under the name. */
   nested?: boolean;
 }) {
   const qc = useQueryClient();
@@ -113,6 +119,8 @@ export function ConversationRow({
   const kind = KIND[c.kind] ?? KIND.api;
   const Glyph = kind.icon;
   const title = conversationTitle(c, now);
+  const shownTitle = (nested && searchTime(c.run_at, now)) || title;
+  const later = nested ? laterLine(c, now) : null;
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -163,14 +171,16 @@ export function ConversationRow({
       <EyeIcon aria-hidden="true" width={12} height={12} />
       Read-only
     </span>
+  ) : nested ? (
+    later ? <span className="block break-words text-xs text-muted">{later}</span> : null
   ) : c.automation?.deleted ? (
     <span className="line-clamp-2 break-words text-xs text-muted">{goneLine(c.automation.kind)}</span>
   ) : (
-    <span className={cn("text-xs text-muted", nested ? "line-clamp-2 break-words" : "block truncate")}>{lineOf(c, agentName, now)}</span>
+    <span className="block truncate text-xs text-muted">{lineOf(c, agentName, now)}</span>
   );
 
   return (
-    <div className={cn("flex items-center gap-1 rounded-control hover:bg-subtle", selected && "bg-subtle", nested && "ml-6")}>
+    <div className={cn("flex items-center gap-1 rounded-control hover:bg-subtle", selected && "bg-subtle", nested && "ml-12")}>
       {editing ? (
         <div className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-2.5 py-2">
           <span aria-hidden="true" className={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full", kind.tint)}>
@@ -206,8 +216,8 @@ export function ConversationRow({
           id={`conversation-${c.id}`}
           onClick={onSelect}
           aria-current={selected ? "true" : undefined}
-          className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-control px-2.5 py-2 text-left">
-          {memberDirect ? (
+          className={cn("flex min-w-0 flex-1 items-center gap-3 rounded-control px-2.5 text-left", nested ? "min-h-11 py-1.5" : "min-h-14 py-2")}>
+          {nested ? null : memberDirect ? (
             <Avatar name={c.direct_user ? personName(c.direct_user.display_name) : "?"} tintKey={c.direct_user?.id} size={36} />
           ) : (
             <span aria-hidden="true" className={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-full", kind.tint)}>
@@ -216,10 +226,10 @@ export function ConversationRow({
           )}
           <span className="min-w-0 flex-1">
             {/* (schedules-7) The chip is beside the title when there is room and under it when there is not; it is never inside
-                the title's clamp, which cut it off in a fixed-width list. A run row keeps its whole title: its time is the point. */}
+                the title's clamp, which cut it off in a fixed-width list. A run's folder has the chip for all its runs. */}
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className={cn("min-w-0 break-words text-sm text-ink", nested ? "" : "line-clamp-2", selected ? "font-semibold" : "font-medium")}>{title}</span>
-              {c.automation?.deleted ? <GoneChip kind={c.automation.kind} actionId={`conversation-${c.id}`} /> : null}
+              <span className={cn("min-w-0 break-words text-sm text-ink", nested ? "" : "line-clamp-2", selected ? "font-semibold" : "font-medium")}>{shownTitle}</span>
+              {c.automation?.deleted && !nested ? <GoneChip kind={c.automation.kind} actionId={`conversation-${c.id}`} /> : null}
             </span>
             {second}
             {saved.saved ? <InlineSaved show /> : null}
@@ -341,11 +351,11 @@ function FolderRow({
       </button>
       {open ? (
         <div className="space-y-0.5">
-          {!matches && threads.isPending ? <p className="py-2 pl-8 text-xs text-muted">Loading runs…</p> : null}
+          {!matches && threads.isPending ? <p className="ml-12 px-2.5 py-2 text-xs text-muted">Loading runs…</p> : null}
           {firstItems(runs, shown, selectedId).map((c) => (
             <ConversationRow key={c.id} conversation={c} selected={selectedId === c.id} now={now} onSelect={() => onSelect(c.id)} agentId={agentId} onGone={onGone} nested />
           ))}
-          <ShowMore items={runs} shown={shown} onShownChange={setShown} selectedId={selectedId} what={`runs of ${folder.name}`} rowId={(c) => `conversation-${c.id}`} className="ml-6" />
+          <ShowMore items={runs} shown={shown} onShownChange={setShown} selectedId={selectedId} what={`runs of ${folder.name}`} rowId={(c) => `conversation-${c.id}`} className="ml-12" />
         </div>
       ) : null}
     </div>

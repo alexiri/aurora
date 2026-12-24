@@ -165,7 +165,7 @@ describe("several chats (chat-3, D-409)", () => {
 });
 
 describe("run threads folded under their automation (D-409, C-1074)", () => {
-  it("shows 'Morning summary · 3 runs' collapsed; opening it loads that automation's threads, each titled with its date", async () => {
+  it("shows 'Morning summary · 3 runs' collapsed; opening it loads that automation's threads, each a line with its date and time", async () => {
     const run = (id: string, at: string) =>
       conv(id, "schedule", { title: "Morning summary", title_source: "automation", automation: { kind: "schedule", id: "s1", name: "Morning summary", deleted: false }, run_at: at, last_activity_at: at });
     const calls = mock({
@@ -179,12 +179,14 @@ describe("run threads folded under their automation (D-409, C-1074)", () => {
     const nav = await screen.findByRole("navigation", { name: "Conversations" });
     const folder = await within(nav).findByRole("button", { name: /Morning summary · 3 runs/ });
     expect(folder).toHaveAttribute("aria-expanded", "false");
-    expect(within(nav).queryByText(/Morning summary · 19 Nov 09:00/)).toBeNull();
+    expect(within(nav).queryByText("19 Nov 09:00")).toBeNull();
     expect(calls.some((c) => c.search.includes("automation=only"))).toBe(false);
     fireEvent.click(folder);
-    expect(await within(nav).findByText("Morning summary · 19 Nov 09:00")).toBeTruthy();
-    expect(within(nav).getByText("Morning summary · 18 Nov 09:00")).toBeTruthy();
-    expect(within(nav).getByText("Morning summary · 17 Nov 09:00")).toBeTruthy();
+    // The folder has the name and the kind, so a row is only the time; its menu still says which automation it is.
+    expect((await within(nav).findByRole("button", { name: "19 Nov 09:00" })).textContent).toBe("19 Nov 09:00");
+    expect(within(nav).getByRole("button", { name: "18 Nov 09:00" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "17 Nov 09:00" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Actions for Morning summary · 19 Nov 09:00" })).toBeTruthy();
     expect(calls.some((c) => c.search.includes("automation=only") && c.search.includes("automation_id=s1"))).toBe(true);
     expect(folder).toHaveAttribute("aria-expanded", "true");
   });
@@ -202,7 +204,7 @@ describe("run threads folded under their automation (D-409, C-1074)", () => {
       "GET /v1/agents/a1/conversation-folders": () => json(200, { items: folders, next_cursor: null }),
     });
   const runRows = (nav: HTMLElement) =>
-    within(nav).queryAllByRole("button", { name: /^Nightly check · \d{1,2} Nov/ }).map((b) => /\d{1,2} Nov/.exec(b.textContent ?? "")?.[0]);
+    within(nav).queryAllByRole("button", { name: /^\d{1,2} Nov 09:00/ }).map((b) => /\d{1,2} Nov/.exec(b.textContent ?? "")?.[0]);
 
   it("shows the newest 10 runs; Show more adds 10 at a time, moves the focus to the first new one and ends with the list", async () => {
     many();
@@ -225,6 +227,34 @@ describe("run threads folded under their automation (D-409, C-1074)", () => {
     expect(runRows(nav)).toHaveLength(10);
   });
 
+  it("a run's row has a second line only for its state or when someone went on with it on a later day", async () => {
+    const auto = { kind: "schedule", id: "s1", name: "Nightly check", deleted: true };
+    const turn = { id: "t1", abort_requested: false };
+    mock({
+      "POST /v1/agents/a1/conversations/direct": () => json(200, chats[0]),
+      "GET /v1/agents/a1/conversations": (c) =>
+        json(200, {
+          items: c.search.includes("automation=only")
+            ? [
+                conv("r5", "schedule", { automation: auto, run_at: AT(5), last_activity_at: AT(5), active_turn: turn }),
+                conv("r2", "schedule", { automation: auto, run_at: AT(2), last_activity_at: AT(4) }),
+                conv("r3", "schedule", { automation: auto, run_at: AT(3), last_activity_at: AT(3) }),
+              ]
+            : chats,
+          next_cursor: null,
+        }),
+      "GET /v1/agents/a1/conversation-folders": () => json(200, { items: [{ ...nightly, deleted: true, thread_count: 3 }], next_cursor: null }),
+    });
+    tab();
+    const nav = await screen.findByRole("navigation", { name: "Conversations" });
+    fireEvent.click(await within(nav).findByRole("button", { name: /Nightly check · 3 runs/ }));
+    expect((await within(nav).findByRole("button", { name: /^5 Nov 09:00/ })).textContent).toContain("Working");
+    expect(within(nav).getByRole("button", { name: /^2 Nov 09:00/ }).textContent).toBe(`2 Nov 09:00Last active ${listTime(AT(4), new Date())}`);
+    expect(within(nav).getByRole("button", { name: /^3 Nov 09:00/ }).textContent).toBe("3 Nov 09:00");
+    // Said once, on the folder.
+    expect(within(nav).getAllByText("Schedule deleted")).toHaveLength(1);
+  });
+
   it("keeps the open run in the list when it is older than the shown ones", async () => {
     window.history.replaceState(null, "", "/?c=r3");
     many();
@@ -233,7 +263,7 @@ describe("run threads folded under their automation (D-409, C-1074)", () => {
     // The open run's folder opens by itself.
     await waitFor(() => expect(runRows(nav)).toHaveLength(11));
     expect(runRows(nav)[10]).toBe("3 Nov");
-    expect(within(nav).getByRole("button", { name: /^Nightly check · 3 Nov/ })).toHaveAttribute("aria-current", "true");
+    expect(within(nav).getByRole("button", { name: /^3 Nov 09:00/ })).toHaveAttribute("aria-current", "true");
   });
 
   it("the search box finds a run that is not shown, by its date, and offers it as a suggestion", async () => {
