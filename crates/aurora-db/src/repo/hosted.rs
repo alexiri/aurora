@@ -955,46 +955,6 @@ fn sleep_outcome(
     }
 }
 
-#[cfg(test)]
-mod sleep_tests {
-    use super::*;
-
-    #[test]
-    fn outcomes() {
-        assert_eq!(
-            sleep_outcome("running", false, false, false, false, true),
-            SleepOutcome::Requested
-        );
-        assert_eq!(
-            sleep_outcome("starting", false, false, false, false, true),
-            SleepOutcome::Requested
-        );
-        assert_eq!(
-            sleep_outcome("running", false, true, false, true, false),
-            SleepOutcome::Busy(vec!["turn".into(), "watch".into()])
-        );
-        assert_eq!(
-            sleep_outcome("running", false, false, true, false, false),
-            SleepOutcome::Busy(vec!["process".into()])
-        );
-        assert_eq!(
-            sleep_outcome("running", true, true, false, false, false),
-            SleepOutcome::AlreadyStopped,
-            "a stop already ordered"
-        );
-        for s in ["stopping", "stopped", "unprovisioned"] {
-            assert_eq!(
-                sleep_outcome(s, false, false, false, false, false),
-                SleepOutcome::AlreadyStopped
-            );
-        }
-        assert_eq!(
-            sleep_outcome("failed", false, false, false, false, false),
-            SleepOutcome::Failed
-        );
-    }
-}
-
 /// The env/files hash recorded when the agent's current boot started (`resource_profile`).
 pub async fn boot_app_inputs_hash(
     conn: &mut PgConnection,
@@ -1781,4 +1741,44 @@ pub async fn home_schedules(
     .bind(agent)
     .fetch_all(conn)
     .await?)
+}
+
+#[cfg(test)]
+mod sleep_tests {
+    use super::*;
+
+    #[test]
+    fn outcomes() {
+        assert_eq!(
+            sleep_outcome("running", false, false, false, false, true),
+            SleepOutcome::Requested
+        );
+        assert_eq!(
+            sleep_outcome("starting", false, false, false, false, true),
+            SleepOutcome::Requested
+        );
+        assert_eq!(
+            sleep_outcome("running", false, true, false, true, false),
+            SleepOutcome::Busy(vec!["turn".into(), "watch".into()])
+        );
+        assert_eq!(
+            sleep_outcome("running", false, false, true, false, false),
+            SleepOutcome::Busy(vec!["process".into()])
+        );
+        assert_eq!(
+            sleep_outcome("running", true, true, false, false, false),
+            SleepOutcome::AlreadyStopped,
+            "a stop already ordered"
+        );
+        for s in ["stopping", "stopped", "unprovisioned"] {
+            assert_eq!(
+                sleep_outcome(s, false, false, false, false, false),
+                SleepOutcome::AlreadyStopped
+            );
+        }
+        assert_eq!(
+            sleep_outcome("failed", false, false, false, false, false),
+            SleepOutcome::Failed
+        );
+    }
 }

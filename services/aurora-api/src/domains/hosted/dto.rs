@@ -226,117 +226,6 @@ impl ComputerView {
     }
 }
 
-#[cfg(test)]
-mod computer_tests {
-    use super::*;
-
-    const STATES: [&str; 6] = [
-        "unprovisioned",
-        "starting",
-        "running",
-        "stopping",
-        "stopped",
-        "failed",
-    ];
-    const PHASES: [Option<&str>; 6] = [
-        None,
-        Some("claimed"),
-        Some("creating"),
-        Some("waiting_supervisor"),
-        Some("booting"),
-        Some("ready"),
-    ];
-
-    fn facts<'a>(
-        state: &'a str,
-        phase: Option<&'a str>,
-        failure: Option<&'a str>,
-        reasons: &'a [String],
-    ) -> ComputerFacts<'a> {
-        ComputerFacts {
-            state,
-            start_phase: phase,
-            failure_code: failure,
-            reasons,
-            quiet_secs: 10,
-            idle_stop_after_secs: Some(900),
-            started_at: None,
-            waiting_for_runner: false,
-        }
-    }
-
-    /// Every state × start phase × failure: the word, `ready` and `asleep`.
-    #[test]
-    fn word_ready_asleep_table() {
-        for state in STATES {
-            for phase in PHASES {
-                for failure in [None, Some("sandbox_start_failed")] {
-                    let v = ComputerView::build(&facts(state, phase, failure, &[]));
-                    let want_word = match (state, phase) {
-                        ("unprovisioned" | "stopped", _) => "off",
-                        ("starting", _) => "starting",
-                        ("running", Some("ready")) => "on",
-                        ("running", _) => "starting",
-                        ("stopping", _) => "stopping",
-                        ("failed", _) => "failed",
-                        _ => unreachable!(),
-                    };
-                    let ctx = format!("{state} {phase:?} {failure:?}");
-                    assert_eq!(v.word, want_word, "{ctx}");
-                    assert_eq!(
-                        v.ready,
-                        state == "running" && phase == Some("ready"),
-                        "{ctx}"
-                    );
-                    assert_eq!(
-                        v.asleep,
-                        matches!(state, "stopped" | "unprovisioned") && failure.is_none(),
-                        "{ctx}"
-                    );
-                    assert_eq!(v.phase.as_deref(), phase, "{ctx}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn working_is_a_turn_or_a_process() {
-        for (reasons, working) in [
-            (vec!["turn"], true),
-            (vec!["process"], true),
-            (vec!["watch", "terminal"], false),
-            (vec![], false),
-        ] {
-            let reasons: Vec<String> = reasons.into_iter().map(str::to_owned).collect();
-            let v = ComputerView::build(&facts("running", Some("ready"), None, &reasons));
-            assert_eq!(v.working, working, "{reasons:?}");
-        }
-    }
-
-    #[test]
-    fn sleeps_in_counts_down_only_when_on_and_idle() {
-        let on = |quiet: i64, idle: Option<u64>, reasons: &[String]| {
-            ComputerView::build(&ComputerFacts {
-                quiet_secs: quiet,
-                idle_stop_after_secs: idle,
-                ..facts("running", Some("ready"), None, reasons)
-            })
-            .sleeps_in_secs
-        };
-        assert_eq!(on(10, Some(900), &[]), Some(890));
-        assert_eq!(on(1000, Some(900), &[]), Some(0), "never below 0");
-        assert_eq!(on(-5, Some(900), &[]), Some(900), "clock skew reads as 0");
-        assert_eq!(on(10, None, &[]), None, "idle stop off");
-        assert_eq!(on(10, Some(900), &["terminal".to_owned()]), None);
-        assert_eq!(on(10, Some(900), &["preview".to_owned()]), None);
-        // Not on: no countdown.
-        let starting = ComputerView::build(&facts("running", Some("booting"), None, &[]));
-        assert_eq!(starting.sleeps_in_secs, None);
-        let off = ComputerView::build(&facts("stopped", None, None, &[]));
-        assert_eq!(off.sleeps_in_secs, None);
-    }
-}
-
 /// (FIX-029, C-611) One entry of the boot's start log (`sandboxes.start_log`, C-612).
 #[derive(Serialize, ToSchema)]
 pub struct StartLogEntry {
@@ -566,4 +455,115 @@ pub struct AgentStartFailure {
 #[derive(Serialize, ToSchema)]
 pub struct AgentStartFailures {
     pub items: Vec<AgentStartFailure>,
+}
+
+#[cfg(test)]
+mod computer_tests {
+    use super::*;
+
+    const STATES: [&str; 6] = [
+        "unprovisioned",
+        "starting",
+        "running",
+        "stopping",
+        "stopped",
+        "failed",
+    ];
+    const PHASES: [Option<&str>; 6] = [
+        None,
+        Some("claimed"),
+        Some("creating"),
+        Some("waiting_supervisor"),
+        Some("booting"),
+        Some("ready"),
+    ];
+
+    fn facts<'a>(
+        state: &'a str,
+        phase: Option<&'a str>,
+        failure: Option<&'a str>,
+        reasons: &'a [String],
+    ) -> ComputerFacts<'a> {
+        ComputerFacts {
+            state,
+            start_phase: phase,
+            failure_code: failure,
+            reasons,
+            quiet_secs: 10,
+            idle_stop_after_secs: Some(900),
+            started_at: None,
+            waiting_for_runner: false,
+        }
+    }
+
+    /// Every state × start phase × failure: the word, `ready` and `asleep`.
+    #[test]
+    fn word_ready_asleep_table() {
+        for state in STATES {
+            for phase in PHASES {
+                for failure in [None, Some("sandbox_start_failed")] {
+                    let v = ComputerView::build(&facts(state, phase, failure, &[]));
+                    let want_word = match (state, phase) {
+                        ("unprovisioned" | "stopped", _) => "off",
+                        ("starting", _) => "starting",
+                        ("running", Some("ready")) => "on",
+                        ("running", _) => "starting",
+                        ("stopping", _) => "stopping",
+                        ("failed", _) => "failed",
+                        _ => unreachable!(),
+                    };
+                    let ctx = format!("{state} {phase:?} {failure:?}");
+                    assert_eq!(v.word, want_word, "{ctx}");
+                    assert_eq!(
+                        v.ready,
+                        state == "running" && phase == Some("ready"),
+                        "{ctx}"
+                    );
+                    assert_eq!(
+                        v.asleep,
+                        matches!(state, "stopped" | "unprovisioned") && failure.is_none(),
+                        "{ctx}"
+                    );
+                    assert_eq!(v.phase.as_deref(), phase, "{ctx}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn working_is_a_turn_or_a_process() {
+        for (reasons, working) in [
+            (vec!["turn"], true),
+            (vec!["process"], true),
+            (vec!["watch", "terminal"], false),
+            (vec![], false),
+        ] {
+            let reasons: Vec<String> = reasons.into_iter().map(str::to_owned).collect();
+            let v = ComputerView::build(&facts("running", Some("ready"), None, &reasons));
+            assert_eq!(v.working, working, "{reasons:?}");
+        }
+    }
+
+    #[test]
+    fn sleeps_in_counts_down_only_when_on_and_idle() {
+        let on = |quiet: i64, idle: Option<u64>, reasons: &[String]| {
+            ComputerView::build(&ComputerFacts {
+                quiet_secs: quiet,
+                idle_stop_after_secs: idle,
+                ..facts("running", Some("ready"), None, reasons)
+            })
+            .sleeps_in_secs
+        };
+        assert_eq!(on(10, Some(900), &[]), Some(890));
+        assert_eq!(on(1000, Some(900), &[]), Some(0), "never below 0");
+        assert_eq!(on(-5, Some(900), &[]), Some(900), "clock skew reads as 0");
+        assert_eq!(on(10, None, &[]), None, "idle stop off");
+        assert_eq!(on(10, Some(900), &["terminal".to_owned()]), None);
+        assert_eq!(on(10, Some(900), &["preview".to_owned()]), None);
+        // Not on: no countdown.
+        let starting = ComputerView::build(&facts("running", Some("booting"), None, &[]));
+        assert_eq!(starting.sleeps_in_secs, None);
+        let off = ComputerView::build(&facts("stopped", None, None, &[]));
+        assert_eq!(off.sleeps_in_secs, None);
+    }
 }

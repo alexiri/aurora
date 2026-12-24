@@ -86,7 +86,7 @@ async fn serve(cfg: &ConnectorHostConfig) -> std::io::Result<()> {
         );
     }
     // (D-519(j)) Only the configured types are announced; an unknown name fails startup.
-    let types = select(cfg.test_types, cfg.types.as_deref()).map_err(&invalid)?;
+    let types = select(cfg.test_types, cfg.types.as_deref()).map_err(invalid)?;
     let host = Host::new(HostConfig::new(&cfg.api_url, cfg.token.expose()), types)
         .map_err(|e| invalid(e.to_string()))?;
     let host = std::sync::Arc::new(host);

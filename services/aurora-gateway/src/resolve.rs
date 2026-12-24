@@ -336,68 +336,6 @@ pub fn validate_recipe_injection(recipe: &InjectionRecipe, name: &str) -> Result
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// (FIX-052, D-166, C-633) A generic secret whose recipe targets `host` is
-    /// refused, naming the secret; other headers pass.
-    #[test]
-    fn host_header_recipe_is_refused_at_load() {
-        for name in ["host", "Host", "HOST"] {
-            let r = InjectionRecipe::Header {
-                name: name.to_owned(),
-                format: "{value}".into(),
-            };
-            let err = validate_recipe_injection(&r, "evil-secret").unwrap_err();
-            assert!(
-                err.contains("host override is not supported") && err.contains("evil-secret"),
-                "error must name the secret: {err}"
-            );
-        }
-        // A different header is fine (case-insensitive comparison only).
-        let r = InjectionRecipe::Header {
-            name: "X-Host-Region".to_owned(),
-            format: "{value}".into(),
-        };
-        assert!(validate_recipe_injection(&r, "ok").is_ok());
-    }
-
-    /// Through `to_candidate`: a stored recipe targeting `host` fails secret
-    /// resolution with the named error.
-    #[test]
-    fn to_candidate_refuses_host_recipe() {
-        let llm = ProviderRegistry::from_config(&aurora_config::LlmSection::default()).unwrap();
-        let row = SecretMetaRow {
-            id: Uuid::now_v7(),
-            workspace_id: None,
-            name: "evil".into(),
-            kind: "generic".into(),
-            llm_provider: None,
-            llm_auth_mode: None,
-            llm_endpoint_id: None,
-            host_pattern: "%".into(),
-            path_pattern: None,
-            injection: serde_json::json!({
-                "kind": "header", "name": "Host", "format": "{value}"
-            }),
-            value_ref: SecretRef::ext("env", "EVIL", None, "1")
-                .unwrap()
-                .to_string(),
-            value_version: 1,
-            origin: None,
-        };
-        // `recipe.validate()` (secrets crate) already bans `host` at registration;
-        // the gateway's own refusal (`validate_recipe_injection`) is the second
-        // net behind it, so either message proves the load-time refusal.
-        let err = to_candidate(row, Uuid::now_v7(), &llm).unwrap_err();
-        assert!(
-            err.to_lowercase().contains("host"),
-            "load-time refusal for a host recipe: {err}"
-        );
-    }
-}
-
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
     org: Uuid,
@@ -916,5 +854,67 @@ impl Resolver {
             own_server_app,
             ws_open_lane,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// (FIX-052, D-166, C-633) A generic secret whose recipe targets `host` is
+    /// refused, naming the secret; other headers pass.
+    #[test]
+    fn host_header_recipe_is_refused_at_load() {
+        for name in ["host", "Host", "HOST"] {
+            let r = InjectionRecipe::Header {
+                name: name.to_owned(),
+                format: "{value}".into(),
+            };
+            let err = validate_recipe_injection(&r, "evil-secret").unwrap_err();
+            assert!(
+                err.contains("host override is not supported") && err.contains("evil-secret"),
+                "error must name the secret: {err}"
+            );
+        }
+        // A different header is fine (case-insensitive comparison only).
+        let r = InjectionRecipe::Header {
+            name: "X-Host-Region".to_owned(),
+            format: "{value}".into(),
+        };
+        assert!(validate_recipe_injection(&r, "ok").is_ok());
+    }
+
+    /// Through `to_candidate`: a stored recipe targeting `host` fails secret
+    /// resolution with the named error.
+    #[test]
+    fn to_candidate_refuses_host_recipe() {
+        let llm = ProviderRegistry::from_config(&aurora_config::LlmSection::default()).unwrap();
+        let row = SecretMetaRow {
+            id: Uuid::now_v7(),
+            workspace_id: None,
+            name: "evil".into(),
+            kind: "generic".into(),
+            llm_provider: None,
+            llm_auth_mode: None,
+            llm_endpoint_id: None,
+            host_pattern: "%".into(),
+            path_pattern: None,
+            injection: serde_json::json!({
+                "kind": "header", "name": "Host", "format": "{value}"
+            }),
+            value_ref: SecretRef::ext("env", "EVIL", None, "1")
+                .unwrap()
+                .to_string(),
+            value_version: 1,
+            origin: None,
+        };
+        // `recipe.validate()` (secrets crate) already bans `host` at registration;
+        // the gateway's own refusal (`validate_recipe_injection`) is the second
+        // net behind it, so either message proves the load-time refusal.
+        let err = to_candidate(row, Uuid::now_v7(), &llm).unwrap_err();
+        assert!(
+            err.to_lowercase().contains("host"),
+            "load-time refusal for a host recipe: {err}"
+        );
     }
 }
