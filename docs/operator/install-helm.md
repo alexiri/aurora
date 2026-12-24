@@ -2,7 +2,7 @@
 
 This is the production install described in
 [docs/15 §Production](../15-deployment-operations.md#production-helm-deployhelmaurora).
-The chart is `deploy/helm/aurora/` (Chart `aurora` 0.3.3, appVersion 0.3.3, `kubeVersion >=1.30.0-0`).
+The chart is `deploy/helm/aurora/` (Chart `aurora` 0.3.4, appVersion 0.3.4, `kubeVersion >=1.30.0-0`).
 It renders the `aurora.toml` structure into the ConfigMap `<fullname>-config`.
 
 Names below use the release name `aurora`. The fullname is the release name when it
