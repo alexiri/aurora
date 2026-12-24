@@ -189,14 +189,16 @@ async fn a_tty_shell_has_the_window_size_and_follows_a_resize() {
     r.frame_of("exec.opened").await;
     r.data(1, b"stty size\n");
     r.until_stdout(1, "30 100").await;
-    r.send(RunnerToSupervisor::PtyResize(PtyResize {
-        pty_id: 1,
-        cols: 90,
-        rows: 20,
-    }));
-    // The resize and the next bytes travel on different paths: ask until the new size shows.
+    // The resize and the next bytes travel on different paths: ask until the new size shows. It is
+    // sent again each time: at every prompt bash's readline reads the window size and writes the same
+    // value back, so a resize that lands between the two is undone, in any terminal.
     let mut got = String::new();
     for _ in 0..50 {
+        r.send(RunnerToSupervisor::PtyResize(PtyResize {
+            pty_id: 1,
+            cols: 90,
+            rows: 20,
+        }));
         r.data(1, b"stty size\n");
         got = r.until_stdout(1, "\n").await;
         if got.contains("20 90") {
