@@ -2914,6 +2914,41 @@ pub fn fold_usage(basis: &Value, claim: &Value, allowed: impl Fn(&str, &str) -> 
     out
 }
 
+/// (FIX-392) The most one claimed token count is stored as: far above what a turn can use within
+/// its time limit, and millions of such claims still fit the usage ledger's `bigint`.
+const CLAIMED_TOKENS_MAX: u64 = 1_000_000_000_000;
+
+/// The claim with every token count between 0 and [`CLAIMED_TOKENS_MAX`]: a sandbox's word.
+fn bounded_claim(claim: &Value) -> Value {
+    fn bound(entry: &mut Value) {
+        for key in [
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_write_tokens",
+            "reasoning_tokens",
+        ] {
+            let Some(count) = entry.get_mut(key) else {
+                continue;
+            };
+            let Value::Number(n) = count else {
+                continue;
+            };
+            // Negative, fractional and beyond-`u64` numbers come through `f64`, which saturates.
+            let whole = n
+                .as_u64()
+                .unwrap_or_else(|| n.as_f64().unwrap_or(0.0) as u64);
+            *count = whole.min(CLAIMED_TOKENS_MAX).into();
+        }
+    }
+    let mut out = claim.clone();
+    bound(&mut out);
+    if let Some(entries) = out.get_mut("by_model").and_then(Value::as_array_mut) {
+        entries.iter_mut().for_each(bound);
+    }
+    out
+}
+
 /// The usage to store at turn end (see [`fold_usage`]): the turn's basis and the effective allow-list now.
 /// A turn without a recorded basis keeps its totals and loses the breakdown it cannot verify.
 pub async fn usage_for_turn(
@@ -2922,13 +2957,13 @@ pub async fn usage_for_turn(
     turn: Uuid,
     claim: &Value,
 ) -> Result<Value, ApiError> {
+    let mut claim = bounded_claim(claim);
     let Some((org, Some(basis))) = hosted::model_basis(conn, turn).await? else {
-        let mut u = claim.clone();
-        if let Some(o) = u.as_object_mut() {
+        if let Some(o) = claim.as_object_mut() {
             o.remove("by_model");
         }
-        return Ok(u);
+        return Ok(claim);
     };
     let eff = gov::effective_for(state, org).await?;
-    Ok(fold_usage(&basis, claim, |ep, m| model_ok(&eff, ep, m)))
+    Ok(fold_usage(&basis, &claim, |ep, m| model_ok(&eff, ep, m)))
 }

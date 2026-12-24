@@ -8,10 +8,11 @@ impl From<DbError> for ApiError {
         match e {
             DbError::NotFound => ApiError::not_found("Not found."),
             DbError::UniqueViolation { .. } => ApiError::conflict("conflict", "Already exists."),
-            // The server's message can quote the refused value: log the SQLSTATE only.
-            other if other.data_exception() => {
-                tracing::error!(error = %other.refusal_kind(), "database error");
-                ApiError::internal("Internal error.").with_data_exception()
+            // The server's message can quote the refused value: log its kind only.
+            other if other.unstorable() => {
+                let kind = other.refusal_kind();
+                tracing::error!(error = %kind, "database error");
+                ApiError::internal("Internal error.").with_unstorable(kind)
             }
             other => {
                 tracing::error!(error = %other, "database error");

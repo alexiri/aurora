@@ -50,8 +50,8 @@ pub struct ApiError {
     /// everywhere.
     details: Option<Box<Value>>,
     retry_after_secs: Option<u64>,
-    /// The database refused a value (SQLSTATE class 22). Never serialized.
-    data_exception: bool,
+    /// Set when the database refused the data itself: what refused it. Never serialized.
+    unstorable: Option<Box<str>>,
 }
 
 #[derive(Serialize)]
@@ -97,7 +97,7 @@ impl ApiError {
             message: message.into(),
             details: None,
             retry_after_secs: None,
-            data_exception: false,
+            unstorable: None,
         })
     }
 
@@ -116,20 +116,21 @@ impl ApiError {
             message: message.into(),
             details: None,
             retry_after_secs: None,
-            data_exception: false,
+            unstorable: None,
         }
     }
 
-    /// Marks an error whose cause is a value the database refused: the same data fails again.
+    /// Marks an error whose cause is data the database refused: the same data fails again.
+    /// `kind` says what refused it and holds no value of the data.
     #[must_use]
-    pub fn with_data_exception(mut self) -> Self {
-        self.data_exception = true;
+    pub fn with_unstorable(mut self, kind: impl Into<Box<str>>) -> Self {
+        self.unstorable = Some(kind.into());
         self
     }
 
-    /// See [`with_data_exception`](Self::with_data_exception).
-    pub fn is_data_exception(&self) -> bool {
-        self.data_exception
+    /// See [`with_unstorable`](Self::with_unstorable).
+    pub fn unstorable(&self) -> Option<&str> {
+        self.unstorable.as_deref()
     }
 
     #[must_use]

@@ -154,12 +154,16 @@ are dropped.
 
 (FIX-392, SEC-215) **What the database cannot store.** The API removes U+0000 from every string
 of a report's body, object keys included, before reading it (`/tool-calls`, `/memory-writes` and
-`/watch-arms` too). A report whose handler still fails with a database data error (SQLSTATE class
-22) is rolled back, logged at `error` (report id, kind, sandbox; no content) and answered
-`invalid` with `detail: "unstorable"`; the other reports of the batch are applied, and the sender
-drops that one. Every other failure is a 5xx for the whole batch, sent again. A turn whose
-`turn.result` is refused gets no more progress and ends `failed` / `turn_stalled` after
-`TURN_STALL`.
+`/watch-arms` too). A report whose handler fails because of what it holds — a database data error
+(SQLSTATE class 22) or a check (23514), not-null (23502) or foreign key (23503) violation — is
+rolled back, logged at `error` (report id, kind, sandbox, SQLSTATE or constraint name; no content)
+and answered `invalid` with `detail: "unstorable"`; the other reports of the batch are applied,
+and the sender drops that one. A unique violation and every other failure stay errors for the
+whole batch. Before the database sees them, a `turn.result` with an unknown `status` is answered
+`invalid` / `unknown_status`, and a `process.state` naming an unknown `state` `invalid` /
+`unknown_state` (none of its processes is stored). A turn whose `turn.result` is refused gets no
+more progress and ends `failed` / `turn_stalled` after `TURN_STALL`. A claimed token count is
+stored as at least 0 and at most 10^12, and the usage ledger's sums stop at the `bigint` maximum.
 
 ---
 

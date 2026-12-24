@@ -71,35 +71,35 @@ pub async fn record_turn(conn: &mut PgConnection, turn: Uuid) -> Result<(), DbEr
                                       turn_seconds, input_tokens, output_tokens, cache_read_tokens,
                                       cache_write_tokens)
              SELECT org_id, workspace_id, agent_id, day, provider, endpoint_id, model, sum(turns),
-                    sum(turn_seconds), sum(input_tokens), sum(output_tokens), sum(cache_read_tokens),
-                    sum(cache_write_tokens)
+                    sum(turn_seconds), LEAST(sum(input_tokens), 9223372036854775807), LEAST(sum(output_tokens), 9223372036854775807), LEAST(sum(cache_read_tokens), 9223372036854775807),
+                    LEAST(sum(cache_write_tokens), 9223372036854775807)
              FROM r
              GROUP BY org_id, workspace_id, agent_id, day, provider, endpoint_id, model
              ON CONFLICT (workspace_id, agent_id, day, provider, endpoint_id, model) DO UPDATE SET
-                 turns = usage_daily.turns + EXCLUDED.turns,
-                 turn_seconds = usage_daily.turn_seconds + EXCLUDED.turn_seconds,
-                 input_tokens = usage_daily.input_tokens + EXCLUDED.input_tokens,
-                 output_tokens = usage_daily.output_tokens + EXCLUDED.output_tokens,
-                 cache_read_tokens = usage_daily.cache_read_tokens + EXCLUDED.cache_read_tokens,
-                 cache_write_tokens = usage_daily.cache_write_tokens + EXCLUDED.cache_write_tokens,
+                 turns = LEAST(usage_daily.turns::numeric + EXCLUDED.turns, 9223372036854775807),
+                 turn_seconds = LEAST(usage_daily.turn_seconds::numeric + EXCLUDED.turn_seconds, 9223372036854775807),
+                 input_tokens = LEAST(usage_daily.input_tokens::numeric + EXCLUDED.input_tokens, 9223372036854775807),
+                 output_tokens = LEAST(usage_daily.output_tokens::numeric + EXCLUDED.output_tokens, 9223372036854775807),
+                 cache_read_tokens = LEAST(usage_daily.cache_read_tokens::numeric + EXCLUDED.cache_read_tokens, 9223372036854775807),
+                 cache_write_tokens = LEAST(usage_daily.cache_write_tokens::numeric + EXCLUDED.cache_write_tokens, 9223372036854775807),
                  updated_at = now()
          )
          INSERT INTO usage_daily_keys (org_id, workspace_id, agent_id, day, provider, endpoint_id, model,
                                        secret_id, turns, turn_seconds, input_tokens, output_tokens,
                                        cache_read_tokens, cache_write_tokens)
          SELECT org_id, workspace_id, agent_id, day, provider, endpoint_id, model, secret_id, sum(turns),
-                sum(turn_seconds), sum(input_tokens), sum(output_tokens), sum(cache_read_tokens),
-                sum(cache_write_tokens)
+                sum(turn_seconds), LEAST(sum(input_tokens), 9223372036854775807), LEAST(sum(output_tokens), 9223372036854775807), LEAST(sum(cache_read_tokens), 9223372036854775807),
+                LEAST(sum(cache_write_tokens), 9223372036854775807)
          FROM r
          WHERE secret_id IS NOT NULL
          GROUP BY org_id, workspace_id, agent_id, day, provider, endpoint_id, model, secret_id
          ON CONFLICT (workspace_id, agent_id, day, provider, endpoint_id, model, secret_id) DO UPDATE SET
-             turns = usage_daily_keys.turns + EXCLUDED.turns,
-             turn_seconds = usage_daily_keys.turn_seconds + EXCLUDED.turn_seconds,
-             input_tokens = usage_daily_keys.input_tokens + EXCLUDED.input_tokens,
-             output_tokens = usage_daily_keys.output_tokens + EXCLUDED.output_tokens,
-             cache_read_tokens = usage_daily_keys.cache_read_tokens + EXCLUDED.cache_read_tokens,
-             cache_write_tokens = usage_daily_keys.cache_write_tokens + EXCLUDED.cache_write_tokens,
+             turns = LEAST(usage_daily_keys.turns::numeric + EXCLUDED.turns, 9223372036854775807),
+             turn_seconds = LEAST(usage_daily_keys.turn_seconds::numeric + EXCLUDED.turn_seconds, 9223372036854775807),
+             input_tokens = LEAST(usage_daily_keys.input_tokens::numeric + EXCLUDED.input_tokens, 9223372036854775807),
+             output_tokens = LEAST(usage_daily_keys.output_tokens::numeric + EXCLUDED.output_tokens, 9223372036854775807),
+             cache_read_tokens = LEAST(usage_daily_keys.cache_read_tokens::numeric + EXCLUDED.cache_read_tokens, 9223372036854775807),
+             cache_write_tokens = LEAST(usage_daily_keys.cache_write_tokens::numeric + EXCLUDED.cache_write_tokens, 9223372036854775807),
              updated_at = now()",
     )
     .bind(turn)
@@ -159,29 +159,29 @@ pub async fn record_idle(
                                       turn_seconds, input_tokens, output_tokens, cache_read_tokens,
                                       cache_write_tokens)
              SELECT org_id, workspace_id, agent_id, day, provider, endpoint_id, model, 0, 0,
-                    sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), sum(cache_write_tokens)
+                    LEAST(sum(input_tokens), 9223372036854775807), LEAST(sum(output_tokens), 9223372036854775807), LEAST(sum(cache_read_tokens), 9223372036854775807), LEAST(sum(cache_write_tokens), 9223372036854775807)
              FROM r
              GROUP BY org_id, workspace_id, agent_id, day, provider, endpoint_id, model
              ON CONFLICT (workspace_id, agent_id, day, provider, endpoint_id, model) DO UPDATE SET
-                 input_tokens = usage_daily.input_tokens + EXCLUDED.input_tokens,
-                 output_tokens = usage_daily.output_tokens + EXCLUDED.output_tokens,
-                 cache_read_tokens = usage_daily.cache_read_tokens + EXCLUDED.cache_read_tokens,
-                 cache_write_tokens = usage_daily.cache_write_tokens + EXCLUDED.cache_write_tokens,
+                 input_tokens = LEAST(usage_daily.input_tokens::numeric + EXCLUDED.input_tokens, 9223372036854775807),
+                 output_tokens = LEAST(usage_daily.output_tokens::numeric + EXCLUDED.output_tokens, 9223372036854775807),
+                 cache_read_tokens = LEAST(usage_daily.cache_read_tokens::numeric + EXCLUDED.cache_read_tokens, 9223372036854775807),
+                 cache_write_tokens = LEAST(usage_daily.cache_write_tokens::numeric + EXCLUDED.cache_write_tokens, 9223372036854775807),
                  updated_at = now()
          )
          INSERT INTO usage_daily_keys (org_id, workspace_id, agent_id, day, provider, endpoint_id, model,
                                        secret_id, input_tokens, output_tokens, cache_read_tokens,
                                        cache_write_tokens)
          SELECT org_id, workspace_id, agent_id, day, provider, endpoint_id, model, secret_id,
-                sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), sum(cache_write_tokens)
+                LEAST(sum(input_tokens), 9223372036854775807), LEAST(sum(output_tokens), 9223372036854775807), LEAST(sum(cache_read_tokens), 9223372036854775807), LEAST(sum(cache_write_tokens), 9223372036854775807)
          FROM r
          WHERE secret_id IS NOT NULL
          GROUP BY org_id, workspace_id, agent_id, day, provider, endpoint_id, model, secret_id
          ON CONFLICT (workspace_id, agent_id, day, provider, endpoint_id, model, secret_id) DO UPDATE SET
-             input_tokens = usage_daily_keys.input_tokens + EXCLUDED.input_tokens,
-             output_tokens = usage_daily_keys.output_tokens + EXCLUDED.output_tokens,
-             cache_read_tokens = usage_daily_keys.cache_read_tokens + EXCLUDED.cache_read_tokens,
-             cache_write_tokens = usage_daily_keys.cache_write_tokens + EXCLUDED.cache_write_tokens,
+             input_tokens = LEAST(usage_daily_keys.input_tokens::numeric + EXCLUDED.input_tokens, 9223372036854775807),
+             output_tokens = LEAST(usage_daily_keys.output_tokens::numeric + EXCLUDED.output_tokens, 9223372036854775807),
+             cache_read_tokens = LEAST(usage_daily_keys.cache_read_tokens::numeric + EXCLUDED.cache_read_tokens, 9223372036854775807),
+             cache_write_tokens = LEAST(usage_daily_keys.cache_write_tokens::numeric + EXCLUDED.cache_write_tokens, 9223372036854775807),
              updated_at = now()",
     )
     .bind(turn)
