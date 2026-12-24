@@ -522,6 +522,11 @@ impl Supervisor {
                         self.shutdown(grace, &mut done_rx).await;
                         break;
                     }
+                    // A turn whose result is out has ended: whoever answers that result (with the next
+                    // turn, or a `session.release`) must not find it still running.
+                    while let Ok(turn_id) = done_rx.try_recv() {
+                        self.finish_turn(turn_id);
+                    }
                     self.handle(msg, &done_tx).await;
                 }
                 Some(turn_id) = done_rx.recv() => { self.finish_turn(turn_id); }
