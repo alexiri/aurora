@@ -76,8 +76,9 @@ notes, and run `bash scripts/guards/run-all.sh` plus an image build. This is a k
 ## Known Dependabot quirks
 
 - **Web PRs drop the `overrides:` block of `web/pnpm-lock.yaml`.** `web/package.json` has
-  `pnpm.overrides` (minimatch), and Dependabot's regenerated lockfile omits it, so the `web` job dies
-  in `pnpm install --frozen-lockfile` with `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH` before any test runs.
+  `pnpm.overrides` (minimatch, and KaTeX, so that `rehype-katex` uses the version in `dependencies`),
+  and Dependabot's regenerated lockfile omits it, so the `web` job dies in
+  `pnpm install --frozen-lockfile` with `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH` before any test runs.
   Fix on the Dependabot branch: `pnpm -C web install --lockfile-only`, commit the lockfile.
 - **GitHub-side merges of several Cargo PRs can corrupt `Cargo.lock`** (textual merge of adjacent
   entries; seen with PRs #8 + #9: `toml_datetime` listed twice). After merging more than one cargo PR

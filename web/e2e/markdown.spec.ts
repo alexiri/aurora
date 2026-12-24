@@ -20,6 +20,10 @@ for (const scheme of ["light", "dark"] as const) {
         // The lazy extras (highlight, math, emoji) have applied.
         await expect(log.locator(".hljs-keyword").first()).toBeVisible({ timeout: 20_000 });
         await expect(log.locator(".katex").first()).toBeVisible({ timeout: 20_000 });
+        // The markup and the stylesheet come from the same KaTeX: an exponent is smaller than its formula (FIX-399).
+        const size = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+        const formula = await log.locator(".katex", { has: page.locator(".msupsub") }).first().evaluate(size);
+        expect(await log.locator(".katex .msupsub .mtight").first().evaluate(size)).toBeLessThan(formula * 0.8);
         await expect(log).toContainText("🎉");
         await expect(log.locator(".md-alert-note")).toBeVisible();
         await expect(log.locator(".md-alert-warning")).toBeVisible();
