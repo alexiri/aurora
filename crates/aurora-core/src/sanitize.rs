@@ -189,6 +189,29 @@ pub fn body(s: &str) -> String {
     out
 }
 
+/// How much of a text [`body_head`] reads.
+const HEAD_MAX: usize = 64 * 1024;
+
+/// [`body`] over the head of a text that is then cut to a short line.
+pub fn body_head(s: &str) -> String {
+    body_head_within(s, HEAD_MAX)
+}
+
+/// [`body`] over at most `max` bytes of `s`. A longer text is read up to the end of a word, so
+/// that the reading itself leaves no half credential behind; one with no word ending in reach is
+/// only `…`.
+pub fn body_head_within(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return body(s);
+    }
+    let head = &s[..s.floor_char_boundary(max)];
+    let words = &head[..head.rfind(char::is_whitespace).unwrap_or(0)];
+    if words.trim().is_empty() {
+        return "…".to_owned();
+    }
+    body(words)
+}
+
 /// `s` without ANSI escape sequences and without [`is_stripped`] characters (newlines, tabs and
 /// carriage returns stay).
 fn strip_ansi(s: &str) -> String {
@@ -1108,6 +1131,21 @@ pub fn markdown_as_data(s: &str, max: usize) -> String {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    /// A long text is read up to the end of a word: the URL the reading would halve is left out
+    /// whole, never shown without the `@` that marks its password.
+    #[test]
+    fn the_head_of_a_long_text_ends_at_a_word_and_is_masked() {
+        let text = format!(
+            "password=abc {} https://bob:hunter2@git.example/x",
+            "a ".repeat((HEAD_MAX - 30) / 2)
+        );
+        let head = body_head(&text);
+        assert!(head.starts_with("password=*** a a"), "{}", &head[..40]);
+        assert!(!head.contains("bob:"), "a half address is left");
+        assert_eq!(body_head(&"x".repeat(HEAD_MAX + 1)), "…");
+        assert_eq!(body_head(&format!("\n{}", "x".repeat(HEAD_MAX))), "…");
+    }
 
     #[test]
     fn reason_masks_credentials() {

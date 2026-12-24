@@ -484,13 +484,9 @@ mod tests {
         );
     }
 
-    /// Every adapter: an input and an output over the 120 characters of a summary reach `detail`
-    /// whole, and `tool.started`/`tool.finished` stay as short as before.
-    #[test]
-    fn every_adapter_sends_the_whole_input_and_output() {
+    /// One tool call with `cmd` and `out` through every adapter's real mapper.
+    fn every_adapter(cmd: &str, out: &str) -> [(&'static str, Vec<HarnessEvent>); 5] {
         use crate::adapters::{claude_code, codex, goose, opencode, pi};
-        let cmd = format!("echo {}", "a".repeat(400));
-        let out = format!("first line\n{}", "b".repeat(400));
         let (c, o) = (json!(cmd), json!(out));
         let claude = vec![
             json!({"type":"assistant","message":{"id":"m","content":[{"type":"tool_use",
@@ -531,7 +527,7 @@ mod tests {
                 .flat_map(|l| f(&l.to_string()))
                 .collect::<Vec<_>>()
         };
-        let all = [
+        [
             (
                 "claude-code",
                 run(&claude, &mut |l| claude_m.map_line(l).events),
@@ -543,7 +539,16 @@ mod tests {
                 "opencode",
                 run(&opencode, &mut |l| opencode_m.map_line(l).events),
             ),
-        ];
+        ]
+    }
+
+    /// Every adapter: an input and an output over the 120 characters of a summary reach `detail`
+    /// whole, and `tool.started`/`tool.finished` stay as short as before.
+    #[test]
+    fn every_adapter_sends_the_whole_input_and_output() {
+        let cmd = format!("echo {}", "a".repeat(400));
+        let out = format!("first line\n{}", "b".repeat(400));
+        let all = every_adapter(&cmd, &out);
         for (harness, events) in all {
             let body = |part: DetailPart| {
                 events.iter().find_map(|e| match e {
@@ -569,6 +574,55 @@ mod tests {
                 _ => true,
             });
             assert!(short, "{harness}: {events:?}");
+        }
+    }
+
+    /// (FIX-393) The one-line summary of every adapter masks a credential before it cuts, so
+    /// the 120-character cut cannot leave a part of it; other text stays byte for byte.
+    #[test]
+    fn every_adapter_masks_a_credential_before_it_cuts_the_summary() {
+        let summaries = |events: &[HarnessEvent]| -> Vec<String> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    HarnessEvent::ToolStarted { summary, .. } => Some(summary.clone()),
+                    HarnessEvent::ToolFinished { summary, .. } => summary.clone(),
+                    _ => None,
+                })
+                .collect()
+        };
+        // The cut at 120 falls inside the password, before the `@` that marks it as one.
+        let url = format!(
+            "{} https://bob:{}@git.example/x",
+            "a".repeat(85),
+            "hunter2".repeat(6)
+        );
+        for (cmd, out) in [
+            (url.as_str(), url.as_str()),
+            ("login password=abc now", "password=abc"),
+        ] {
+            for (harness, events) in every_adapter(cmd, out) {
+                let got = summaries(&events);
+                assert!(!got.is_empty(), "{harness}: {events:?}");
+                for s in got {
+                    assert!(
+                        !s.contains("hunter") && !s.contains("abc"),
+                        "{harness}: {s}"
+                    );
+                }
+            }
+        }
+        for harmless in [
+            "git show 3f2a9c1b7d4e8f0a1b2c3d4e5f60718293a4b5c6",
+            "cat /srv/app/550e8400-e29b-41d4-a716-446655440000/config.toml",
+            "echo OPS-123 claude-sonnet-4-5-20250929  two  spaces",
+            "grep -rn key src/keys.rs token_count",
+        ] {
+            for (harness, events) in every_adapter(harmless, harmless) {
+                for s in summaries(&events) {
+                    assert!(s.ends_with(harmless), "{harness}: {s}");
+                }
+            }
         }
     }
 

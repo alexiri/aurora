@@ -15,6 +15,7 @@
 //! - The stream ending without either (the process died, or refused to start) is a failed turn with
 //!   goose's last stderr lines as the message.
 
+use aurora_core::sanitize;
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
@@ -83,7 +84,10 @@ fn summary(name: &str, args: Option<&Value>) -> String {
     if let Some(c) = pick(&["command", "path", "file_path", "instructions"]) {
         return format!(
             "{name}: {}",
-            trunc(c.lines().next().unwrap_or(c), SUMMARY_MAX)
+            trunc(
+                sanitize::body_head(c).lines().next().unwrap_or(""),
+                SUMMARY_MAX
+            )
         );
     }
     format!("{name} ({} args)", obj.map_or(0, serde_json::Map::len))
@@ -216,7 +220,8 @@ impl StreamMapper {
                     out.events.push(HarnessEvent::ToolFinished {
                         call_id: call.to_owned(),
                         ok,
-                        summary: (!text.is_empty()).then(|| trunc(text.trim_end(), SUMMARY_MAX)),
+                        summary: (!text.is_empty())
+                            .then(|| trunc(sanitize::body_head(&text).trim_end(), SUMMARY_MAX)),
                     });
                 }
                 _ => {}

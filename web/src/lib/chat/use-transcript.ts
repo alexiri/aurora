@@ -100,6 +100,10 @@ export function useTranscript(conversationId: string | undefined): TranscriptHoo
             // and read the lists on screen again.
             void queries?.resetQueries({ queryKey: ["turn-detail"] });
             void queries?.resetQueries({ queryKey: ["turn-details", conversationId] });
+            // An automatic title is the first line of a message: read this conversation and the
+            // lists that name it again.
+            void queries?.invalidateQueries({ queryKey: ["conversations", conversationId, "one"] });
+            void queries?.invalidateQueries({ predicate: (q) => q.queryKey[0] === "agents" && q.queryKey[2] === "conversations" });
             // RFE-010: another view redacted an event; re-read it so the content disappears here too.
             const seq = Number(ev.payload.seq);
             if (Number.isInteger(seq) && seq > 0) {
