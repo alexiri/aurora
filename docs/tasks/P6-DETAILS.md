@@ -98,7 +98,7 @@ Calls made before this feature get no disclosure, not an empty one (D-470).
    belong to the conversation and the detail to the turn. An agent credential is refused.
 2. **Emergency readers get no stored details** (org owners with D-478 access): 403 with a sentence, and no control in
    the dashboard. Their stream carries neither `details.changed` nor `thinking.delta` (which it carries today, unshown).
-   The owner's confirmation didn't name them (Q-P6-DET-1). Test the plain predicate against
+   The owner confirmed it on 2026-12-24 (Q-P6-DET-1). Test the plain predicate against
    `can_see_conversation_id_emergency`.
 3. **No other surface.** Details appear in no channel op, tracker reply, email, push, peer report, eval, judge input,
    timeline row, tool-problem evidence, search row, `conversation_read` result, log or audit row.
@@ -286,7 +286,7 @@ passed. No new real run: no harness mapping changed.
 
 **Left for CI:** the full test and build runs.
 
-## Question for the owner (doesn't block)
+## Question for the owner (answered)
 
 - **Q-P6-DET-1:** may an organization owner with open emergency access (D-478: "reads what an owner reads") see details
-  too? Built as **no** until answered.
+  too? **No** (owner, 2026-12-24), as built.

@@ -853,7 +853,8 @@ fresh session without the secret (the agent forgets the conversation).
   version left behind, and is audited when it removes something. The dashboard offers
   no redaction of a redacted message, so this is through the API. A `followup.edited`
   event redacted by an older version no longer names its follow-up: redacting it again
-  completes nothing; redact the follow-up's `turn.queued` event.
+  completes nothing; redact the follow-up's `turn.queued` event. No upgrade cleans old
+  redactions by itself (owner, 2026-12-24).
 - **Not reached:** messages already on chat platforms or sent by email, backups, the
   harness's session (`reset_session`), what an agent wrote in its answers, memories or
   files, and the other copies listed in `17` (SEC-216).
