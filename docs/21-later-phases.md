@@ -356,7 +356,7 @@ by the owner 2026-11-15, D-318), see *S3-compatible blob store* under §Other la
   background starts before touching interactive chat, switchable live from Admin › Limits and from the
   CLI. Admin/Org/My usage views and abuse signals (report-only). **Abuse control only, not billing, plans or
   budgets (owner, D-276(b))**. Open questions Q-P6-LIM-1, 3..8, 10.
-- **Warm starts — proposed (`docs/tasks/P6-WARMPOOL.md`; owner, 2026-11-18, a pool of warm
+- **Warm starts — specified 2026-12-26 (D-608, C-1288, C-1289, SEC-217; `docs/tasks/P6-WARMPOOL.md`; owner, 2026-11-18, a pool of warm
   sandboxes).** A pool of generic pre-started sandboxes does not fit: the home volume, the boot
   identity, the size and the runtime class are fixed when a sandbox is created. Proposed instead: measure
   start time per phase (metric, Admin › Runners); start the agent's sandbox on the first keystroke in its

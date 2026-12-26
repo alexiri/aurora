@@ -1,7 +1,8 @@
-# P6-WARMPOOL: Warm starts — the sandbox is ready when the person sends — **proposal, spec batch (Opus) later — phase 6**
+# P6-WARMPOOL: Warm starts — the sandbox is ready when the person sends — **specified 2026-12-26 — phase 6**
 
-> **Status: proposal (2026-11-18).** No C-, SEC- or migration numbers are taken (the spec batch takes
-> them from PROGRESS's next-free note).
+> **Status: specified (2026-12-26): D-608, C-1288, C-1289, SEC-217, migrations `…322`, `…323`.** Briefs: `P6-WARM-1.md`
+> (measurement), `P6-WARM-2.md` (warm-up, API), `P6-WARM-3.md` (warm-up, dashboard). Where they differ from Part 1 and Part 2
+> below, the briefs and D-608 hold. Part 3 and a generic pool wait for numbers from a real deployment.
 >
 > **Owner answers, 2026-11-18 (D-379):** (Q-P6-WARM-1) warm on the **first keystroke** in the composer;
 > (Q-P6-WARM-2) **on by default**; (Q-P6-WARM-3) **not in phase 5**: Parts 1 and 2 both ship **at the
