@@ -178,3 +178,81 @@ describe("admin runners view (FIX-025, C-586)", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Start failures" })).toBeTruthy());
   });
 });
+
+describe("admin runners view: start times (C-1288)", () => {
+  const stat = (count: number, median: number | null, p95: number | null) => ({
+    count,
+    median_secs: median,
+    p95_secs: p95,
+  });
+  const times = (over: Record<string, unknown>) => ({
+    window_hours: 24,
+    starts: 0,
+    ready: 0,
+    failed: 0,
+    stopped: 0,
+    total: stat(0, null, null),
+    first_starts: stat(0, null, null),
+    later_starts: stat(0, null, null),
+    phases: [],
+    ...over,
+  });
+  const show = (body: unknown) => {
+    mockFetch({
+      "GET /v1/admin/runners": () => json(200, { items: [runner] }),
+      "GET /v1/admin/runners/r1/start-times": () => json(200, body),
+    });
+    wrap(<AdminRunnersView />);
+  };
+
+  it("says when there were no starts and offers no table", async () => {
+    show(times({}));
+    expect(await screen.findByText("No starts in the last 24 hours.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start times" })).toBeNull();
+  });
+
+  it("gives the median only with fewer than five starts", async () => {
+    show(times({ starts: 3, ready: 3, total: stat(3, 18.4, 40) }));
+    expect(await screen.findByText("Starts, last 24 hours: 3. Half were ready in 18 s.")).toBeTruthy();
+  });
+
+  it("says when no start became ready", async () => {
+    show(times({ starts: 6, failed: 6 }));
+    expect(await screen.findByText("Starts, last 24 hours: 6. None became ready.")).toBeTruthy();
+  });
+
+  it("gives both numbers and opens the table by phase, in words", async () => {
+    show(
+      times({
+        starts: 41,
+        ready: 40,
+        total: stat(40, 18, 52),
+        first_starts: stat(2, 61, 70),
+        later_starts: stat(38, 17, 30),
+        phases: [
+          { phase: "claimed", count: 40, median_secs: 0.4, p95_secs: 2 },
+          { phase: "booting", count: 40, median_secs: 7, p95_secs: 12 },
+          { phase: "something_new", count: 1, median_secs: 1, p95_secs: 1 },
+        ],
+      }),
+    );
+    expect(
+      await screen.findByText("Starts, last 24 hours: 41. Half were ready in 18 s, 95% in 52 s."),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Start times" }));
+    const table = screen.getByRole("table", { name: "Start times" });
+    const rows = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
+    expect(rows).toEqual([
+      ["Handed to a runner", "under 1 s", "2 s"],
+      ["Starting up", "7 s", "12 s"],
+      ["something_new", "1 s", "1 s"],
+      ["First starts, total", "61 s", "70 s"],
+      ["Later starts, total", "17 s", "30 s"],
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Hide start times" }));
+    expect(screen.queryByRole("table", { name: "Start times" })).toBeNull();
+  });
+});

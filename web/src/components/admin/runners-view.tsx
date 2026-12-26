@@ -15,6 +15,8 @@ import { ErrorNotice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { Select } from "@/components/ui/select";
 import { api, ApiError } from "@/lib/api/client";
+import type { components } from "@/lib/api/schema";
+import { label, START_PHASE } from "@/lib/labels";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clockTime } from "@/lib/chat/layout";
 import { TechnicalDetails } from "@/components/ui/technical-details";
@@ -176,6 +178,7 @@ export function AdminRunnersView() {
                       </Button>
                     </div>
                     {open === id ? <StartFailures runnerId={id} /> : null}
+                    <StartTimes runnerId={id} />
                   </Card>
                 </li>
               );
@@ -207,6 +210,73 @@ export function AdminRunnersView() {
         }`}
         onClose={() => setIssued(null)}
       />
+    </div>
+  );
+}
+
+type RunnerStartTimes = components["schemas"]["RunnerStartTimes"];
+
+const seconds = (s: number | null | undefined) => (s === null || s === undefined ? "–" : s < 1 ? "under 1 s" : `${Math.round(s)} s`);
+
+const phaseWords = (phase: string) => (phase in START_PHASE ? label(START_PHASE, phase) : phase);
+
+/** Fewer starts than this say nothing about a 95th percentile. */
+const ENOUGH_STARTS = 5;
+
+function startLine(t: RunnerStartTimes): string {
+  if (t.starts === 0) return `No starts in the last ${t.window_hours} hours.`;
+  const count = `Starts, last ${t.window_hours} hours: ${t.starts}.`;
+  if (t.total.count === 0) return `${count} None became ready.`;
+  const half = `Half were ready in ${seconds(t.total.median_secs)}`;
+  return t.starts < ENOUGH_STARTS ? `${count} ${half}.` : `${count} ${half}, 95% in ${seconds(t.total.p95_secs)}.`;
+}
+
+/** (C-1288) How long computers took to start on this runner: one line, and a table by phase. */
+function StartTimes({ runnerId }: { runnerId: string }) {
+  const q = useQuery({
+    queryKey: ["admin", "runners", runnerId, "start-times"],
+    queryFn: () => get<RunnerStartTimes>(`/v1/admin/runners/${runnerId}/start-times`),
+    retry: false,
+  });
+  const [open, setOpen] = useState(false);
+  if (q.isPending) return null;
+  if (q.isError) return <ErrorNotice error={q.error} className="mt-3" />;
+  const t = q.data;
+  const rows = [
+    ...t.phases.map((p) => ({ key: p.phase, name: phaseWords(p.phase), stat: p })),
+    { key: "first_starts", name: "First starts, total", stat: t.first_starts },
+    { key: "later_starts", name: "Later starts, total", stat: t.later_starts },
+  ];
+  return (
+    <div className="mt-3 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-ink-2">{startLine(t)}</p>
+        {t.total.count > 0 ? (
+          <Button variant="outline" size="sm" onClick={() => setOpen(!open)}>
+            {open ? "Hide start times" : "Start times"}
+          </Button>
+        ) : null}
+      </div>
+      {open && t.total.count > 0 ? (
+        <DataTable caption="Start times" fit>
+          <thead>
+            <tr>
+              <Th>Phase</Th>
+              <Th>Median</Th>
+              <Th>95th percentile</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <Td>{r.name}</Td>
+                <Td className="whitespace-nowrap">{seconds(r.stat.median_secs)}</Td>
+                <Td className="whitespace-nowrap">{seconds(r.stat.p95_secs)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
+      ) : null}
     </div>
   );
 }

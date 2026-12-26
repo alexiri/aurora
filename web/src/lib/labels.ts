@@ -26,6 +26,23 @@ export function label<Key extends string>(table: Record<Key, LabelEntry<never>>,
   return entry.label;
 }
 
+/**
+ * (C-1288) The phases of a computer's start that have a duration (`ready` ends the start, so it has none). The API sends
+ * a plain string; a phase that is not listed is shown as sent.
+ */
+export const START_PHASE = {
+  claimed: { label: "Handed to a runner" },
+  queued: { label: "Queued" },
+  provisioning: { label: "Preparing files" },
+  waiting_capacity: { label: "Waiting for capacity" },
+  scheduling: { label: "Finding a node" },
+  creating: { label: "Creating the computer" },
+  pending: { label: "Pending" },
+  starting: { label: "Starting" },
+  waiting_supervisor: { label: "Waiting for the computer to connect" },
+  booting: { label: "Starting up" },
+} satisfies LabelTable;
+
 /** (D-450(e), D-506) A skill library's status (`SkillLibrary.status`); "Needs attention" carries the reason on the card. */
 export const LIBRARY_STATUS = {
   active: { label: "Up to date" },

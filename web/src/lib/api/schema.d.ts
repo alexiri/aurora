@@ -1276,6 +1276,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/runners/{id}/start-times": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How long computers took to start on a runner over the last day (instance administrators). */
+        get: operations["adminRunnerStartTimes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/runners/{id}/token": {
         parameters: {
             query?: never;
@@ -18206,6 +18223,31 @@ export interface components {
         RunnerStartFailures: {
             items: components["schemas"]["RunnerStartFailure"][];
         };
+        /** @description (C-1288) How long computers took to start on one runner. */
+        RunnerStartTimes: {
+            /** Format: int64 */
+            failed: number;
+            /** @description Starts of a computer with no files yet. */
+            first_starts: components["schemas"]["StartStat"];
+            later_starts: components["schemas"]["StartStat"];
+            /** @description Of the starts that became ready, in start order. */
+            phases: components["schemas"]["StartPhaseStat"][];
+            /** Format: int64 */
+            ready: number;
+            /**
+             * Format: int64
+             * @description All starts, those still under way included.
+             */
+            starts: number;
+            /** Format: int64 */
+            stopped: number;
+            total: components["schemas"]["StartStat"];
+            /**
+             * Format: int32
+             * @description The starts counted are those claimed in this many past hours.
+             */
+            window_hours: number;
+        };
         RunnerSummary: {
             backend?: string | null;
             /** @description Declared capabilities (opaque JSON), `null` until the first registration. */
@@ -19611,6 +19653,17 @@ export interface components {
             /** @description The store the managed values move to (managed, built, not `inline` unless moving back). */
             target: string;
         };
+        /** @description (C-1288) How long one start phase lasted: until the next one seen. */
+        StartPhaseStat: {
+            /** Format: int64 */
+            count: number;
+            /** Format: double */
+            median_secs: number;
+            /** Format: double */
+            p95_secs: number;
+            /** @description The start phase, as `SandboxView.start_attempt.phase`. */
+            phase: string;
+        };
         StartRequest: {
             /** @description Client host name (sanitized; used to name the minted key). */
             hostname?: string | null;
@@ -19624,6 +19677,15 @@ export interface components {
             /** @description `ABCD-EFGH`. */
             user_code: string;
             verification_url: string;
+        };
+        /** @description (C-1288) How long the starts that became ready took; the numbers are null when `count` is 0. */
+        StartStat: {
+            /** Format: int64 */
+            count: number;
+            /** Format: double */
+            median_secs?: number | null;
+            /** Format: double */
+            p95_secs?: number | null;
         };
         /** @description One starter grant a placement save gave to agents that already existed (C-1061). */
         StarterApplied: {
@@ -26631,6 +26693,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunnerStartFailures"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminRunnerStartTimes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Runner id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerStartTimes"];
                 };
             };
             /** @description Unauthenticated: no credential, or an invalid or expired one */

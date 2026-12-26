@@ -7173,6 +7173,81 @@
         ]
       }
     },
+    "/v1/admin/runners/{id}/start-times": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "How long computers took to start on a runner over the last day (instance administrators).",
+        "operationId": "adminRunnerStartTimes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Runner id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerStartTimes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/admin/runners/{id}/token": {
       "post": {
         "tags": [
@@ -81188,6 +81263,62 @@
           }
         }
       },
+      "RunnerStartTimes": {
+        "type": "object",
+        "description": "(C-1288) How long computers took to start on one runner.",
+        "required": [
+          "window_hours",
+          "starts",
+          "ready",
+          "failed",
+          "stopped",
+          "total",
+          "first_starts",
+          "later_starts",
+          "phases"
+        ],
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "first_starts": {
+            "$ref": "#/components/schemas/StartStat",
+            "description": "Starts of a computer with no files yet."
+          },
+          "later_starts": {
+            "$ref": "#/components/schemas/StartStat"
+          },
+          "phases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StartPhaseStat"
+            },
+            "description": "Of the starts that became ready, in start order."
+          },
+          "ready": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "starts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "All starts, those still under way included."
+          },
+          "stopped": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "$ref": "#/components/schemas/StartStat"
+          },
+          "window_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The starts counted are those claimed in this many past hours."
+          }
+        }
+      },
       "RunnerSummary": {
         "type": "object",
         "required": [
@@ -85508,6 +85639,34 @@
           }
         }
       },
+      "StartPhaseStat": {
+        "type": "object",
+        "description": "(C-1288) How long one start phase lasted: until the next one seen.",
+        "required": [
+          "phase",
+          "count",
+          "median_secs",
+          "p95_secs"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "median_secs": {
+            "type": "number",
+            "format": "double"
+          },
+          "p95_secs": {
+            "type": "number",
+            "format": "double"
+          },
+          "phase": {
+            "type": "string",
+            "description": "The start phase, as `SandboxView.start_attempt.phase`."
+          }
+        }
+      },
       "StartRequest": {
         "type": "object",
         "properties": {
@@ -85549,6 +85708,33 @@
           },
           "verification_url": {
             "type": "string"
+          }
+        }
+      },
+      "StartStat": {
+        "type": "object",
+        "description": "(C-1288) How long the starts that became ready took; the numbers are null when `count` is 0.",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "median_secs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "p95_secs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
           }
         }
       },

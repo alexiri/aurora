@@ -138,6 +138,17 @@ test.describe("FIX-029 retry and start-log screens", () => {
             { id: id(21), name: "runner-a", installation_fingerprint: "abcdef0123456789", backend: "kubernetes", capabilities: null, last_registered_at: now, created_at: now, live_replicas: 1, sandboxes: 2, running_sandboxes: 1, max_sandboxes: 4, replicas: [] },
           ],
         },
+        "/v1/admin/runners/.*/start-times": {
+          window_hours: 24, starts: 41, ready: 39, failed: 1, stopped: 1,
+          total: { count: 39, median_secs: 18, p95_secs: 52 },
+          first_starts: { count: 3, median_secs: 41, p95_secs: 60 },
+          later_starts: { count: 36, median_secs: 17, p95_secs: 33 },
+          phases: [
+            { phase: "claimed", count: 39, median_secs: 0.4, p95_secs: 2 },
+            { phase: "creating", count: 39, median_secs: 9, p95_secs: 30 },
+            { phase: "waiting_supervisor", count: 39, median_secs: 4, p95_secs: 9 },
+          ],
+        },
         "/v1/admin/runners/.*/start-failures": {
           items: [
             { id: id(901), sandbox_id: id(910), agent_id: id(11), runner_id: id(21), code: "pod_failed", message: "the pod crashed before the supervisor connected", phase: "failed", events: [], elapsed_secs: 12, created_at: now },
@@ -160,6 +171,14 @@ test.describe("FIX-029 retry and start-log screens", () => {
       await expect(dlg).toBeVisible();
       expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(CANVAS[scheme]);
       await page.screenshot({ path: `${RETRY_SHOTS}/start-diagnostics-${scheme}.png`, fullPage: true });
+      // The start times line and table fit a phone without scrolling the page sideways.
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(page.getByText("Starts, last 24 hours: 41. Half were ready in 18 s, 95% in 52 s.")).toBeVisible();
+      await page.getByRole("button", { name: "Start times" }).click();
+      await expect(page.getByRole("table", { name: "Start times" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await page.screenshot({ path: `${RETRY_SHOTS}/start-times-${scheme}.png`, fullPage: true });
     });
   }
 });
