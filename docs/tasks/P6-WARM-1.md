@@ -60,3 +60,44 @@ Nothing that starts or stops a computer. No per-agent or per-organization view. 
 start failures, readiness, runners admin, route inventory, permission matrix); `… web vitest` for every test file that
 renders the runners page; clippy, tsc and eslint through `scripts/dev/heavy.sh`; `cargo fmt --all --check`;
 `bash scripts/guards/run-all.sh`; `extract-schema.py --check`.
+
+## Completion report
+
+### What changed
+- Migration `20261201000322_sandbox_starts.sql`; `aurora-db` module `repo/sandbox_starts.rs` (insert, phase, outcome,
+  prune, the 24-hour numbers). Writers: `begin_boot`, `apply_status`, `hold_channel`, `record_harness`,
+  `fail_attempt*`, `end_boot`. `fail_attempt*` now returns `GaveUp { revoked, start }`; `apply_status`, `begin_boot` and
+  `record_harness` also return the start they ended.
+- Metrics in `runner_plane/start_metrics.rs`, recorded after each commit; histogram buckets (0.5 s to 300 s) set in
+  `aurora-core` `install_metrics`.
+- `GET /v1/admin/runners/{id}/start-times`; OpenAPI, `schema.d.ts`, schema fixture.
+- Admin › Runners: the line, the **Start times** table, `START_PHASE` words in `labels.ts`.
+- Docs `03`, `05`, `14`, `15`, `API_CONTRACTS.md` (C-1288 as built). No constant added to `02`.
+
+### Differences from the brief
+- **Pruning** runs in the daily retention pass (`jobs.rs`), not beside `sandbox_start_failures`, which is only pruned
+  when a failure is recorded. The test ages rows and runs the pass.
+- **Phase words**: the Computer tab has none, so the runners page has its own table. `pulling` is not listed (no runner
+  sends it) and `ready` has no duration; an unknown phase shows as sent.
+- A start claimed again before it ended (lapsed lease) ends the earlier boot as `stopped`.
+- Phase numbers and both histograms cover starts that became ready, like the totals. `waiting_supervisor` is absent
+  when the supervisor connected before the `running` report was applied.
+- When no start became ready the line says "None became ready." and there is no button.
+- The `first_boot`-after-removal check is an assertion added to the existing test in `home_retention.rs`.
+  `peer_tasks.rs` passes the new argument of `reports::apply`. The pruning test, like the route test, moves row times.
+- Added beyond the brief: a 390 px step with screenshots in `e2e/stage4-routes.spec.ts`.
+
+### Checks
+- `test.sh … rust -p aurora-api` with filters `sandbox_starts runner_plane hosted:: home_retention fix_029
+  route_inventory permission_matrix jobs:: peer_tasks start_metrics readiness openapi_matches sandbox_wake
+  computer_view foundation::`: 365 run, 364 passed, 1 failed (a mistake in a new test's scenario, fixed); after the fix
+  `sandbox_starts start_metrics`: 11 passed.
+- `test.sh … rust --crates aurora-db,aurora-core`: 101 and 128 passed; the bucket test with `--all-features`: 1 passed.
+- `test.sh … web vitest` (admin-runners, labels, admin-page-merge, admin-sign-in-page, self-hosted-apps,
+  skill-libraries-ui, usage-placement): 93 passed.
+- `test.sh … web playwright e2e/stage4-routes.spec.ts --project=mocked -g "admin runners"`: 2 passed; no horizontal
+  page scroll at 390 px, light and dark.
+- `tsc --noEmit` passed; `eslint .` 0 errors (7 warnings in files not touched here).
+- `cargo clippy -p aurora-core -p aurora-db -p aurora-api --all-targets --all-features -- -D warnings`,
+  `cargo fmt --all --check`, `scripts/guards/run-all.sh`, `extract-schema.py --check`: passed on the final code.
+- Not run: `pnpm build` and the full test suites (CI).
