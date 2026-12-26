@@ -236,6 +236,8 @@ export const chatApi = {
   retry: (agent: string) => call<SandboxView>("POST", `/v1/agents/${agent}/sandbox/retry`),
   /** (P5-APIGAP-1, C-1045) Wake a sleeping computer: 202 (start requested) or 200 (already awake) with the view. */
   wake: (agent: string) => call<SandboxView>("POST", `/v1/agents/${agent}/sandbox/wake`),
+  /** (C-1289) The person is typing to the agent: 204 whether or not a start was asked for. */
+  warm: (agent: string) => call<null>("POST", `/v1/agents/${agent}/sandbox/warm`),
   /** (P5-REFINE-4, C-1060) Sleep now: 202 (stop requested) or 200 (already asleep) with the view; 409 `sandbox_busy` while work runs. */
   sleep: (agent: string) => call<SandboxView>("POST", `/v1/agents/${agent}/sandbox/sleep`),
   /** (P6-LIM-8, C-1277) Keep an idle computer's files: 200 with the view; 409 `files_removal_in_progress` once a runner holds the order. */

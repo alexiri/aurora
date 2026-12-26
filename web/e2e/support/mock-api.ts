@@ -360,6 +360,8 @@ export async function mockApi(
         restart_to_update: false, preview_in_use: true,
       });
     }
+    // (C-1289) Typing in the chat asks for the computer: always 204.
+    if (/^\/v1\/agents\/[^/]+\/sandbox\/warm$/.test(p)) return route.fulfill({ status: 204 });
     if (/^\/v1\/agents\/[^/]+\/start-failures$/.test(p)) return json({ items: [] });
     // (FIX-218, C-1145) The person's shell choice, stored on the server: bash with nothing stored until a PUT.
     if (/^\/v1\/agents\/[^/]+\/terminal\/shell$/.test(p)) {

@@ -60,6 +60,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
         "agents.default_name", "agents.default_brief", "hosted.enabled", "hosted.default_harness", "hosted.enabled_harnesses",
         "hosted.default_timezone", "hosted.idle_stop_secs", "hosted.background_cap_secs", "hosted.turn_ceiling_secs",
         "hosted.turn_stall_secs", "hosted.sandbox_ready_timeout_secs", "hosted.model_translation",
+        "hosted.warm_on_intent",
       ],
       // (FIX-375, D-596) The unused-computers setting moved to Health & runners › Computers: one home.
       agentsComputers: ["hosted.home_idle_retention_days"],
@@ -121,6 +122,22 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
     expect(screen.getByText("runner.max_sandboxes")).toBeTruthy();
     // The table is read-only: nothing in it can be edited.
     expect(within(table).queryAllByRole("textbox")).toHaveLength(0);
+  });
+
+  it("offers the warm-up switch among the hosted agents' settings when the server has the key, and only then (C-1289)", async () => {
+    const settings = [{ ...base, key: "hosted.enabled", value: true, source: "default", default: true, schema: schema("bool") }];
+    const warm = { ...base, key: "hosted.warm_on_intent", value: true, source: "default", default: true, schema: schema("bool") };
+    let served = [...settings, warm];
+    mockFetch({ "GET /v1/admin/settings/agents": () => json(200, section("agents", "Agents & sandboxes", served, { runners: [] })) });
+    const first = render(wrap("agents"));
+    // The words are the server's (C-972); the fixture's are "Words of <key>".
+    expect(await screen.findByRole("switch", { name: "Words of hosted.warm_on_intent" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Hosted agents" })).toBeTruthy();
+    first.unmount();
+    served = settings;
+    render(wrap("agents"));
+    expect(await screen.findByRole("switch", { name: "Words of hosted.enabled" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Words of hosted.warm_on_intent" })).toBeNull();
   });
 
   it("groups the three library settings as Library settings, with no row about the libraries themselves (D-506(c))", async () => {

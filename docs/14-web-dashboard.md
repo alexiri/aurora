@@ -816,7 +816,7 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     - **Details** (D-412, SEC-141): a member reads "Dani's computer / Started 23:55 · running" and nothing else; the raw phase is a
       secondary line at Expert (`computer.phase`); an **Admin only** heading holds the collapsed Technical details (image, runner, state,
       last start attempt, start log, Awake because, Processes) for instance admins. The API view itself does not carry the image or runner
-      to anyone else (C-1059); the page reads nothing from a member's view.
+      to anyone else (C-1059); the page reads nothing from a member's view. (C-1289) The reason `warm` reads "Someone is typing".
     - **Terminal** (computer-1, 2, 8, 12): the sentence above the pane is "An open terminal keeps the computer awake, so a running command
       is never cut off." After the last retry (4, or 12 while waking) the pane is hidden and a centred state says "Couldn't connect to the
       computer / Tried 4 times. The computer didn't answer." with **Try again** and, at Expert, a small **Report it** link to Details; the
@@ -1375,6 +1375,15 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       attachment as no longer pending (swept after `ATTACH_PENDING_TTL`), its
       chip is removed, a neutral `Notice` says "N attached files expired.
       Attach them again.", and the text is kept.
+    - **Warming the computer** (C-1289). For a hosted agent, a change the
+      person makes to the message (typing, paste, dictation, an emoji or format
+      button) calls `POST …/sandbox/warm`, then at most once every 60 s per
+      agent and tab while the changes go on. Opening the chat, focus, a
+      restored draft, a `?draft=` or suggested message, a reply target, text
+      that just sits there and Send ask for nothing. Nothing is shown and
+      nothing waits: no spinner, toast or retry, and a failed call (which
+      counts towards the 60 s) changes nothing. A few seconds after an answered
+      call the agent's computer status is read again.
     - **Stop and Send** are unchanged except as above: Send is enabled with text
       or at least one uploaded file (C-726) and no upload in progress.
     - **Below 768 px** (board "P5-CHAT · Phone"): the composer has two rows,
@@ -2810,6 +2819,10 @@ settings`, one page per section, grouped under **Settings** in the admin navigat
 LLM endpoints, Sign-in, Email, Secret stores (FIX-124, `/admin/secret-stores`), Agents & sandboxes,
 Approvals, Retention & storage, Skills, Directory sync, Previews, Terminal, Limits
 (`/admin/settings/<section>`, the section id with `-` for `_`).
+- **Agents & sandboxes, warm-up** (C-1289): under **Hosted agents**, the switch `hosted.warm_on_intent`, "Start the computer
+  when someone starts typing", with the help "The agent's computer is started at the first keystroke, so it is ready sooner. If
+  nothing is sent, it stops again after about two minutes." The words are the server's field registry's; the switch shows when
+  the server sends the key.
 - **Secret stores** (`/admin/secret-stores`, FIX-124; `/admin/settings/secrets` renders the same
   page): an `ItemList` of the stores — id, kind, a source `Badge` ("Built in", "Configured in
   Helm", "Dashboard"), health `StatusDot` (Healthy / Not answering / Could not start), value counts,

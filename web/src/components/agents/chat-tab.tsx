@@ -430,6 +430,7 @@ export function ChatTab({
           <ChatThread
             key={`${convId}:${openNonce}`}
             agent={agent}
+            agentKind={agentKind}
             agentId={agentId}
             wsId={wsId}
             base={base}

@@ -81,6 +81,8 @@ const REASONS: Record<string, string> = {
   preview: "Preview in use",
   // (P4-TERM, C-621) the terminal keep-awake reason.
   terminal: "Terminal in use",
+  // (C-1289) Started because a person is typing to the agent.
+  warm: "Someone is typing",
 };
 export const reasonLabel = (r: string) => REASONS[r] ?? r.replace(/_/g, " ");
 

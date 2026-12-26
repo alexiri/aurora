@@ -44,6 +44,7 @@ import { loadDraft, loadFormattingPref, saveDraft, saveFormattingPref } from "./
 import { applyEdit } from "./composer/edit";
 import { searchEmoji, type EmojiHit } from "./composer/emoji";
 import { SHORTCUTS, applyFormat, continueList, emojiQuery, inOpenFence, shortcutAction, smartPaste, type Edit, type FormatAction } from "./composer/format";
+import { useWarm } from "./composer/use-warm";
 import { ReplyBar } from "./reply-bar";
 import { ErrorBlock, QueuedRow } from "./status-rows";
 
@@ -81,6 +82,7 @@ export function Composer({
   convId,
   base,
   agentName,
+  hosted = false,
   activeTurn,
   state,
   autoFocus = false,
@@ -112,6 +114,8 @@ export function Composer({
   convId: string;
   base: string;
   agentName: string;
+  /** The agent runs on Aurora: typing then asks for its computer to be started. */
+  hosted?: boolean;
   /** Id of the turn in flight, or `null`. */
   activeTurn: string | null;
   state: TranscriptState;
@@ -119,6 +123,8 @@ export function Composer({
   autoFocus?: boolean;
 }) {
   const qc = useQueryClient();
+  // Only a change the person makes asks: not a restored or suggested draft, focus or a reply target.
+  const warm = useWarm(agentId, hosted);
   const userId = useMe().data?.user.id ?? null;
   // (chat-4) Stop is disabled and says "Stopping…" while the call is in flight and until the turn finishes.
   const [stopBusy, setStopBusy] = useState(false);
@@ -243,6 +249,8 @@ export function Composer({
     if (!ta) return;
     applyEdit(ta, e, setText);
     setCaret(ta.selectionEnd);
+    // Buttons, emoji, smart paste and list continuation all change the text here.
+    warm();
   }
   function format(action: FormatAction) {
     const ta = area.current;
@@ -499,6 +507,7 @@ export function Composer({
               setText(e.target.value);
               setCaret(e.target.selectionEnd);
               onDraftUsed?.();
+              warm();
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionEnd)}
             onKeyDown={onKeyDown}

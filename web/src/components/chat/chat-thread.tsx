@@ -52,6 +52,7 @@ export function ChatThread({
   onBack,
   onTurn,
   agent,
+  agentKind,
   initialDraft,
   onDraftUsed,
   onSeeWhatItDid,
@@ -69,6 +70,8 @@ export function ChatThread({
   base: string;
   convId: string;
   agent?: AgentIdent;
+  /** `hosted` or `byo`, from the agent the page loaded. */
+  agentKind?: string;
   /** The caller's own direct conversation, when this is it. */
   direct: Conversation | null;
   /** The listed conversation this thread shows (kind, title, archived date). */
@@ -340,6 +343,7 @@ export function ChatThread({
             convId={convId}
             base={base}
             agentName={agentName}
+            hosted={agentKind === "hosted"}
             activeTurn={active}
             state={state}
             autoFocus={empty}

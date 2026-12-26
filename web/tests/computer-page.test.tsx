@@ -182,6 +182,13 @@ describe("Details by role (D-412, SEC-141)", () => {
     expect(facts.textContent).toContain("running · waiting_supervisor");
   });
 
+  it("words a warm-up as someone typing (C-1289)", async () => {
+    serve(() => view({ keep_awake_reasons: ["warm"] }), {}, { is_instance_admin: true });
+    mount(<ComputerTab agentId={AGENT} agentName="Dani" terminal />);
+    expect(await screen.findByText("Someone is typing")).toBeInTheDocument();
+    expect(screen.queryByText("warm")).toBeNull();
+  });
+
   it("follows the poll: a computer that woke no longer reads starting", async () => {
     let now = view({ state: "starting", started_at: null, computer: computer({ word: "starting", ready: false, started_at: null }) });
     serve(() => now);

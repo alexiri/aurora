@@ -63,6 +63,21 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
+describe("warming the agent's computer (C-1289)", () => {
+  it.each([
+    ["hosted", 1],
+    ["byo", 0],
+  ])("typing to a %s agent asks %i time(s)", async (agentKind, expected) => {
+    const calls = mock();
+    // A new agent id each time: the 60 s are kept per agent for the life of the tab.
+    pane({ agentKind, agentId: `warm-${agentKind}` });
+    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "hi" } });
+    // The mock records a request after reading its body: give it that turn before counting (also for none).
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(calls.filter((c) => c.path.endsWith("/sandbox/warm"))).toHaveLength(expected);
+  });
+});
+
 describe("thread header", () => {
   it("shows the Live pill, then Reconnecting… when the stream drops", () => {
     mock();
