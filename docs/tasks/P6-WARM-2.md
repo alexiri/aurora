@@ -78,6 +78,47 @@ The terminal's wake demand is close, but copying it would break three of D-379's
 
 A clock may be moved with an `UPDATE` of rows the real path made (as `computer_view.rs` does), never to create the state.
 
+## Completion report (2026-12-26)
+
+**Built.** The warm route, setting, limits, migration `20261201000323` (columns and the budget index), the warm claim after real
+starts, keep-awake reason `warm`, unused warm-ups (stop at the grace, evicted first, give way to a real start), the view and
+start-times numbers, the runner cancelling an unfinished start on its stop, OpenAPI, `schema.d.ts` and the documents. Items 4 to
+6, 8 and 9 above are as changed by the security review.
+
+**Differences from the first brief, and why.**
+
+- `last_engaged_at` is not read: nothing writes it outside tests. Use is read from turns, session stamps and wake demands.
+  Writing the column is a separate fix.
+- Any pending removal order refuses a warm-up, an idle one included.
+- A held warm-up is kept rather than given up (the runner could not cancel a start, so a message could miss its deadline).
+- The hourly budget is counted on `sandbox_starts` at the claim, not in memory at the request.
+- No warm-up is claimed while a real start on the runner is held for room. This is an addition: without it a poll could evict
+  one warm-up and start the next.
+- `apply_status` returns `StatusApplied`, so the caller fails queued turns only when a failure was applied.
+- One existing runner test now sends its stop after the first start is running; sent before, the stop cancels that start.
+- One existing test of the start-times route expects the new `warm` field.
+
+**Limits left.** The known limits in `17` SEC-217. A runner without the cancel finishes a start before it runs the stop, so a slot
+freed by evicting a `starting` warm-up comes free only then. The preview condition of "unused" has no test of its own (terminal,
+SSH and Files have).
+
+**Seen failing first.** All 24 first tests (404, no route); the two executor cancel tests; the seven tests of the review's changed
+rules; the message-after-a-late-failure test of the first review round. Tests that passed before their code was written, or were
+written with it, were checked by breaking the guard they cover: the limits of the first round, the Files session case, the
+ordinary failure of a warm boot, no eviction with a free slot, none while a computer is stopping, and no warm-up while a real
+start is held.
+
+**Checks, on commit 4968278f** (later commits change this file only).
+
+- `scripts/dev/test.sh p6-warm-2 rust -p aurora-api` with `warm_start runner_plane sandbox_wake computer_view home_retention
+  freeze terminal settings route_inventory permission_matrix sandbox_starts preview hosted:: attachments evals_questions fix_029
+  harness_selection sandbox_env peer_tasks ssh openapi`: 639 passed, 0 failed.
+- `… rust --crates aurora-db,aurora-core,aurora-config,aurora-runner`: 118, 101, 128 and 199 passed, 0 failed.
+- clippy (`aurora-core`, `-config`, `-db`, `-api`, `-runner`, all targets and features, `-D warnings`): passed.
+- `cargo fmt --all --check`, `scripts/guards/run-all.sh`, `scripts/extract-schema.py --check`: passed.
+- Web, run before the review rounds (no web file changed since): `tsc --noEmit` passed; vitest on `admin-runners`,
+  `person-name-guard`, `account-settings`, `labels`, `timeline-words`, `admin-settings-operational`: 51 passed.
+
 ## Docs (same commit, as built)
 
 `11` (*Start*, *Keep-awake*, *Stop*), `05`, `03` (columns; `extract-schema.py --check`), `02`, `15`, `17` SEC-217 (made final),
