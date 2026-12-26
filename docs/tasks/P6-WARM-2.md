@@ -19,7 +19,9 @@ The terminal's wake demand is close, but copying it would break three of D-379's
 1. **Migration.** `sandboxes.warm_wake_at timestamptz null`, `sandboxes.warm_boot boolean not null default false`;
    `sandbox_starts.warm boolean not null default false`, `sandbox_starts.warm_unused boolean not null default false`.
 2. **Setting** `hosted.warm_on_intent` (section `agents`, boolean, default true, live), built as `hosted.model_translation` is;
-   `deploy/helm/aurora/movable-keys.txt` and `15` with it.
+   `deploy/helm/aurora/movable-keys.txt` and `15` with it. The dashboard shows the words of the field registry
+   (`crates/aurora-config/src/fields.rs`): label "Start the computer when someone starts typing", help "The agent's computer is started at
+   the first keystroke, so it is ready sooner. If nothing is sent, it stops again after about two minutes."
 3. **Constants** (`aurora-core::limits`, `02 §Limits`): `WARM_WAKE_WINDOW` 60 s, `WARM_GRACE` 120 s, `WARM_AWAKE_CAP` 600 s,
    `WARM_STARTS_PER_AGENT_HOUR` 6, `WARM_CALLS_PER_PERSON_MINUTE` 20.
 4. **`POST /v1/agents/{agent}/sandbox/warm`** (C-1289), beside `wake_sandbox`: session only, `can_use`, 404 as the sibling
