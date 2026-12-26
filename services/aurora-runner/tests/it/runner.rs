@@ -789,6 +789,9 @@ async fn executor_serializes_per_sandbox_and_forwards_socket_work() {
     );
     let (a, b, boot) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     exec.submit(start_item(a, boot));
+    // A stop queued behind its own unfinished start would cancel it; this one follows a start
+    // that is through.
+    wait_for(|| exec.running_count() == 1).await;
     exec.submit(stop_item(a, boot));
     exec.submit(start_item(a, Uuid::new_v4()));
     exec.submit(start_item(b, boot));
@@ -847,6 +850,128 @@ async fn executor_serializes_per_sandbox_and_forwards_socket_work() {
         json!({ "conversation_id": turn, "session_ref": "sess-1" })
     );
     wait_for(|| true).await;
+}
+
+/// An executor over `backend`, reporting to a server that takes every report.
+async fn executor_rig(
+    backend: &Arc<FakeBackend>,
+    max_concurrency: usize,
+) -> (MockServer, Executor, watch::Sender<bool>) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/runner/reports"))
+        .respond_with(ReportsAnswer(ReportStatus::Applied))
+        .mount(&server)
+        .await;
+    let api = Arc::new(ApiClient::new(&server.uri(), TOKEN, fast_retry()).unwrap());
+    let (tx, rx) = watch::channel(false);
+    let (sink, _task) = reporter::spawn(api, rx);
+    let exec = Executor::new(
+        backend.clone(),
+        Arc::new(StubHub::default()),
+        sink,
+        ExecutorSettings {
+            max_concurrency,
+            ..ExecutorSettings::default()
+        },
+    );
+    (server, exec, tx)
+}
+
+/// The states reported for `sandbox`, progress reports aside.
+fn states_of(reports: &[aurora_protocol::runner::Report], sandbox: Uuid) -> Vec<SandboxState> {
+    let own: Vec<_> = reports
+        .iter()
+        .filter(|r| r.sandbox_id == sandbox)
+        .cloned()
+        .collect();
+    states(&own)
+}
+
+/// A stop of the boot being started ends the start while the backend holds it for capacity: no
+/// `failed` report, only the stop's `stopped`.
+#[tokio::test]
+async fn executor_stop_cancels_a_start_held_for_capacity() {
+    let backend = Arc::new(FakeBackend::new(4));
+    backend.hold_next_start(Duration::from_secs(30));
+    let (server, exec, _tx) = executor_rig(&backend, 4).await;
+    let (a, boot) = (Uuid::new_v4(), Uuid::new_v4());
+    exec.submit(start_item(a, boot));
+    wait_reports(&server, 1).await;
+    exec.submit(stop_item(a, boot));
+    assert!(exec.drain(Duration::from_secs(5)).await, "not cancelled");
+    let reports = wait_reports(&server, 2).await;
+    assert_eq!(
+        states_of(&reports, a),
+        vec![SandboxState::Held, SandboxState::Stopped]
+    );
+    assert_eq!(exec.running_count(), 0);
+}
+
+#[tokio::test]
+async fn executor_stop_cancels_a_start_waiting_for_a_permit() {
+    let backend = Arc::new(FakeBackend::new(4));
+    backend.set_delays(Duration::from_millis(400), Duration::ZERO);
+    let (server, exec, _tx) = executor_rig(&backend, 1).await;
+    let (a, b, boot) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    exec.submit(start_item(a, boot));
+    wait_for(|| backend.log().contains(&format!("start:{a}"))).await;
+    exec.submit(start_item(b, boot));
+    exec.submit(stop_item(b, boot));
+    assert!(exec.drain(Duration::from_secs(5)).await);
+    let reports = wait_reports(&server, 2).await;
+    assert_eq!(states_of(&reports, a), vec![SandboxState::Running]);
+    assert_eq!(states_of(&reports, b), vec![SandboxState::Stopped]);
+    assert!(
+        !backend.log().contains(&format!("start:{b}")),
+        "B was started"
+    );
+}
+
+#[tokio::test]
+async fn executor_stop_of_another_boot_cancels_nothing() {
+    let backend = Arc::new(FakeBackend::new(4));
+    backend.hold_next_start(Duration::from_millis(300));
+    let (server, exec, _tx) = executor_rig(&backend, 4).await;
+    let (a, boot) = (Uuid::new_v4(), Uuid::new_v4());
+    exec.submit(start_item(a, boot));
+    exec.submit(stop_item(a, Uuid::new_v4()));
+    assert!(exec.drain(Duration::from_secs(5)).await);
+    let reports = wait_reports(&server, 3).await;
+    assert_eq!(
+        states_of(&reports, a),
+        vec![
+            SandboxState::Held,
+            SandboxState::Running,
+            SandboxState::Stopped
+        ]
+    );
+}
+
+/// Whichever wins when a stop arrives as the start succeeds, the boot ends stopped, without a
+/// container and without a failure.
+#[tokio::test]
+async fn executor_stop_as_the_start_succeeds_leaves_nothing_behind() {
+    for wait_ms in [0, 40, 50, 60] {
+        let backend = Arc::new(FakeBackend::new(4));
+        backend.set_delays(Duration::from_millis(50), Duration::ZERO);
+        let (server, exec, _tx) = executor_rig(&backend, 4).await;
+        let (a, boot) = (Uuid::new_v4(), Uuid::new_v4());
+        exec.submit(start_item(a, boot));
+        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+        exec.submit(stop_item(a, boot));
+        assert!(exec.drain(Duration::from_secs(5)).await);
+        let reports = wait_reports(&server, 1).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let got = states_of(&posted_reports(&server).await, a);
+        assert!(
+            got == [SandboxState::Stopped] || got == [SandboxState::Running, SandboxState::Stopped],
+            "{wait_ms} ms: {got:?} ({} at first)",
+            reports.len()
+        );
+        assert!(backend.inspect(a).await.unwrap().is_none(), "{wait_ms} ms");
+        assert_eq!(exec.running_count(), 0);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

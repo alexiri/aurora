@@ -14,7 +14,7 @@ use aurora_protocol::runner::{
 use aurora_protocol::supervisor::{FileIn, MAX_FILE_PART_DECODED};
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use uuid::Uuid;
 
 /// `work {kind}` span of one work item: a child of `item.trace_context` when it has a valid one,
@@ -91,6 +91,9 @@ struct Queues {
     queues: HashMap<Uuid, VecDeque<WorkItem>>,
     in_flight: HashSet<Uuid>,
     running: HashSet<Uuid>,
+    /// One signal per queued or running start, keyed by sandbox and boot: set by the stop of that
+    /// boot, so the start ends at once instead of the stop waiting behind it.
+    starts: HashMap<(Uuid, Uuid), watch::Sender<bool>>,
 }
 
 /// What the executor needs to fetch inbound attachments (set once the runner has registered).
@@ -326,6 +329,19 @@ impl Executor {
                 tracing::debug!(item_id = %item.item_id, "duplicate work item ignored");
                 return;
             }
+            match &item.body {
+                WorkItemBody::SandboxStart(_) => {
+                    q.starts
+                        .entry((sandbox, item.boot_id))
+                        .or_insert_with(|| watch::channel(false).0);
+                }
+                WorkItemBody::SandboxStop(_) => {
+                    if let Some(start) = q.starts.get(&(sandbox, item.boot_id)) {
+                        start.send_replace(true);
+                    }
+                }
+                _ => {}
+            }
             match q.queues.get_mut(&sandbox) {
                 Some(queue) => {
                     queue.push_back(item);
@@ -376,7 +392,10 @@ impl Executor {
     async fn handle(&self, item: WorkItem) {
         let (item_id, sandbox, boot) = (item.item_id, item.sandbox_id, item.boot_id);
         match item.body {
-            WorkItemBody::SandboxStart(s) => self.start(item_id, sandbox, boot, s).await,
+            WorkItemBody::SandboxStart(s) => {
+                self.start(item_id, sandbox, boot, s).await;
+                self.lock().starts.remove(&(sandbox, boot));
+            }
             WorkItemBody::SandboxStop(s) => self.stop(item_id, sandbox, boot, s).await,
             WorkItemBody::HomeDelete(d) => self.delete_home(item_id, sandbox, boot, d).await,
             // (P4-PRV-1, D-145) Resolved to the supervisor's `preview.start { port }` frame: the
@@ -474,24 +493,46 @@ impl Executor {
             };
             Some((permit, r))
         };
+        let cancel = self
+            .lock()
+            .starts
+            .get(&(sandbox, boot))
+            .map(watch::Sender::subscribe);
+        let cancelled = async {
+            match cancel {
+                // The sender lives until this start returns.
+                Some(mut c) => drop(c.wait_for(|stop| *stop).await),
+                None => std::future::pending().await,
+            }
+        };
+        // `None`: a stop for this boot arrived; its own item reports the outcome.
         let result = {
-            tokio::pin!(work);
+            tokio::pin!(work, cancelled);
             let mut beat = tokio::time::interval(self.0.settings.progress_every);
             beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tokio::select! {
-                    r = &mut work => break r.map(|(_permit, r)| r),
+                    biased;
+                    () = &mut cancelled => break None,
+                    r = &mut work => break Some(r.map(|(_permit, r)| r)),
                     () = tokio::time::sleep_until(deadline) => {
                         let (phase, detail) = hold.last();
                         let detail = if detail.is_empty() { String::new() } else { format!(": {detail}") };
-                        break Some(Err(BackendError::StartTimeout(format!(
+                        break Some(Some(Err(BackendError::StartTimeout(format!(
                             "the sandbox did not start within {} s (last phase: {phase}{detail})",
                             bound.as_secs()
-                        ))));
+                        )))));
                     }
                     _ = beat.tick() => hold.heartbeat(),
                 }
             }
+        };
+        let Some(result) = result else {
+            tracing::info!(%sandbox, %boot, "sandbox start cancelled by its stop");
+            if let Err(err) = b.discard_boot(&req).await {
+                tracing::warn!(%sandbox, %boot, error = %err, "cleanup after a cancelled start failed");
+            }
+            return;
         };
         let Some(result) = result else { return };
         match result {
