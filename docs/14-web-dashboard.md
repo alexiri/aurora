@@ -2909,7 +2909,11 @@ phase, the elapsed seconds and the pod's Warning events — so a production
 kubectl commands as the fallback in `15`/operator docs; FIX-029, D-160, C-614:
 each row names the agent and clicking it opens a **Start diagnostics** drawer
 with that agent's failure history (the C-614 route), so an admin can tell
-"this agent keeps failing" from "the runner is failing everyone"), **Self-hosted apps** (`/admin/instances`, D-74, FIX-132: every registration, instance-wide and per-organization, with an Organization column and filter; **Make instance-wide** on an organization's registration, with a confirmation, audited `app_instance.promote`; the registration error offers the same action when an organization already registered the host, and links an instance admin to Host claims for a static claim; phase 5, FIX-145: the same Path field and `base_url` display as the org page), **OAuth clients** (instance-level).
+"this agent keeps failing" from "the runner is failing everyone"; phase 6, P6-WARM-1, C-1288: each runner's card
+also has one line, "Starts, last 24 hours: 41. Half were ready in 18 s, 95% in 52 s." (the median only with fewer
+than 5 starts; "None became ready." when none did; "No starts in the last 24 hours."), and, when a start became
+ready, a **Start times** button that opens a table of median and 95th percentile per start phase in words, with
+rows for first and later starts), **Self-hosted apps** (`/admin/instances`, D-74, FIX-132: every registration, instance-wide and per-organization, with an Organization column and filter; **Make instance-wide** on an organization's registration, with a confirmation, audited `app_instance.promote`; the registration error offers the same action when an organization already registered the host, and links an instance admin to Host claims for a static claim; phase 5, FIX-145: the same Path field and `base_url` display as the org page), **OAuth clients** (instance-level).
 (phase 4, P4-PRV-2) a **Previews** line when `previews.enabled`: relay replicas
 (`GET /v1/admin/relays`), the domain, share count and a "no relay seen" warning.
 (phase 5, P4-SSH-2) an **SSH** line when `features.ssh`: terminator replicas (`GET

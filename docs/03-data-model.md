@@ -1664,6 +1664,24 @@ the agent's own generation; a share change bumps `agents.home_sync_generation`.
 | elapsed_secs | int null | seconds the attempt ran before it failed |
 | index | (runner_id, created_at desc); (created_at) | the admin list (`C-586`); pruning |
 
+### `sandbox_starts` (how long each boot of a computer took; phase 6, P6-WARM-1, D-608, C-1288)
+| Column | Type | Notes |
+|---|---|---|
+| boot_id | uuid pk | |
+| runner_id | uuid not null FK→runners (cascade) | the runner that claimed the start |
+| sandbox_id | uuid not null | no FK: a deleted agent's starts still count |
+| agent_id | uuid not null | no FK |
+| backend | text not null | the runner's backend |
+| first_boot | bool not null | no home was on record before this boot |
+| claimed_at | timestamptz not null | |
+| phases | jsonb not null | phase → first time seen (RFC 3339, database clock) |
+| outcome | text null check in (`ready`,`failed`,`stopped`) | set once |
+| failure_code | text null | with `failed` |
+| finished_at | timestamptz null | with `outcome` |
+| index | (runner_id, claimed_at) | the admin numbers |
+
+Rows claimed more than 30 days ago are removed by the daily retention pass (`05`).
+
 ### `runtime_intervals` — *no FKs*
 | Column | Type | Notes |
 |---|---|---|

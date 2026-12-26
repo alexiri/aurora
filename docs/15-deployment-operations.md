@@ -838,6 +838,13 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
   latencies, holds pending, refresh/mint outcomes, due-work arm durations and
   items, sandboxes by state, turns by status, inbox/ops depth and age,
   connector replicas live, hook calls/errors/duration, snapshot hash info.
+- (phase 6, P6-WARM-1, D-608, C-1288) **Start times of computers** (api):
+  `aurora_sandbox_start_seconds{backend, first_boot}` (claim to ready),
+  `aurora_sandbox_start_phase_seconds{backend, phase}` (a phase lasts until the next one seen), both
+  histograms with buckets from 0.5 s to 300 s and only for starts that became ready, and
+  `aurora_sandbox_starts_total{backend, outcome}` (`ready`, `failed`, `stopped`). Use them to see
+  which phase a slow start spends its time in, and whether starts got slower after a change. The same
+  numbers per runner for the last 24 hours are in Admin › Runners, without Prometheus.
 - (phase 4, P4-CNT) **Counter backend.** The `aurora_counters_*` series and alerts of
   *Shared rate-limit counters* below: a `fallback` state means limits are per replica
   again (warning), `policy="closed"` refusals are an outage of the affected limiter.

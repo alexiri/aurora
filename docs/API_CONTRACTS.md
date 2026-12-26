@@ -5091,14 +5091,15 @@ not know a key refuses the package (`min_core`).
   C-1181, or with the line "[The person replied to an earlier message that is not available here. Ask about it if it
   matters.]".
 
-- C-1288 **How long computers take to start** (planned, P6-WARM-1, D-608; migration `20261201000322`). Table `sandbox_starts`,
+- C-1288 **How long computers take to start** (as built, P6-WARM-1, D-608; migration `20261201000322`). Table `sandbox_starts`,
   one row per boot, kept 30 days: `boot_id` (pk), `runner_id` (FK runners, cascade), `sandbox_id`, `agent_id` (no FKs), `backend`,
   `first_boot bool`, `claimed_at`, `phases jsonb` (phase → first time seen; phases as `sandboxes.start_phase`),
   `outcome` null | `ready` | `failed` | `stopped`, `failure_code`, `finished_at`; index `(runner_id, claimed_at)`.
   `GET /v1/admin/runners/{id}/start-times` (instance administrators; 404 unknown runner) → `{ window_hours: 24, starts, ready, failed,
   stopped, total: Stat, first_starts: Stat, later_starts: Stat, phases: [{ phase, count, median_secs, p95_secs }] }`, with
   `Stat = { count, median_secs, p95_secs }` over the starts that became ready (null numbers when `count` is 0), phases in start
-  order. A phase lasts until the next one seen. (P6-WARM-2 adds `warm: { starts, unused }`.) Metrics:
+  order (also over the ready starts). A phase lasts until the next one seen. A start claimed again before it ended ends the
+  earlier boot as `stopped`. Rows are removed by the daily retention pass. (P6-WARM-2 adds `warm: { starts, unused }`.) Metrics:
   `aurora_sandbox_start_seconds{backend, first_boot}`, `aurora_sandbox_start_phase_seconds{backend, phase}`,
   `aurora_sandbox_starts_total{backend, outcome}`.
 
