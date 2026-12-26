@@ -6,6 +6,7 @@
 //! spelled out here. No network call happens inside a claim.
 
 use crate::DbError;
+use crate::repo::sandbox_starts::{self, FinishedStart, Outcome};
 use aurora_core::limits;
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgExecutor};
@@ -545,7 +546,8 @@ pub async fn start_agent(
 }
 
 /// Stamp the per-boot fields of a freshly claimed start and mint its boot credential.
-/// Returns the ids of the previous boot credentials that were revoked.
+/// Returns the ids of the previous boot credentials that were revoked, and the previous boot's
+/// start if it had not ended (a start claimed again).
 #[allow(clippy::too_many_arguments)]
 pub async fn begin_boot(
     conn: &mut PgConnection,
@@ -558,7 +560,16 @@ pub async fn begin_boot(
     boot_hash: &[u8],
     boot_prefix: &str,
     capabilities: &[String],
-) -> Result<Vec<Uuid>, DbError> {
+) -> Result<(Vec<Uuid>, Option<FinishedStart>), DbError> {
+    let previous: Option<Uuid> =
+        sqlx::query_scalar("SELECT boot_id FROM sandboxes WHERE id = $1 FOR UPDATE")
+            .bind(sandbox)
+            .fetch_one(&mut *conn)
+            .await?;
+    let superseded = match previous {
+        Some(p) => sandbox_starts::finish(conn, p, Outcome::Stopped).await?,
+        None => None,
+    };
     sqlx::query(
         "UPDATE sandboxes SET boot_id = $2, bootstrap_token_hash = $3, bootstrap_used_at = NULL,
              channel_held_at = NULL, channel_replica_id = NULL, listening_ports = '{}', home_applied_generation = 0,
@@ -584,6 +595,7 @@ pub async fn begin_boot(
     .bind(profile)
     .execute(&mut *conn)
     .await?;
+    sandbox_starts::insert(conn, sandbox, boot_id).await?;
     let revoked = revoke_boot_credentials(conn, agent, None).await?;
     sqlx::query(
         "INSERT INTO gateway_credentials (id, kind, token_hash, display_prefix, agent_id, boot_id, capabilities)
@@ -597,7 +609,7 @@ pub async fn begin_boot(
     .bind(capabilities)
     .execute(conn)
     .await?;
-    Ok(revoked)
+    Ok((revoked, superseded))
 }
 
 /// Revoke live boot credentials of the agent (optionally only those of `boot`).
@@ -745,7 +757,7 @@ pub async fn fail_attempt_unconnected(
     boot: Uuid,
     code: &str,
     message: &str,
-) -> Result<Option<Vec<Uuid>>, DbError> {
+) -> Result<Option<GaveUp>, DbError> {
     fail_attempt_unconnected_detail(conn, sandbox, boot, code, message, message).await
 }
 
@@ -758,7 +770,7 @@ pub async fn fail_attempt_unconnected_detail(
     code: &str,
     message: &str,
     admin_message: &str,
-) -> Result<Option<Vec<Uuid>>, DbError> {
+) -> Result<Option<GaveUp>, DbError> {
     let still: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM sandboxes
          WHERE id = $1 AND boot_id = $2 AND state = 'running' AND bootstrap_used_at IS NULL
@@ -785,8 +797,7 @@ pub async fn fail_attempt_unconnected_detail(
 /// stop — the attempt ends terminally instead: the sandbox goes straight to `failed` with the
 /// backoff `apply_status` uses for a `failed` report (the boot ends, its credentials are
 /// revoked), and a `stopping` row is resolved the same way instead of wedging. Returns `None`
-/// when nothing changed, else the boot-credential ids revoked (empty unless `runner_gone`; the
-/// caller notifies the gateway).
+/// when nothing changed.
 pub async fn fail_attempt(
     conn: &mut PgConnection,
     sandbox: Uuid,
@@ -794,8 +805,17 @@ pub async fn fail_attempt(
     code: &str,
     message: &str,
     runner_gone: bool,
-) -> Result<Option<Vec<Uuid>>, DbError> {
+) -> Result<Option<GaveUp>, DbError> {
     fail_attempt_detail(conn, sandbox, boot, code, message, runner_gone, message).await
+}
+
+/// What giving up a start attempt left for the caller to do after its commit.
+#[derive(Debug)]
+pub struct GaveUp {
+    /// Boot-credential ids revoked (empty unless the runner was gone): notify the gateway.
+    pub revoked: Vec<Uuid>,
+    /// The start this ended, for the metrics.
+    pub start: Option<FinishedStart>,
 }
 
 /// [`fail_attempt`] with a separate `admin_message` for the start log and the admin
@@ -809,7 +829,7 @@ pub async fn fail_attempt_detail(
     message: &str,
     runner_gone: bool,
     admin_message: &str,
-) -> Result<Option<Vec<Uuid>>, DbError> {
+) -> Result<Option<GaveUp>, DbError> {
     let row: Option<(Uuid, i32)> = sqlx::query_as(
         "SELECT s.agent_id, s.start_failures FROM sandboxes s
            JOIN agents a ON a.id = s.agent_id JOIN workspaces w ON w.id = a.workspace_id
@@ -830,6 +850,7 @@ pub async fn fail_attempt_detail(
         return Ok(None);
     };
     let mut revoked = Vec::new();
+    let start = sandbox_starts::finish(conn, boot, Outcome::Failed(code)).await?;
     if runner_gone {
         sqlx::query(
             "UPDATE sandboxes SET state = 'failed', stop_reason = 'failure',
@@ -874,7 +895,7 @@ pub async fn fail_attempt_detail(
         &serde_json::json!([]),
     )
     .await?;
-    Ok(Some(revoked))
+    Ok(Some(GaveUp { revoked, start }))
 }
 
 fn events_json(events: &[String]) -> serde_json::Value {
@@ -1099,14 +1120,15 @@ type StatusRow = (
 );
 
 /// Apply a lifecycle `sandbox.status` report, fenced on `(sandbox, boot, owner replica)`.
-/// Returns the outcome and the boot-credential ids revoked (for gateway invalidation).
+/// Returns the outcome, the boot-credential ids revoked (for gateway invalidation) and the start
+/// this report ended (for the metrics, after the commit).
 pub async fn apply_status(
     conn: &mut PgConnection,
     sandbox: Uuid,
     boot: Uuid,
     replica: Uuid,
     u: &StatusUpdate<'_>,
-) -> Result<(Applied, Vec<Uuid>), DbError> {
+) -> Result<(Applied, Vec<Uuid>, Option<FinishedStart>), DbError> {
     let row: Option<StatusRow> = sqlx::query_as(
         "SELECT s.state, s.boot_id, s.owner_replica_id, s.agent_id, s.stop_reason,
                     s.start_failures, s.failure_code
@@ -1116,7 +1138,7 @@ pub async fn apply_status(
     .fetch_optional(&mut *conn)
     .await?;
     let Some((state, cur_boot, owner, agent, stop_reason, failures, failure_code)) = row else {
-        return Ok((Applied::Fenced, vec![]));
+        return Ok((Applied::Fenced, vec![], None));
     };
     if cur_boot != Some(boot) || owner != Some(replica) {
         // (FIX-025) A start failure of a superseded boot is still kept for operators.
@@ -1131,13 +1153,13 @@ pub async fn apply_status(
             )
             .await?;
         }
-        return Ok((Applied::Fenced, vec![]));
+        return Ok((Applied::Fenced, vec![], None));
     }
     match u.state {
         // (FIX-025, D-158) Progress of the current start: renew the lease, record the phase.
         "starting" | "held" => {
             if state != "starting" {
-                return Ok((Applied::Duplicate, vec![]));
+                return Ok((Applied::Duplicate, vec![], None));
             }
             let phase = if u.state == "held" {
                 PHASE_WAITING_CAPACITY
@@ -1164,12 +1186,13 @@ pub async fn apply_status(
             .await?;
             // (FIX-029, C-612) The phase report enters the boot's start log.
             append_start_log(conn, sandbox, "phase", Some(phase), u.message).await?;
-            Ok((Applied::Applied, vec![]))
+            sandbox_starts::mark_phase(conn, boot, phase).await?;
+            Ok((Applied::Applied, vec![], None))
         }
         "running" => match state.as_str() {
-            "running" => Ok((Applied::Duplicate, vec![])),
+            "running" => Ok((Applied::Duplicate, vec![], None)),
             "starting" => {
-                sqlx::query(
+                let phase: String = sqlx::query_scalar(
                     // (P5-REFINE-4, C-1059) Never move the phase backwards: the supervisor can
                     // connect (`booting`) and the harness report `ready` before this report is
                     // applied; `waiting_supervisor` only replaces an earlier phase.
@@ -1190,14 +1213,19 @@ pub async fn apply_status(
                          start_phase = CASE WHEN start_phase IN ('booting', 'ready')
                                             THEN start_phase ELSE $3 END,
                          start_detail = coalesce($4, start_detail), start_progress_at = now(),
-                         updated_at=now() WHERE id=$1",
+                         updated_at=now() WHERE id=$1
+                     RETURNING start_phase",
                 )
                 .bind(sandbox)
                 .bind(u.container_ref)
                 .bind(PHASE_WAITING_SUPERVISOR)
                 .bind(u.message)
-                .execute(&mut *conn)
+                .fetch_one(&mut *conn)
                 .await?;
+                // Not seen when the supervisor connected before this report was applied.
+                if phase == PHASE_WAITING_SUPERVISOR {
+                    sandbox_starts::mark_phase(conn, boot, &phase).await?;
+                }
                 record_home(conn, sandbox).await?;
                 sqlx::query(
                     "INSERT INTO runtime_intervals (id, org_id, workspace_id, agent_id, sandbox_id, boot_id, started_at)
@@ -1210,16 +1238,16 @@ pub async fn apply_status(
                 .bind(agent)
                 .execute(&mut *conn)
                 .await?;
-                Ok((Applied::Applied, vec![]))
+                Ok((Applied::Applied, vec![], None))
             }
-            _ => Ok((Applied::Fenced, vec![])),
+            _ => Ok((Applied::Fenced, vec![], None)),
         },
         "stopped" => {
             if state == "stopped" {
-                return Ok((Applied::Duplicate, vec![]));
+                return Ok((Applied::Duplicate, vec![], None));
             }
             if state == "failed" {
-                return Ok((Applied::Fenced, vec![]));
+                return Ok((Applied::Fenced, vec![], None));
             }
             // (FIX-025, D-158) A stop the API ordered because the start failed (readiness
             // deadline, supervisor never connected) ends in `failed` with the start backoff.
@@ -1236,7 +1264,7 @@ pub async fn apply_status(
             .bind(backoff_secs(failures))
             .execute(&mut *conn)
             .await?;
-            end_boot(
+            let ended = end_boot(
                 conn,
                 sandbox,
                 boot,
@@ -1245,11 +1273,11 @@ pub async fn apply_status(
             )
             .await?;
             let revoked = revoke_boot_credentials(conn, agent, Some(boot)).await?;
-            Ok((Applied::Applied, revoked))
+            Ok((Applied::Applied, revoked, ended))
         }
         "failed" => {
             if state == "failed" || state == "stopped" {
-                return Ok((Applied::Duplicate, vec![]));
+                return Ok((Applied::Duplicate, vec![], None));
             }
             // (FIX-093) The API already gave this boot up (`fail_attempt`: `stopping`, reason
             // `failure`, code recorded, failure counted once): the runner's late `failed` for the
@@ -1276,6 +1304,7 @@ pub async fn apply_status(
             .bind(late)
             .execute(&mut *conn)
             .await?;
+            let mut failed_start = None;
             // (FIX-025) A start failure keeps its events on the attempt and in the history.
             if matches!(state.as_str(), "starting" | "running")
                 && u.reason_code != Some("agent_stop_failed")
@@ -1305,13 +1334,19 @@ pub async fn apply_status(
                     u.message.or(Some(u.reason_code.unwrap_or("failed"))),
                 )
                 .await?;
+                failed_start = sandbox_starts::finish(
+                    conn,
+                    boot,
+                    Outcome::Failed(u.reason_code.unwrap_or("failed")),
+                )
+                .await?;
             }
-            end_boot(conn, sandbox, boot, "failure", "lost").await?;
+            let ended = end_boot(conn, sandbox, boot, "failure", "lost").await?;
             let revoked = revoke_boot_credentials(conn, agent, Some(boot)).await?;
-            Ok((Applied::Applied, revoked))
+            Ok((Applied::Applied, revoked, failed_start.or(ended)))
         }
         // `held` carries no lifecycle transition here.
-        _ => Ok((Applied::Applied, vec![])),
+        _ => Ok((Applied::Applied, vec![], None)),
     }
 }
 
@@ -1321,7 +1356,8 @@ async fn end_boot(
     boot: Uuid,
     reason: &str,
     process_status: &str,
-) -> Result<(), DbError> {
+) -> Result<Option<FinishedStart>, DbError> {
+    let start = sandbox_starts::finish(conn, boot, Outcome::Stopped).await?;
     sqlx::query(
         "UPDATE runtime_intervals SET ended_at = now(), end_reason = $2, updated_at = now()
          WHERE boot_id = $1 AND ended_at IS NULL",
@@ -1365,7 +1401,7 @@ async fn end_boot(
         )
         .await?;
     }
-    Ok(())
+    Ok(start)
 }
 
 /// `home.synced`: fenced on the channel holder.
@@ -1519,22 +1555,28 @@ pub async fn hold_channel(
     boot: Uuid,
     replica: Uuid,
 ) -> Result<bool, DbError> {
-    Ok(sqlx::query(
+    let phase: Option<Option<String>> = sqlx::query_scalar(
         // (FIX-025) The supervisor connected: the attempt moves on to `booting` until `ready`.
         "UPDATE sandboxes SET channel_replica_id = $4,
              channel_held_at = coalesce(channel_held_at, now()),
              start_phase = CASE WHEN start_phase = 'ready' THEN start_phase ELSE 'booting' END,
              updated_at = now()
-         WHERE id=$1 AND boot_id=$2 AND runner_id=$3 AND state IN ('starting','running')",
+         WHERE id=$1 AND boot_id=$2 AND runner_id=$3 AND state IN ('starting','running')
+         RETURNING start_phase",
     )
     .bind(sandbox)
     .bind(boot)
     .bind(runner)
     .bind(replica)
-    .execute(conn)
-    .await?
-    .rows_affected()
-        > 0)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(phase) = phase else {
+        return Ok(false);
+    };
+    if phase.as_deref() == Some("booting") {
+        sandbox_starts::mark_phase(conn, boot, "booting").await?;
+    }
+    Ok(true)
 }
 
 pub async fn release_channel(

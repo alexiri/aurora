@@ -102,3 +102,39 @@ pub struct RunnerStartFailure {
 pub struct RunnerStartFailures {
     pub items: Vec<RunnerStartFailure>,
 }
+
+/// (C-1288) How long the starts that became ready took; the numbers are null when `count` is 0.
+#[derive(Serialize, ToSchema)]
+pub struct StartStat {
+    pub count: i64,
+    pub median_secs: Option<f64>,
+    pub p95_secs: Option<f64>,
+}
+
+/// (C-1288) How long one start phase lasted: until the next one seen.
+#[derive(Serialize, ToSchema)]
+pub struct StartPhaseStat {
+    /// The start phase, as `SandboxView.start_attempt.phase`.
+    pub phase: String,
+    pub count: i64,
+    pub median_secs: f64,
+    pub p95_secs: f64,
+}
+
+/// (C-1288) How long computers took to start on one runner.
+#[derive(Serialize, ToSchema)]
+pub struct RunnerStartTimes {
+    /// The starts counted are those claimed in this many past hours.
+    pub window_hours: i32,
+    /// All starts, those still under way included.
+    pub starts: i64,
+    pub ready: i64,
+    pub failed: i64,
+    pub stopped: i64,
+    pub total: StartStat,
+    /// Starts of a computer with no files yet.
+    pub first_starts: StartStat,
+    pub later_starts: StartStat,
+    /// Of the starts that became ready, in start order.
+    pub phases: Vec<StartPhaseStat>,
+}

@@ -1515,10 +1515,18 @@ impl Duo {
                 },
             ),
         };
-        reports::apply(&self.rig.h.state, tx, w.replica, &facts, &r, &mut None)
-            .await
-            .unwrap()
-            .expect("the watch report is handled")
+        reports::apply(
+            &self.rig.h.state,
+            tx,
+            w.replica,
+            &facts,
+            &r,
+            &mut None,
+            &mut None,
+        )
+        .await
+        .unwrap()
+        .expect("the watch report is handled")
     }
 
     /// The running turn of a woken task conversation: the receiving agent's, spoken by no
@@ -1776,10 +1784,18 @@ async fn the_watch_firing_resumes_the_task_and_returns_it_to_open() {
         ),
     };
     let mut tx = d.rig.h.pool().begin().await.unwrap();
-    reports::apply(&d.rig.h.state, &mut tx, w.replica, &facts, &r, &mut None)
-        .await
-        .unwrap()
-        .expect("the watch report is handled");
+    reports::apply(
+        &d.rig.h.state,
+        &mut tx,
+        w.replica,
+        &facts,
+        &r,
+        &mut None,
+        &mut None,
+    )
+    .await
+    .unwrap()
+    .expect("the watch report is handled");
     tx.commit().await.unwrap();
     // The task is back to `open` and the task conversation got its own wake turn.
     assert_eq!(d.rig.task_status(task).await, "open");

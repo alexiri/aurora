@@ -158,6 +158,8 @@ pub struct PruneReport {
     pub emergency_access: u64,
     /// (P5-SKILLS-1, C-1175) Skill uses past `SKILL_USE_RETENTION_DAYS`.
     pub skill_uses: u64,
+    /// (C-1288) Start times of computers older than 30 days.
+    pub sandbox_starts: u64,
 }
 
 /// Run one batched delete until a batch comes back short (each statement removes at most
@@ -228,6 +230,7 @@ pub async fn run_retention_prune(pool: &PgPool) -> Result<PruneReport, aurora_db
             )
         })
         .await?,
+        sandbox_starts: drain(|| aurora_db::repo::sandbox_starts::prune(pool, b)).await?,
     })
 }
 

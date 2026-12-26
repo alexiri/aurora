@@ -9,6 +9,7 @@ use crate::domains::conversations::service::{self as conv, NewMessage};
 use aurora_core::{ApiError, limits, sanitize};
 use aurora_db::repo::conversations as convs;
 use aurora_db::repo::hosted::{self, ProcessUpsert, SandboxFacts};
+use aurora_db::repo::sandbox_starts::FinishedStart;
 use aurora_db::repo::turn_details;
 use aurora_db::repo::turns::{self, Created};
 use aurora_protocol::runner::{
@@ -80,6 +81,7 @@ pub async fn apply(
     facts: &SandboxFacts,
     r: &Report,
     details_of: &mut Option<(Uuid, Uuid)>,
+    finished: &mut Option<FinishedStart>,
 ) -> Result<Option<ReportResult>, ApiError> {
     let handled = matches!(
         r.body,
@@ -116,7 +118,7 @@ pub async fn apply(
                 "version": sr.version,
                 "capabilities": sr.harness.capabilities.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
             });
-            hosted::record_harness(tx, r.sandbox_id, r.boot_id, replica, &h).await?;
+            *finished = hosted::record_harness(tx, r.sandbox_id, r.boot_id, replica, &h).await?;
             conv::notify_work(tx).await?;
             res(r, ReportStatus::Applied, None)
         }

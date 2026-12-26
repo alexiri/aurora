@@ -8,6 +8,7 @@ use aurora_core::token::{self, TokenPrefix};
 use aurora_core::{ApiError, limits};
 use aurora_db::DbError;
 use aurora_db::bus::{Channel, Listener};
+use aurora_db::repo::sandbox_starts::FinishedStart;
 use aurora_db::repo::{credentials, home_retention, runners::RunnerRow, sandboxes};
 use aurora_protocol::runner::{
     Capacity, HomeDelete, RunnerCapabilities, SandboxStart, SandboxStop, StopReason, WorkItem,
@@ -179,6 +180,8 @@ async fn compute(
         stops.push(ev);
     }
     let mut items: Vec<WorkItem> = stops.into_iter().filter_map(stop_item).collect();
+    // (C-1288) Starts a new claim ended: their metrics are recorded after the commit.
+    let mut superseded = Vec::new();
 
     // `no_model_key` fails queued turns before any sandbox start is claimed for them.
     dispatch::sweep_no_model_key(s, &mut tx, &mut after).await?;
@@ -207,8 +210,9 @@ async fn compute(
                 .unwrap_or_default();
             let mut revoked = Vec::new();
             for c in claims {
-                let (item, r) =
+                let (item, r, ended) =
                     mint_start(s, &mut tx, runner, caps.as_ref(), &host, &ca_pem, &c).await?;
+                superseded.extend(ended);
                 revoked.extend(r);
                 items.push(item);
             }
@@ -256,6 +260,9 @@ async fn compute(
     crate::domains::evals::schedules::arm(s, &mut tx).await?;
     let judge_jobs = crate::domains::evals::engine::arm(s, &mut tx).await?;
     tx.commit().await.map_err(DbError::from)?;
+    for start in superseded {
+        super::start_metrics::record(Some(start));
+    }
     // Judge calls (P4-EVAL-3) run after the commit, outside the transaction.
     for job in judge_jobs {
         crate::domains::evals::judge::spawn(s.clone(), job);
@@ -279,7 +286,7 @@ async fn mint_start(
     host: &str,
     ca_pem: &str,
     c: &sandboxes::StartClaim,
-) -> Result<(WorkItem, Vec<Uuid>), ApiError> {
+) -> Result<(WorkItem, Vec<Uuid>, Option<FinishedStart>), ApiError> {
     let agent = sandboxes::start_agent(tx, c.sandbox_id)
         .await?
         .ok_or_else(|| ApiError::internal("sandbox agent vanished"))?;
@@ -310,7 +317,7 @@ async fn mint_start(
         "pids": resources.pids, "home_gib": home_gib,
         "app_inputs_hash": app_boot.hash,
     });
-    let revoked = sandboxes::begin_boot(
+    let (revoked, superseded) = sandboxes::begin_boot(
         tx,
         c.sandbox_id,
         c.agent_id,
@@ -374,6 +381,7 @@ async fn mint_start(
             }),
         },
         revoked,
+        superseded,
     ))
 }
 

@@ -618,6 +618,7 @@ const ROWS: &[Row] = &[
         G::Inst,
         false,
     ),
+    r("GET", "/v1/admin/runners/{id}/start-times", G::Inst, false),
     r(
         "GET",
         "/v1/admin/agents/{agent}/start-failures",

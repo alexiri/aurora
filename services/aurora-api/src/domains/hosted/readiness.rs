@@ -13,7 +13,7 @@
 
 use crate::app::AppState;
 use crate::domains::hosted::lifecycle;
-use crate::domains::runner_plane::service as plane;
+use crate::domains::runner_plane::{service as plane, start_metrics};
 use aurora_core::{ApiError, limits, sanitize};
 use aurora_db::DbError;
 use aurora_db::repo::hosted::{self, OverdueTurn};
@@ -291,7 +291,8 @@ pub async fn sweep_once(s: &AppState) -> Result<Swept, ApiError> {
         let admin = sanitize::reason(&unreachable_message(detail.as_deref()), REASON_MAX);
         let mut tx = s.pool.begin().await.map_err(DbError::from)?;
         // (FIX-071) Fenced on "supervisor still not connected" as well as on "not ready".
-        if let Some(revoked) = sandboxes::fail_attempt_unconnected_detail(
+        let mut started = None;
+        if let Some(gave_up) = sandboxes::fail_attempt_unconnected_detail(
             &mut tx,
             sandbox,
             boot,
@@ -301,12 +302,14 @@ pub async fn sweep_once(s: &AppState) -> Result<Swept, ApiError> {
         )
         .await?
         {
-            invalidate(&mut tx, revoked).await?;
+            started = gave_up.start;
+            invalidate(&mut tx, gave_up.revoked).await?;
             plane::fail_start(&mut tx, sandbox, Some("supervisor_unreachable"), Some(&msg)).await?;
             out.unreachable += 1;
             woke = true;
         }
         tx.commit().await.map_err(DbError::from)?;
+        start_metrics::record(started);
     }
 
     let ready_secs = s.ops().hosted.sandbox_ready_timeout_secs;
@@ -342,7 +345,8 @@ pub async fn sweep_once(s: &AppState) -> Result<Swept, ApiError> {
         };
         let message = sanitize::reason(&message, REASON_MAX);
         let mut tx = s.pool.begin().await.map_err(DbError::from)?;
-        if let Some(revoked) = sandboxes::fail_attempt_detail(
+        let mut started = None;
+        if let Some(gave_up) = sandboxes::fail_attempt_detail(
             &mut tx,
             st.sandbox_id,
             st.boot_id,
@@ -353,12 +357,14 @@ pub async fn sweep_once(s: &AppState) -> Result<Swept, ApiError> {
         )
         .await?
         {
-            invalidate(&mut tx, revoked).await?;
+            started = gave_up.start;
+            invalidate(&mut tx, gave_up.revoked).await?;
             plane::fail_start(&mut tx, st.sandbox_id, Some(code), Some(&message)).await?;
             out.starts_failed += 1;
             woke = true;
         }
         tx.commit().await.map_err(DbError::from)?;
+        start_metrics::record(started);
     }
 
     // 3. Turns past the readiness deadline.
@@ -403,13 +409,14 @@ pub async fn sweep_turns(
             continue;
         };
         let mut tx = s.pool.begin().await.map_err(DbError::from)?;
+        let mut started = None;
         if give_up && let (Some(sb), Some(boot)) = (t.sandbox_id, t.boot_id) {
             let verdict = match decided.get(&sb) {
                 Some(v) => *v,
                 None => {
                     let admin = admin_message(&code, &message, t.start_detail.as_deref());
                     let admin = sanitize::reason(&admin, REASON_MAX);
-                    let v = if let Some(revoked) = sandboxes::fail_attempt_detail(
+                    let v = if let Some(gave_up) = sandboxes::fail_attempt_detail(
                         &mut tx,
                         sb,
                         boot,
@@ -420,7 +427,8 @@ pub async fn sweep_turns(
                     )
                     .await?
                     {
-                        invalidate(&mut tx, revoked).await?;
+                        started = gave_up.start;
+                        invalidate(&mut tx, gave_up.revoked).await?;
                         // Every queued turn of the agent fails with the same reason
                         // (10 §Failure semantics).
                         plane::fail_start(&mut tx, sb, Some(&code), Some(&message)).await?;
@@ -447,6 +455,7 @@ pub async fn sweep_turns(
             .await?
             .is_some();
         tx.commit().await.map_err(DbError::from)?;
+        start_metrics::record(started);
         lifecycle::flush_deltas(s, t.conversation_id, t.turn_id).await;
         // `fail_start` may have ended the turn already (the give-up path above): still counted.
         if failed || give_up {

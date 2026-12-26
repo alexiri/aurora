@@ -75,6 +75,7 @@ pub mod reply_roots;
 pub mod request_log;
 pub mod retention;
 pub mod runners;
+pub mod sandbox_starts;
 pub mod sandboxes;
 pub mod schedules;
 pub mod scim;

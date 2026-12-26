@@ -1068,6 +1068,14 @@ async fn a_removal_is_recorded_atomically_and_the_agent_is_told_once_per_convers
         boot: start["boot_id"].as_str().unwrap().to_owned(),
     };
     w.boot_to_ready(&woke, start).await;
+    // The boot after a removal starts with no files again, unlike the agent's earlier second one.
+    let first_boot: bool =
+        sqlx::query_scalar("SELECT first_boot FROM sandbox_starts WHERE boot_id = $1::uuid")
+            .bind(&woke.boot)
+            .fetch_one(w.r.h.pool())
+            .await
+            .unwrap();
+    assert!(first_boot);
     let deliver = w.r.deliver().await;
     let notices = deliver["input"]["notices"].as_array().unwrap();
     let removed: Vec<&Value> = notices

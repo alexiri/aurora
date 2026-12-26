@@ -3,6 +3,7 @@
 //! conversation row (lock order: conversation, then turn); every transition is fenced.
 
 use crate::DbError;
+use crate::repo::sandbox_starts::{self, FinishedStart};
 use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -71,15 +72,16 @@ pub async fn boot_reports(
     Ok(has.unwrap_or(false))
 }
 
-/// Record the harness announced by `supervisor.ready` (fenced on boot + channel holder).
+/// Record the harness announced by `supervisor.ready` (fenced on boot + channel holder). The
+/// first one of a boot ends its start: the finished start is returned for the metrics.
 pub async fn record_harness(
     conn: &mut PgConnection,
     sandbox: Uuid,
     boot: Uuid,
     replica: Uuid,
     harness: &serde_json::Value,
-) -> Result<bool, DbError> {
-    Ok(sqlx::query(
+) -> Result<Option<FinishedStart>, DbError> {
+    let applied = sqlx::query(
         // (FIX-025) `ready` ends the start attempt; only now does the failure backoff reset.
         "UPDATE sandboxes SET resource_profile = coalesce(resource_profile, '{}'::jsonb)
                 || jsonb_build_object('harness', $4::jsonb),
@@ -90,10 +92,14 @@ pub async fn record_harness(
     .bind(boot)
     .bind(replica)
     .bind(harness)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?
     .rows_affected()
-        > 0)
+        > 0;
+    if !applied {
+        return Ok(None);
+    }
+    sandbox_starts::finish(conn, boot, sandbox_starts::Outcome::Ready).await
 }
 
 /// (FIX-025, D-158, C-582) A queued hosted turn whose sandbox is not ready after the readiness

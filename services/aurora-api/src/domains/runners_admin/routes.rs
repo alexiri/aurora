@@ -17,6 +17,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(delete_runner))
         .routes(routes!(rotate_runner_token))
         .routes(routes!(runner_start_failures))
+        .routes(routes!(runner_start_times))
         .routes(routes!(agent_start_failures))
         .routes(routes!(list_relays))
 }
@@ -91,6 +92,20 @@ async fn runner_start_failures(
     Path(id): Path<Uuid>,
 ) -> Result<Json<RunnerStartFailures>, ApiError> {
     Ok(Json(service::start_failures(&s, id).await?))
+}
+
+/// How long computers took to start on a runner over the last day (instance administrators).
+#[utoipa::path(get, path = "/admin/runners/{id}/start-times", operation_id = "adminRunnerStartTimes", tag = "admin",
+    params(("id" = Uuid, Path, description = "Runner id")),
+    responses((status = 200, body = RunnerStartTimes), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope)),
+    security(("session" = [])))]
+async fn runner_start_times(
+    _c: InstanceAdmin,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<RunnerStartTimes>, ApiError> {
+    Ok(Json(service::start_times(&s, id).await?))
 }
 
 /// (FIX-029, C-614) An agent's recent start failures with the runner named (instance admins).

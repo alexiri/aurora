@@ -1339,6 +1339,19 @@
       "runner_id",
       "sandbox_id"
     ],
+    "sandbox_starts": [
+      "agent_id",
+      "backend",
+      "boot_id",
+      "claimed_at",
+      "failure_code",
+      "finished_at",
+      "first_boot",
+      "outcome",
+      "phases",
+      "runner_id",
+      "sandbox_id"
+    ],
     "sandboxes": [
       "agent_id",
       "boot_id",
@@ -3329,6 +3342,19 @@
       "message": "text not null",
       "phase": "text null",
       "runner_id": "uuid null",
+      "sandbox_id": "uuid not null"
+    },
+    "sandbox_starts": {
+      "agent_id": "uuid not null",
+      "backend": "text not null",
+      "boot_id": "uuid not null",
+      "claimed_at": "timestamptz not null",
+      "failure_code": "text null",
+      "finished_at": "timestamptz null",
+      "first_boot": "bool not null",
+      "outcome": "text null",
+      "phases": "jsonb not null",
+      "runner_id": "uuid not null",
       "sandbox_id": "uuid not null"
     },
     "sandboxes": {

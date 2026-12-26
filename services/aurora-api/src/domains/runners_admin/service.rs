@@ -4,6 +4,7 @@ use aurora_core::token::{self, TokenPrefix};
 use aurora_core::{ApiError, limits};
 use aurora_db::repo::agents;
 use aurora_db::repo::runners::{self, RunnerRow};
+use aurora_db::repo::sandbox_starts;
 use aurora_db::{DbError, conflict_code};
 use uuid::Uuid;
 
@@ -89,6 +90,40 @@ pub async fn start_failures(s: &AppState, id: Uuid) -> Result<RunnerStartFailure
                     .unwrap_or_default(),
                 elapsed_secs: r.elapsed_secs,
                 created_at: r.created_at,
+            })
+            .collect(),
+    })
+}
+
+/// (C-1288) The runner's start times (Admin › Runners).
+pub async fn start_times(s: &AppState, id: Uuid) -> Result<RunnerStartTimes, ApiError> {
+    if runners::get(&s.pool, id).await?.is_none() {
+        return Err(ApiError::not_found("Runner not found."));
+    }
+    let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+    let t = sandbox_starts::start_times(&mut conn, id).await?;
+    let stat = |x: sandbox_starts::Stat| StartStat {
+        count: x.count,
+        median_secs: x.median_secs,
+        p95_secs: x.p95_secs,
+    };
+    Ok(RunnerStartTimes {
+        window_hours: sandbox_starts::WINDOW_HOURS,
+        starts: t.starts,
+        ready: t.ready,
+        failed: t.failed,
+        stopped: t.stopped,
+        total: stat(t.total),
+        first_starts: stat(t.first_starts),
+        later_starts: stat(t.later_starts),
+        phases: t
+            .phases
+            .into_iter()
+            .map(|p| StartPhaseStat {
+                phase: p.phase,
+                count: p.count,
+                median_secs: p.median_secs,
+                p95_secs: p.p95_secs,
             })
             .collect(),
     })

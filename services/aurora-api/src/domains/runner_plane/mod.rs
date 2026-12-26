@@ -11,6 +11,7 @@ pub(crate) mod home_delete;
 pub(crate) mod preview_streams;
 mod routes;
 pub mod service;
+pub(crate) mod start_metrics;
 pub(crate) mod work;
 
 pub use auth::RunnerCtx;

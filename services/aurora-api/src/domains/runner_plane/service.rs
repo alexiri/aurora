@@ -229,6 +229,8 @@ async fn apply(
     }
     // (C-1286) The turn whose details this report wrote: its readers are told after the commit.
     let mut details_of = None;
+    // (C-1288) The start this report ended: its metrics are recorded after the commit.
+    let mut started = None;
     let out = match &r.body {
         ReportBody::SandboxStatus(st) => {
             let upd = sandboxes::StatusUpdate {
@@ -241,8 +243,9 @@ async fn apply(
                     s.ops().hosted.sandbox_ready_timeout_secs,
                 ),
             };
-            let (a, revoked) =
+            let (a, revoked, ended) =
                 sandboxes::apply_status(&mut tx, r.sandbox_id, r.boot_id, replica, &upd).await?;
+            started = ended;
             for id in revoked {
                 credentials::notify_gateway_invalidate(&mut *tx, "credential", id).await?;
             }
@@ -351,6 +354,7 @@ async fn apply(
                         &f,
                         r,
                         &mut details_of,
+                        &mut started,
                     ),
                     span,
                 )
@@ -361,6 +365,7 @@ async fn apply(
         }
     };
     tx.commit().await.map_err(DbError::from)?;
+    super::start_metrics::record(started);
     if let Some((conversation, turn)) = details_of {
         s.conversation_bus
             .details_changed(&s.pool, conversation, turn);

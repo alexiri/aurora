@@ -10,7 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
+use metrics_exporter_prometheus::{Matcher, PrometheusBuilder, PrometheusHandle};
 use std::fmt::{self, Display};
 use std::future::Future;
 use std::net::SocketAddr;
@@ -148,10 +148,31 @@ pub fn init_telemetry(
     instance
 }
 
+/// Buckets (seconds) of the histograms that time a computer's start, which takes 1 s to 5 min.
+/// Without buckets the exporter renders a histogram as a summary.
+const START_BUCKETS: [f64; 15] = [
+    0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 240.0, 300.0,
+];
+
+/// The recorder's configuration.
+fn metrics_builder() -> Option<PrometheusBuilder> {
+    PrometheusBuilder::new()
+        .set_buckets_for_metric(
+            Matcher::Full("aurora_sandbox_start_seconds".to_owned()),
+            &START_BUCKETS,
+        )
+        .ok()?
+        .set_buckets_for_metric(
+            Matcher::Full("aurora_sandbox_start_phase_seconds".to_owned()),
+            &START_BUCKETS,
+        )
+        .ok()
+}
+
 /// Install the global Prometheus recorder and mark the service as up.
 /// Returns `None` if a recorder is already installed in this process.
 pub fn install_metrics(service: &'static str) -> Option<PrometheusHandle> {
-    let handle = PrometheusBuilder::new().install_recorder().ok()?;
+    let handle = metrics_builder()?.install_recorder().ok()?;
     metrics::gauge!("aurora_service_up", "service" => service).set(1.0);
     Some(handle)
 }
@@ -431,6 +452,24 @@ mod tests {
     use opentelemetry_sdk::trace::{InMemorySpanExporter, SpanData};
     use std::sync::Mutex;
     use tower::ServiceExt;
+
+    #[test]
+    fn the_start_time_histograms_have_buckets() {
+        let recorder = metrics_builder().unwrap().build_recorder();
+        let handle = recorder.handle();
+        metrics::with_local_recorder(&recorder, || {
+            metrics::histogram!("aurora_sandbox_start_seconds").record(42.0);
+            metrics::histogram!("aurora_sandbox_start_phase_seconds").record(250.0);
+        });
+        let text = handle.render();
+        for line in [
+            "aurora_sandbox_start_seconds_bucket{le=\"30\"} 0",
+            "aurora_sandbox_start_seconds_bucket{le=\"45\"} 1",
+            "aurora_sandbox_start_phase_seconds_bucket{le=\"300\"} 1",
+        ] {
+            assert!(text.contains(line), "{line} missing in:\n{text}");
+        }
+    }
 
     // Ratio 0.5: ids whose bytes 9..16 start below 0x80 are sampled by the rule.
     const PASS_ID: &str = "aaaaaaaaaaaaaaaaaa7fffffffffffff";
