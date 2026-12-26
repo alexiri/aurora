@@ -40,3 +40,37 @@ do not touch `web/src/components/admin/runners-view.tsx` (P6-WARM-1 owns them).
 `scripts/dev/test.sh p6-warm-3 web vitest <files>` for every file that renders the composer, the computer tab or the settings
 view; `… web playwright <the chat specs you touched> --project=mocked`; tsc and eslint through `scripts/dev/heavy.sh`;
 `bash scripts/guards/run-all.sh`. Restore `web/AGENTS.md` if a dev server changed it.
+
+## Completion report
+
+### What changed
+
+- `conversations.ts`: `chatApi.warm(agent)`.
+- `composer/use-warm.ts` (new): at most one call per agent and tab in 60 s; a failure is swallowed; 3 s after an answered
+  call the agent's sandbox query is refreshed.
+- `composer.tsx`: calls it from the text field's `onChange` and from `edit()` (format buttons, emoji, smart paste, list
+  continuation). New `hosted` prop, off unless given; `chat-tab.tsx` hands the agent's kind to `chat-thread.tsx`, which sets it.
+- `computer-tab.tsx`: the reason `warm` reads "Someone is typing" (in the Admin only fold, as the other reasons).
+- `operational-settings-views.tsx`: `hosted.warm_on_intent` under Hosted agents.
+- `14`: composer, Computer tab reason, settings switch.
+- Tests: `composer-warm.test.tsx` and `e2e/chat-warm.spec.ts` (new); cases added to `chat-v2`, `computer-page` and
+  `admin-settings-operational`; the shared Playwright mock answers the new route with 204.
+
+### Differences from the brief
+
+- **The switch's label and help are not in the web code.** The settings form takes them from the server's field registry
+  (`crates/aurora-config/src/fields.rs`), so the web side only places the key, and the switch appears when the server sends it.
+  The registry entry (the API part of this work) has to use the label and help given in point 5; that brief does not quote them.
+- The first-answer card's suggested message, put in the box by a click, does not count as typing (like `?draft=`).
+- The status is refreshed after a successful answer only, not after a 404 or another error.
+- `warm` uses the hand-written fetch wrapper, as `wake` does: the route is not in `schema.d.ts`.
+
+### Checks (on commit 7672a5ad; only this report changed after it)
+
+- vitest, 43 files (those rendering the composer, chat tab, agent page, computer tab or settings views, plus the design and
+  person-name guards): 528 passed.
+- Playwright `--project=mocked`, `chat-warm`, `chat-composer`, `chat-reply`, `chat-queued`, `chat-v2`: 103 passed. The dev
+  server logs refused connections for attachment content, which the mock does not serve through the server.
+- `tsc --noEmit`: passed. `eslint .`: 0 errors, 7 warnings, all in files not touched here.
+- `scripts/guards/run-all.sh`: all guards passed.
+- Not run: `pnpm build`; nothing was tried against a real API.
