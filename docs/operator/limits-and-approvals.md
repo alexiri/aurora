@@ -144,6 +144,10 @@ The mailer verifies the server's certificate against the public Mozilla root lis
 Verify: with `smtp_url` unset, trigger an approval from a webhook or schedule and look for the e-mail in the API log. With it set, check the mailbox of a workspace owner after about 20 seconds.
 Details: [docs/07 §E-mail when no surface is live](../07-policy-approvals.md).
 
+## Starting computers while someone types
+
+When a person starts typing to an agent whose computer is asleep, Aurora starts it, so the answer begins sooner. The cost is runner time: a warm-up that nobody sends a message to stops again about two minutes after the last keystroke (ten minutes at most). It never takes a runner's last free slot or stops another computer to make room, and each agent gets at most six such starts an hour. **Admin › Runners** shows how many there were and how many went unused. To turn it off, switch off **Start the computer when someone starts typing** in the settings for agents and computers, or set `hosted.warm_on_intent = false`.
+
 ## Streaming fan-out (events)
 
 (Phase 1, RFE-016.) Streaming text and activity lines travel over a `DeltaBus`. Scope: API only; in Helm, `config.events`.

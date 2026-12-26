@@ -423,6 +423,35 @@ Sandbox states: `unprovisioned → starting → running → stopping → stopped
  sends `ready` (harness capabilities) → API emits the full home sync → turns
  dispatch once `home_applied_generation >= desired`.
 
+### Warm on intent (phase 6, P6-WARM-2, D-608, C-1289, SEC-217)
+
+A person typing to an agent starts its computer, so it is ready when the message is sent. The
+dashboard calls `POST /v1/agents/{agent}/sandbox/warm` (session only, `can_use`, always 204).
+Nothing is done when `hosted.warm_on_intent` is off, the agent is not hosted or is frozen, the
+person is over `WARM_CALLS_PER_PERSON_MINUTE`, the computer is `failed` or has a failed start on
+record (`start_failures > 0`), or **any** removal order of its files is pending, an idle one
+included. A sent message still starts such a computer as before, and cancels an idle order.
+
+Otherwise, under the sandbox row's lock:
+
+- `stopped`, `unprovisioned`, `stopping`: `warm_wake_at = now()` and the runners are told. The
+  first ask within `WARM_WAKE_WINDOW` spends one of `WARM_STARTS_PER_AGENT_HOUR` (none left:
+  nothing); later ones only refresh the stamp.
+- `starting`, `running`: the stamp is refreshed only when the boot is an unused warm-up, or the
+  computer's idle stop is less than `WARM_GRACE` + `WARM_WAKE_WINDOW` away.
+
+A warm-up is no engagement: no turn, no audit row, no message, and no computer for an agent that
+has none. The work poll claims warm-ups after every real start, in the same transaction, and only
+while the runner keeps one slot free after them; a warm-up never evicts. A boot it claims is
+marked `warm_boot`. Such a boot is **unused** while no turn was delivered to it and none is
+waiting, no terminal, SSH, Files or preview session stamped it and no wake demand asked for it
+since its claim. An unused boot the runner holds for capacity is given up (`stopping`, `idle`): no
+failure is counted and nobody is told. A *Wake* on a warm-up makes it an ordinary computer.
+
+The runner works on one item per computer at a time, so the stop of a given-up boot runs after its
+held start ends (at most the runner's capacity wait); a message sent meanwhile starts the
+computer after that.
+
 ### Start readiness deadline (FIX-025, D-158, C-580)
 
 A failed or timed-out Kubernetes API call during a start is retried at the next poll; only the start
@@ -507,7 +536,11 @@ watch** — both only while `now − last_engaged_at < BACKGROUND_CAP`;
   (`§Web terminal`);
 - (phase 5, P5-FILES-1, D-316) **files in use**: `files_active_until > now()` (stamped by the API at
   each Files request, grace `FILES_AWAKE_GRACE` 120 s) and fewer than `FILES_AWAKE_CAP` (4 h) since
-  the first files stamp of this boot (`§Files`).
+  the first files stamp of this boot (`§Files`);
+- (phase 6, P6-WARM-2, C-1289) **someone typing** (`warm`): a keystroke less than `WARM_GRACE` ago.
+  An unused warm-up is held until `WARM_GRACE` after the later of that keystroke and its `running`
+  report, at most `WARM_AWAKE_CAP` after that report. A computer in use is held no longer than
+  `WARM_AWAKE_CAP` past its idle stop (`§Warm on intent`).
 
 (phase 5 (D-138, moved from phase 4), RFE-011b) A **parked approval is not a keep-awake reason** (`07 §Park and resume`):
 the agent was refused, its turn ends, and the pending decision lives in Postgres. The
@@ -533,6 +566,10 @@ and the dashboard's "awake because…" badge.
 demand, never an engagement) has the whole `IDLE_STOP` for the session to connect and stamp its
 keep-awake reason; before, an old engagement parked it at the first stop arm after `running`.
 Eviction's "longest idle" reads the same clock. `computer.sleeps_in_secs` counts down from it.
+(P6-WARM-2) An **unused warm-up** (`§Warm on intent`) gets no idle window: it stops as soon as its
+`warm` reason ends, is evicted before any used computer, and `sleeps_in_secs` counts to its own stop.
+*Sleep now*, a freeze and a removal of the files are not held back by typing, and a stop forgets
+the earlier keystrokes.
 - **Frozen** (phase 2, RFE-006): the agent is effectively frozen (`04 §Freeze`) →
 `stop_reason = frozen`, regardless of keep-awake reasons; the home volume is kept
 and a frozen agent is never started or reconciled away.

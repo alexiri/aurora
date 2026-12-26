@@ -1644,6 +1644,8 @@ skills and, with them, their updates; deleting an org deletes its libraries.
 | ssh_active_until | timestamptz null | `now() + SSH_AWAKE_GRACE` at each runner keep-awake stamp (`kind: "ssh"`) while an SSH channel carries bytes; keep-awake reason `ssh` (churn column) (phase 5, P4-SSH-2, migration `20261201000205`) |
 | ssh_awake_since | timestamptz null | first SSH channel byte of the current boot; the `SSH_AWAKE_CAP` clock; reset at every start claim (churn column) (phase 5, P4-SSH-2). The SSH **wake demand** reuses `terminal_wake_at` and the terminal's wake budget (shared, D-239(h)) |
 | files_awake_since | timestamptz null | first Files stamp of the current boot; the `FILES_AWAKE_CAP` clock; reset at every start claim (churn column) (phase 5, P5-FILES-1). The Files **wake demand** reuses `terminal_wake_at` and the terminal's per-agent wake budget |
+| warm_wake_at | timestamptz null | the last keystroke that counts: the warm demand for `WARM_WAKE_WINDOW` and the keep-awake reason `warm` (churn column); cleared by a stop (phase 6, P6-WARM-2, C-1289, migration `20261201000323`) |
+| warm_boot | boolean not null default false | the current boot was claimed by a warm-up; cleared by *Wake* and by a preview request (phase 6, P6-WARM-2, same migration) |
 
 `organizations.settings.previews_enabled` (jsonb key, no column): bool, default absent = off
 (`11 §Port previews`). The home-sync desired generation (`12 §Sync protocol`) already moves with
@@ -1678,6 +1680,8 @@ the agent's own generation; a share change bumps `agents.home_sync_generation`.
 | outcome | text null check in (`ready`,`failed`,`stopped`) | set once |
 | failure_code | text null | with `failed` |
 | finished_at | timestamptz null | with `outcome` |
+| warm | boolean not null default false | a warm-up claimed this boot (phase 6, P6-WARM-2, C-1289, migration `20261201000323`) |
+| warm_unused | boolean not null default false | it was stopped, evicted or given up unused (same) |
 | index | (runner_id, claimed_at) | the admin numbers |
 
 Rows claimed more than 30 days ago are removed by the daily retention pass (`05`).
@@ -2228,12 +2232,6 @@ phase-0 schema: the tables above are machine-checked against the migrations
 headings and a different header so that the extractor ignores it. A migration
 for a planned change lands with its phase; the corresponding rows move into the
 tables above in the same change (and this section shrinks).
-
-#### `sandbox_starts` and warm starts (phase 6, P6-WARM-1, P6-WARM-2, D-608)
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| sandboxes.warm_wake_at, sandboxes.warm_boot | timestamptz null; boolean not null default false | the warm demand, and whether the current boot was started by one; migration `20261201000323` | 6 (P6-WARM-2) |
-| sandbox_starts.warm, sandbox_starts.warm_unused | boolean not null default false | C-1289; same migration | 6 (P6-WARM-2) |
 
 #### `attachments` (S3 blob backend; phase 6, D-318)
 | Planned column | Type | Notes | Phase |
