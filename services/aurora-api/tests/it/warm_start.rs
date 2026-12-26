@@ -195,6 +195,8 @@ async fn pass(r: &Rig, lv: &Live, secs: i64) {
              last_active_at = last_active_at - make_interval(secs => $2),
              terminal_wake_at = terminal_wake_at - make_interval(secs => $2),
              terminal_active_until = terminal_active_until - make_interval(secs => $2),
+             ssh_active_until = ssh_active_until - make_interval(secs => $2),
+             files_active_until = files_active_until - make_interval(secs => $2),
              lifecycle_lease_until = lifecycle_lease_until - make_interval(secs => $2),
              created_at = created_at - make_interval(secs => $2)
          WHERE id = $1::uuid",
@@ -395,21 +397,48 @@ async fn typing_holds_a_used_computer_no_longer_than_the_cap_past_its_idle_stop(
 
 #[tokio::test]
 async fn a_session_makes_a_warm_boot_an_ordinary_computer() {
-    let r = rig().await;
-    let lv = asleep(&r, "warm-term").await;
-    let new = warmed(&r, &lv).await;
-    let (s, v) = r
-        .runner(
-            Some(r.rep),
-            "/v1/runner/terminal/keep-awake",
-            json!({ "sandbox_id": new.sb }),
-        )
-        .await;
-    assert_eq!(s, 200, "{v}");
-    // The session ends; the computer keeps the ordinary idle time.
-    pass(&r, &new, 700).await;
-    let items = r.work().await;
-    assert!(of_kind(&items, "sandbox.stop").is_empty(), "{items:?}");
+    // SSH on, or its stamp is ignored; the terminal on, or Files is refused.
+    let r = rig_with(|c| {
+        c.terminal.enabled = true;
+        c.ssh.enabled = true;
+        c.ssh.public_host = "ssh.example.org".into();
+        c.ssh_ca_key = Some(aurora_config::Redacted::new(format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode([0x5a; 32])
+        )));
+    })
+    .await;
+    // A terminal, an SSH channel and a Files request, each on its own computer.
+    for session in ["terminal", "ssh", "files"] {
+        let lv = asleep(&r, &format!("warm-{session}")).await;
+        let new = warmed(&r, &lv).await;
+        if session == "files" {
+            // The stamp precedes the proxying, which has no computer to reach here.
+            r.user_call(
+                Method::GET,
+                &format!("/v1/agents/{}/files", new.agent),
+                None,
+            )
+            .await;
+        } else {
+            let (s, v) = r
+                .runner(
+                    Some(r.rep),
+                    "/v1/runner/terminal/keep-awake",
+                    json!({ "sandbox_id": new.sb, "kind": session }),
+                )
+                .await;
+            assert_eq!(s, 200, "{v}");
+        }
+        // The session ends; the computer keeps the ordinary idle time.
+        pass(&r, &new, 700).await;
+        let items = r.work().await;
+        assert!(
+            of_kind(&items, "sandbox.stop").is_empty(),
+            "{session} {}: {items:?}",
+            new.sb
+        );
+    }
 }
 
 #[tokio::test]
@@ -568,6 +597,38 @@ async fn a_warm_up_held_for_capacity_is_given_up_without_a_failure() {
     let items = r.work().await;
     assert_eq!(starts(&items).len(), 1, "{items:?}");
     assert!(!row(&r, lv.agent).await.warm_boot);
+}
+
+#[tokio::test]
+async fn a_message_sent_after_a_held_warm_up_was_given_up_survives_its_late_failure() {
+    let r = rig().await;
+    let lv = asleep(&r, "warm-late").await;
+    warm(&r, lv.agent).await;
+    let items = r.work().await;
+    let (new, _) = started(starts(&items)[0], &lv);
+    assert_eq!(status(&r, &new, "held", None).await, "applied");
+    let items = r.work().await;
+    assert_eq!(of_kind(&items, "sandbox.stop").len(), 1, "{items:?}");
+    r.say(lv.conv, "go").await;
+    assert_eq!(
+        status(&r, &new, "failed", Some("wake_capacity_timeout")).await,
+        "applied"
+    );
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM turns WHERE agent_id = $1 AND status = 'queued'")
+            .bind(lv.agent)
+            .fetch_one(r.h.pool())
+            .await
+            .unwrap();
+    assert_eq!(queued, 1, "the message still waits for a computer");
+    assert_eq!(row(&r, lv.agent).await.start_failures, 0);
+    let items = r.work().await;
+    assert_eq!(starts(&items).len(), 1, "{items:?}");
+    assert!(!row(&r, lv.agent).await.warm_boot);
+    let (next, token) = started(starts(&items)[0], &lv);
+    bring_up(&r, &next, &token).await;
+    let d = r.deliver().await;
+    finish_turn(&r, &next, &d).await;
 }
 
 #[tokio::test]

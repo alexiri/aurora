@@ -1363,16 +1363,38 @@ type StatusRow = (
     bool,
 );
 
+/// What a `sandbox.status` report did.
+#[derive(Debug)]
+pub struct StatusApplied {
+    pub applied: Applied,
+    /// Boot-credential ids revoked (for gateway invalidation).
+    pub revoked: Vec<Uuid>,
+    /// The start this report ended (for the metrics, after the commit).
+    pub ended: Option<FinishedStart>,
+    /// The computer landed in `failed`. Not the same as a `failed` report: the end of a warm-up
+    /// that was given up lands as `stopped`.
+    pub failed: bool,
+}
+
+impl From<Applied> for StatusApplied {
+    fn from(applied: Applied) -> Self {
+        StatusApplied {
+            applied,
+            revoked: vec![],
+            ended: None,
+            failed: false,
+        }
+    }
+}
+
 /// Apply a lifecycle `sandbox.status` report, fenced on `(sandbox, boot, owner replica)`.
-/// Returns the outcome, the boot-credential ids revoked (for gateway invalidation) and the start
-/// this report ended (for the metrics, after the commit).
 pub async fn apply_status(
     conn: &mut PgConnection,
     sandbox: Uuid,
     boot: Uuid,
     replica: Uuid,
     u: &StatusUpdate<'_>,
-) -> Result<(Applied, Vec<Uuid>, Option<FinishedStart>), DbError> {
+) -> Result<StatusApplied, DbError> {
     let row: Option<StatusRow> = sqlx::query_as(
         "SELECT s.state, s.boot_id, s.owner_replica_id, s.agent_id, s.stop_reason,
                     s.start_failures, s.failure_code, s.warm_boot AND s.running_at IS NULL
@@ -1384,7 +1406,7 @@ pub async fn apply_status(
     let Some((state, cur_boot, owner, agent, stop_reason, failures, failure_code, unrun_warm)) =
         row
     else {
-        return Ok((Applied::Fenced, vec![], None));
+        return Ok(Applied::Fenced.into());
     };
     if cur_boot != Some(boot) || owner != Some(replica) {
         // (FIX-025) A start failure of a superseded boot is still kept for operators.
@@ -1399,7 +1421,7 @@ pub async fn apply_status(
             )
             .await?;
         }
-        return Ok((Applied::Fenced, vec![], None));
+        return Ok(Applied::Fenced.into());
     }
     // (C-1289) A warm-up given up while held: the runner's own end of that start (it times out
     // behind the stop it was ordered) is that stop, not a failure.
@@ -1412,7 +1434,7 @@ pub async fn apply_status(
         // (FIX-025, D-158) Progress of the current start: renew the lease, record the phase.
         "starting" | "held" => {
             if state != "starting" {
-                return Ok((Applied::Duplicate, vec![], None));
+                return Ok(Applied::Duplicate.into());
             }
             let phase = if u.state == "held" {
                 PHASE_WAITING_CAPACITY
@@ -1443,10 +1465,10 @@ pub async fn apply_status(
             if u.state == "held" {
                 give_up_held_warm(conn, sandbox, boot).await?;
             }
-            Ok((Applied::Applied, vec![], None))
+            Ok(Applied::Applied.into())
         }
         "running" => match state.as_str() {
-            "running" => Ok((Applied::Duplicate, vec![], None)),
+            "running" => Ok(Applied::Duplicate.into()),
             "starting" => {
                 let phase: String = sqlx::query_scalar(
                     // (P5-REFINE-4, C-1059) Never move the phase backwards: the supervisor can
@@ -1494,16 +1516,16 @@ pub async fn apply_status(
                 .bind(agent)
                 .execute(&mut *conn)
                 .await?;
-                Ok((Applied::Applied, vec![], None))
+                Ok(Applied::Applied.into())
             }
-            _ => Ok((Applied::Fenced, vec![], None)),
+            _ => Ok(Applied::Fenced.into()),
         },
         "stopped" => {
             if state == "stopped" {
-                return Ok((Applied::Duplicate, vec![], None));
+                return Ok(Applied::Duplicate.into());
             }
             if state == "failed" {
-                return Ok((Applied::Fenced, vec![], None));
+                return Ok(Applied::Fenced.into());
             }
             // (FIX-025, D-158) A stop the API ordered because the start failed (readiness
             // deadline, supervisor never connected) ends in `failed` with the start backoff.
@@ -1529,11 +1551,16 @@ pub async fn apply_status(
             )
             .await?;
             let revoked = revoke_boot_credentials(conn, agent, Some(boot)).await?;
-            Ok((Applied::Applied, revoked, ended))
+            Ok(StatusApplied {
+                applied: Applied::Applied,
+                revoked,
+                ended,
+                failed: false,
+            })
         }
         "failed" => {
             if state == "failed" || state == "stopped" {
-                return Ok((Applied::Duplicate, vec![], None));
+                return Ok(Applied::Duplicate.into());
             }
             // (FIX-093) The API already gave this boot up (`fail_attempt`: `stopping`, reason
             // `failure`, code recorded, failure counted once): the runner's late `failed` for the
@@ -1599,10 +1626,15 @@ pub async fn apply_status(
             }
             let ended = end_boot(conn, sandbox, boot, "failure", "lost").await?;
             let revoked = revoke_boot_credentials(conn, agent, Some(boot)).await?;
-            Ok((Applied::Applied, revoked, failed_start.or(ended)))
+            Ok(StatusApplied {
+                applied: Applied::Applied,
+                revoked,
+                ended: failed_start.or(ended),
+                failed: true,
+            })
         }
         // `held` carries no lifecycle transition here.
-        _ => Ok((Applied::Applied, vec![], None)),
+        _ => Ok(Applied::Applied.into()),
     }
 }
 

@@ -354,7 +354,8 @@ async fn start_times_of_a_runner_over_the_last_day() {
     assert_eq!(
         v,
         json!({"window_hours": 24, "starts": 0, "ready": 0, "failed": 0, "stopped": 0,
-               "total": empty, "first_starts": empty, "later_starts": empty, "phases": []})
+               "total": empty, "first_starts": empty, "later_starts": empty, "phases": [],
+               "warm": {"starts": 0, "unused": 0}})
     );
 
     // Two first starts (10 s and 40 s), one later start (20 s), one from two days ago, one

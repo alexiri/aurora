@@ -243,10 +243,11 @@ async fn apply(
                     s.ops().hosted.sandbox_ready_timeout_secs,
                 ),
             };
-            let (a, revoked, ended) =
+            let done =
                 sandboxes::apply_status(&mut tx, r.sandbox_id, r.boot_id, replica, &upd).await?;
-            started = ended;
-            for id in revoked {
+            let a = done.applied;
+            started = done.ended;
+            for id in done.revoked {
                 credentials::notify_gateway_invalidate(&mut *tx, "credential", id).await?;
             }
             // (C-1289) A held warm-up may have been given up: its stop is due now.
@@ -259,7 +260,7 @@ async fn apply(
                 .await
                 .map_err(|e| ApiError::internal(e.to_string()))?;
             }
-            if a == Applied::Applied && upd.state == "failed" {
+            if done.failed {
                 fail_start(&mut tx, r.sandbox_id, upd.reason_code, upd.message).await?;
             }
             if a == Applied::Applied && matches!(upd.state, "stopped" | "failed") {
