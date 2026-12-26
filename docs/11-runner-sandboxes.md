@@ -446,7 +446,9 @@ while the runner keeps one slot free after them; a warm-up never evicts. A boot 
 marked `warm_boot`. Such a boot is **unused** while no turn was delivered to it and none is
 waiting, no terminal, SSH, Files or preview session stamped it and no wake demand asked for it
 since its claim. An unused boot the runner holds for capacity is given up (`stopping`, `idle`): no
-failure is counted and nobody is told. A *Wake* on a warm-up makes it an ordinary computer.
+failure is counted and nobody is told. A `failed` report the runner sends for that start
+afterwards is taken as the stop: a message waiting by then stays queued. A *Wake* on a warm-up
+makes it an ordinary computer.
 
 The runner works on one item per computer at a time, so the stop of a given-up boot runs after its
 held start ends (at most the runner's capacity wait); a message sent meanwhile starts the
