@@ -162,10 +162,20 @@ export function groupConversations(convs: Conversation[]): ListGroups {
 /** (C-1074) The folder's line: "Morning summary · 3 runs". */
 export const folderRunsLabel = (name: string, count: number): string => `${name} · ${count} ${count === 1 ? "run" : "runs"}`;
 
-/** Every word of the query is somewhere in the text: "nightly 23 dec" finds "Nightly check · 23 Dec 06:00". */
+const DAY_IN_QUERY = /(?<!\S)(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)(?!\S)/g;
+
+/**
+ * Every word of the query is somewhere in the text: "nightly 23 dec" finds "Nightly check · 23 Dec 06:00". A day and its
+ * month are one word: "1 dec" finds neither 11 Dec nor 5 Dec 10:00.
+ */
 function matchesWords(text: string, query: string): boolean {
   const t = text.toLowerCase();
-  return query.toLowerCase().split(/\s+/).every((w) => t.includes(w));
+  const days: string[] = [];
+  const rest = query.toLowerCase().replace(DAY_IN_QUERY, (_, day: string, month: string) => {
+    days.push(`${Number(day)} ${month}`);
+    return " ";
+  });
+  return days.every((d) => new RegExp(`(?<!\\d)${d}`).test(t)) && rest.split(/\s+/).every((w) => t.includes(w));
 }
 
 /** Client-side title filter; message text is searched by the API. */

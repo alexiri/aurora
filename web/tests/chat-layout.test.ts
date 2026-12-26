@@ -182,6 +182,19 @@ describe("conversation list", () => {
     expect(conversationTitle(all[2])).toBe("Direct chat");
   });
 
+  it("takes a day and its month in the query as one date (FIX-401)", () => {
+    const all = ["Report 1 Dec 06:00", "Report 11 Dec 06:00", "Report 21 Dec 06:00", "Report 5 Dec 11:01", "Report 1 Nov 06:00", "OPS-41 disk full"].map((title, i) => conv(String(i + 1), { title }));
+    const found = (q: string) => filterConversations(all, q).map((c) => c.id);
+    expect(found("report 1 dec")).toEqual(["1"]);
+    expect(found("1 Dec report")).toEqual(["1"]);
+    expect(found("01 dec")).toEqual(["1"]);
+    expect(found("11 dec")).toEqual(["2"]);
+    expect(found("5 dec 11:01")).toEqual(["4"]);
+    // Any other number still matches a part, also while a date is being typed.
+    expect(found("ops 4")).toEqual(["6"]);
+    expect(found("1 de")).toEqual(["1", "2", "3", "4"]);
+  });
+
   it("names a person's direct chat by their name, never by their address (batch 9)", () => {
     const direct = (display_name: string) => conv("d", { kind: "direct", direct_user: { id: "u", display_name } } as Partial<Conversation>);
     expect(conversationTitle(direct("Bob Builder"))).toBe("Bob Builder");

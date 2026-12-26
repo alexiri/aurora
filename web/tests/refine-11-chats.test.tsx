@@ -274,10 +274,14 @@ describe("run threads folded under their automation (D-409, C-1074)", () => {
     const box = within(nav).getByRole("combobox");
     fireEvent.focus(box);
     fireEvent.change(box, { target: { value: "nightly 4 nov" } });
-    // Every word: 4, 14 and 24 Nov.
+    // A day and its month are one date (FIX-401): not 14 and 24 Nov.
+    expect(await within(nav).findByText("1 run matches")).toBeTruthy();
+    expect(runRows(nav)).toEqual(["4 Nov"]);
+    expect(within(nav).getByRole("option", { name: /Nightly check · 4 Nov/ })).toBeTruthy();
+    // A number on its own matches a part.
+    fireEvent.change(box, { target: { value: "nightly 4" } });
     expect(await within(nav).findByText("3 runs match")).toBeTruthy();
     expect(runRows(nav)).toEqual(["24 Nov", "14 Nov", "4 Nov"]);
-    expect(within(nav).getByRole("option", { name: /Nightly check · 24 Nov/ })).toBeTruthy();
     fireEvent.change(box, { target: { value: "" } });
     await waitFor(() => expect(runRows(nav)).toHaveLength(0));
     expect(within(nav).getByRole("button", { name: /Nightly check · 25 runs/ })).toHaveAttribute("aria-expanded", "false");
