@@ -1350,7 +1350,9 @@
       "outcome",
       "phases",
       "runner_id",
-      "sandbox_id"
+      "sandbox_id",
+      "warm",
+      "warm_unused"
     ],
     "sandboxes": [
       "agent_id",
@@ -1420,7 +1422,9 @@
       "stop_requested_at",
       "terminal_active_until",
       "terminal_awake_since",
-      "terminal_wake_at"
+      "terminal_wake_at",
+      "warm_boot",
+      "warm_wake_at"
     ],
     "schedule_runs": [
       "answer_pushed_at",
@@ -3355,7 +3359,9 @@
       "outcome": "text null",
       "phases": "jsonb not null",
       "runner_id": "uuid not null",
-      "sandbox_id": "uuid not null"
+      "sandbox_id": "uuid not null",
+      "warm": "boolean not null",
+      "warm_unused": "boolean not null"
     },
     "sandboxes": {
       "agent_id": "uuid",
@@ -3425,7 +3431,9 @@
       "stop_requested_at": "timestamptz null",
       "terminal_active_until": "timestamptz null",
       "terminal_awake_since": "timestamptz null",
-      "terminal_wake_at": "timestamptz null"
+      "terminal_wake_at": "timestamptz null",
+      "warm_boot": "boolean not null",
+      "warm_wake_at": "timestamptz null"
     },
     "schedule_runs": {
       "answer_pushed_at": "timestamptz null",
