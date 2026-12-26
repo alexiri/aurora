@@ -802,6 +802,85 @@ async fn a_real_start_held_for_room_evicts_one_warm_up_at_a_time() {
     assert!(of_kind(&poll(&r, 0, 8).await, "sandbox.stop").is_empty());
 }
 
+/// Registers (again) a replica of the rig's runner, with `ceiling` as its held-awake ceiling.
+async fn replica(r: &Rig, host: &str, ceiling: Option<u32>) -> Uuid {
+    let mut capabilities = crate::hosted::caps();
+    if let Some(ceiling) = ceiling {
+        capabilities["held_awake_ceiling"] = json!(ceiling);
+    }
+    let (s, v) = r
+        .runner(
+            None,
+            "/v1/runner/register",
+            json!({"version": "0.1", "backend": "fake", "capabilities": capabilities,
+                "advertised_host": host}),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    v["replica_id"].as_str().unwrap().parse().unwrap()
+}
+
+#[tokio::test]
+async fn a_warm_up_gives_way_to_a_start_only_another_replica_may_claim() {
+    let mut r = rig().await;
+    let first = r.rep;
+    let second = replica(&r, "runner-b", None).await;
+    r.rep = second;
+    let real = asleep(&r, "replica-real").await;
+    r.rep = first;
+    let sleeper = asleep(&r, "replica-warm").await;
+    let warm_boot = warmed(&r, &sleeper).await;
+    r.say(real.conv, "now").await;
+    // The runner is full: the replica that owns the warm-up gives it up.
+    let items = poll(&r, 1, 1).await;
+    let stops = of_kind(&items, "sandbox.stop");
+    assert_eq!(stops.len(), 1, "{items:?}");
+    assert_eq!(stops[0]["sandbox_id"], warm_boot.sb.as_str(), "{items:?}");
+}
+
+#[tokio::test]
+async fn a_low_ceiling_takes_the_unused_warm_up_still_starting_before_a_used_computer() {
+    let mut r = rig().await;
+    r.rep = replica(&r, "runner-a", Some(1)).await;
+    let sleeper = asleep(&r, "ceiling-warm").await;
+    let real = asleep(&r, "ceiling-real").await;
+    for handle in ["ceiling-used-1", "ceiling-used-2"] {
+        let used = r.boot(handle).await;
+        let d = r.deliver().await;
+        finish_turn(&r, &used, &d).await;
+    }
+    warm(&r, sleeper.agent).await;
+    let items = r.work().await;
+    let (warming, _) = started(starts(&items)[0], &sleeper);
+    r.say(real.conv, "now").await;
+    let items = poll(&r, 3, 4).await;
+    let stops = of_kind(&items, "sandbox.stop");
+    assert_eq!(stops.len(), 1, "{items:?}");
+    assert_eq!(stops[0]["boot_id"], warming.boot.as_str(), "{items:?}");
+}
+
+#[tokio::test]
+async fn dispatch_does_not_wait_for_a_sandbox_row_someone_else_holds() {
+    let r = rig().await;
+    let lv = r.boot("row-held").await;
+    let d = r.deliver().await;
+    finish_turn(&r, &lv, &d).await;
+    r.say(lv.conv, "again").await;
+    // As a restart or a status report does: the row first, the conversation after it.
+    let mut other = r.h.pool().begin().await.unwrap();
+    sqlx::query("SELECT id FROM sandboxes WHERE agent_id = $1 FOR NO KEY UPDATE")
+        .bind(lv.agent)
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let items = tokio::time::timeout(std::time::Duration::from_secs(5), r.work())
+        .await
+        .expect("the poll waited for the row");
+    assert!(of_kind(&items, "turn.deliver").is_empty(), "{items:?}");
+    other.rollback().await.unwrap();
+    r.deliver().await;
+}
+
 #[tokio::test]
 async fn nothing_is_evicted_while_a_slot_is_free() {
     let r = rig().await;

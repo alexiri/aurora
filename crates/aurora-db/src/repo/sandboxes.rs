@@ -111,12 +111,13 @@ pub(crate) fn warm_keep(idle: &str) -> String {
 
 /// Sandbox rows that must exist and may be (re)started by `$1` runner / `$2` replica for the
 /// reason `demand`; `$3` is the default harness id. Real starts and warm-ups share it.
+/// A claim always names its replica; a NULL `$2` asks about the whole runner ([`pending_start`]).
 fn start_eligible(demand: &str) -> String {
     format!(
         "a.kind = 'hosted' AND (s.runner_id IS NULL OR s.runner_id = $1)
          AND (s.home_backend IS NULL
               OR EXISTS (SELECT 1 FROM runners hr WHERE hr.id = $1 AND {reaches}))
-         AND (s.owner_replica_id IS NULL OR s.owner_replica_id = $2)
+         AND ($2::uuid IS NULL OR s.owner_replica_id IS NULL OR s.owner_replica_id = $2)
          AND (s.lifecycle_lease_until IS NULL OR s.lifecycle_lease_until < now())
          AND (s.state IN ('unprovisioned','stopped','starting')
               OR (s.state = 'failed' AND (
@@ -348,13 +349,18 @@ pub async fn claim_stops(
     Ok(claims)
 }
 
-/// Arm 2 eviction: when a start is waiting and running-but-not-working sandboxes exceed the
-/// held-awake `ceiling`, stop the longest-idle one (`evict`).
+/// Arm 2 eviction, at most one computer per call; `free` = the runner's free slots, read under
+/// [`lock_runner`]. A warm-up nobody has used goes first ([`claim_evict_warm`]): when a start
+/// waits and there is no free slot or the held-awake `ceiling` is exceeded, or a start is already
+/// held for room. Otherwise, when a start this replica may claim waits and
+/// running-but-not-working sandboxes exceed the ceiling, the longest-idle one stops (`evict`).
+#[allow(clippy::too_many_arguments)]
 pub async fn claim_evict(
     conn: &mut PgConnection,
     runner: Uuid,
     replica: Uuid,
     ceiling: i64,
+    free: i64,
     default_harness: &str,
     lease_secs: f64,
     wake_window_secs: f64,
@@ -366,8 +372,23 @@ pub async fn claim_evict(
     .bind(runner)
     .fetch_one(&mut *conn)
     .await?;
-    if held <= ceiling
-        || !pending_start(conn, runner, replica, default_harness, wake_window_secs).await?
+    let over = held > ceiling;
+    // A start another replica of the runner owns waits for the same slots.
+    let waiting = (free == 0 || over)
+        && pending_start(conn, runner, None, default_harness, wake_window_secs).await?;
+    let warm = claim_evict_warm(conn, runner, replica, waiting, lease_secs).await?;
+    if warm.is_some() {
+        return Ok(warm);
+    }
+    if !over
+        || !pending_start(
+            conn,
+            runner,
+            Some(replica),
+            default_harness,
+            wake_window_secs,
+        )
+        .await?
     {
         return Ok(None);
     }
@@ -394,11 +415,12 @@ pub async fn claim_evict(
     Ok(claim)
 }
 
-/// Is a start waiting for this runner/replica (ignoring capacity)?
+/// Is a start waiting for this runner (ignoring capacity)? With a `replica`, only one that
+/// replica may claim.
 pub async fn pending_start(
     conn: &mut PgConnection,
     runner: Uuid,
-    replica: Uuid,
+    replica: Option<Uuid>,
     default_harness: &str,
     wake_window_secs: f64,
 ) -> Result<bool, DbError> {
@@ -780,20 +802,16 @@ fn real_start_held() -> String {
     )
 }
 
-/// (C-1289, SEC-217) Stops one warm-up nobody has used, `starting` ones included, whatever the
-/// held-awake ceiling: when a real start waits and the runner has no free slot, or one is already
-/// held for room. Nothing while a computer of the runner is stopping: its slot is about to be free.
-pub async fn claim_evict_warm(
+/// (C-1289, SEC-217) Stops one of this replica's warm-ups nobody has used, `starting` ones
+/// included: when a real start is `waiting` for the room, or one is already held for room on the
+/// runner. Nothing while a computer of the runner is stopping: its slot is about to be free.
+async fn claim_evict_warm(
     conn: &mut PgConnection,
     runner: Uuid,
     replica: Uuid,
-    runner_full: bool,
-    default_harness: &str,
+    waiting: bool,
     lease_secs: f64,
-    wake_window_secs: f64,
 ) -> Result<Option<StopClaim>, DbError> {
-    let waiting = runner_full
-        && pending_start(conn, runner, replica, default_harness, wake_window_secs).await?;
     let claim: Option<StopClaim> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "WITH pick AS (SELECT s.id FROM sandboxes s
              WHERE s.runner_id = $1 AND s.owner_replica_id = $2

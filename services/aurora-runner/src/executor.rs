@@ -372,6 +372,7 @@ impl Executor {
                 }
             };
             let id = item.item_id;
+            let start = matches!(item.body, WorkItemBody::SandboxStart(_)).then_some(item.boot_id);
             // A panicking step must not wedge the sandbox queue.
             let this = self.clone();
             // (FIX-146, D-232 (7)) The item's span is a child of the turn's trace context the API
@@ -385,17 +386,18 @@ impl Executor {
             if res.is_err() {
                 tracing::error!(item_id = %id, "work item handler panicked");
             }
-            self.lock().in_flight.remove(&id);
+            let mut q = self.lock();
+            q.in_flight.remove(&id);
+            if let Some(boot) = start {
+                q.starts.remove(&(sandbox, boot));
+            }
         }
     }
 
     async fn handle(&self, item: WorkItem) {
         let (item_id, sandbox, boot) = (item.item_id, item.sandbox_id, item.boot_id);
         match item.body {
-            WorkItemBody::SandboxStart(s) => {
-                self.start(item_id, sandbox, boot, s).await;
-                self.lock().starts.remove(&(sandbox, boot));
-            }
+            WorkItemBody::SandboxStart(s) => self.start(item_id, sandbox, boot, s).await,
             WorkItemBody::SandboxStop(s) => self.stop(item_id, sandbox, boot, s).await,
             WorkItemBody::HomeDelete(d) => self.delete_home(item_id, sandbox, boot, d).await,
             // (P4-PRV-1, D-145) Resolved to the supervisor's `preview.start { port }` frame: the

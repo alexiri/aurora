@@ -456,11 +456,13 @@ sweep), the computer is `stopped`: no failure is counted or recorded and there i
 waiting by then stays queued and the next poll makes a real start for it, within the turn's own
 deadline. Any other failure of a warm-up is an ordinary failure.
 
-**Giving way.** Apart from the held-awake ceiling, each work poll evicts at most one unused warm-up,
-`starting` ones included, when a real start waits and the runner has no free slot, or a real start
-on it is held for room, and no computer of the runner is already stopping. A runner that gets the
+**Giving way.** Each work poll evicts at most one computer, an unused warm-up first: one of the
+polling replica's, `starting` ones included, when no computer of the runner is already stopping and
+either a real start of the runner (whichever replica may claim it) waits with no free slot or the
+held-awake ceiling exceeded, or a real start on the runner is held for room. A runner that gets the
 stop of a boot whose start has not ended cancels the start (`§Stop`). An older runner finishes it
-first; its late `running` is fenced, and a late `at_capacity` counts nothing.
+first; its late `running` is fenced, and a late `at_capacity` counts nothing. With such a runner a
+message to an agent whose `starting` warm-up was evicted can miss its delivery deadline.
 
 An unused warm-up that reaches `running` stamps `last_active_at` and clears the files' removal due
 date and notices like any boot, so typing without sending postpones their removal.

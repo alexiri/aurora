@@ -302,6 +302,9 @@ async fn arm6_dispatch(
 ) -> Result<(), ApiError> {
     let ttl = s.ops().hosted.turn_ceiling_secs as f64 + secs(limits::CONTEXT_CREDENTIAL_GRACE);
     for cand in hosted::dispatch_candidates(tx, runner, replica, ARM_LIMIT).await? {
+        if !hosted::try_lock_sandbox(tx, cand.sandbox_id).await? {
+            continue;
+        }
         peers::lock_with_task_origins(tx, cand.conversation_id).await?;
         let Some(turn) = turns::get(&mut *tx, cand.turn_id)
             .await?
