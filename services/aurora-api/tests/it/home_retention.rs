@@ -79,8 +79,9 @@ struct Cycle {
     state: String,
 }
 
+/// The same instant, for clocks that move in days: a slow machine takes seconds between the two.
 fn approx(a: DateTime<Utc>, b: DateTime<Utc>) -> bool {
-    (a - b).num_seconds().abs() <= 2
+    (a - b).abs() <= Duration::seconds(30)
 }
 
 impl W {
@@ -2928,6 +2929,7 @@ async fn the_oldest_unused_order_ignores_a_computer_whose_files_are_gone() {
 async fn measured_sizes_reach_the_views_and_a_removal_clears_them() {
     let w = world().await;
     let h = &w.r.h;
+    let before = Utc::now();
     // Three computers, each measured (or not) by the report a running supervisor sends.
     let mut lvs = Vec::new();
     for (handle, used) in [
@@ -2977,7 +2979,8 @@ async fn measured_sizes_reach_the_views_and_a_removal_clears_them() {
     assert_eq!(f["used_bytes"], 5_000_000_000u64, "{f}");
     assert_eq!(f["capacity_bytes"], 10_000_000_000u64);
     assert_eq!(f["used_complete"], true);
-    assert!(approx(at(&f["used_measured_at"]), Utc::now()), "{f}");
+    let measured = at(&f["used_measured_at"]);
+    assert!(before <= measured && measured <= Utc::now(), "{f}");
     let f = w.files(w.member, small).await;
     assert_eq!(f["used_bytes"], 2_048);
     assert!(f["capacity_bytes"].is_null());
