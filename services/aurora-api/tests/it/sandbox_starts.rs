@@ -372,13 +372,12 @@ async fn start_times_of_a_runner_over_the_last_day() {
     set_times(&r, &later.boot, 3000, 20).await;
     set_times(&r, &b.boot, 2400, 40).await;
     set_times(&r, &c.boot, 48 * 3600, 500).await;
-    status(&r, &b, "stopped", None).await;
-    status(&r, &c, "stopped", None).await;
+    // `b` and `c` stay running: a poll would start a stopped computer with a waiting message.
     let failing = r.agent("d", true).await;
     let (lv, _) = claim(&r, failing).await;
     status(&r, &lv, "failed", Some("pod_failed")).await;
-    r.say(b.conv, "again").await;
-    let (quit, _) = next_start(&r, b.agent, b.conv).await;
+    let quitting = r.agent("e", true).await;
+    let (quit, _) = claim(&r, quitting).await;
     status(&r, &quit, "stopped", None).await;
 
     let (s, v) = start_times(&r, &admin, &runner).await;
