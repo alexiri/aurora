@@ -359,8 +359,10 @@ pub async fn sweep_once(s: &AppState) -> Result<Swept, ApiError> {
         {
             started = gave_up.start;
             invalidate(&mut tx, gave_up.revoked).await?;
-            plane::fail_start(&mut tx, st.sandbox_id, Some(code), Some(&message)).await?;
-            out.starts_failed += 1;
+            if !gave_up.no_room {
+                plane::fail_start(&mut tx, st.sandbox_id, Some(code), Some(&message)).await?;
+                out.starts_failed += 1;
+            }
             woke = true;
         }
         tx.commit().await.map_err(DbError::from)?;
@@ -430,8 +432,11 @@ pub async fn sweep_turns(
                         started = gave_up.start;
                         invalidate(&mut tx, gave_up.revoked).await?;
                         // Every queued turn of the agent fails with the same reason
-                        // (10 §Failure semantics).
-                        plane::fail_start(&mut tx, sb, Some(&code), Some(&message)).await?;
+                        // (10 §Failure semantics). A warm-up without room failed nothing:
+                        // only the overdue turns go, by their own deadline.
+                        if !gave_up.no_room {
+                            plane::fail_start(&mut tx, sb, Some(&code), Some(&message)).await?;
+                        }
                         *woke = true;
                         true
                     } else {

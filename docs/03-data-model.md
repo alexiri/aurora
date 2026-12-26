@@ -1645,7 +1645,7 @@ skills and, with them, their updates; deleting an org deletes its libraries.
 | ssh_awake_since | timestamptz null | first SSH channel byte of the current boot; the `SSH_AWAKE_CAP` clock; reset at every start claim (churn column) (phase 5, P4-SSH-2). The SSH **wake demand** reuses `terminal_wake_at` and the terminal's wake budget (shared, D-239(h)) |
 | files_awake_since | timestamptz null | first Files stamp of the current boot; the `FILES_AWAKE_CAP` clock; reset at every start claim (churn column) (phase 5, P5-FILES-1). The Files **wake demand** reuses `terminal_wake_at` and the terminal's per-agent wake budget |
 | warm_wake_at | timestamptz null | the last keystroke that counts: the warm demand for `WARM_WAKE_WINDOW` and the keep-awake reason `warm` (churn column); cleared by a stop (phase 6, P6-WARM-2, C-1289, migration `20261201000323`) |
-| warm_boot | boolean not null default false | the current boot was claimed by a warm-up; cleared by *Wake* and by a preview request (phase 6, P6-WARM-2, same migration) |
+| warm_boot | boolean not null default false | the current boot was claimed by a warm-up; cleared by *Wake*, by a preview request and when a turn is dispatched to the boot (phase 6, P6-WARM-2, same migration) |
 
 `organizations.settings.previews_enabled` (jsonb key, no column): bool, default absent = off
 (`11 §Port previews`). The home-sync desired generation (`12 §Sync protocol`) already moves with
@@ -1681,8 +1681,9 @@ the agent's own generation; a share change bumps `agents.home_sync_generation`.
 | failure_code | text null | with `failed` |
 | finished_at | timestamptz null | with `outcome` |
 | warm | boolean not null default false | a warm-up claimed this boot (phase 6, P6-WARM-2, C-1289, migration `20261201000323`) |
-| warm_unused | boolean not null default false | it was stopped, evicted or given up unused (same) |
+| warm_unused | boolean not null default false | it was stopped, evicted or ended for lack of room without having been used (same) |
 | index | (runner_id, claimed_at) | the admin numbers |
+| index | (agent_id, claimed_at) where `warm` | the agent's hourly budget of warm starts |
 
 Rows claimed more than 30 days ago are removed by the daily retention pass (`05`).
 

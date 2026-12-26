@@ -250,16 +250,6 @@ async fn apply(
             for id in done.revoked {
                 credentials::notify_gateway_invalidate(&mut *tx, "credential", id).await?;
             }
-            // (C-1289) A held warm-up may have been given up: its stop is due now.
-            if a == Applied::Applied && upd.state == "held" {
-                bus::notify(
-                    &mut *tx,
-                    Channel::Work,
-                    &serde_json::json!({"reason": "held"}),
-                )
-                .await
-                .map_err(|e| ApiError::internal(e.to_string()))?;
-            }
             if done.failed {
                 fail_start(&mut tx, r.sandbox_id, upd.reason_code, upd.message).await?;
             }

@@ -75,8 +75,6 @@ pub(crate) fn waits_for_runner(online: &str, harness: &str) -> String {
 pub(crate) fn warm_unused() -> String {
     format!(
         "(s.warm_boot AND NOT {ACTIVE_TURN}
-          AND NOT EXISTS (SELECT 1 FROM turns wt
-              WHERE wt.agent_id = s.agent_id AND wt.boot_id = s.boot_id)
           AND s.terminal_awake_since IS NULL AND s.ssh_awake_since IS NULL
           AND s.files_awake_since IS NULL AND s.preview_awake_since IS NULL
           AND NOT coalesce(s.terminal_wake_at >= s.start_attempt_at, false)
@@ -601,9 +599,16 @@ pub async fn claim_warm_starts(
          -- A wake demand never set is NULL: that is no demand, not an unknown one.
          AND NOT coalesce({real}, false)
          AND s.state IN ('unprovisioned','stopped') AND s.start_failures = 0
-         AND s.home_delete_requested_at IS NULL",
+         AND s.home_delete_requested_at IS NULL
+         -- No warm-up into a runner or cluster that a start somebody wants is waiting for.
+         AND NOT {held}
+         -- The hourly budget, counted on the starts themselves.
+         AND (SELECT count(*) FROM sandbox_starts ws WHERE ws.agent_id = s.agent_id AND ws.warm
+                AND ws.claimed_at > now() - interval '1 hour') < {budget}",
         window = limits::WARM_WAKE_WINDOW.as_secs(),
         real = start_demand(),
+        held = real_start_held(),
+        budget = limits::WARM_STARTS_PER_AGENT_HOUR,
     );
     claim(
         conn,
@@ -738,27 +743,81 @@ pub async fn keep_warm_boot<'e, E: PgExecutor<'e>>(exec: E, agent: Uuid) -> Resu
     Ok(())
 }
 
-/// (C-1289) The runner holds an unused warm boot for capacity: nobody waits for it, so it is given
-/// up. The stop arm orders the stop; nothing counts as a failure.
-async fn give_up_held_warm(
+/// (C-1289) Whether a start that ended with `code` while its last phase was `phase` only found no
+/// room: the runner's capacity wait expired, or the start bound was reached while it still waited.
+fn found_no_room(code: &str, phase: Option<&str>) -> bool {
+    code == "at_capacity"
+        || (code == "sandbox_start_failed" && phase == Some(PHASE_WAITING_CAPACITY))
+}
+
+/// (C-1289) The end of a warm-up that found no room: counted as unused when nobody wanted it, and
+/// the keystroke that asked for it is spent, so it is not tried again by itself.
+async fn end_warm_without_room(
     conn: &mut PgConnection,
     sandbox: Uuid,
     boot: Uuid,
 ) -> Result<(), DbError> {
-    let n = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE sandboxes s SET state = 'stopping', stop_reason = 'idle', warm_wake_at = NULL,
-             lifecycle_lease_until = NULL, updated_at = now()
-         WHERE s.id = $1 AND s.state = 'starting' AND {unused}",
+    let unused: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "UPDATE sandboxes s SET warm_wake_at = NULL, updated_at = now() WHERE s.id = $1
+         RETURNING {unused}",
         unused = warm_unused(),
     )))
     .bind(sandbox)
-    .execute(&mut *conn)
-    .await?
-    .rows_affected();
-    if n > 0 {
+    .fetch_one(&mut *conn)
+    .await?;
+    if unused {
         sandbox_starts::mark_warm_unused(conn, &[boot]).await?;
     }
     Ok(())
+}
+
+/// (C-1289) A start somebody wants is being held for room on runner `$1`.
+fn real_start_held() -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM sandboxes s WHERE s.runner_id = $1 AND s.state = 'starting'
+             AND s.start_phase = '{PHASE_WAITING_CAPACITY}' AND NOT {unused})",
+        unused = warm_unused(),
+    )
+}
+
+/// (C-1289, SEC-217) Stops one warm-up nobody has used, `starting` ones included, whatever the
+/// held-awake ceiling: when a real start waits and the runner has no free slot, or one is already
+/// held for room. Nothing while a computer of the runner is stopping: its slot is about to be free.
+pub async fn claim_evict_warm(
+    conn: &mut PgConnection,
+    runner: Uuid,
+    replica: Uuid,
+    runner_full: bool,
+    default_harness: &str,
+    lease_secs: f64,
+    wake_window_secs: f64,
+) -> Result<Option<StopClaim>, DbError> {
+    let waiting = runner_full
+        && pending_start(conn, runner, replica, default_harness, wake_window_secs).await?;
+    let claim: Option<StopClaim> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "WITH pick AS (SELECT s.id FROM sandboxes s
+             WHERE s.runner_id = $1 AND s.owner_replica_id = $2
+               AND s.state IN ('starting','running') AND {unused}
+               AND ($4 OR {held})
+               AND NOT EXISTS (SELECT 1 FROM sandboxes o
+                   WHERE o.runner_id = $1 AND o.state = 'stopping')
+             ORDER BY s.warm_wake_at
+             LIMIT 1 FOR UPDATE SKIP LOCKED)
+         UPDATE sandboxes s SET state = 'stopping', stop_reason = 'evict', warm_wake_at = NULL,
+             lifecycle_lease_until = now() + make_interval(secs => $3), updated_at = now()
+         FROM pick p WHERE s.id = p.id
+         RETURNING s.id AS sandbox_id, s.boot_id, 'evict'::text AS reason, true AS unused_warm",
+        unused = warm_unused(),
+        held = real_start_held(),
+    )))
+    .bind(runner)
+    .bind(replica)
+    .bind(lease_secs)
+    .bind(waiting)
+    .fetch_optional(&mut *conn)
+    .await?;
+    count_unused_warm(conn, claim.as_slice()).await?;
+    Ok(claim)
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -1058,6 +1117,8 @@ pub struct GaveUp {
     pub revoked: Vec<Uuid>,
     /// The start this ended, for the metrics.
     pub start: Option<FinishedStart>,
+    /// (C-1289) A warm-up that found no room: nothing failed, so no queued turn is to be failed.
+    pub no_room: bool,
 }
 
 /// [`fail_attempt`] with a separate `admin_message` for the start log and the admin
@@ -1072,8 +1133,10 @@ pub async fn fail_attempt_detail(
     runner_gone: bool,
     admin_message: &str,
 ) -> Result<Option<GaveUp>, DbError> {
-    let row: Option<(Uuid, i32)> = sqlx::query_as(
-        "SELECT s.agent_id, s.start_failures FROM sandboxes s
+    let row: Option<(Uuid, i32, bool, Option<String>)> = sqlx::query_as(
+        "SELECT s.agent_id, s.start_failures,
+                s.state = 'starting' AND s.warm_boot AND s.running_at IS NULL, s.start_phase
+           FROM sandboxes s
            JOIN agents a ON a.id = s.agent_id JOIN workspaces w ON w.id = a.workspace_id
          WHERE s.id = $1 AND s.boot_id = $2
            AND (s.state IN ('starting','running') OR ($3 AND s.state = 'stopping'))
@@ -1088,9 +1151,28 @@ pub async fn fail_attempt_detail(
     .bind(runner_gone)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((agent, failures)) = row else {
+    let Some((agent, failures, warming, phase)) = row else {
         return Ok(None);
     };
+    // (C-1289) The deadline of a warm-up still waiting for room: the stop is ordered, and that
+    // is all.
+    if warming && !runner_gone && found_no_room(code, phase.as_deref()) {
+        end_warm_without_room(conn, sandbox, boot).await?;
+        let start = sandbox_starts::finish(conn, boot, Outcome::Stopped).await?;
+        sqlx::query(
+            "UPDATE sandboxes SET state = 'stopping', stop_reason = 'idle',
+                 lifecycle_lease_until = NULL, updated_at = now()
+             WHERE id = $1",
+        )
+        .bind(sandbox)
+        .execute(&mut *conn)
+        .await?;
+        return Ok(Some(GaveUp {
+            revoked: vec![],
+            start,
+            no_room: true,
+        }));
+    }
     let mut revoked = Vec::new();
     let start = sandbox_starts::finish(conn, boot, Outcome::Failed(code)).await?;
     if runner_gone {
@@ -1137,7 +1219,11 @@ pub async fn fail_attempt_detail(
         &serde_json::json!([]),
     )
     .await?;
-    Ok(Some(GaveUp { revoked, start }))
+    Ok(Some(GaveUp {
+        revoked,
+        start,
+        no_room: false,
+    }))
 }
 
 fn events_json(events: &[String]) -> serde_json::Value {
@@ -1351,7 +1437,7 @@ pub async fn backfill_home_location(
 }
 
 /// `(state, boot, owner, agent, stop_reason, start_failures, failure_code, warm boot that never
-/// ran)`.
+/// ran, start phase)`.
 type StatusRow = (
     String,
     Option<Uuid>,
@@ -1361,6 +1447,7 @@ type StatusRow = (
     i32,
     Option<String>,
     bool,
+    Option<String>,
 );
 
 /// What a `sandbox.status` report did.
@@ -1397,17 +1484,27 @@ pub async fn apply_status(
 ) -> Result<StatusApplied, DbError> {
     let row: Option<StatusRow> = sqlx::query_as(
         "SELECT s.state, s.boot_id, s.owner_replica_id, s.agent_id, s.stop_reason,
-                    s.start_failures, s.failure_code, s.warm_boot AND s.running_at IS NULL
+                    s.start_failures, s.failure_code, s.warm_boot AND s.running_at IS NULL,
+                    s.start_phase
              FROM sandboxes s WHERE s.id = $1 FOR UPDATE",
     )
     .bind(sandbox)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((state, cur_boot, owner, agent, stop_reason, failures, failure_code, unrun_warm)) =
-        row
-    else {
+    let Some(row) = row else {
         return Ok(Applied::Fenced.into());
     };
+    let (
+        state,
+        cur_boot,
+        owner,
+        agent,
+        stop_reason,
+        failures,
+        failure_code,
+        unrun_warm,
+        phase_then,
+    ) = row;
     if cur_boot != Some(boot) || owner != Some(replica) {
         // (FIX-025) A start failure of a superseded boot is still kept for operators.
         if u.state == "failed" && u.reason_code != Some("agent_stop_failed") {
@@ -1423,13 +1520,19 @@ pub async fn apply_status(
         }
         return Ok(Applied::Fenced.into());
     }
-    // (C-1289) A warm-up given up while held: the runner's own end of that start (it times out
-    // behind the stop it was ordered) is that stop, not a failure.
-    let given_up = unrun_warm && state == "stopping" && stop_reason.as_deref() == Some("idle");
-    let reported = match u.state {
-        "failed" if given_up && u.reason_code != Some("agent_stop_failed") => "stopped",
-        other => other,
-    };
+    // (C-1289) A warm-up that found no room is no failure: the computer is simply asleep again.
+    // That holds on a row already stopping too (evicted, and the runner did not cancel the
+    // start); a boot the API itself failed keeps its failure.
+    let no_room = u.state == "failed"
+        && unrun_warm
+        && matches!(state.as_str(), "starting" | "stopping")
+        && stop_reason.as_deref() != Some("failure")
+        && u.reason_code
+            .is_some_and(|c| found_no_room(c, phase_then.as_deref()));
+    if no_room {
+        end_warm_without_room(conn, sandbox, boot).await?;
+    }
+    let reported = if no_room { "stopped" } else { u.state };
     match reported {
         // (FIX-025, D-158) Progress of the current start: renew the lease, record the phase.
         "starting" | "held" => {
@@ -1462,9 +1565,6 @@ pub async fn apply_status(
             // (FIX-029, C-612) The phase report enters the boot's start log.
             append_start_log(conn, sandbox, "phase", Some(phase), u.message).await?;
             sandbox_starts::mark_phase(conn, boot, phase).await?;
-            if u.state == "held" {
-                give_up_held_warm(conn, sandbox, boot).await?;
-            }
             Ok(Applied::Applied.into())
         }
         "running" => match state.as_str() {

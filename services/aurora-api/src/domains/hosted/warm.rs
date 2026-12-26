@@ -45,19 +45,8 @@ pub async fn keystroke(s: &AppState, user: Uuid, agent: &AgentRow) -> Result<(),
     let mut asks_for_a_start = false;
     match computer.state.as_str() {
         "stopped" | "unprovisioned" | "stopping" => {
-            if !computer.asked {
-                let starts = Quota {
-                    capacity: limits::WARM_STARTS_PER_AGENT_HOUR,
-                    per: Duration::from_secs(3600),
-                };
-                if s.rate_limiter
-                    .check_quota("warm_start", &agent.id.to_string(), starts)
-                    .is_err()
-                {
-                    return Ok(());
-                }
-                asks_for_a_start = true;
-            }
+            // The hourly budget is counted where the start is claimed.
+            asks_for_a_start = !computer.asked;
             sandboxes::set_warm_wake(&mut tx, computer.sandbox_id).await?;
         }
         "starting" | "running" => {

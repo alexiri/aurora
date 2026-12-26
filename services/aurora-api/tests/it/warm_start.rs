@@ -442,6 +442,36 @@ async fn a_session_makes_a_warm_boot_an_ordinary_computer() {
 }
 
 #[tokio::test]
+async fn a_warm_boot_that_ran_a_turn_stays_used_after_its_conversation_is_deleted() {
+    let r = rig().await;
+    let lv = asleep(&r, "warm-deleted").await;
+    let new = warmed(&r, &lv).await;
+    r.say(new.conv, "go").await;
+    let d = r.deliver().await;
+    finish_turn(&r, &new, &d).await;
+    assert_eq!(
+        r.report(
+            &new,
+            json!({"kind": "process.state", "processes": [{"process_id": Uuid::now_v7(),
+                "state": "running", "name": "dev", "command": "sleep 1000", "busy": true}]}),
+        )
+        .await,
+        "applied"
+    );
+    let (s, v) = r
+        .user_call(
+            Method::DELETE,
+            &format!("/v1/conversations/{}", new.conv),
+            None,
+        )
+        .await;
+    assert_eq!(s, 204, "{v}");
+    pass(&r, &new, 130).await;
+    let items = r.work().await;
+    assert!(of_kind(&items, "sandbox.stop").is_empty(), "{items:?}");
+}
+
+#[tokio::test]
 async fn wake_during_a_warm_start_gives_the_ordinary_idle_time() {
     let r = rig().await;
     let lv = asleep(&r, "warm-wake").await;
@@ -465,7 +495,7 @@ async fn wake_during_a_warm_start_gives_the_ordinary_idle_time() {
 }
 
 #[tokio::test]
-async fn two_people_typing_make_one_start_and_spend_one_unit() {
+async fn two_people_typing_make_one_start() {
     let r = rig().await;
     let other = caller(&r, "second@x.io", "member").await;
     let lv = asleep(&r, "warm-two").await;
@@ -476,25 +506,27 @@ async fn two_people_typing_make_one_start_and_spend_one_unit() {
     assert_eq!((a.0, b.0), (204, 204));
     let items = r.work().await;
     assert_eq!(starts(&items).len(), 1, "{items:?}");
+}
 
-    // One unit of six is spent: five more stamps are accepted, the seventh is not.
-    let fresh = asleep(&r, "warm-two-b").await;
-    let (a, b) = tokio::join!(
-        warm_as(&r, &r.cookie, fresh.agent),
-        warm_as(&r, &other, fresh.agent)
-    );
-    assert_eq!((a.0, b.0), (204, 204));
-    for unit in 2..=6 {
-        pass(&r, &fresh, 61).await;
-        warm(&r, fresh.agent).await;
-        let age = Utc::now() - row(&r, fresh.agent).await.warm_wake_at.unwrap();
-        assert!(age < Duration::seconds(30), "unit {unit}: {age}");
+#[tokio::test]
+async fn an_agent_gets_six_warm_starts_an_hour_and_messages_are_not_counted() {
+    let r = rig().await;
+    let lv = asleep(&r, "warm-budget").await;
+    // Typing that no runner claimed in time costs nothing.
+    for _ in 0..8 {
+        warm(&r, lv.agent).await;
+        pass(&r, &lv, 61).await;
     }
-    pass(&r, &fresh, 61).await;
-    warm(&r, fresh.agent).await;
-    let age = Utc::now() - row(&r, fresh.agent).await.warm_wake_at.unwrap();
-    assert!(age > Duration::seconds(60), "over the budget: {age}");
-    assert!(starts(&r.work().await).is_empty());
+    for unit in 1..=6 {
+        let new = warmed(&r, &lv).await;
+        assert!(start_row(&r, &new.boot).await.0, "start {unit}");
+        pass(&r, &new, 130).await;
+        stop(&r, &new, "idle").await;
+    }
+    warm(&r, lv.agent).await;
+    assert!(starts(&r.work().await).is_empty(), "a seventh warm start");
+    r.say(lv.conv, "go").await;
+    assert_eq!(starts(&r.work().await).len(), 1);
 }
 
 // ------------------------------------------------------------------------------- capacity
@@ -560,68 +592,88 @@ async fn an_unused_warm_boot_is_evicted_before_an_idle_used_one() {
     assert!(start_row(&r, &warm_boot.boot).await.1);
 }
 
-#[tokio::test]
-async fn a_warm_up_held_for_capacity_is_given_up_without_a_failure() {
-    let r = rig().await;
-    let lv = asleep(&r, "warm-held").await;
-    warm(&r, lv.agent).await;
+/// Warms a sleeping computer, claims the start and reports it held for capacity.
+async fn held_warm_up(r: &Rig, lv: &Live) -> (Live, String) {
+    warm(r, lv.agent).await;
     let items = r.work().await;
-    let (new, _) = started(starts(&items)[0], &lv);
-    assert_eq!(status(&r, &new, "held", None).await, "applied");
-    let items = r.work().await;
-    let stops = of_kind(&items, "sandbox.stop");
-    assert_eq!(stops.len(), 1, "{items:?}");
-    assert_eq!(stops[0]["boot_id"], new.boot.as_str());
-    assert_eq!(stops[0]["reason"], "idle");
-    // The runner's abandoned start times out before the stop is carried out.
-    assert_eq!(
-        status(&r, &new, "failed", Some("wake_capacity_timeout")).await,
-        "applied"
-    );
-    let state = row(&r, lv.agent).await;
+    let (new, token) = started(starts(&items).first().expect("a warm start"), lv);
+    assert_eq!(status(r, &new, "held", None).await, "applied");
+    (new, token)
+}
+
+async fn start_failure_rows(r: &Rig, agent: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM sandbox_start_failures WHERE agent_id = $1")
+        .bind(agent)
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap()
+}
+
+async fn queued_turns(r: &Rig, agent: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM turns WHERE agent_id = $1 AND status = 'queued'")
+        .bind(agent)
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap()
+}
+
+/// No room is no failure: the computer is asleep again, nothing is counted.
+async fn ended_without_a_failure(r: &Rig, lv: &Live) {
+    let state = row(r, lv.agent).await;
     assert_eq!((state.state.as_str(), state.start_failures), ("stopped", 0));
-    let failures: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM sandbox_start_failures WHERE agent_id = $1")
-            .bind(lv.agent)
-            .fetch_one(r.h.pool())
-            .await
-            .unwrap();
-    assert_eq!(failures, 0);
-    assert_eq!(
-        start_row(&r, &new.boot).await,
-        (true, true, Some("stopped".into()))
-    );
-    // Not tried again by itself; the message that comes next starts it as usual.
-    assert!(starts(&r.work().await).is_empty());
-    r.say(lv.conv, "go").await;
-    let items = r.work().await;
-    assert_eq!(starts(&items).len(), 1, "{items:?}");
-    assert!(!row(&r, lv.agent).await.warm_boot);
+    assert_eq!(start_failure_rows(r, lv.agent).await, 0);
 }
 
 #[tokio::test]
-async fn a_message_sent_after_a_held_warm_up_was_given_up_survives_its_late_failure() {
+async fn a_held_warm_up_is_kept_and_a_message_runs_on_it() {
     let r = rig().await;
-    let lv = asleep(&r, "warm-late").await;
-    warm(&r, lv.agent).await;
+    let lv = asleep(&r, "warm-held-kept").await;
+    let (new, token) = held_warm_up(&r, &lv).await;
     let items = r.work().await;
-    let (new, _) = started(starts(&items)[0], &lv);
-    assert_eq!(status(&r, &new, "held", None).await, "applied");
+    assert!(of_kind(&items, "sandbox.stop").is_empty(), "{items:?}");
+    r.say(lv.conv, "go").await;
     let items = r.work().await;
-    assert_eq!(of_kind(&items, "sandbox.stop").len(), 1, "{items:?}");
+    assert!(starts(&items).is_empty(), "a second start: {items:?}");
+    bring_up(&r, &new, &token).await;
+    let d = r.deliver().await;
+    finish_turn(&r, &new, &d).await;
+}
+
+#[tokio::test]
+async fn a_warm_up_that_found_no_room_ends_without_a_failure() {
+    // The runner's capacity wait expiring, and its start bound while it still waits.
+    for (i, code) in ["at_capacity", "sandbox_start_failed"]
+        .into_iter()
+        .enumerate()
+    {
+        let r = rig().await;
+        let lv = asleep(&r, &format!("warm-noroom-{i}")).await;
+        let (new, _) = held_warm_up(&r, &lv).await;
+        assert_eq!(status(&r, &new, "failed", Some(code)).await, "applied");
+        ended_without_a_failure(&r, &lv).await;
+        assert_eq!(
+            start_row(&r, &new.boot).await,
+            (true, true, Some("stopped".into())),
+            "{code}"
+        );
+        // Not tried again by itself.
+        assert!(starts(&r.work().await).is_empty(), "{code}");
+    }
+}
+
+#[tokio::test]
+async fn a_message_waiting_when_a_warm_up_finds_no_room_gets_a_real_start() {
+    let r = rig().await;
+    let lv = asleep(&r, "warm-noroom-turn").await;
+    let (new, _) = held_warm_up(&r, &lv).await;
     r.say(lv.conv, "go").await;
     assert_eq!(
-        status(&r, &new, "failed", Some("wake_capacity_timeout")).await,
+        status(&r, &new, "failed", Some("at_capacity")).await,
         "applied"
     );
-    let queued: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM turns WHERE agent_id = $1 AND status = 'queued'")
-            .bind(lv.agent)
-            .fetch_one(r.h.pool())
-            .await
-            .unwrap();
-    assert_eq!(queued, 1, "the message still waits for a computer");
-    assert_eq!(row(&r, lv.agent).await.start_failures, 0);
+    ended_without_a_failure(&r, &lv).await;
+    assert_eq!(queued_turns(&r, lv.agent).await, 1);
+    assert!(!start_row(&r, &new.boot).await.1, "somebody wanted it");
     let items = r.work().await;
     assert_eq!(starts(&items).len(), 1, "{items:?}");
     assert!(!row(&r, lv.agent).await.warm_boot);
@@ -632,16 +684,134 @@ async fn a_message_sent_after_a_held_warm_up_was_given_up_survives_its_late_fail
 }
 
 #[tokio::test]
-async fn a_held_warm_up_with_a_turn_waiting_is_an_ordinary_start() {
+async fn the_readiness_sweep_ends_a_held_warm_up_without_a_failure() {
     let r = rig().await;
-    let lv = asleep(&r, "warm-held-turn").await;
+    let lv = asleep(&r, "warm-sweep").await;
+    let (new, _) = held_warm_up(&r, &lv).await;
+    pass(&r, &new, 301).await;
+    r.say(lv.conv, "go").await;
+    aurora_api::domains::hosted::readiness::sweep_once(&r.h.state)
+        .await
+        .unwrap();
+    assert_eq!(queued_turns(&r, lv.agent).await, 1);
+    assert_eq!(start_failure_rows(&r, lv.agent).await, 0);
+    assert_eq!(row(&r, lv.agent).await.start_failures, 0);
+    stop(&r, &new, "idle").await;
+    ended_without_a_failure(&r, &lv).await;
+    assert_eq!(starts(&r.work().await).len(), 1);
+}
+
+#[tokio::test]
+async fn any_other_end_of_a_warm_up_is_an_ordinary_failure() {
+    let r = rig().await;
+    let lv = asleep(&r, "warm-slow").await;
     warm(&r, lv.agent).await;
     let items = r.work().await;
     let (new, _) = started(starts(&items)[0], &lv);
-    r.say(lv.conv, "go").await;
-    assert_eq!(status(&r, &new, "held", None).await, "applied");
-    assert_eq!(row(&r, lv.agent).await.state, "starting");
-    assert!(of_kind(&r.work().await, "sandbox.stop").is_empty());
+    // The start bound while it was doing something else than waiting for room.
+    assert_eq!(
+        status(&r, &new, "failed", Some("sandbox_start_failed")).await,
+        "applied"
+    );
+    let state = row(&r, lv.agent).await;
+    assert_eq!((state.state.as_str(), state.start_failures), ("failed", 1));
+    assert_eq!(start_failure_rows(&r, lv.agent).await, 1);
+}
+
+// ------------------------------------------------------------------------------- giving way
+
+/// Four slots: one turn at work, two idle computers in use and an unused warm-up.
+async fn full_runner(r: &Rig) -> (Live, Live) {
+    let sleeper = asleep(r, "full-warm").await;
+    let real = asleep(r, "full-real").await;
+    r.boot("full-busy").await;
+    r.deliver().await;
+    let used = r.boot("full-used").await;
+    let d = r.deliver().await;
+    finish_turn(r, &used, &d).await;
+    let warm_boot = warmed(r, &sleeper).await;
+    let used = r.boot("full-used-2").await;
+    let d = r.deliver().await;
+    finish_turn(r, &used, &d).await;
+    (warm_boot, real)
+}
+
+#[tokio::test]
+async fn an_unused_warm_up_gives_way_to_a_message_whatever_the_ceiling() {
+    let r = rig().await;
+    let (warm_boot, real) = full_runner(&r).await;
+    r.say(real.conv, "now").await;
+    let items = poll(&r, 4, 4).await;
+    let stops = of_kind(&items, "sandbox.stop");
+    assert_eq!(stops.len(), 1, "{items:?}");
+    assert_eq!(stops[0]["sandbox_id"], warm_boot.sb.as_str(), "{items:?}");
+    assert_eq!(stops[0]["reason"], "evict");
+    assert!(start_row(&r, &warm_boot.boot).await.1);
+}
+
+#[tokio::test]
+async fn a_warm_up_still_starting_gives_way_too_and_its_capacity_failure_counts_nothing() {
+    let r = rig().await;
+    let sleeper = asleep(&r, "starting-warm").await;
+    let real = asleep(&r, "starting-real").await;
+    r.boot("starting-busy").await;
+    r.deliver().await;
+    warm(&r, sleeper.agent).await;
+    let items = r.work().await;
+    let (new, _) = started(starts(&items)[0], &sleeper);
+    r.say(real.conv, "now").await;
+    let items = poll(&r, 2, 2).await;
+    let stops = of_kind(&items, "sandbox.stop");
+    assert_eq!(stops.len(), 1, "{items:?}");
+    assert_eq!(stops[0]["boot_id"], new.boot.as_str(), "{items:?}");
+    assert_eq!(stops[0]["reason"], "evict");
+    // A runner that cannot cancel the start reports its own end of it behind the stop.
+    assert_eq!(status(&r, &new, "running", None).await, "fenced");
+    assert_eq!(
+        status(&r, &new, "failed", Some("at_capacity")).await,
+        "applied"
+    );
+    ended_without_a_failure(&r, &sleeper).await;
+}
+
+#[tokio::test]
+async fn a_real_start_held_for_room_evicts_one_warm_up_at_a_time() {
+    let r = rig().await;
+    let first = asleep(&r, "room-warm-1").await;
+    let second = asleep(&r, "room-warm-2").await;
+    let third = asleep(&r, "room-warm-3").await;
+    let real = asleep(&r, "room-real").await;
+    let first = warmed(&r, &first).await;
+    let second = warmed(&r, &second).await;
+    r.say(real.conv, "now").await;
+    let items = poll(&r, 0, 8).await;
+    assert!(of_kind(&items, "sandbox.stop").is_empty(), "{items:?}");
+    let (held, _) = started(starts(&items)[0], &real);
+    // Starting, but not for lack of room: nothing gives way.
+    assert!(of_kind(&poll(&r, 0, 8).await, "sandbox.stop").is_empty());
+    assert_eq!(status(&r, &held, "held", None).await, "applied");
+    // A warm-up is not started into a cluster a message is waiting for.
+    warm(&r, third.agent).await;
+    let items = poll(&r, 0, 8).await;
+    assert!(starts(&items).is_empty(), "{items:?}");
+    let stops = of_kind(&items, "sandbox.stop");
+    assert_eq!(stops.len(), 1, "{items:?}");
+    let gone = stops[0]["sandbox_id"].as_str().unwrap().to_owned();
+    assert!(gone == first.sb || gone == second.sb, "{gone}");
+    // One is on its way out: the other stays.
+    assert!(of_kind(&poll(&r, 0, 8).await, "sandbox.stop").is_empty());
+}
+
+#[tokio::test]
+async fn nothing_is_evicted_while_a_slot_is_free() {
+    let r = rig().await;
+    let sleeper = asleep(&r, "free-warm").await;
+    let real = asleep(&r, "free-real").await;
+    warmed(&r, &sleeper).await;
+    r.say(real.conv, "now").await;
+    let items = poll(&r, 1, 4).await;
+    assert_eq!(starts(&items).len(), 1, "{items:?}");
+    assert!(of_kind(&items, "sandbox.stop").is_empty(), "{items:?}");
 }
 
 // ------------------------------------------------------------------------------- refusals

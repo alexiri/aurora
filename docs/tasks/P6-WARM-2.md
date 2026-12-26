@@ -27,9 +27,9 @@ The terminal's wake demand is close, but copying it would break three of D-379's
 4. **`POST /v1/agents/{agent}/sandbox/warm`** (C-1289), beside `wake_sandbox`: session only, `can_use`, 404 as the sibling
    routes, otherwise **always 204 with no body**, whatever was or was not done. In this order it does nothing when: the
    setting is off; the agent is not hosted or is frozen; the person is over their rate; the computer is `failed`, or has
-   `start_failures > 0`; its files have a removal order that is `requested` or claimed.
-   - `stopped`, `unprovisioned`, `stopping`: spend one of the agent's hourly starts, stamp `warm_wake_at = now()`, notify due
-     work. A stamp younger than the window is only refreshed and costs nothing.
+   `start_failures > 0`; its files have any pending removal order, an idle one included (a sent message still cancels an idle one).
+   - `stopped`, `unprovisioned`, `stopping`: stamp `warm_wake_at = now()`, and notify due work when the last stamp is older
+     than the window. The hourly budget is spent where the start is claimed (5).
    - `starting`, `running`: refresh `warm_wake_at`, and only if it matters: it is a warm boot nobody used yet, or the idle
      stop is less than `WARM_GRACE + 60 s` away. Otherwise write nothing.
    - No audit row (a keystroke is not an action), no engagement stamp, no new `sandboxes` row for an agent that has none.
@@ -38,18 +38,26 @@ The terminal's wake demand is close, but copying it would break three of D-379's
    free slot, so a runner with one slot never warms. Same eligibility as a real start (share the SQL; do not copy it) but for
    the demand, and only `stopped`/`unprovisioned` with `start_failures = 0`. `begin_boot` learns whether the claim was warm
    and sets `sandboxes.warm_boot` and `sandbox_starts.warm`; a real claim sets false. If a real demand exists too, the
-   start is a real one.
-6. **Held for capacity.** When the runner reports `held` for a warm boot nobody uses yet, the API gives it up: `stopping`, reason
-   `idle`, no failure counted, no failure row, no notice. With a turn waiting it is an ordinary start and waits as today.
+   start is a real one. A warm start is claimed only while the agent has fewer than `WARM_STARTS_PER_AGENT_HOUR` warm rows
+   in `sandbox_starts` claimed in the last hour, and not while a start somebody wants is held for room on that runner.
+6. **Held for capacity.** A held warm boot stays `starting`; a message or a Wake adopts it, as any start. When a warm boot's
+   start ends because there was no room (the runner's `failed` with `at_capacity`, or the start bound reached while its last
+   phase is `waiting_capacity`, reported by the runner or decided by the readiness sweep), it lands in `stopped`: no failure
+   counted, no failure row, no backoff, `warm_unused` when nobody used it. A turn waiting stays queued and gets a real start,
+   bound by its own deadline. Any other failure of a warm boot is an ordinary failure.
 7. **Keep-awake reason `warm`** in `claim_stops` and in the view: `now() < greatest(warm_wake_at, running_at) + WARM_GRACE`,
    at most until `WARM_AWAKE_CAP` after `running_at` for an unused warm boot, and for any other boot until `WARM_AWAKE_CAP`
    after the idle stop would have come. An active turn, a freeze, a restart and Sleep now are decided before it, as for the
    other reasons.
-8. **Unused warm boot.** `warm_boot` and, since this boot was claimed, no engagement (`last_engaged_at`), no terminal, SSH, Files
-   or preview stamp, and no wake demand. When reason `warm` has ended it stops with reason `idle` at once and sets
+8. **Unused warm boot.** `warm_boot` (cleared in the same transaction that dispatches a turn to the boot, so use is
+   permanent) and no turn waiting, no terminal, SSH, Files or preview stamp, and no wake demand since this boot was claimed. When reason `warm` has ended it stops with reason `idle` at once and sets
    `sandbox_starts.warm_unused`. One SQL expression, used by 4, 6, 7 and the view. `POST …/sandbox/wake` on a warm boot that is
    `starting` or `running` clears `warm_boot`: the person asked for the computer, so it gets the ordinary idle time.
-9. **Eviction** takes unused warm boots first.
+9. **Eviction** takes unused warm boots first. Apart from the held-awake ceiling, one unused warm boot per poll, a `starting`
+   one included, is evicted when a real start waits and the runner has no free slot, or a real start is held for room; not
+   while a computer of the runner is already stopping.
+   **Runner.** The stop of a boot whose start has not ended cancels that start (queued, waiting for a permit or in the
+   backend): the boot's container is discarded, no `failed` is reported, and the stop reports `stopped`.
 10. **View.** `keep_awake_reasons` may hold `warm`; `computer.sleeps_in_secs` of an unused warm boot counts to its own stop,
     not to `IDLE_STOP`. `…/start-times` (C-1288) gains `warm: { starts, unused }`.
 
@@ -60,7 +68,8 @@ The terminal's wake demand is close, but copying it would break three of D-379's
 - Nobody sends: it stops at the grace, not at `IDLE_STOP`; typing goes on: it stays, and stops at the cap.
 - Full runner, and a runner with exactly one free slot: no warm start, nothing is evicted; a real start in the same poll goes
   first. An unused warm boot is evicted before an idle used one.
-- Reported `held`: given up, `start_failures` unchanged, no failure row; the message that comes next starts normally.
+- Reported `held`: kept, and a message runs on that boot. No room in the end: `stopped`, `start_failures` unchanged, no
+  failure row, with and without a turn waiting.
 - Nothing happens, and the answer is the same 204, for: setting off, frozen, BYO, `failed`, a removal order, over the agent's
   budget, over the person's rate. 404 for someone who cannot see the agent; an API key is refused.
 - Two people typing to one agent: one start, one budget unit. Wake during a warm start: ordinary idle time.

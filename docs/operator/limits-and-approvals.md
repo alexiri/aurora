@@ -146,7 +146,7 @@ Details: [docs/07 §E-mail when no surface is live](../07-policy-approvals.md).
 
 ## Starting computers while someone types
 
-When a person starts typing to an agent whose computer is asleep, Aurora starts it, so the answer begins sooner. The cost is runner time: a warm-up that nobody sends a message to stops again about two minutes after the last keystroke (ten minutes at most). It never takes a runner's last free slot or stops another computer to make room, and each agent gets at most six such starts an hour. **Admin › Runners** shows how many there were and how many went unused. To turn it off, switch off **Start the computer when someone starts typing** in the settings for agents and computers, or set `hosted.warm_on_intent = false`.
+When a person starts typing to an agent whose computer is asleep, Aurora starts it, so the answer begins sooner. The cost is runner time: a warm-up that nobody sends a message to stops again about two minutes after the last keystroke (ten minutes at most). It never takes a runner's last free slot or stops another computer to make room, it gives way when someone's message needs the slot, and each agent gets at most six such starts an hour. On a cluster that adds nodes on demand, a warm-up can make it add one. **Admin › Runners** shows how many there were and how many went unused. To turn it off, switch off **Start the computer when someone starts typing** in the settings for agents and computers, or set `hosted.warm_on_intent = false`.
 
 ## Streaming fan-out (events)
 

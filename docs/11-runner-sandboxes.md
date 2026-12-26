@@ -434,25 +434,36 @@ included. A sent message still starts such a computer as before, and cancels an 
 
 Otherwise, under the sandbox row's lock:
 
-- `stopped`, `unprovisioned`, `stopping`: `warm_wake_at = now()` and the runners are told. The
-  first ask within `WARM_WAKE_WINDOW` spends one of `WARM_STARTS_PER_AGENT_HOUR` (none left:
-  nothing); later ones only refresh the stamp.
+- `stopped`, `unprovisioned`, `stopping`: `warm_wake_at = now()`, and the runners are told when
+  the last stamp is older than `WARM_WAKE_WINDOW`.
 - `starting`, `running`: the stamp is refreshed only when the boot is an unused warm-up, or the
   computer's idle stop is less than `WARM_GRACE` + `WARM_WAKE_WINDOW` away.
 
 A warm-up is no engagement: no turn, no audit row, no message, and no computer for an agent that
 has none. The work poll claims warm-ups after every real start, in the same transaction, and only
-while the runner keeps one slot free after them; a warm-up never evicts. A boot it claims is
-marked `warm_boot`. Such a boot is **unused** while no turn was delivered to it and none is
-waiting, no terminal, SSH, Files or preview session stamped it and no wake demand asked for it
-since its claim. An unused boot the runner holds for capacity is given up (`stopping`, `idle`): no
-failure is counted and nobody is told. A `failed` report the runner sends for that start
-afterwards is taken as the stop: a message waiting by then stays queued. A *Wake* on a warm-up
+while the runner keeps one slot free after them; a warm-up never evicts. A warm start is claimed
+only while the agent has fewer than `WARM_STARTS_PER_AGENT_HOUR` warm rows in `sandbox_starts`
+claimed in the last hour, and not while a start somebody wants is held for room on that runner.
+The boot it claims is marked `warm_boot`. Such a boot is **unused** until a turn is dispatched to
+it (which clears `warm_boot` for good), while no turn waits, and while no terminal, SSH, Files or
+preview session stamped it and no wake demand asked for it since its claim. A *Wake* on a warm-up
 makes it an ordinary computer.
 
-The runner works on one item per computer at a time, so the stop of a given-up boot runs after its
-held start ends (at most the runner's capacity wait); a message sent meanwhile starts the
-computer after that.
+**Held for capacity.** A held warm-up stays `starting`; a message or a *Wake* adopts it. When it
+ends because there was no room (the runner's `failed` with `at_capacity`, or the start bound reached
+while the last phase is `waiting_capacity`, reported by the runner or decided by the readiness
+sweep), the computer is `stopped`: no failure is counted or recorded and there is no backoff. A turn
+waiting by then stays queued and the next poll makes a real start for it, within the turn's own
+deadline. Any other failure of a warm-up is an ordinary failure.
+
+**Giving way.** Apart from the held-awake ceiling, each work poll evicts at most one unused warm-up,
+`starting` ones included, when a real start waits and the runner has no free slot, or a real start
+on it is held for room, and no computer of the runner is already stopping. A runner that gets the
+stop of a boot whose start has not ended cancels the start (`§Stop`). An older runner finishes it
+first; its late `running` is fenced, and a late `at_capacity` counts nothing.
+
+An unused warm-up that reaches `running` stamps `last_active_at` and clears the files' removal due
+date and notices like any boot, so typing without sending postpones their removal.
 
 ### Start readiness deadline (FIX-025, D-158, C-580)
 
@@ -598,7 +609,9 @@ are removed only after a 7-day and a 1-day notice, or by an administrator's type
 Stop: claim → `stopping` → `sandbox.stop` → runner `stop` (supervisor gets
 `shutdown` first, up to 10 s to flush) → report `stopped` → API closes the
 runtime interval, revokes the boot token, marks processes `parked`, records
-`stop_reason`. A parked sandbox is woken by the next due work.
+`stop_reason`. A parked sandbox is woken by the next due work. (P6-WARM-2) The stop of a boot
+whose start has not ended, for whatever reason it was ordered, cancels that start: the runner drops
+it, discards the boot's container, reports no `failed`, and the stop reports `stopped`.
 
 ### Failure
 

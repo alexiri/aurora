@@ -271,17 +271,31 @@ pub async fn mark_dispatched(
     turn: Uuid,
     boot: Uuid,
 ) -> Result<bool, DbError> {
-    Ok(sqlx::query(
+    let dispatched = sqlx::query(
         "UPDATE turns SET status = 'dispatched', dispatched_at = now(), boot_id = $2,
              dispatch_lease_until = NULL, updated_at = now()
          WHERE id = $1 AND role = 'turn' AND status = 'queued'",
     )
     .bind(turn)
     .bind(boot)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?
     .rows_affected()
-        > 0)
+        > 0;
+    if dispatched {
+        // (C-1289) A turn reached this boot: it is no warm-up any more, also once the turn's
+        // conversation is deleted.
+        sqlx::query(
+            "UPDATE sandboxes SET warm_boot = false, updated_at = now()
+             WHERE agent_id = (SELECT agent_id FROM turns WHERE id = $1)
+               AND boot_id = $2 AND warm_boot",
+        )
+        .bind(turn)
+        .bind(boot)
+        .execute(conn)
+        .await?;
+    }
+    Ok(dispatched)
 }
 
 /// Mint a turn-bound context credential (hash only is stored); previous ones for the turn are

@@ -6,3 +6,5 @@ ALTER TABLE sandboxes ADD COLUMN warm_boot boolean NOT NULL DEFAULT false;
 -- `warm`: this start was a warm-up. `warm_unused`: it was stopped without having been used.
 ALTER TABLE sandbox_starts ADD COLUMN warm boolean NOT NULL DEFAULT false;
 ALTER TABLE sandbox_starts ADD COLUMN warm_unused boolean NOT NULL DEFAULT false;
+-- An agent's warm starts of the last hour are counted at each claim.
+CREATE INDEX sandbox_starts_warm_agent_idx ON sandbox_starts (agent_id, claimed_at) WHERE warm;

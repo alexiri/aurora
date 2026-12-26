@@ -190,6 +190,18 @@ async fn compute(
     sandboxes::lock_runner(&mut tx, runner.id).await?;
     let occupied = sandboxes::occupied(&mut tx, runner.id).await?;
     let free = (max_slots - occupied.max(i64::from(capacity.running))).max(0);
+    // (C-1289, SEC-217) A warm-up nobody has used gives way to a start somebody wants.
+    let gave_way = sandboxes::claim_evict_warm(
+        &mut tx,
+        runner.id,
+        replica,
+        free == 0,
+        default_harness,
+        STOP_LEASE_SECS,
+        limits::PREVIEW_WAKE_WINDOW.as_secs_f64(),
+    )
+    .await?;
+    items.extend(gave_way.into_iter().filter_map(stop_item));
     if free > 0 {
         let lease_secs = start_lease_secs(hosted.sandbox_ready_timeout_secs);
         // (P4-TERM, C-621) The terminal wake demand shares the preview demand's window

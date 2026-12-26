@@ -5108,10 +5108,13 @@ not know a key refuses the package (`min_core`).
   (`can_use`; 404 otherwise) is typing to it. Always 204, whether or not anything was done; the caller learns the state from
   `GET …/sandbox`. The dashboard calls it at the first change the person makes to the message and at most every 60 s while they go on.
   Setting `hosted.warm_on_intent` (section `agents`, default true, live). Limits: `WARM_WAKE_WINDOW` 60 s, `WARM_GRACE` 120 s,
-  `WARM_AWAKE_CAP` 600 s, `WARM_STARTS_PER_AGENT_HOUR` 6, `WARM_CALLS_PER_PERSON_MINUTE` 20 (over either: 204, nothing done).
+  `WARM_AWAKE_CAP` 600 s, `WARM_STARTS_PER_AGENT_HOUR` 6 (counted on the starts, at the claim), `WARM_CALLS_PER_PERSON_MINUTE` 20 (per API replica); over either: 204, no warm start.
+  A warm-up held for capacity is kept and a message runs on it; one that ends for lack of room is `stopped`, not `failed`, and a waiting
+  message gets a real start. An unused one gives way to a real start that has no slot or no room, and the runner cancels an unfinished
+  start when its stop arrives.
   Nothing is done either while any removal order of the computer's files is pending, an idle one included (a sent message still
   starts the computer and cancels an idle order). Whether a computer is in use is read from its turns, its session stamps and its
-  wake demands: a warm-up is used once a turn was delivered to its boot or waits, or a session stamped it or asked for it.
+  wake demands: a warm-up is used once a turn was dispatched to its boot (for good) or waits, or a session stamped it or asked for it.
   `SandboxView.keep_awake_reasons` may contain `warm`; `computer.sleeps_in_secs` of a warm-up nobody has used counts to its own stop.
   Columns `sandboxes.warm_wake_at`, `sandboxes.warm_boot`, `sandbox_starts.warm`, `sandbox_starts.warm_unused`.
 
