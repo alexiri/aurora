@@ -2232,7 +2232,6 @@ tables above in the same change (and this section shrinks).
 #### `sandbox_starts` and warm starts (phase 6, P6-WARM-1, P6-WARM-2, D-608)
 | Planned column | Type | Notes | Phase |
 |---|---|---|---|
-| `sandbox_starts` (new table) | see C-1288 | one row per boot, 30 days; migration `20261201000322` | 6 (P6-WARM-1) |
 | sandboxes.warm_wake_at, sandboxes.warm_boot | timestamptz null; boolean not null default false | the warm demand, and whether the current boot was started by one; migration `20261201000323` | 6 (P6-WARM-2) |
 | sandbox_starts.warm, sandbox_starts.warm_unused | boolean not null default false | C-1289; same migration | 6 (P6-WARM-2) |
 
