@@ -58,7 +58,7 @@ pub(crate) async fn done(r: &Rig, lv: &Live, turn: Uuid) {
 }
 
 /// `watch.fired` as the runner reports it; the whole result (status and detail).
-async fn fire(r: &Rig, lv: &Live, watch: Uuid, detail: &str) -> Value {
+pub(crate) async fn fire(r: &Rig, lv: &Live, watch: Uuid, detail: &str) -> Value {
     let (s, v) = r
         .runner(
             Some(r.rep),

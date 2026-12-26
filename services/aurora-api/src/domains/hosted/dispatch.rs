@@ -533,6 +533,14 @@ async fn arm7_steer(
     Ok(())
 }
 
+/// Whether this poll can take the computer row the end of `turn` writes, before the
+/// conversation's lock. It never waits; `false` leaves the turn for a later poll.
+async fn may_end(tx: &mut PgConnection, turn: Uuid) -> Result<bool, ApiError> {
+    Ok(!hosted::try_lock_sandboxes_of_turns(tx, &[turn])
+        .await?
+        .is_empty())
+}
+
 async fn arm8_stale(
     s: &AppState,
     tx: &mut PgConnection,
@@ -563,6 +571,9 @@ async fn arm8_stale(
     )
     .await?
     {
+        if !may_end(tx, t.turn_id).await? {
+            continue;
+        }
         peers::lock_with_task_origins(tx, t.conversation_id).await?;
         if hosted::revive(tx, t.turn_id).await? {
             conv::notify_work(tx).await?;
@@ -598,6 +609,9 @@ async fn arm8_stale(
     )
     .await?
     {
+        if !may_end(tx, t.turn_id).await? {
+            continue;
+        }
         peers::lock_with_task_origins(tx, t.conversation_id).await?;
         if lifecycle::fail(
             tx,
@@ -624,6 +638,9 @@ async fn arm8_stale(
     )
     .await?
     {
+        if !may_end(tx, t.turn_id).await? {
+            continue;
+        }
         peers::lock_with_task_origins(tx, t.conversation_id).await?;
         if lifecycle::fail(
             tx,

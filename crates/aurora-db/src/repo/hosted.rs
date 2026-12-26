@@ -279,6 +279,74 @@ pub async fn try_lock_sandbox(conn: &mut PgConnection, sandbox: Uuid) -> Result<
     .is_some())
 }
 
+/// Takes the computer rows of these agents before any conversation or turn lock, waiting for
+/// them: for a writer that ends their turns and holds none of those locks yet. In id order.
+pub async fn lock_sandboxes_of_agents(
+    conn: &mut PgConnection,
+    agents: &[Uuid],
+) -> Result<(), DbError> {
+    sqlx::query("SELECT id FROM sandboxes WHERE agent_id = ANY($1) ORDER BY id FOR NO KEY UPDATE")
+        .bind(agents)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// [`lock_sandboxes_of_agents`] for the agents of these turns.
+pub async fn lock_sandboxes_of_turns(
+    conn: &mut PgConnection,
+    turns: &[Uuid],
+) -> Result<(), DbError> {
+    sqlx::query(
+        "SELECT id FROM sandboxes
+         WHERE agent_id IN (SELECT agent_id FROM turns WHERE id = ANY($1))
+         ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(turns)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The same locks for the work poll, which may already hold conversations and so never waits:
+/// returns the turns that may end now (computer row taken, or no computer). The others are left
+/// as they are for a later poll.
+pub async fn try_lock_sandboxes_of_turns(
+    conn: &mut PgConnection,
+    turns: &[Uuid],
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(
+        "WITH want AS (
+           SELECT t.id AS turn, s.id AS sandbox
+           FROM turns t LEFT JOIN sandboxes s ON s.agent_id = t.agent_id
+           WHERE t.id = ANY($1)
+         ), locked AS (
+           SELECT id FROM sandboxes WHERE id IN (SELECT sandbox FROM want)
+           FOR NO KEY UPDATE SKIP LOCKED
+         )
+         SELECT turn FROM want WHERE sandbox IS NULL OR sandbox IN (SELECT id FROM locked)",
+    )
+    .bind(turns)
+    .fetch_all(conn)
+    .await?)
+}
+
+/// A delivered turn ended: the computer's idle clock starts now. Only for the boot the turn ran
+/// on, and not for a turn a watch started (a watched process would hold its computer up without
+/// end by waking its agent). The caller holds the row's lock, so this does not wait.
+pub async fn stamp_engaged_at_turn_end(conn: &mut PgConnection, turn: Uuid) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE sandboxes s SET last_engaged_at = greatest(s.last_engaged_at, now())
+         FROM turns t
+         WHERE t.id = $1 AND s.agent_id = t.agent_id AND s.boot_id = t.boot_id
+           AND t.door->>'kind' IS DISTINCT FROM 'watch'",
+    )
+    .bind(turn)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// `queued` -> `dispatched` (fenced); stamps the dispatch clock and boot.
 pub async fn mark_dispatched(
     conn: &mut PgConnection,
@@ -298,11 +366,15 @@ pub async fn mark_dispatched(
         > 0;
     if dispatched {
         // (C-1289) A turn reached this boot: it is no warm-up any more, also once the turn's
-        // conversation is deleted.
+        // conversation is deleted. The delivery also starts the idle clock, except for a turn a
+        // watch started.
         sqlx::query(
-            "UPDATE sandboxes SET warm_boot = false, updated_at = now()
-             WHERE agent_id = (SELECT agent_id FROM turns WHERE id = $1)
-               AND boot_id = $2 AND warm_boot",
+            "UPDATE sandboxes s SET warm_boot = false,
+                 last_engaged_at = CASE WHEN t.door->>'kind' IS DISTINCT FROM 'watch'
+                     THEN greatest(s.last_engaged_at, now()) ELSE s.last_engaged_at END,
+                 updated_at = now()
+             FROM turns t
+             WHERE t.id = $1 AND s.agent_id = t.agent_id AND s.boot_id = $2",
         )
         .bind(turn)
         .bind(boot)

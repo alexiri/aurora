@@ -290,7 +290,10 @@ pub async fn abort_speaker_turns(
         if turns.is_empty() {
             break;
         }
-        // Every turn's locks before the first one ends, as a freeze takes them.
+        // Every turn's locks before the first one ends, as a freeze takes them: computer rows,
+        // then conversations.
+        let ids: Vec<Uuid> = turns.iter().map(|(t, _)| *t).collect();
+        aurora_db::repo::hosted::lock_sandboxes_of_turns(conn, &ids).await?;
         let conversations: Vec<Uuid> = turns.iter().map(|(_, c)| *c).collect();
         crate::domains::peer_tasks::service::lock_for_writes_in(conn, &conversations).await?;
         let mut ended = 0;

@@ -1619,7 +1619,7 @@ skills and, with them, their updates; deleting an org deletes its libraries.
 | stop_reason | text null CHECK in (`idle`,`cap`,`evict`,`restart`,`delete`,`failure`,`frozen`) | `frozen` (phase 2, RFE-006): agent effectively frozen (`11`) |
 | stop_requested_at | timestamptz null | |
 | restart_requested_at | timestamptz null | |
-| last_engaged_at | timestamptz null | person/turn engagement clock |
+| last_engaged_at | timestamptz null | engagement clock (D-609): the delivery and the end of the current boot's turns, except turns a watch started; never moves back (`11 §Keep-awake`) |
 | last_active_at | timestamptz null | stamped also by every boot |
 | home_applied_generation | bigint not null default 0 | reset to 0 on each start claim |
 | listening_ports | int[] not null default `{}` | churn column |

@@ -87,6 +87,7 @@ mod home_checksum;
 mod home_render_inputs;
 mod home_retention;
 mod hosted;
+mod idle_clock;
 mod invisible_names;
 mod invitations;
 mod jobs;

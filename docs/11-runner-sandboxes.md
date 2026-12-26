@@ -568,15 +568,25 @@ turn (`10 §Failure semantics`). If it fails to start, the grant stays `ready` u
 and a later turn of the conversation can still use it; the window is not extended. A frozen agent
 gets no resume turn at all (`07 §Park and resume`).
 
-`last_engaged_at` is stamped by person/turn engagement (a turn created by a
-person, schedule, webhook or watch); it is distinct from `last_active_at`
-(stamped also by every boot, when it reports `running`). The same predicate feeds the stop arm, eviction
-and the dashboard's "awake because…" badge.
+(D-609) `last_engaged_at` is the engagement clock, distinct from `last_active_at` (stamped also by
+every boot, when it reports `running`). A turn stamps it when it is **delivered** and when a delivered
+turn **ends**, whatever its outcome, in the same transaction, for the boot the turn ran on only; it
+never moves back. Turns of people, schedules, webhooks and delegated tasks stamp. **A turn a watch
+started does not**: a watched process could otherwise hold its computer up without end, past
+`BACKGROUND_CAP`, by waking its agent (the computer is awake anyway while the turn runs). Sessions
+(terminal, SSH, Files, preview) and a warm-up never stamp. The same predicate feeds the stop arm,
+eviction and the dashboard's "awake because…" badge.
+
+Lock order: the computer row, then the conversation, then the turn. Whoever ends a delivered turn
+takes the computer row first: the `turn.result` and `gate.result` reports, a restart, a freeze and a
+deprovisioning wait for it while they hold no conversation; the work poll, which may hold
+conversations, never waits and leaves the turn for a later poll when the row is taken.
 
 ### Stop (park)
 
 - **Idle**: no keep-awake reason and `now − max(last_engaged_at, last_active_at) ≥ IDLE_STOP` →
-`stop_reason = idle`. (P5-REFINE-20 batch 5, D-416) The idle clock starts again at every boot's
+`stop_reason = idle`. (D-609) `last_engaged_at` is the last turn's delivery or end (watch turns
+excepted, `§Keep-awake`), so a long turn's idle time starts when it ends. (P5-REFINE-20 batch 5, D-416) The idle clock starts again at every boot's
 `running`, so a computer woken for a session (a terminal open, an SSH channel or a preview: a wake
 demand, never an engagement) has the whole `IDLE_STOP` for the session to connect and stamp its
 keep-awake reason; before, an old engagement parked it at the first stop arm after `running`.

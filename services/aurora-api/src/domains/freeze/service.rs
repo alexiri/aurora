@@ -357,6 +357,8 @@ async fn apply_effects(
     if agents.is_empty() {
         return Ok(Vec::new());
     }
+    // The end of a turn writes the agent's computer row, which comes first in the lock order.
+    aurora_db::repo::hosted::lock_sandboxes_of_agents(tx, &agents).await?;
     // Ending the turns takes task origins, chain links and tasks, which all come before
     // approval rows in the lock order: everything the freeze will write in, once, first.
     let conversations = repo::conversations_a_freeze_writes(tx, &agents).await?;
@@ -431,7 +433,12 @@ pub async fn sweep_frozen_turns(
     tx: &mut PgConnection,
     flush: &mut Vec<(Uuid, Uuid)>,
 ) -> Result<(), ApiError> {
-    let turns = repo::active_turns_of_frozen(tx, 16).await?;
+    let mut turns = repo::active_turns_of_frozen(tx, 16).await?;
+    // Computer rows first, without waiting: the poll holds other locks. A skipped turn ends at a
+    // later poll.
+    let ids: Vec<Uuid> = turns.iter().map(|(t, _)| *t).collect();
+    let free = aurora_db::repo::hosted::try_lock_sandboxes_of_turns(tx, &ids).await?;
+    turns.retain(|(t, _)| free.contains(t));
     if !turns.is_empty() {
         let conversations: Vec<Uuid> = turns.iter().map(|(_, c)| *c).collect();
         crate::domains::peer_tasks::service::lock_for_writes_in(tx, &conversations).await?;

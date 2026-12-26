@@ -111,6 +111,14 @@ pub async fn apply(
             Some("not_channel_holder"),
         )));
     }
+    // A report that can end a turn takes the computer row first, while it holds no other lock:
+    // the end of the turn writes that row (lock order: computer, conversation, turn).
+    if matches!(
+        r.body,
+        ReportBody::TurnResult(_) | ReportBody::GateResult(_)
+    ) {
+        aurora_db::repo::sandboxes::lock_for_arm(tx, r.sandbox_id).await?;
+    }
     let out = match &r.body {
         ReportBody::SupervisorReady(sr) => {
             let h = json!({

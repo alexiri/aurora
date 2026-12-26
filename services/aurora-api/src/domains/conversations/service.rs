@@ -1039,6 +1039,20 @@ pub async fn finish_turn(
     else {
         return Ok(None);
     };
+    // The computer's idle clock starts at the end of the turn. The caller took the computer row
+    // before the conversation (row, conversation, turn), so this does not wait. A failed stamp
+    // never fails the end of the turn.
+    {
+        use sqlx::Connection;
+        let mut sp = conn.begin().await.map_err(DbError::from)?;
+        match aurora_db::repo::hosted::stamp_engaged_at_turn_end(&mut sp, turn_id).await {
+            Ok(()) => sp.commit().await.map_err(DbError::from)?,
+            Err(e) => {
+                tracing::warn!(turn = %turn_id, error = %e, "idle clock not stamped at turn end");
+                sp.rollback().await.map_err(DbError::from)?;
+            }
+        }
+    }
     // (FIX-368) Ended without ever starting (refused, failed, stopped, or `done` by a quiet
     // schedule gate): the next turn gets its peer files.
     if row.started_at.is_none() {
