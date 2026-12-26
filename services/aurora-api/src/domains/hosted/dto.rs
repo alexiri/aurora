@@ -188,6 +188,8 @@ pub struct ComputerFacts<'a> {
     pub idle_stop_after_secs: Option<u64>,
     pub started_at: Option<DateTime<Utc>>,
     pub waiting_for_runner: bool,
+    /// (C-1289) For a warm-up nobody has used: seconds until it stops. It has no idle window.
+    pub warm_stops_in: Option<i64>,
 }
 
 /// `(word, ready)` of a state and start phase (D-408, D-412).
@@ -207,9 +209,14 @@ impl ComputerView {
     pub fn build(f: &ComputerFacts<'_>) -> Self {
         let (word, ready) = computer_word(f.state, f.start_phase);
         let has = |r: &str| f.reasons.iter().any(|x| x == r);
-        let sleeps_in_secs = match f.idle_stop_after_secs {
-            Some(idle) if word == "on" && f.reasons.is_empty() => {
-                Some(idle.saturating_sub(u64::try_from(f.quiet_secs.max(0)).unwrap_or(0)))
+        let seconds = |n: i64| u64::try_from(n.max(0)).unwrap_or(0);
+        let sleeps_in_secs = match (f.warm_stops_in, f.idle_stop_after_secs) {
+            // (C-1289) The countdown of an unused warm-up is its own; `warm` does not stop it.
+            (Some(left), _) if word == "on" && f.reasons.iter().all(|r| r == "warm") => {
+                Some(seconds(left))
+            }
+            (None, Some(idle)) if word == "on" && f.reasons.is_empty() => {
+                Some(idle.saturating_sub(seconds(f.quiet_secs)))
             }
             _ => None,
         };
@@ -493,6 +500,7 @@ mod computer_tests {
             idle_stop_after_secs: Some(900),
             started_at: None,
             waiting_for_runner: false,
+            warm_stops_in: None,
         }
     }
 

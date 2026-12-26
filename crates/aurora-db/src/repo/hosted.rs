@@ -863,6 +863,10 @@ pub struct SandboxViewRow {
     pub files_in_use: bool,
     /// (P4-SSH-2, C-796) keep-awake reason `ssh` is live now.
     pub ssh_in_use: bool,
+    /// (C-1289) keep-awake reason `warm` is live now.
+    pub warm_in_use: bool,
+    /// (C-1289) For a warm boot nobody has used: seconds until it stops.
+    pub warm_stops_in: Option<i64>,
     /// (D-524) No connected runner may start the sandbox and reach its home.
     pub waiting_for_runner: bool,
     /// (P4-PRV-1) Ports of the current boot that carry an active preview share.
@@ -904,6 +908,15 @@ pub enum SleepOutcome {
 /// no work holds awake. A message that arrives after this makes the start arm bring the computer
 /// back (acceptable: the person asked for sleep before it).
 pub async fn request_sleep(conn: &mut PgConnection, agent: Uuid) -> Result<SleepOutcome, DbError> {
+    // (C-1289) Sleep wins over typing: an earlier keystroke neither holds the computer nor
+    // starts it again.
+    sqlx::query(
+        "UPDATE sandboxes SET warm_wake_at = NULL, updated_at = now()
+         WHERE agent_id = $1 AND warm_wake_at IS NOT NULL",
+    )
+    .bind(agent)
+    .execute(&mut *conn)
+    .await?;
     let sql = format!(
         "WITH s AS (
            SELECT id, agent_id, boot_id, state, stop_requested_at FROM sandboxes
@@ -1029,6 +1042,7 @@ pub async fn sandbox_view(
     conn: &mut PgConnection,
     agent: Uuid,
     default_harness: &str,
+    idle_secs: f64,
 ) -> Result<Option<SandboxViewRow>, DbError> {
     let sql = format!(
         "SELECT s.id, s.state, s.boot_id, s.runner_id,
@@ -1049,6 +1063,11 @@ pub async fn sandbox_view(
             coalesce(s.files_active_until > now(), false) AS files_in_use,
             -- (P4-SSH-2, C-796) keep-awake reason `ssh` is live now.
             coalesce(s.ssh_active_until > now(), false) AS ssh_in_use,
+            -- (C-1289) keep-awake reason `warm`, and an unused warm boot's own countdown.
+            coalesce(s.state IN ('starting','running') AND {warm_keep}, false) AS warm_in_use,
+            CASE WHEN s.state = 'running' AND {warm_unused} THEN
+                greatest(0, ceil(extract(epoch FROM {warm_until} - now())))::bigint
+            END AS warm_stops_in,
             {waits} AS waiting_for_runner,
             -- ports of the current boot with an active share (parallel arrays for the API view)
             coalesce((SELECT array_agg(x.port ORDER BY x.port) FROM preview_shares x
@@ -1062,11 +1081,15 @@ pub async fn sandbox_view(
          FROM sandboxes s WHERE s.agent_id = $1",
         engaged_age = super::sandboxes::ENGAGED_AGE,
         waits = super::sandboxes::waits_for_runner("$2", "$3"),
+        warm_keep = super::sandboxes::warm_keep("$4"),
+        warm_unused = super::sandboxes::warm_unused(),
+        warm_until = super::sandboxes::warm_unused_until(),
     );
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
         .bind(agent)
         .bind(aurora_core::limits::REPLICA_ONLINE_THRESHOLD.as_secs_f64())
         .bind(default_harness)
+        .bind(idle_secs)
         .fetch_optional(conn)
         .await?)
 }

@@ -68,9 +68,52 @@ pub(crate) fn waits_for_runner(online: &str, harness: &str) -> String {
     )
 }
 
-/// Sandbox rows that must exist and may be (re)started by `$1` runner / `$2` replica;
-/// `$3` is the default harness id.
-fn start_eligible() -> String {
+/// (C-1289) Sandbox `s` is on a boot that typing alone started and nobody has used: no turn was
+/// delivered to it and none is waiting, no terminal, SSH, Files or preview session stamped it, and
+/// nothing asked for it since it was claimed. The one definition of "unused": the stop arm,
+/// eviction, the held give-up, the refresh and the view read it.
+pub(crate) fn warm_unused() -> String {
+    format!(
+        "(s.warm_boot AND NOT {ACTIVE_TURN}
+          AND NOT EXISTS (SELECT 1 FROM turns wt
+              WHERE wt.agent_id = s.agent_id AND wt.boot_id = s.boot_id)
+          AND s.terminal_awake_since IS NULL AND s.ssh_awake_since IS NULL
+          AND s.files_awake_since IS NULL AND s.preview_awake_since IS NULL
+          AND NOT coalesce(s.terminal_wake_at >= s.start_attempt_at, false)
+          AND NOT coalesce(s.preview_wake_at >= s.start_attempt_at, false))"
+    )
+}
+
+/// (C-1289) When an unused warm boot stops: the grace after the last keystroke or after it came
+/// up, whichever is later, and at the latest the cap after it came up.
+pub(crate) fn warm_unused_until() -> String {
+    format!(
+        "least(greatest(s.warm_wake_at, s.running_at) + make_interval(secs => {grace}),
+               coalesce(s.running_at, now()) + make_interval(secs => {cap}))",
+        grace = limits::WARM_GRACE.as_secs(),
+        cap = limits::WARM_AWAKE_CAP.as_secs(),
+    )
+}
+
+/// (C-1289) The keep-awake reason `warm` of sandbox `s`; `idle` is the placeholder of the idle
+/// stop's seconds. A computer in use is held only while someone typed within the grace, and no
+/// longer than the cap past its idle stop.
+pub(crate) fn warm_keep(idle: &str) -> String {
+    format!(
+        "(CASE WHEN {unused} THEN coalesce(now() < {until}, false)
+               ELSE coalesce(now() < s.warm_wake_at + make_interval(secs => {grace}), false)
+                    AND {ENGAGED_AGE} < {idle} + {cap}
+          END)",
+        unused = warm_unused(),
+        until = warm_unused_until(),
+        grace = limits::WARM_GRACE.as_secs(),
+        cap = limits::WARM_AWAKE_CAP.as_secs(),
+    )
+}
+
+/// Sandbox rows that must exist and may be (re)started by `$1` runner / `$2` replica for the
+/// reason `demand`; `$3` is the default harness id. Real starts and warm-ups share it.
+fn start_eligible(demand: &str) -> String {
     format!(
         "a.kind = 'hosted' AND (s.runner_id IS NULL OR s.runner_id = $1)
          AND (s.home_backend IS NULL
@@ -103,7 +146,6 @@ fn start_eligible() -> String {
         reaches = reaches_home("hr"),
         deleter_reaches = reaches_home("dr"),
         online = limits::REPLICA_ONLINE_THRESHOLD.as_secs_f64(),
-        demand = start_demand(),
         // (phase 2, RFE-006) Due-work arm 3 skips effectively frozen agents.
         frozen = super::freeze::frozen_agent_sql("a.id"),
     )
@@ -194,6 +236,21 @@ pub struct StopClaim {
     pub sandbox_id: Uuid,
     pub boot_id: Option<Uuid>,
     pub reason: String,
+    /// (C-1289) A warm boot that is stopped without having been used.
+    pub unused_warm: bool,
+}
+
+/// (C-1289) Counts the warm-ups among `claims` that nobody used.
+async fn count_unused_warm(conn: &mut PgConnection, claims: &[StopClaim]) -> Result<(), DbError> {
+    let boots: Vec<Uuid> = claims
+        .iter()
+        .filter(|c| c.unused_warm)
+        .filter_map(|c| c.boot_id)
+        .collect();
+    if boots.is_empty() {
+        return Ok(());
+    }
+    sandbox_starts::mark_warm_unused(conn, &boots).await
 }
 
 /// Arm 2: requested stop/restart, idle park, background cap, and stalled `stopping` re-drives.
@@ -230,24 +287,34 @@ pub async fn claim_stops(
                -- refreshes `terminal_active_until`, bounded by the same cap clock per boot.
                -- (P5-FILES-1, C-900) keep-awake reason `files`: the API's request stamp, own cap.
                -- (P4-SSH-2, C-796) keep-awake reason `ssh`: the runner's stamp, own cap clock.
-               WHEN {PREVIEW_KEEP} OR {TERMINAL_KEEP} OR {FILES_KEEP} OR {SSH_KEEP} THEN NULL
+               -- (C-1289) keep-awake reason `warm`: someone is typing. When it has ended, a warm
+               -- boot nobody used stops at once: it gets no idle window.
+               WHEN {PREVIEW_KEEP} OR {TERMINAL_KEEP} OR {FILES_KEEP} OR {SSH_KEEP}
+                   OR {warm_keep} THEN NULL
+               WHEN {warm_unused} THEN 'idle'
                WHEN {BACKGROUND} THEN CASE WHEN {ENGAGED_AGE} >= $4 THEN 'cap' END
                WHEN {ENGAGED_AGE} >= $3 THEN 'idle'
-             END AS reason
+             END AS reason,
+             {warm_unused} AS unused_warm
            FROM sandboxes s
            WHERE s.runner_id = $1 AND s.owner_replica_id = $2
              AND (s.state = 'running' OR (s.state = 'stopping'
                   AND (s.lifecycle_lease_until IS NULL OR s.lifecycle_lease_until < now())))
          ), pick AS (
-           SELECT s.id, c.reason FROM cand c JOIN sandboxes s ON s.id = c.id
+           SELECT s.id, c.reason, c.unused_warm FROM cand c JOIN sandboxes s ON s.id = c.id
            WHERE c.reason IS NOT NULL ORDER BY s.updated_at LIMIT $5
            FOR UPDATE OF s SKIP LOCKED)
          UPDATE sandboxes s SET state = 'stopping', stop_reason = p.reason,
+             -- (C-1289) a keystroke from before the stop does not start it again; one typed
+             -- while it stops does.
+             warm_wake_at = CASE WHEN s.state = 'running' THEN NULL ELSE s.warm_wake_at END,
              lifecycle_lease_until = now() + make_interval(secs => $6), updated_at = now()
          FROM pick p WHERE s.id = p.id AND s.state IN ('running','stopping')
-         RETURNING s.id AS sandbox_id, s.boot_id, p.reason",
+         RETURNING s.id AS sandbox_id, s.boot_id, p.reason, p.unused_warm",
         // (phase 2, RFE-006) A frozen agent's sandbox is parked regardless of keep-awake reasons.
         frozen = super::freeze::frozen_agent_sql("s.agent_id"),
+        warm_keep = warm_keep("$3"),
+        warm_unused = warm_unused(),
         // (P4-PRV-1) `preview_active_until > now()` (relay heartbeat) and the boot's cap clock:
         // `preview_awake_since` was set at the boot's first heartbeat and `now() - it` must still
         // be under `PREVIEW_AWAKE_CAP` ($7).
@@ -266,7 +333,7 @@ pub async fn claim_stops(
              AND (s.ssh_awake_since IS NULL \
                   OR now() - s.ssh_awake_since < make_interval(secs => $10))",
     );
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
+    let claims: Vec<StopClaim> = sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
         .bind(runner)
         .bind(replica)
         .bind(idle_secs)
@@ -277,8 +344,10 @@ pub async fn claim_stops(
         .bind(terminal_awake_cap_secs)
         .bind(files_awake_cap_secs)
         .bind(ssh_awake_cap_secs)
-        .fetch_all(conn)
-        .await?)
+        .fetch_all(&mut *conn)
+        .await?;
+    count_unused_warm(conn, &claims).await?;
+    Ok(claims)
 }
 
 /// Arm 2 eviction: when a start is waiting and running-but-not-working sandboxes exceed the
@@ -304,21 +373,27 @@ pub async fn claim_evict(
     {
         return Ok(None);
     }
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "UPDATE sandboxes SET state = 'stopping', stop_reason = 'evict',
-             lifecycle_lease_until = now() + make_interval(secs => $3), updated_at = now()
-         WHERE id = (SELECT s.id FROM sandboxes s
+    // (C-1289) a warm boot nobody used goes before any computer somebody used.
+    let claim: Option<StopClaim> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "WITH pick AS (SELECT s.id, {unused} AS unused_warm FROM sandboxes s
              WHERE s.runner_id = $1 AND s.owner_replica_id = $2 AND s.state = 'running'
                AND NOT {ACTIVE_TURN}
-             ORDER BY coalesce(greatest(s.last_engaged_at, s.last_active_at), s.created_at)
+             ORDER BY 2 DESC,
+                 coalesce(greatest(s.last_engaged_at, s.last_active_at), s.created_at)
              LIMIT 1 FOR UPDATE SKIP LOCKED)
-         RETURNING id AS sandbox_id, boot_id, 'evict'::text AS reason"
+         UPDATE sandboxes s SET state = 'stopping', stop_reason = 'evict', warm_wake_at = NULL,
+             lifecycle_lease_until = now() + make_interval(secs => $3), updated_at = now()
+         FROM pick p WHERE s.id = p.id
+         RETURNING s.id AS sandbox_id, s.boot_id, 'evict'::text AS reason, p.unused_warm",
+        unused = warm_unused(),
     )))
     .bind(runner)
     .bind(replica)
     .bind(lease_secs)
-    .fetch_optional(conn)
-    .await?)
+    .fetch_optional(&mut *conn)
+    .await?;
+    count_unused_warm(conn, claim.as_slice()).await?;
+    Ok(claim)
 }
 
 /// Is a start waiting for this runner/replica (ignoring capacity)?
@@ -331,10 +406,11 @@ pub async fn pending_start(
 ) -> Result<bool, DbError> {
     // `start_eligible()` is shared with `claim_starts`, where `$4`/`$5` are the limit and the
     // lease and `$6` the wake window: bind the unused `$4`/`$5` so `$6` stays the wake window.
+    // A warm-up is not a start anyone waits for: it is not in `start_demand`, so it evicts nothing.
     Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS (SELECT 1 FROM sandboxes s JOIN agents a ON a.id = s.agent_id
                         WHERE {})",
-        start_eligible()
+        start_eligible(&start_demand())
     )))
     .bind(runner)
     .bind(replica)
@@ -478,6 +554,8 @@ pub async fn lock_runner(conn: &mut PgConnection, runner: Uuid) -> Result<(), Db
 pub struct StartClaim {
     pub sandbox_id: Uuid,
     pub agent_id: Uuid,
+    /// (C-1289) Claimed for a keystroke alone.
+    pub warm: bool,
 }
 
 /// Arm 3: claim up to `limit` sandboxes to start on this runner.
@@ -490,10 +568,75 @@ pub async fn claim_starts(
     lease_secs: f64,
     wake_window_secs: f64,
 ) -> Result<Vec<StartClaim>, DbError> {
+    claim(
+        conn,
+        runner,
+        replica,
+        default_harness,
+        limit,
+        lease_secs,
+        wake_window_secs,
+        &start_eligible(&start_demand()),
+        "coalesce(s.last_engaged_at, s.created_at)",
+        false,
+    )
+    .await
+}
+
+/// (C-1289, SEC-217) Claim up to `limit` sleeping computers someone is typing to. The caller
+/// claims the real starts first, under the same runner lock, and leaves one slot of the rest free.
+/// Only a computer at rest with no failed start and no removal order of its files; one with a real
+/// reason to start is left to [`claim_starts`].
+pub async fn claim_warm_starts(
+    conn: &mut PgConnection,
+    runner: Uuid,
+    replica: Uuid,
+    default_harness: &str,
+    limit: i64,
+    lease_secs: f64,
+    wake_window_secs: f64,
+) -> Result<Vec<StartClaim>, DbError> {
+    let demand = format!(
+        "s.warm_wake_at > now() - make_interval(secs => {window})
+         -- A wake demand never set is NULL: that is no demand, not an unknown one.
+         AND NOT coalesce({real}, false)
+         AND s.state IN ('unprovisioned','stopped') AND s.start_failures = 0
+         AND s.home_delete_requested_at IS NULL",
+        window = limits::WARM_WAKE_WINDOW.as_secs(),
+        real = start_demand(),
+    );
+    claim(
+        conn,
+        runner,
+        replica,
+        default_harness,
+        limit,
+        lease_secs,
+        wake_window_secs,
+        &start_eligible(&demand),
+        "s.warm_wake_at",
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn claim(
+    conn: &mut PgConnection,
+    runner: Uuid,
+    replica: Uuid,
+    default_harness: &str,
+    limit: i64,
+    lease_secs: f64,
+    wake_window_secs: f64,
+    eligible: &str,
+    order: &str,
+    warm: bool,
+) -> Result<Vec<StartClaim>, DbError> {
     let sql = format!(
         "WITH cand AS (SELECT s.id FROM sandboxes s JOIN agents a ON a.id = s.agent_id
-             WHERE {}
-             ORDER BY coalesce(s.last_engaged_at, s.created_at), s.id
+             WHERE {eligible}
+             ORDER BY {order}, s.id
              LIMIT $4 FOR UPDATE OF s SKIP LOCKED)
          UPDATE sandboxes s SET state = 'starting', runner_id = $1, owner_replica_id = $2,
              -- (FIX-093) the attempt clock starts at the claim (not at the previous boot's stamp);
@@ -507,8 +650,7 @@ pub async fn claim_starts(
                  AND s.home_delete_order_id IS NULL THEN NULL ELSE s.home_delete_reason END,
              lifecycle_lease_until = now() + make_interval(secs => $5), updated_at = now()
          FROM cand WHERE s.id = cand.id
-         RETURNING s.id AS sandbox_id, s.agent_id",
-        start_eligible()
+         RETURNING s.id AS sandbox_id, s.agent_id, $7 AS warm"
     );
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
         .bind(runner)
@@ -517,8 +659,106 @@ pub async fn claim_starts(
         .bind(limit)
         .bind(lease_secs)
         .bind(wake_window_secs)
+        .bind(warm)
         .fetch_all(conn)
         .await?)
+}
+
+/// (C-1289) What the warm route needs of a computer, its row held to the end of the caller's
+/// transaction: two people typing are served one after the other.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct WarmTarget {
+    pub sandbox_id: Uuid,
+    pub state: String,
+    pub start_failures: i32,
+    /// A removal of its files is ordered, claimed or not.
+    pub removal_ordered: bool,
+    /// A keystroke younger than the wake window is already on record.
+    pub asked: bool,
+}
+
+pub async fn warm_target(
+    conn: &mut PgConnection,
+    agent: Uuid,
+) -> Result<Option<WarmTarget>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT id AS sandbox_id, state, start_failures,
+                (home_delete_requested_at IS NOT NULL OR home_delete_order_id IS NOT NULL)
+                    AS removal_ordered,
+                coalesce(warm_wake_at > now() - make_interval(secs => $2), false) AS asked
+         FROM sandboxes WHERE agent_id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(agent)
+    .bind(limits::WARM_WAKE_WINDOW.as_secs_f64())
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// (C-1289) Record a keystroke for a computer that is down.
+pub async fn set_warm_wake(conn: &mut PgConnection, sandbox: Uuid) -> Result<(), DbError> {
+    sqlx::query("UPDATE sandboxes SET warm_wake_at = now(), updated_at = now() WHERE id = $1")
+        .bind(sandbox)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// (C-1289) Record a keystroke for a computer that is up, only where it matters: a warm boot
+/// nobody has used yet, or one whose idle stop (`idle_secs`) is less than the grace and a window
+/// away. Otherwise nothing is written.
+pub async fn refresh_warm_wake(
+    conn: &mut PgConnection,
+    sandbox: Uuid,
+    idle_secs: f64,
+) -> Result<(), DbError> {
+    let near = limits::WARM_GRACE.as_secs() + limits::WARM_WAKE_WINDOW.as_secs();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE sandboxes s SET warm_wake_at = now(), updated_at = now()
+         WHERE s.id = $1
+           AND ({unused} OR (s.state = 'running' AND {ENGAGED_AGE} > $2 - {near}))",
+        unused = warm_unused(),
+    )))
+    .bind(sandbox)
+    .bind(idle_secs)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// (C-1289) Wake was pressed on a computer that is coming up or up: the person asked for it, so it
+/// has the ordinary idle time.
+pub async fn keep_warm_boot<'e, E: PgExecutor<'e>>(exec: E, agent: Uuid) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE sandboxes SET warm_boot = false, updated_at = now()
+         WHERE agent_id = $1 AND warm_boot AND state IN ('starting','running')",
+    )
+    .bind(agent)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
+/// (C-1289) The runner holds an unused warm boot for capacity: nobody waits for it, so it is given
+/// up. The stop arm orders the stop; nothing counts as a failure.
+async fn give_up_held_warm(
+    conn: &mut PgConnection,
+    sandbox: Uuid,
+    boot: Uuid,
+) -> Result<(), DbError> {
+    let n = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE sandboxes s SET state = 'stopping', stop_reason = 'idle', warm_wake_at = NULL,
+             lifecycle_lease_until = NULL, updated_at = now()
+         WHERE s.id = $1 AND s.state = 'starting' AND {unused}",
+        unused = warm_unused(),
+    )))
+    .bind(sandbox)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if n > 0 {
+        sandbox_starts::mark_warm_unused(conn, &[boot]).await?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -560,6 +800,7 @@ pub async fn begin_boot(
     boot_hash: &[u8],
     boot_prefix: &str,
     capabilities: &[String],
+    warm: bool,
 ) -> Result<(Vec<Uuid>, Option<FinishedStart>), DbError> {
     let previous: Option<Uuid> =
         sqlx::query_scalar("SELECT boot_id FROM sandboxes WHERE id = $1 FOR UPDATE")
@@ -575,7 +816,7 @@ pub async fn begin_boot(
              channel_held_at = NULL, channel_replica_id = NULL, listening_ports = '{}', home_applied_generation = 0,
              stop_reason = NULL, stop_requested_at = NULL, restart_requested_at = NULL,
              failure_code = NULL, failure_message = NULL, container_ref = NULL, home_ref = $4,
-             resource_profile = $5::jsonb,
+             resource_profile = $5::jsonb, warm_boot = $6,
              start_attempt_at = now(), start_phase = 'claimed', start_detail = NULL,
              start_events = '[]'::jsonb, start_progress_at = NULL, running_at = NULL,
              start_log = '[]'::jsonb,
@@ -593,6 +834,7 @@ pub async fn begin_boot(
     .bind(bootstrap_hash)
     .bind(home_ref)
     .bind(profile)
+    .bind(warm)
     .execute(&mut *conn)
     .await?;
     sandbox_starts::insert(conn, sandbox, boot_id).await?;
@@ -1108,7 +1350,8 @@ pub async fn backfill_home_location(
     .rows_affected())
 }
 
-/// `(state, boot, owner, agent, stop_reason, start_failures, failure_code)`.
+/// `(state, boot, owner, agent, stop_reason, start_failures, failure_code, warm boot that never
+/// ran)`.
 type StatusRow = (
     String,
     Option<Uuid>,
@@ -1117,6 +1360,7 @@ type StatusRow = (
     Option<String>,
     i32,
     Option<String>,
+    bool,
 );
 
 /// Apply a lifecycle `sandbox.status` report, fenced on `(sandbox, boot, owner replica)`.
@@ -1131,13 +1375,15 @@ pub async fn apply_status(
 ) -> Result<(Applied, Vec<Uuid>, Option<FinishedStart>), DbError> {
     let row: Option<StatusRow> = sqlx::query_as(
         "SELECT s.state, s.boot_id, s.owner_replica_id, s.agent_id, s.stop_reason,
-                    s.start_failures, s.failure_code
+                    s.start_failures, s.failure_code, s.warm_boot AND s.running_at IS NULL
              FROM sandboxes s WHERE s.id = $1 FOR UPDATE",
     )
     .bind(sandbox)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((state, cur_boot, owner, agent, stop_reason, failures, failure_code)) = row else {
+    let Some((state, cur_boot, owner, agent, stop_reason, failures, failure_code, unrun_warm)) =
+        row
+    else {
         return Ok((Applied::Fenced, vec![], None));
     };
     if cur_boot != Some(boot) || owner != Some(replica) {
@@ -1155,7 +1401,14 @@ pub async fn apply_status(
         }
         return Ok((Applied::Fenced, vec![], None));
     }
-    match u.state {
+    // (C-1289) A warm-up given up while held: the runner's own end of that start (it times out
+    // behind the stop it was ordered) is that stop, not a failure.
+    let given_up = unrun_warm && state == "stopping" && stop_reason.as_deref() == Some("idle");
+    let reported = match u.state {
+        "failed" if given_up && u.reason_code != Some("agent_stop_failed") => "stopped",
+        other => other,
+    };
+    match reported {
         // (FIX-025, D-158) Progress of the current start: renew the lease, record the phase.
         "starting" | "held" => {
             if state != "starting" {
@@ -1187,6 +1440,9 @@ pub async fn apply_status(
             // (FIX-029, C-612) The phase report enters the boot's start log.
             append_start_log(conn, sandbox, "phase", Some(phase), u.message).await?;
             sandbox_starts::mark_phase(conn, boot, phase).await?;
+            if u.state == "held" {
+                give_up_held_warm(conn, sandbox, boot).await?;
+            }
             Ok((Applied::Applied, vec![], None))
         }
         "running" => match state.as_str() {

@@ -178,6 +178,7 @@ mod usage_by_model;
 mod usage_ledger;
 mod usage_routes;
 mod user_tokens;
+mod warm_start;
 mod watches;
 mod web_push;
 mod web_push_ssrf;

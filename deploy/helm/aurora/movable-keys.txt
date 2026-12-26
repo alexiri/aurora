@@ -55,6 +55,7 @@ hosted.platform_tools
 hosted.sandbox_ready_timeout_secs
 hosted.turn_ceiling_secs
 hosted.turn_stall_secs
+hosted.warm_on_intent
 llm.enabled_providers
 llm.endpoints
 llm.provider_preference

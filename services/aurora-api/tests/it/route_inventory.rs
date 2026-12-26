@@ -242,6 +242,7 @@ const OWN: &[(&str, &[&str])] = &[
     ("/agents/{agent}/sandbox/sleep", &["post"]),
     ("/agents/{agent}/sandbox/keep-files", &["post"]),
     ("/agents/{agent}/sandbox/wake", &["post"]),
+    ("/agents/{agent}/sandbox/warm", &["post"]),
     ("/agents/{agent}/schedules", &["post"]),
     ("/agents/{agent}/schedules/preview", &["post"]),
     ("/agents/{agent}/skill-library-updates", &["get"]),

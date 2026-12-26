@@ -451,7 +451,7 @@ pub async fn demand_wake(
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "UPDATE sandboxes SET preview_wake_at = now(), \
+        "UPDATE sandboxes SET preview_wake_at = now(), warm_boot = false, \
               preview_start_requested_at = CASE WHEN $2 THEN now() ELSE preview_start_requested_at END, \
               updated_at = now() \
           WHERE agent_id = $1 AND state IS NOT NULL",

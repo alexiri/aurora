@@ -3190,6 +3190,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent}/sandbox/warm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * (C-1289) Someone who can use the agent is typing to it: start its computer ahead of the
+         *     message. Always 204, whether or not anything was done.
+         */
+        post: operations["warmAgentSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{agent}/schedules": {
         parameters: {
             query?: never;
@@ -18242,6 +18262,8 @@ export interface components {
             /** Format: int64 */
             stopped: number;
             total: components["schemas"]["StartStat"];
+            /** @description (C-1289) Of `starts`, those made because someone was typing. */
+            warm: components["schemas"]["WarmStarts"];
             /**
              * Format: int32
              * @description The starts counted are those claimed in this many past hours.
@@ -21096,6 +21118,16 @@ export interface components {
             ref?: string | null;
             /** @description The repository's display form (`host[:port]/path`). */
             repo: string;
+        };
+        /** @description (C-1289) Starts made because someone was typing. */
+        WarmStarts: {
+            /** Format: int64 */
+            starts: number;
+            /**
+             * Format: int64
+             * @description Stopped without having been used.
+             */
+            unused: number;
         };
         /** @enum {string} */
         WarningCode: "shadowed" | "inert" | "overridden_by_org" | "condition_fields_unreadable" | "condition_raw_fields" | "rule_applies_to_all_agents" | "user_rule_needs_speaker" | "user_rule_no_agent_fallback" | "group_rule_needs_speaker" | "group_rule_no_agent_fallback" | "group_rule_empty" | "rule_names_removed_group" | "app_tool_inert";
@@ -34956,6 +34988,60 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    warmAgentSandbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
             429: {
                 headers: {
                     [name: string]: unknown;

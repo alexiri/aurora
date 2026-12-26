@@ -848,6 +848,18 @@ pub const TERMINAL_WAKE_WINDOW: Duration = Duration::from_secs(60);
 pub const TERMINAL_WAKE_WAIT: Duration = Duration::from_secs(45);
 /// wakes per agent per hour; beyond it 429.
 pub const TERMINAL_WAKES_PER_AGENT_HOUR: u32 = 12;
+/// (C-1289) a keystroke's request to start a computer stays due work for this long.
+pub const WARM_WAKE_WINDOW: Duration = Duration::from_secs(60);
+/// how long a computer nobody has used stays up after the last keystroke, or after it came up,
+/// whichever is later.
+pub const WARM_GRACE: Duration = Duration::from_secs(120);
+/// the longest typing holds a computer: after it came up (unused), or after its idle stop would
+/// have come (in use).
+pub const WARM_AWAKE_CAP: Duration = Duration::from_secs(600);
+/// computers typing may start per agent per hour; beyond it nothing happens.
+pub const WARM_STARTS_PER_AGENT_HOUR: u32 = 6;
+/// calls of the warm route per person per minute; beyond it nothing happens.
+pub const WARM_CALLS_PER_PERSON_MINUTE: u32 = 20;
 /// the `pty.open` round trip to the supervisor (an older supervisor answers nothing → 4502).
 pub const TERMINAL_PTY_OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 /// (phase 5, P4-SSH-1, D-239(b), C-790) registered SSH public keys per person (409
@@ -1154,6 +1166,11 @@ mod tests {
         assert_eq!(TERMINAL_WAKE_WINDOW, Duration::from_secs(60));
         assert_eq!(TERMINAL_WAKE_WAIT, Duration::from_secs(45));
         assert_eq!(TERMINAL_WAKES_PER_AGENT_HOUR, 12);
+        assert_eq!(WARM_WAKE_WINDOW, Duration::from_secs(60));
+        assert_eq!(WARM_GRACE, Duration::from_secs(120));
+        assert_eq!(WARM_AWAKE_CAP, Duration::from_secs(600));
+        assert_eq!(WARM_STARTS_PER_AGENT_HOUR, 6);
+        assert_eq!(WARM_CALLS_PER_PERSON_MINUTE, 20);
         assert_eq!(TERMINAL_PTY_OPEN_TIMEOUT, Duration::from_secs(5));
         assert_eq!(SSH_KEYS_PER_USER, 10);
         assert_eq!(USER_TOKENS_PER_PERSON, 5);

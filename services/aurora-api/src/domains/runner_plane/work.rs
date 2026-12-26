@@ -191,18 +191,39 @@ async fn compute(
     let occupied = sandboxes::occupied(&mut tx, runner.id).await?;
     let free = (max_slots - occupied.max(i64::from(capacity.running))).max(0);
     if free > 0 {
-        let claims = sandboxes::claim_starts(
+        let lease_secs = start_lease_secs(hosted.sandbox_ready_timeout_secs);
+        // (P4-TERM, C-621) The terminal wake demand shares the preview demand's window
+        // clock (both are 60 s; the API's `terminal_wake_at` is the newer stamp).
+        let wake_window_secs = s.ops().terminal.wake_window_secs as f64;
+        let mut claims = sandboxes::claim_starts(
             &mut tx,
             runner.id,
             replica,
             default_harness,
             free.min(ARM_LIMIT),
-            start_lease_secs(hosted.sandbox_ready_timeout_secs),
-            // (P4-TERM, C-621) The terminal wake demand shares the preview demand's window
-            // clock (both are 60 s; the API's `terminal_wake_at` is the newer stamp).
-            s.ops().terminal.wake_window_secs as f64,
+            lease_secs,
+            wake_window_secs,
         )
         .await?;
+        // (C-1289, SEC-217) Warm-ups get what the real starts left, minus one: a runner's last
+        // free slot stays for someone who sends a message. A full batch of real starts may have
+        // more waiting behind it, so it leaves nothing.
+        let real = i64::try_from(claims.len()).unwrap_or(ARM_LIMIT);
+        let spare = (free - real - 1).min(ARM_LIMIT - real);
+        if hosted.warm_on_intent && spare > 0 {
+            claims.extend(
+                sandboxes::claim_warm_starts(
+                    &mut tx,
+                    runner.id,
+                    replica,
+                    default_harness,
+                    spare,
+                    lease_secs,
+                    wake_window_secs,
+                )
+                .await?,
+            );
+        }
         if !claims.is_empty() {
             let ca_pem = boot::read_ca(s).await?;
             let host = aurora_db::repo::runners::replica_host(&mut *tx, replica)
@@ -328,6 +349,7 @@ async fn mint_start(
         &token::hash(boot_tok.expose()),
         &token::display_prefix(boot_tok.expose()),
         &capabilities,
+        c.warm,
     )
     .await?;
     let secret = boot::boot_secret(

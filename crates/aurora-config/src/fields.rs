@@ -687,6 +687,15 @@ pub static FIELDS: &[FieldMeta] = &[
         None,
         HARNESSES,
     ),
+    f(
+        "hosted.warm_on_intent",
+        "Start the computer when someone starts typing",
+        "The agent's computer is started at the first keystroke, so it is ready sooner. If nothing is sent, it stops again after about two minutes.",
+        K::Bool,
+        "On",
+        None,
+        RUNNERS,
+    ),
     // ---------------------------------------------------------------- approvals
     f(
         "approvals.timeout_secs",

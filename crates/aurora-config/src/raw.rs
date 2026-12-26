@@ -647,6 +647,8 @@ pub struct HostedSection {
     /// (P6-MIX-4, C-1214) Whether a key whose AI service speaks another API format than an agent's
     /// program may serve it: the agent's computer translates. Default on.
     pub model_translation: bool,
+    /// (C-1289) Whether an agent's computer is started as soon as someone types to it. Default on.
+    pub warm_on_intent: bool,
     /// (P6-LIM-8, D-593, C-1277) Days an agent's computer may sit unused before its files are
     /// removed (the agent is kept). `0` = never; otherwise 14–3650. Default 30.
     pub home_idle_retention_days: u32,
@@ -666,6 +668,7 @@ impl Default for HostedSection {
             sandbox_ready_timeout_secs: 300,
             platform_tools: "on_demand".into(),
             model_translation: true,
+            warm_on_intent: true,
             home_idle_retention_days: 30,
         }
     }

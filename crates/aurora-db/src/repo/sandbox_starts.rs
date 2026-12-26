@@ -55,15 +55,27 @@ pub(crate) async fn insert(
 ) -> Result<(), DbError> {
     sqlx::query(
         "INSERT INTO sandbox_starts
-             (boot_id, runner_id, sandbox_id, agent_id, backend, first_boot, claimed_at, phases)
+             (boot_id, runner_id, sandbox_id, agent_id, backend, first_boot, claimed_at, phases, warm)
          SELECT $2, s.runner_id, s.id, s.agent_id, coalesce(r.backend, 'unknown'),
-                s.home_backend IS NULL, now(), jsonb_build_object('claimed', now())
+                s.home_backend IS NULL, now(), jsonb_build_object('claimed', now()), s.warm_boot
          FROM sandboxes s JOIN runners r ON r.id = s.runner_id WHERE s.id = $1",
     )
     .bind(sandbox)
     .bind(boot)
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// (C-1289) These warm-ups were stopped without having been used.
+pub(crate) async fn mark_warm_unused(
+    conn: &mut PgConnection,
+    boots: &[Uuid],
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE sandbox_starts SET warm_unused = true WHERE boot_id = ANY($1) AND warm")
+        .bind(boots)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
@@ -192,6 +204,9 @@ pub struct StartTimes {
     pub later_starts: Stat,
     /// In start order.
     pub phases: Vec<PhaseStat>,
+    /// (C-1289) Of `starts`, those typing asked for, and those of them nobody used.
+    pub warm_starts: i64,
+    pub warm_unused: i64,
 }
 
 #[derive(sqlx::FromRow)]
@@ -208,12 +223,14 @@ struct TotalsRow {
     later_count: i64,
     later_median: Option<f64>,
     later_p95: Option<f64>,
+    warm_starts: i64,
+    warm_unused: i64,
 }
 
 pub async fn start_times(conn: &mut PgConnection, runner: Uuid) -> Result<StartTimes, DbError> {
     let t: TotalsRow = sqlx::query_as(
         "WITH w AS (
-             SELECT outcome, first_boot,
+             SELECT outcome, first_boot, warm, warm_unused,
                     extract(epoch FROM finished_at - claimed_at)::float8 AS secs
              FROM sandbox_starts
              WHERE runner_id = $1 AND claimed_at > now() - make_interval(hours => $2))
@@ -234,7 +251,9 @@ pub async fn start_times(conn: &mut PgConnection, runner: Uuid) -> Result<StartT
              percentile_cont(0.5) WITHIN GROUP (ORDER BY secs)
                  FILTER (WHERE outcome = 'ready' AND NOT first_boot) AS later_median,
              percentile_cont(0.95) WITHIN GROUP (ORDER BY secs)
-                 FILTER (WHERE outcome = 'ready' AND NOT first_boot) AS later_p95
+                 FILTER (WHERE outcome = 'ready' AND NOT first_boot) AS later_p95,
+             count(*) FILTER (WHERE warm) AS warm_starts,
+             count(*) FILTER (WHERE warm_unused) AS warm_unused
          FROM w",
     )
     .bind(runner)
@@ -285,5 +304,7 @@ pub async fn start_times(conn: &mut PgConnection, runner: Uuid) -> Result<StartT
             p95_secs: t.later_p95,
         },
         phases,
+        warm_starts: t.warm_starts,
+        warm_unused: t.warm_unused,
     })
 }

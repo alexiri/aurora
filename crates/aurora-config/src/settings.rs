@@ -725,6 +725,8 @@ fn agents_defs() -> Vec<SettingDef> {
             SettingType::Bool,
             json!(true),
         ),
+        // (C-1289) Read at each call and each work poll.
+        SettingDef::new(S, "hosted.warm_on_intent", SettingType::Bool, json!(true)),
     ]
 }
 

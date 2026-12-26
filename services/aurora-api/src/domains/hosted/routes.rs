@@ -21,6 +21,7 @@ pub struct DeleteFilesRequest {
     pub confirm: String,
 }
 use crate::http::auth::Caller;
+use crate::http::auth::SessionCaller;
 use crate::http::auth::require_own;
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path};
@@ -40,6 +41,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(restart))
         .routes(routes!(retry_sandbox))
         .routes(routes!(wake_sandbox))
+        .routes(routes!(warm_sandbox))
         .routes(routes!(sleep_sandbox))
         .routes(routes!(keep_files))
         .routes(routes!(delete_files, withdraw_file_deletion))
@@ -155,7 +157,8 @@ async fn view_full(s: &AppState, a: &AgentRow) -> Result<SandboxView, ApiError> 
     let agent = a.id;
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
     let default_harness = s.ops().hosted.default_harness.clone();
-    let Some(r) = hosted::sandbox_view(&mut conn, agent, &default_harness).await? else {
+    let idle_secs = s.ops().hosted.idle_stop_secs as f64;
+    let Some(r) = hosted::sandbox_view(&mut conn, agent, &default_harness, idle_secs).await? else {
         let idle = idle_stop_after_secs(s);
         return Ok(SandboxView {
             computer: ComputerView::build(&ComputerFacts {
@@ -167,6 +170,7 @@ async fn view_full(s: &AppState, a: &AgentRow) -> Result<SandboxView, ApiError> 
                 idle_stop_after_secs: idle,
                 started_at: None,
                 waiting_for_runner: false,
+                warm_stops_in: None,
             }),
             agent_id: agent,
             state: "unprovisioned".into(),
@@ -215,6 +219,10 @@ async fn view_full(s: &AppState, a: &AgentRow) -> Result<SandboxView, ApiError> 
     // (P4-SSH-2, C-796) Keep-awake reason `ssh`: a channel's bytes within the grace.
     if r.ssh_in_use {
         reasons.push("ssh".to_owned());
+    }
+    // (C-1289) Keep-awake reason `warm`: someone is typing.
+    if r.warm_in_use {
+        reasons.push("warm".to_owned());
     }
     // The image is whatever the owning runner advertised (`runner.image`).
     let runner_caps = if running {
@@ -272,6 +280,7 @@ async fn view_full(s: &AppState, a: &AgentRow) -> Result<SandboxView, ApiError> 
         idle_stop_after_secs: idle,
         started_at: r.started_at,
         waiting_for_runner: r.waiting_for_runner,
+        warm_stops_in: r.warm_stops_in,
     });
     Ok(SandboxView {
         computer,
@@ -487,7 +496,11 @@ async fn wake_sandbox(
             .await
             .map_err(DbError::from)?;
     match state.as_str() {
-        "starting" | "running" => return Ok((StatusCode::OK, Json(view(&s, &c, &a).await?))),
+        "starting" | "running" => {
+            // (C-1289) Asked for by name: no longer a warm-up.
+            aurora_db::repo::sandboxes::keep_warm_boot(&s.pool, agent).await?;
+            return Ok((StatusCode::OK, Json(view(&s, &c, &a).await?)));
+        }
         "failed" => {
             return Err(ApiError::conflict(
                 "sandbox_failed",
@@ -511,6 +524,22 @@ async fn wake_sandbox(
             .metadata(serde_json::json!({ "previous_state": state })),
     );
     Ok((StatusCode::ACCEPTED, Json(view(&s, &c, &a).await?)))
+}
+
+/// (C-1289) Someone who can use the agent is typing to it: start its computer ahead of the
+/// message. Always 204, whether or not anything was done.
+#[utoipa::path(post, path = "/agents/{agent}/sandbox/warm", operation_id = "warmAgentSandbox", tag = "agents",
+    params(("agent" = Uuid, Path, description = "Agent id")),
+    responses((status = 204), (status = 403, body = ErrorEnvelope), (status = 404, body = ErrorEnvelope)),
+    security(("session" = [])))]
+async fn warm_sandbox(
+    SessionCaller(c): SessionCaller,
+    State(s): State<AppState>,
+    Path(agent): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let a = load_agent(&s, &c, agent).await?;
+    super::warm::keystroke(&s, c.user_id, &a).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// (P5-REFINE-4, C-1060, D-408) Sleep now: ask a computer that no work holds awake to stop (the

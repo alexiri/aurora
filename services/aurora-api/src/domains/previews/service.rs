@@ -527,7 +527,7 @@ pub async fn start(
     // `preview_start_requested_at` says a request is waiting for the port, so arm 5 emits
     // `preview.start` once the `previews` part is applied (`11 §Port previews`).
     sqlx::query(
-        "UPDATE sandboxes SET preview_wake_at = now(), preview_start_requested_at = now(), updated_at = now() \
+        "UPDATE sandboxes SET preview_wake_at = now(), preview_start_requested_at = now(), warm_boot = false, updated_at = now() \
          WHERE agent_id = $1 AND state IS NOT NULL",
     )
     .bind(cur.agent_id)

@@ -1390,6 +1390,8 @@ const ROWS: &[Row] = &[
     r("GET", "/v1/agents/{agent}/sandbox", G::WsUse, false),
     r("POST", "/v1/agents/{agent}/sandbox/retry", G::WsUse, false),
     r("POST", "/v1/agents/{agent}/sandbox/wake", G::WsUse, false),
+    // (C-1289) Someone is typing: can use the agent, a session only.
+    r("POST", "/v1/agents/{agent}/sandbox/warm", G::WsUse, true),
     // (P5-REFINE-4, C-1060) Sleep now: the wake rule (can use the agent).
     r("POST", "/v1/agents/{agent}/sandbox/sleep", G::WsUse, false),
     // (P6-LIM-8, C-1277) Keep files: the wake rule. Delete files now: `can_administer`.

@@ -137,4 +137,14 @@ pub struct RunnerStartTimes {
     pub later_starts: StartStat,
     /// Of the starts that became ready, in start order.
     pub phases: Vec<StartPhaseStat>,
+    /// (C-1289) Of `starts`, those made because someone was typing.
+    pub warm: WarmStarts,
+}
+
+/// (C-1289) Starts made because someone was typing.
+#[derive(Serialize, ToSchema)]
+pub struct WarmStarts {
+    pub starts: i64,
+    /// Stopped without having been used.
+    pub unused: i64,
 }

@@ -18632,6 +18632,73 @@
         ]
       }
     },
+    "/v1/agents/{agent}/sandbox/warm": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "(C-1289) Someone who can use the agent is typing to it: start its computer ahead of the\nmessage. Always 204, whether or not anything was done.",
+        "operationId": "warmAgentSandbox",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/agents/{agent}/schedules": {
       "get": {
         "tags": [
@@ -81275,7 +81342,8 @@
           "total",
           "first_starts",
           "later_starts",
-          "phases"
+          "phases",
+          "warm"
         ],
         "properties": {
           "failed": {
@@ -81311,6 +81379,10 @@
           },
           "total": {
             "$ref": "#/components/schemas/StartStat"
+          },
+          "warm": {
+            "$ref": "#/components/schemas/WarmStarts",
+            "description": "(C-1289) Of `starts`, those made because someone was typing."
           },
           "window_hours": {
             "type": "integer",
@@ -90279,6 +90351,25 @@
           "repo": {
             "type": "string",
             "description": "The repository's display form (`host[:port]/path`)."
+          }
+        }
+      },
+      "WarmStarts": {
+        "type": "object",
+        "description": "(C-1289) Starts made because someone was typing.",
+        "required": [
+          "starts",
+          "unused"
+        ],
+        "properties": {
+          "starts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unused": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Stopped without having been used."
           }
         }
       },

@@ -126,6 +126,10 @@ pub async fn start_times(s: &AppState, id: Uuid) -> Result<RunnerStartTimes, Api
                 p95_secs: p.p95_secs,
             })
             .collect(),
+        warm: WarmStarts {
+            starts: t.warm_starts,
+            unused: t.warm_unused,
+        },
     })
 }
 
