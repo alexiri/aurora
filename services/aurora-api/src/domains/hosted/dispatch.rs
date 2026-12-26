@@ -303,6 +303,8 @@ async fn arm6_dispatch(
     let ttl = s.ops().hosted.turn_ceiling_secs as f64 + secs(limits::CONTEXT_CREDENTIAL_GRACE);
     for cand in hosted::dispatch_candidates(tx, runner, replica, ARM_LIMIT).await? {
         if !hosted::try_lock_sandbox(tx, cand.sandbox_id).await? {
+            // Nothing may announce that the row is free again: this poll looks once more at once.
+            crate::domains::conversations::service::notify_work(tx).await?;
             continue;
         }
         peers::lock_with_task_origins(tx, cand.conversation_id).await?;

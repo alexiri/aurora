@@ -873,10 +873,18 @@ async fn dispatch_does_not_wait_for_a_sandbox_row_someone_else_holds() {
         .execute(&mut *other)
         .await
         .unwrap();
-    let items = tokio::time::timeout(std::time::Duration::from_secs(5), r.work())
+    // A long poll comes back at once, neither blocked by the row nor waiting for other news.
+    let long_poll = r.runner(
+        Some(r.rep),
+        "/v1/runner/work",
+        json!({"wait_secs": 20, "capacity": {"running": 1, "max": 4}}),
+    );
+    let (s, v) = tokio::time::timeout(std::time::Duration::from_secs(10), long_poll)
         .await
-        .expect("the poll waited for the row");
-    assert!(of_kind(&items, "turn.deliver").is_empty(), "{items:?}");
+        .expect("the poll waited");
+    assert_eq!(s, 200, "{v}");
+    let items = v["items"].as_array().unwrap();
+    assert!(of_kind(items, "turn.deliver").is_empty(), "{items:?}");
     other.rollback().await.unwrap();
     r.deliver().await;
 }

@@ -267,7 +267,8 @@ pub async fn dispatch_candidates(
 
 /// Takes the sandbox row's lock for a dispatch, before the conversation's: the row comes first
 /// in the lock order. `false` when someone else holds it. It never waits, because a poll already
-/// holds conversation and turn locks here; the turn stays queued for the next poll.
+/// holds conversation and turn locks here; the turn stays queued and the
+/// caller has the next poll come at once.
 pub async fn try_lock_sandbox(conn: &mut PgConnection, sandbox: Uuid) -> Result<bool, DbError> {
     Ok(sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM sandboxes WHERE id = $1 FOR NO KEY UPDATE SKIP LOCKED",
