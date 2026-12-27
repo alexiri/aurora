@@ -824,7 +824,7 @@ pub async fn stale_turns(
         "SELECT t.id AS turn_id, t.conversation_id, t.revived_at IS NOT NULL AS revived,
             NOT (s.state = 'running' AND s.boot_id IS NOT DISTINCT FROM t.boot_id) AS sandbox_dead,
             s.id AS sandbox_id, s.boot_id,
-            (s.channel_replica_id = $2 AND s.state = 'running') AS channel_here
+            coalesce(s.channel_replica_id = $2 AND s.state = 'running', false) AS channel_here
          FROM turns t JOIN sandboxes s ON s.agent_id = t.agent_id
          WHERE t.role = 'turn' AND s.runner_id = $1 AND {cond}
          ORDER BY t.created_at LIMIT $4"
