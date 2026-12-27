@@ -1140,8 +1140,13 @@ async fn an_upload_ends_403_when_the_session_is_revoked() {
                     .execute(&pool)
                     .await
                     .unwrap();
-                // Past the re-check interval, so the next chunk is checked.
-                tokio::time::sleep(aurora_api::domains::files::service::ACCESS_RECHECK).await;
+                // Past the re-check interval, so the next chunk is checked. The server's interval
+                // starts a little after the file appears, hence the second more.
+                tokio::time::sleep(
+                    aurora_api::domains::files::service::ACCESS_RECHECK
+                        + std::time::Duration::from_secs(1),
+                )
+                .await;
             }
             Ok::<_, std::io::Error>(block)
         }
