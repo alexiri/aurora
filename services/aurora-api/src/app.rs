@@ -94,7 +94,7 @@ pub struct AppState {
     /// Connect-flow outbound clients (guarded HTTP, hook host).
     pub connect: Arc<crate::domains::connect::Env>,
     /// Card requests from inbox processing (BE-073).
-    pub card_requests: Arc<dyn crate::domains::channels::card_requests::CardRequests>,
+    pub card_requests: Arc<crate::domains::channels::cards::requests::CardsImpl>,
     /// (P6-CHL-1, C-1224) Recent membership answers behind private channels' labels in rule
     /// lists.
     pub channel_labels: Arc<crate::domains::channels::label_membership::LabelMembership>,
@@ -204,11 +204,10 @@ impl AppState {
         connect.set_refused_ranges(aurora_core::ranges::RefusedRanges::parse(
             &config.gateway_self_hosted_refused_ranges,
         )?);
-        let card_requests: Arc<dyn crate::domains::channels::card_requests::CardRequests> =
-            Arc::new(crate::domains::channels::cards::requests::CardsImpl::new(
-                derived.clone(),
-                &config.external_url,
-            ));
+        let card_requests = Arc::new(crate::domains::channels::cards::requests::CardsImpl::new(
+            derived.clone(),
+            &config.external_url,
+        ));
         let api_limiter = Arc::new(web::apilimit::Limiter::new(
             web::apilimit::Limits::from_config(&config.ratelimit.api),
         ));

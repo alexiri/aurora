@@ -5,6 +5,7 @@ use crate::domains::channels::{capability_enabled, has_dm};
 use crate::domains::connectors::ops::{self, NewOp};
 use aurora_channels::{Capability, CapabilitySet, Content};
 use aurora_core::{ApiError, sanitize};
+use aurora_db::DbError;
 use aurora_db::repo::channel_integrations::IntegrationRow;
 use aurora_db::repo::channel_ops::{SPACE_CHECK, SPEAKS_FOR};
 use aurora_protocol::connector::{
@@ -58,6 +59,17 @@ impl Ctx {
             speaks_for: None,
             asks_first: None,
         }
+    }
+
+    /// [`Ctx::new`] with the manifest the integration's connector has now.
+    pub async fn load<'e>(
+        exec: impl sqlx::PgExecutor<'e>,
+        integ: IntegrationRow,
+    ) -> Result<Self, DbError> {
+        let manifest = aurora_db::repo::connectors::get(exec, &integ.connector_id)
+            .await?
+            .and_then(|c| crate::domains::connectors::effective_manifest(&c));
+        Ok(Self::new(integ, manifest))
     }
 
     /// What is posted through this is **held** until the question about its space has been

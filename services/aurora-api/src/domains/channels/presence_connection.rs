@@ -6,7 +6,7 @@
 
 use super::dto::*;
 use super::map_correlated;
-use super::presences::{self, AGENT_INTEGRATION_CONSTRAINT, IDENTITY_CONSTRAINT};
+use super::presences::{self, map_insert};
 use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
 use crate::domains::connect::service::{self as connect, PreparedConnection, TokenConnect};
@@ -16,6 +16,7 @@ use crate::domains::grants::service as grants_service;
 use crate::domains::plugins::registry;
 use crate::http::auth::Caller;
 use aurora_core::{ApiError, Secret};
+use aurora_db::DbError;
 use aurora_db::repo::agents::AgentRow;
 use aurora_db::repo::channel_integrations::IntegrationRow;
 use aurora_db::repo::channel_ops;
@@ -23,7 +24,6 @@ use aurora_db::repo::channel_presences::{self as repo, NewPresence, PresenceRow}
 use aurora_db::repo::connections::{self as connections, ConnectionRow};
 use aurora_db::repo::connectors::{self, ConnectorRow};
 use aurora_db::repo::memory;
-use aurora_db::{DbError, conflict_code};
 use aurora_protocol::connector::{CredentialsValidateResult, PresenceConnection};
 use aurora_registry::manifest::{Connect, FieldType, FormField};
 use aurora_registry::snapshot::Snapshot;
@@ -730,16 +730,6 @@ async fn write_attach(
         .await
         .map_err(|_| audit::unavailable())?;
     audit::commit_critical_many(tx, &events).await
-}
-
-fn map_insert(e: DbError) -> ApiError {
-    conflict_code(
-        e,
-        &[
-            (AGENT_INTEGRATION_CONSTRAINT, "conflict"),
-            (IDENTITY_CONSTRAINT, "conflict"),
-        ],
-    )
 }
 
 /// `POST /v1/presences/{id}/reattach` of a connection-backed presence: the connection's current

@@ -27,8 +27,8 @@ use aurora_db::repo::conversations::{self as convs, NewConversation};
 use aurora_db::repo::space_bindings::{self, BindingRow};
 use aurora_db::repo::turns::{self, Created};
 use aurora_db::repo::{
-    attachments, channel_integrations as integrations, channel_ops, connectors, dm_defaults,
-    reach_grants, reply_roots, thread_links, user_links,
+    attachments, channel_integrations as integrations, channel_ops, dm_defaults, reach_grants,
+    reply_roots, thread_links, user_links,
 };
 use aurora_db::{DbError, authz};
 use aurora_protocol::connector::{
@@ -88,11 +88,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
     if integ.status != "active" || integ.connector_id != row.connector_id {
         return Ok(ignored("integration_inactive"));
     }
-    let manifest = connectors::get(pool, &integ.connector_id)
-        .await
-        .retry()?
-        .and_then(|c| crate::domains::connectors::effective_manifest(&c));
-    let ctx = send::Ctx::new(integ, manifest);
+    let ctx = send::Ctx::load(pool, integ).await.retry()?;
     // What this event says the space is now (13 §5.15 *Member counts*).
     space_facts::observe_event(state, row, iid, &m.space)
         .await
@@ -878,8 +874,7 @@ async fn route(
             many => {
                 let ids: Vec<Uuid> = many.iter().map(|p| p.agent_id).collect();
                 let mut conn = pool.acquire().await.retry()?;
-                let cards = card_requests(state);
-                cards
+                card_requests(state)
                     .dm_default_choose(
                         &mut conn,
                         DmDefaultChoose {
@@ -893,20 +888,6 @@ async fn route(
                     )
                     .await
                     .retry()?;
-                if !cards.renders_cards() {
-                    let text = picker_fallback_text(many);
-                    send::say(
-                        &mut conn,
-                        ctx,
-                        &sender,
-                        &m.space.reference,
-                        reply_thread,
-                        send::Line::Info(&text),
-                        format!("picker:{event_id}"),
-                    )
-                    .await
-                    .retry()?;
-                }
                 Ok(Route::Stop(outcome("picker")))
             }
         };
@@ -956,17 +937,6 @@ pub(crate) fn choice_text(p: &PresenceAgent, name_org: bool) -> String {
         sanitize::label(&p.agent_handle),
         sanitize::label(&p.agent_name),
         sanitize::label(&p.workspace_name)
-    )
-}
-
-/// (FIX-230, D-473(d)) The text picker for a platform without cards: every choice names its
-/// agent and workspace, and its organization when they span several.
-fn picker_fallback_text(many: &[&PresenceAgent]) -> String {
-    let span = spans_orgs(many.iter().copied());
-    let handles: Vec<String> = many.iter().map(|p| choice_text(p, span)).collect();
-    format!(
-        "Which agent should answer your direct messages? Reply `use <handle>` with one of: {}.",
-        handles.join(", ")
     )
 }
 
@@ -1858,7 +1828,7 @@ mod history_line_tests {
 }
 
 #[cfg(test)]
-mod picker_fallback_tests {
+mod choice_text_tests {
     use super::*;
 
     fn pa(handle: &str, name: &str, ws: &str) -> PresenceAgent {
@@ -1878,12 +1848,8 @@ mod picker_fallback_tests {
     }
 
     #[test]
-    fn the_text_picker_names_each_workspace() {
-        let (a, b) = (pa("daneel", "Daneel", "Alex"), pa("rex", "Rex", "Lab"));
-        let t = picker_fallback_text(&[&a, &b]);
-        assert!(
-            t.contains("`daneel` (Daneel · Alex), `rex` (Rex · Lab)"),
-            "{t}"
-        );
+    fn a_choice_names_its_workspace() {
+        let a = pa("daneel", "Daneel", "Alex");
+        assert_eq!(choice_text(&a, false), "`daneel` (Daneel · Alex)");
     }
 }

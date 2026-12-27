@@ -33,10 +33,8 @@ use uuid::Uuid;
 /// `channel_presences.origin` of an account whose token a person pasted (C-1233).
 const PASTED: &str = "pasted";
 
-pub(super) const AGENT_INTEGRATION_CONSTRAINT: &str =
-    "channel_presences_agent_id_integration_id_key";
-pub(super) const IDENTITY_CONSTRAINT: &str =
-    "channel_presences_integration_id_platform_user_ref_key";
+const AGENT_INTEGRATION_CONSTRAINT: &str = "channel_presences_agent_id_integration_id_key";
+const IDENTITY_CONSTRAINT: &str = "channel_presences_integration_id_platform_user_ref_key";
 
 /// The right an attach needs (C-1182, D-519(e)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -723,7 +721,7 @@ pub(super) fn audit_shared_attach(
     );
 }
 
-fn map_insert(e: DbError) -> ApiError {
+pub(super) fn map_insert(e: DbError) -> ApiError {
     conflict_code(
         e,
         &[

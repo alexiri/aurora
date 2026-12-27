@@ -11,8 +11,7 @@ use aurora_db::authz;
 use aurora_db::repo::channel_inbox::InboxRow;
 use aurora_db::repo::channel_presences::{self as presences};
 use aurora_db::repo::{
-    agents, channel_integrations as integrations, connectors, memory, reach_grants, space_bindings,
-    user_links,
+    agents, channel_integrations as integrations, memory, reach_grants, space_bindings, user_links,
 };
 use aurora_protocol::connector::{
     BotMembership, CommandInvoked, PresenceRemoved, PresenceRemovedReason, Sender,
@@ -31,11 +30,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
     if integ.status != "active" || integ.connector_id != row.connector_id {
         return Ok(ignored("integration_inactive"));
     }
-    let manifest = connectors::get(pool, &integ.connector_id)
-        .await
-        .retry()?
-        .and_then(|c| crate::domains::connectors::effective_manifest(&c));
-    let ctx = send::Ctx::new(integ, manifest);
+    let ctx = send::Ctx::load(pool, integ).await.retry()?;
     let bad =
         |e: serde_json::Error| InboxError::Fatal(format!("invalid {} payload: {e}", row.kind));
     match row.kind.as_str() {
@@ -164,8 +159,7 @@ async fn bot_added(
         .retry()?;
         return Ok(outcome("not_set_up"));
     };
-    let cards = card_requests(state);
-    cards
+    card_requests(state)
         .binding_choose(
             &mut conn,
             BindingChoose {
@@ -179,21 +173,6 @@ async fn bot_added(
         )
         .await
         .retry()?;
-    if !cards.renders_cards() {
-        send::direct(
-            &mut conn,
-            ctx,
-            &sender,
-            &actor_ref,
-            send::Line::Info(&format!(
-                "Thanks for adding me to {}. To choose which of your agents answers there, write `bind <handle>` in that space.",
-                aurora_channels::content::space_mention(&p.space.reference)
-            )),
-            format!("bind-hint:{}", row.event_id),
-        )
-        .await
-        .retry()?;
-    }
     Ok(outcome("binding_requested"))
 }
 

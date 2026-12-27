@@ -24,8 +24,8 @@ use aurora_channels::Content;
 use aurora_core::{ApiError, sanitize};
 use aurora_db::repo::turns::TurnRow;
 use aurora_db::repo::{
-    agents, attachments, channel_integrations as integrations, channel_ops, connectors,
-    thread_links, transcript,
+    agents, attachments, channel_integrations as integrations, channel_ops, thread_links,
+    transcript,
 };
 use aurora_protocol::connector::{OutFile, Sender, Target};
 use serde_json::Value;
@@ -138,11 +138,8 @@ async fn mirror(
     else {
         return Ok(());
     };
-    let manifest = connectors::get(&mut *conn, &integ.connector_id)
-        .await?
-        .and_then(|c| crate::domains::connectors::effective_manifest(&c));
     // Everything the mirror posts is the agent's turn speaking.
-    let ctx = Ctx::new(integ, manifest).speaking_for(t.agent_id);
+    let ctx = Ctx::load(&mut *conn, integ).await?.speaking_for(t.agent_id);
     let Some(agent) = agents::get(&mut *conn, t.agent_id).await? else {
         return Ok(());
     };
@@ -592,10 +589,7 @@ pub(super) async fn ctx_of(
     if integ.status != "active" {
         return Ok(None);
     }
-    let manifest = connectors::get(&mut *conn, &integ.connector_id)
-        .await?
-        .and_then(|c| crate::domains::connectors::effective_manifest(&c));
-    Ok(Some(Ctx::new(integ, manifest)))
+    Ok(Some(Ctx::load(&mut *conn, integ).await?))
 }
 
 async fn set_working(

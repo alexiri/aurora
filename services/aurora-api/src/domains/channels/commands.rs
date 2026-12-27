@@ -25,10 +25,6 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-pub const COMMANDS: [&str; 9] = [
-    "help", "agents", "use", "link", "unlink", "bind", "unbind", "approve", "deny",
-];
-
 struct Cmd<'a> {
     state: &'a AppState,
     row: &'a InboxRow,

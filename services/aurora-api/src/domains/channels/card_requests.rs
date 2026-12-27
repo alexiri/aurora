@@ -1,11 +1,8 @@
-//! The seam between the inbox (BE-072) and cards (BE-073): requests for interactive cards the
-//! inbox raises (docs/13 §5.1 steps 3 and 5, §5.3). BE-073 implements [`CardRequests`] and
-//! switches [`card_requests`] to its implementation. [`NoopCardRequests`] queues nothing; the
-//! inbox then falls back to plain-text instructions (`use <handle>`, `bind <handle>`).
+//! The requests for interactive cards the inbox raises (docs/13 §5.1 steps 3 and 5, §5.3);
+//! [`CardsImpl`] renders them.
 
+use super::cards::requests::CardsImpl;
 use crate::app::AppState;
-use aurora_core::ApiError;
-use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// An agent offered in a picker card (built by the card implementation from agent ids).
@@ -60,48 +57,7 @@ pub struct ReachDecide {
     pub owners: Vec<(Uuid, String)>,
 }
 
-/// Card requests; `tx` is the caller's connection (ops are queued on it).
-#[async_trait::async_trait]
-pub trait CardRequests: Send + Sync {
-    /// Whether this implementation renders cards. When `false` the inbox adds the plain-text
-    /// instructions itself.
-    fn renders_cards(&self) -> bool {
-        false
-    }
-    async fn binding_choose(
-        &self,
-        tx: &mut PgConnection,
-        req: BindingChoose,
-    ) -> Result<(), ApiError>;
-    async fn dm_default_choose(
-        &self,
-        tx: &mut PgConnection,
-        req: DmDefaultChoose,
-    ) -> Result<(), ApiError>;
-    async fn reach_decide(&self, tx: &mut PgConnection, req: ReachDecide) -> Result<(), ApiError>;
-}
-
-/// The default: no cards.
-pub struct NoopCardRequests;
-
-#[async_trait::async_trait]
-impl CardRequests for NoopCardRequests {
-    async fn binding_choose(&self, _: &mut PgConnection, _: BindingChoose) -> Result<(), ApiError> {
-        Ok(())
-    }
-    async fn dm_default_choose(
-        &self,
-        _: &mut PgConnection,
-        _: DmDefaultChoose,
-    ) -> Result<(), ApiError> {
-        Ok(())
-    }
-    async fn reach_decide(&self, _: &mut PgConnection, _: ReachDecide) -> Result<(), ApiError> {
-        Ok(())
-    }
-}
-
-/// The card implementation in use (`AppState::card_requests`, set at startup to the cards module).
-pub fn card_requests(state: &AppState) -> &dyn CardRequests {
-    &*state.card_requests
+/// The card implementation (`AppState::card_requests`, built at startup).
+pub fn card_requests(state: &AppState) -> &CardsImpl {
+    &state.card_requests
 }

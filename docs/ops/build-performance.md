@@ -279,7 +279,7 @@ outbound = what the seam uses from the rest of the crate. Savings are per api li
 
 The kernel prerequisite: every domain uses `crate::app::AppState`, `crate::audit` and `crate::http::*`, and `AppState`
 holds types from eight domains (`approvals::{bus, notify}`, `conversations::bus`, `connectors::bus`, `oidc::OidcClients`,
-`connect::Env` + `hooks`, `channels::card_requests::CardRequests`, `skill_libraries::{LibraryEnv, gateway}`,
+`connect::Env` + `hooks`, `channels::cards::requests::CardsImpl`, `skill_libraries::{LibraryEnv, gateway}`,
 `auth::mail::Mailer`; `try_new` also calls `secrets::gov::instance_from_config` and builds `channels::cards::requests::CardsImpl`).
 A domain crate below `aurora-api` therefore first needs an `aurora-api-kernel` crate: `AppState` + `http/` (2.7 k) +
 `audit.rs` + those components (≈ 2 k), ≈ 5–6 k LOC, with router assembly and `CardsImpl` construction staying in

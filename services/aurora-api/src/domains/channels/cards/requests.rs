@@ -1,10 +1,9 @@
-//! BE-073's implementation of the [`CardRequests`] seam used by inbox processing (BE-072):
-//! `binding.choose` and `dm_default.choose` menus and `reach.decide` DMs to the owners.
+//! The card requests of inbox processing: `binding.choose` and `dm_default.choose` menus and `reach.decide` DMs to the owners.
 
 use super::build;
 use super::{Minter, NewPost, capabilities, dashboard_url_for, post_card};
 use crate::domains::channels::card_requests::{
-    AgentChoice, BindingChoose, CardRequests, DmDefaultChoose, ReachDecide,
+    AgentChoice, BindingChoose, DmDefaultChoose, ReachDecide,
 };
 use aurora_core::ApiError;
 use aurora_crypto::DerivedKeys;
@@ -87,13 +86,9 @@ fn bucket(secs: i64) -> i64 {
     Utc::now().timestamp() / secs
 }
 
-#[async_trait::async_trait]
-impl CardRequests for CardsImpl {
-    fn renders_cards(&self) -> bool {
-        true
-    }
-
-    async fn binding_choose(
+/// The card requests; `tx` is the caller's connection (ops are queued on it).
+impl CardsImpl {
+    pub async fn binding_choose(
         &self,
         tx: &mut PgConnection,
         req: BindingChoose,
@@ -141,7 +136,7 @@ impl CardRequests for CardsImpl {
         Ok(())
     }
 
-    async fn dm_default_choose(
+    pub async fn dm_default_choose(
         &self,
         tx: &mut PgConnection,
         req: DmDefaultChoose,
@@ -184,7 +179,11 @@ impl CardRequests for CardsImpl {
         Ok(())
     }
 
-    async fn reach_decide(&self, tx: &mut PgConnection, req: ReachDecide) -> Result<(), ApiError> {
+    pub async fn reach_decide(
+        &self,
+        tx: &mut PgConnection,
+        req: ReachDecide,
+    ) -> Result<(), ApiError> {
         if req.owners.is_empty() {
             return Ok(());
         }

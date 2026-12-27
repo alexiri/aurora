@@ -1688,10 +1688,6 @@ pub fn key_groups(llm: &ProviderRegistry, r: &Readiness<'_>) -> Vec<KeyGroup> {
 }
 
 impl Readiness<'_> {
-    pub fn any_usable(&self) -> bool {
-        self.keys.iter().any(|k| k.reason.is_none())
-    }
-
     /// `No LLM key is granted…` or `No usable LLM key: 1 granted key not usable (reason)`.
     /// Reason counts only; never key names (participants who are not owners read it).
     pub fn no_key_message(&self) -> String {

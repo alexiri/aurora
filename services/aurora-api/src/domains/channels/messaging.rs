@@ -36,8 +36,8 @@ use aurora_db::repo::agents::AgentRow;
 use aurora_db::repo::channel_presences::PresenceRow;
 use aurora_db::repo::mention_anchors as anchors;
 use aurora_db::repo::{
-    agents, attachments, channel_integrations, channel_presences, connectors, reach_grants,
-    space_bindings, thread_links, turns, user_links,
+    agents, attachments, channel_integrations, channel_presences, reach_grants, space_bindings,
+    thread_links, turns, user_links,
 };
 use aurora_db::{DbError, authz};
 use aurora_protocol::connector::{
@@ -162,11 +162,8 @@ pub async fn load_platform(
     else {
         return denied("That platform integration is not active.");
     };
-    let manifest = connectors::get(&mut *conn, &integ.connector_id)
-        .await?
-        .and_then(|c| crate::domains::connectors::effective_manifest(&c));
     Ok(Platform {
-        ctx: Ctx::new(integ, manifest).speaking_for(agent),
+        ctx: Ctx::load(&mut *conn, integ).await?.speaking_for(agent),
         presence,
     })
 }
@@ -667,10 +664,7 @@ pub(crate) async fn facts_for_approval(
         let integ = channel_integrations::get(&s.pool, integration)
             .await?
             .ok_or(Fail::Internal)?;
-        let manifest = connectors::get(&s.pool, &integ.connector_id)
-            .await?
-            .and_then(|c| crate::domains::connectors::effective_manifest(&c));
-        let open_spaces = Ctx::new(integ, manifest).open_spaces();
+        let open_spaces = Ctx::load(&s.pool, integ).await?.open_spaces();
         let own = match agent {
             Some(agent) => {
                 let mut conn = s.pool.acquire().await?;
