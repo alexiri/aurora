@@ -1,8 +1,9 @@
-//! (P5-APPSKILL-1, C-1130, D-453) The one skill validator. The pure rules of a skill — name and
-//! reserved prefix, description, `SKILL.md` frontmatter, file path grammar and depth, body, file
-//! and total sizes, file count — live here and nowhere else: the package linter, the CLI and the
-//! API (library reader, manual skills) all call it. Everything it sees is untrusted text; it takes
-//! plain inputs, does no I/O and returns fixed, sanitized messages.
+//! (P5-APPSKILL-1, C-1130, D-453) The one skill validator. The pure rules of a skill —
+//! description, `SKILL.md` frontmatter, body, file and total sizes — live here and nowhere else;
+//! the name, file path, text and count rules are in `aurora_core::skill_rules`, which the template
+//! reader needs too, and are re-exported here. The package linter, the CLI and the API (library
+//! reader, manual skills) all call it. Everything it sees is untrusted text; it takes plain
+//! inputs, does no I/O and returns fixed, sanitized messages.
 //!
 //! Callers keep their own error shapes (a lint `Violation`, an `ApiError`, a library problem
 //! string); the *rules* are shared.
@@ -12,57 +13,9 @@ use aurora_core::sanitize::{is_stripped, one_line};
 use base64::Engine as _;
 use std::borrow::Cow;
 
-/// More files than this in one skill directory is refused (bounds the blob reads of an add).
-pub const FILES_PER_SKILL_MAX: usize = 50;
-/// Folder depth of a skill file path (segments, the file name included).
-pub const PATH_MAX_DEPTH: usize = 4;
-/// Characters of a skill file path.
-pub const PATH_MAX_LEN: usize = 200;
-
-/// Why a name is refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NameError {
-    /// Not `[a-z0-9]+(-[a-z0-9]+)*` of at most `SKILL_NAME_MAX` characters.
-    Grammar,
-    /// `aurora` or `aurora-…`: reserved for the platform.
-    Reserved,
-}
-
-/// The name grammar and the reserved prefix.
-pub fn check_name(name: &str) -> Result<(), NameError> {
-    let ok = !name.is_empty()
-        && name.len() <= limits::SKILL_NAME_MAX
-        && name.split('-').all(|p| {
-            !p.is_empty()
-                && p.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        });
-    if !ok {
-        return Err(NameError::Grammar);
-    }
-    if name.starts_with("aurora-") || name == "aurora" {
-        return Err(NameError::Reserved);
-    }
-    Ok(())
-}
-
-/// A file path inside a skill: `[A-Za-z0-9._/-]`, at most 200 characters, depth at most 4, no empty,
-/// `.` or `..` segment, and `SKILL.md` (any case) in no segment (FIX-110).
-#[must_use]
-pub fn path_ok(path: &str) -> bool {
-    let chars_ok = path
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'));
-    let segs: Vec<&str> = path.split('/').collect();
-    !path.is_empty()
-        && path.len() <= PATH_MAX_LEN
-        && chars_ok
-        && segs.len() <= PATH_MAX_DEPTH
-        && segs
-            .iter()
-            .all(|s| !s.is_empty() && *s != "." && *s != "..")
-        && !segs.iter().any(|s| s.eq_ignore_ascii_case("skill.md"))
-}
+pub use aurora_core::skill_rules::{
+    FILES_PER_SKILL_MAX, NameError, PATH_MAX_DEPTH, PATH_MAX_LEN, check_name, is_text, path_ok,
+};
 
 /// Characters for text, base64 length for binary content: the budget unit of a skill.
 #[must_use]
@@ -70,16 +23,6 @@ pub fn content_size(c: &[u8]) -> usize {
     match std::str::from_utf8(c) {
         Ok(s) => s.chars().count(),
         Err(_) => base64::engine::general_purpose::STANDARD.encode(c).len(),
-    }
-}
-
-/// Packaged skill files are UTF-8 text: valid UTF-8, no NUL, no byte-order mark (C-1130): the
-/// home projection sends text only.
-#[must_use]
-pub fn is_text(bytes: &[u8]) -> bool {
-    match std::str::from_utf8(bytes) {
-        Ok(s) => !s.contains('\0') && !s.starts_with('\u{feff}'),
-        Err(_) => false,
     }
 }
 
@@ -421,33 +364,5 @@ mod tests {
         assert_eq!(fold_description("abc", 3), "abc");
         assert_eq!(fold_description("ab cd", 4), "ab…");
         assert_eq!(fold_description("éééé", 3), "éé…");
-    }
-
-    #[test]
-    fn names() {
-        assert_eq!(check_name("a-b2"), Ok(()));
-        assert_eq!(check_name("A"), Err(NameError::Grammar));
-        assert_eq!(check_name("a--b"), Err(NameError::Grammar));
-        assert_eq!(check_name("aurora"), Err(NameError::Reserved));
-        assert_eq!(check_name("aurora-x"), Err(NameError::Reserved));
-        assert_eq!(check_name("auroral"), Ok(()));
-    }
-
-    #[test]
-    fn paths() {
-        assert!(path_ok("scripts/run.sh"));
-        assert!(!path_ok("../x"));
-        assert!(!path_ok("a/b/c/d/e"));
-        assert!(!path_ok("Skill.md"));
-        assert!(!path_ok("skill.MD/x"));
-        assert!(!path_ok("a b"));
-    }
-
-    #[test]
-    fn text() {
-        assert!(is_text(b"hello\n"));
-        assert!(!is_text(b"a\0b"));
-        assert!(!is_text("\u{feff}x".as_bytes()));
-        assert!(!is_text(&[0xff, 0xfe]));
     }
 }

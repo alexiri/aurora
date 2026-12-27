@@ -12,8 +12,8 @@ use crate::model::{
     AppEntry, AppTools, Effort, InputDecl, InputKind, Level, SkillRef, TemplateMeta,
 };
 use crate::problem::{ProblemCode, TemplateProblem, finish_problems};
-use crate::skill_rules::{self, NameError};
 use crate::yaml::parse_strict_yaml;
+use aurora_core::skill_rules::{self, NameError};
 
 /// The regex size limit a `pattern` compiles with (C-1141); a pattern over it is a
 /// `template_field` problem, not a panic.

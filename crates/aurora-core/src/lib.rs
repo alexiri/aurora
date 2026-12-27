@@ -24,6 +24,7 @@ pub mod sanitize;
 pub mod secret;
 #[cfg(feature = "service")]
 pub mod service;
+pub mod skill_rules;
 pub mod suggestion;
 #[cfg(feature = "service")]
 pub mod telemetry;

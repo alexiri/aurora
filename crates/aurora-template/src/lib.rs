@@ -23,12 +23,14 @@ mod meta;
 mod model;
 mod problem;
 mod render;
-mod skill_rules;
 #[cfg(test)]
 mod test_fixtures;
 mod validate;
 mod yaml;
 
+pub use aurora_core::skill_rules::{
+    FILES_PER_SKILL_MAX, PATH_MAX_DEPTH, PATH_MAX_LEN, check_name, is_text, path_ok,
+};
 pub use hash::{content_sha256, helpers_hash, instructions_hash, skill_hash, skill_ref_key};
 pub use manifest::{ManifestProblem, parse_manifest, render_package_url};
 pub use meta::parse_meta;
@@ -41,9 +43,6 @@ pub use problem::{ProblemCode, TemplateProblem};
 pub use render::{
     CheckedInputs, InputProblem, InputProblemCode, RenderedAutomation, RenderedMemory,
     RenderedSkill, RenderedTemplate, check_inputs, render, with_defaults,
-};
-pub use skill_rules::{
-    FILES_PER_SKILL_MAX, PATH_MAX_DEPTH, PATH_MAX_LEN, check_name, is_text, path_ok,
 };
 pub use validate::{file_folder_clash, helper_path_ok, read_tree};
 pub use yaml::{clean_text, has_anchor_alias_or_tag};

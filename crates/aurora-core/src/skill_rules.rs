@@ -1,18 +1,17 @@
-//! The skill rules a template's own skills must satisfy (`10 §Skills` and the library's file
-//! rules, C-1141). The same grammar as `aurora-registry`'s skill format guard (the one skill
-//! validator of C-1130); this crate may depend only on `aurora-core` (C-1104), so the small
-//! pure checks are repeated here and pinned by tests. `aurora_core::limits` supplies the numbers.
+//! The pure name, path and text rules of a skill (C-1130, C-1141), used by the skill validator of
+//! `aurora-registry` and by `aurora-template`, which may depend only on this crate (C-1104).
+//! `limits` supplies the numbers that are settings of the platform.
 
-use aurora_core::limits;
+use crate::limits;
 
-/// More files than this in one skill directory is refused.
+/// More files than this in one skill directory is refused (bounds the blob reads of an add).
 pub const FILES_PER_SKILL_MAX: usize = 50;
 /// Folder depth of a skill file path (segments, the file name included).
 pub const PATH_MAX_DEPTH: usize = 4;
 /// Characters of a skill file path.
 pub const PATH_MAX_LEN: usize = 200;
 
-/// Why a skill name is refused.
+/// Why a name is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameError {
     /// Not `[a-z0-9]+(-[a-z0-9]+)*` of at most `SKILL_NAME_MAX` characters.
@@ -21,7 +20,7 @@ pub enum NameError {
     Reserved,
 }
 
-/// The skill name grammar and the reserved prefix.
+/// The name grammar and the reserved prefix.
 pub fn check_name(name: &str) -> Result<(), NameError> {
     let ok = !name.is_empty()
         && name.len() <= limits::SKILL_NAME_MAX
@@ -39,8 +38,8 @@ pub fn check_name(name: &str) -> Result<(), NameError> {
     Ok(())
 }
 
-/// A file path inside a skill: `[A-Za-z0-9._/-]`, at most 200 characters, depth at most 4, no
-/// empty, `.` or `..` segment, and `SKILL.md` (any case) in no segment (FIX-110).
+/// A file path inside a skill: `[A-Za-z0-9._/-]`, at most 200 characters, depth at most 4, no empty,
+/// `.` or `..` segment, and `SKILL.md` (any case) in no segment (FIX-110).
 #[must_use]
 pub fn path_ok(path: &str) -> bool {
     let chars_ok = path
@@ -57,7 +56,8 @@ pub fn path_ok(path: &str) -> bool {
         && !segs.iter().any(|s| s.eq_ignore_ascii_case("skill.md"))
 }
 
-/// Packaged skill files must be UTF-8 text: valid UTF-8, no NUL, no byte-order mark.
+/// Packaged skill files are UTF-8 text: valid UTF-8, no NUL, no byte-order mark (C-1130): the
+/// home projection sends text only.
 #[must_use]
 pub fn is_text(bytes: &[u8]) -> bool {
     match std::str::from_utf8(bytes) {
@@ -67,7 +67,6 @@ pub fn is_text(bytes: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

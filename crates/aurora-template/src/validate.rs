@@ -20,8 +20,8 @@ use crate::model::{
 };
 use crate::problem::{ProblemCode, TemplateProblem, finish_problems};
 use crate::render::placeholder_inputs;
-use crate::skill_rules::{self, path_ok};
 use crate::yaml::{clean_text, parse_strict_yaml, split_front_matter_owned, typed_error_path};
+use aurora_core::skill_rules::{self, path_ok};
 
 /// `instructions.md` is capped like the brief it becomes (C-1141); `BRIEF_MAX` lives with the
 /// API's agents service, so the number is repeated here and pinned by a test.

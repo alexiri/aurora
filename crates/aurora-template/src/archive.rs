@@ -392,125 +392,109 @@ mod tests {
         }
     }
 
-    /// A stored zip like the web export's writer: UTF-8 flag, no Unix attributes, the current
-    /// DOS time (which read_archive must not care about).
-    fn stored_zip(entries: &[(&str, &[u8], u32)], attrs_override: Option<u32>) -> Vec<u8> {
+    /// One entry of a test zip. The last three replace what a header declares about its sizes.
+    #[derive(Clone, Copy)]
+    struct Entry<'a> {
+        name: &'a str,
+        data: &'a [u8],
+        attrs: u32,
+        method: u16,
+        local_unpacked: Option<u32>,
+        central_unpacked: Option<u32>,
+        central_packed: Option<u32>,
+    }
+
+    fn stored<'a>(name: &'a str, data: &'a [u8], attrs: u32) -> Entry<'a> {
+        Entry {
+            name,
+            data,
+            attrs,
+            method: METHOD_STORED,
+            local_unpacked: None,
+            central_unpacked: None,
+            central_packed: None,
+        }
+    }
+
+    /// A zip as the web export's writer makes it: UTF-8 flag, no Unix attributes unless given,
+    /// a fixed DOS time (which read_archive must not care about).
+    fn zip(entries: &[Entry<'_>]) -> Vec<u8> {
+        // The fields both headers share, from the flags to the extra length.
+        fn fields(out: &mut Vec<u8>, e: &Entry<'_>, crc: u32, packed: u32, unpacked: u32) {
+            out.extend_from_slice(&FLAG_UTF8.to_le_bytes());
+            out.extend_from_slice(&e.method.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0x0021u16.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&packed.to_le_bytes());
+            out.extend_from_slice(&unpacked.to_le_bytes());
+            out.extend_from_slice(&(e.name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+        }
         let mut out: Vec<u8> = Vec::new();
-        let mut central: Vec<(String, u32, u32, u32, u32)> = Vec::new();
-        for (name, data, mode) in entries {
-            let crc = {
-                let mut h = Crc::new();
-                h.update(data);
-                h.finalize()
+        let mut central: Vec<u8> = Vec::new();
+        for e in entries {
+            let data = if e.method == METHOD_DEFLATE {
+                let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+                encoder.write_all(e.data).unwrap();
+                encoder.finish().unwrap()
+            } else {
+                e.data.to_vec()
             };
-            let attrs = attrs_override.unwrap_or_else(|| mode << 16);
+            let mut crc = Crc::new();
+            crc.update(e.data);
+            let (crc, packed, unpacked) = (crc.finalize(), data.len() as u32, e.data.len() as u32);
             let offset = out.len() as u32;
-            central.push(((*name).to_owned(), crc, data.len() as u32, offset, attrs));
+
             out.extend_from_slice(&LOCAL_SIG.to_le_bytes());
             out.extend_from_slice(&20u16.to_le_bytes());
-            out.extend_from_slice(&FLAG_UTF8.to_le_bytes());
-            out.extend_from_slice(&METHOD_STORED.to_le_bytes());
-            out.extend_from_slice(&0u16.to_le_bytes());
-            out.extend_from_slice(&0x0021u16.to_le_bytes());
-            out.extend_from_slice(&crc.to_le_bytes());
-            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            out.extend_from_slice(&0u16.to_le_bytes());
-            out.extend_from_slice(name.as_bytes());
-            out.extend_from_slice(data);
+            fields(
+                &mut out,
+                e,
+                crc,
+                packed,
+                e.local_unpacked.unwrap_or(unpacked),
+            );
+            out.extend_from_slice(e.name.as_bytes());
+            out.extend_from_slice(&data);
+
+            central.extend_from_slice(&CENTRAL_SIG.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            fields(
+                &mut central,
+                e,
+                crc,
+                e.central_packed.unwrap_or(packed),
+                e.central_unpacked.unwrap_or(unpacked),
+            );
+            // Comment length, disk number, internal attributes.
+            central.extend_from_slice(&[0u8; 6]);
+            central.extend_from_slice(&e.attrs.to_le_bytes());
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(e.name.as_bytes());
         }
         let cd_offset = out.len() as u32;
-        for (name, crc, size, offset, attrs) in &central {
-            out.extend_from_slice(&CENTRAL_SIG.to_le_bytes());
-            out.extend_from_slice(&20u16.to_le_bytes());
-            out.extend_from_slice(&20u16.to_le_bytes());
-            out.extend_from_slice(&FLAG_UTF8.to_le_bytes());
-            out.extend_from_slice(&METHOD_STORED.to_le_bytes());
-            out.extend_from_slice(&0u16.to_le_bytes());
-            out.extend_from_slice(&0x0021u16.to_le_bytes());
-            out.extend_from_slice(&crc.to_le_bytes());
-            out.extend_from_slice(&size.to_le_bytes());
-            out.extend_from_slice(&size.to_le_bytes());
-            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            out.extend_from_slice(&0u16.to_le_bytes());
-            out.extend_from_slice(&0u16.to_le_bytes());
-            out.extend_from_slice(&0u16.to_le_bytes());
-            out.extend_from_slice(&0u16.to_le_bytes());
-            out.extend_from_slice(&attrs.to_le_bytes());
-            out.extend_from_slice(&offset.to_le_bytes());
-            out.extend_from_slice(name.as_bytes());
-        }
-        let cd_size = out.len() as u32 - cd_offset;
+        let cd_size = central.len() as u32;
+        out.append(&mut central);
         out.extend_from_slice(&EOCD_SIG.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&(central.len() as u16).to_le_bytes());
-        out.extend_from_slice(&(central.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
         out.extend_from_slice(&cd_size.to_le_bytes());
         out.extend_from_slice(&cd_offset.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out
     }
 
-    /// A deflate zip: one entry compressed, the sizes declared correctly.
-    fn deflate_zip(name: &str, data: &[u8], declared_lying: bool) -> Vec<u8> {
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(data).unwrap();
-        let compressed = encoder.finish().unwrap();
-        let crc = {
-            let mut h = Crc::new();
-            h.update(data);
-            h.finalize()
-        };
-        let declared = if declared_lying {
-            data.len() + 1
-        } else {
-            data.len()
-        };
-        let mut out: Vec<u8> = Vec::new();
-        out.extend_from_slice(&LOCAL_SIG.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&FLAG_UTF8.to_le_bytes());
-        out.extend_from_slice(&METHOD_DEFLATE.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0x0021u16.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(declared as u32).to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
-        out.extend_from_slice(&compressed);
-        let cd_offset = out.len() as u32;
-        out.extend_from_slice(&CENTRAL_SIG.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&FLAG_UTF8.to_le_bytes());
-        out.extend_from_slice(&METHOD_DEFLATE.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0x0021u16.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(declared as u32).to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&(0o100644u32 << 16).to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
-        let cd_size = out.len() as u32 - cd_offset;
-        out.extend_from_slice(&EOCD_SIG.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&cd_size.to_le_bytes());
-        out.extend_from_slice(&cd_offset.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out
+    /// Stored entries from `(name, data, mode)`.
+    fn stored_zip(entries: &[(&str, &[u8], u32)], attrs_override: Option<u32>) -> Vec<u8> {
+        let entries: Vec<Entry<'_>> = entries
+            .iter()
+            .map(|(name, data, mode)| stored(name, data, attrs_override.unwrap_or(mode << 16)))
+            .collect();
+        zip(&entries)
     }
 
     fn two_files_zip() -> Vec<u8> {
@@ -740,71 +724,14 @@ mod tests {
         // Every entry deflated, sizes declared correctly: the reader inflates (the web reader
         // does the same for re-packed zips).
         let files = sample_files();
-        let mut bytes: Vec<u8> = Vec::new();
-        let mut central: Vec<(String, u32, u32, u32, u32, u32)> = Vec::new();
-        for f in &files {
-            let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-            encoder.write_all(&f.bytes).unwrap();
-            let compressed = encoder.finish().unwrap();
-            let crc = {
-                let mut h = Crc::new();
-                h.update(&f.bytes);
-                h.finalize()
-            };
-            let offset = bytes.len() as u32;
-            central.push((
-                f.path.clone(),
-                crc,
-                f.bytes.len() as u32,
-                compressed.len() as u32,
-                offset,
-                f.mode << 16,
-            ));
-            bytes.extend_from_slice(&LOCAL_SIG.to_le_bytes());
-            bytes.extend_from_slice(&20u16.to_le_bytes());
-            bytes.extend_from_slice(&FLAG_UTF8.to_le_bytes());
-            bytes.extend_from_slice(&METHOD_DEFLATE.to_le_bytes());
-            bytes.extend_from_slice(&0u16.to_le_bytes());
-            bytes.extend_from_slice(&0x0021u16.to_le_bytes());
-            bytes.extend_from_slice(&crc.to_le_bytes());
-            bytes.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-            bytes.extend_from_slice(&(f.bytes.len() as u32).to_le_bytes());
-            bytes.extend_from_slice(&(f.path.len() as u16).to_le_bytes());
-            bytes.extend_from_slice(&0u16.to_le_bytes());
-            bytes.extend_from_slice(f.path.as_bytes());
-            bytes.extend_from_slice(&compressed);
-        }
-        let cd_offset = bytes.len() as u32;
-        for (name, crc, usize_, csize, offset, attrs) in &central {
-            bytes.extend_from_slice(&CENTRAL_SIG.to_le_bytes());
-            bytes.extend_from_slice(&20u16.to_le_bytes());
-            bytes.extend_from_slice(&20u16.to_le_bytes());
-            bytes.extend_from_slice(&FLAG_UTF8.to_le_bytes());
-            bytes.extend_from_slice(&METHOD_DEFLATE.to_le_bytes());
-            bytes.extend_from_slice(&0u16.to_le_bytes());
-            bytes.extend_from_slice(&0x0021u16.to_le_bytes());
-            bytes.extend_from_slice(&crc.to_le_bytes());
-            bytes.extend_from_slice(&csize.to_le_bytes());
-            bytes.extend_from_slice(&usize_.to_le_bytes());
-            bytes.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            bytes.extend_from_slice(&0u16.to_le_bytes());
-            bytes.extend_from_slice(&0u16.to_le_bytes());
-            bytes.extend_from_slice(&0u16.to_le_bytes());
-            bytes.extend_from_slice(&0u16.to_le_bytes());
-            bytes.extend_from_slice(&attrs.to_le_bytes());
-            bytes.extend_from_slice(&offset.to_le_bytes());
-            bytes.extend_from_slice(name.as_bytes());
-        }
-        let cd_size = bytes.len() as u32 - cd_offset;
-        bytes.extend_from_slice(&EOCD_SIG.to_le_bytes());
-        bytes.extend_from_slice(&0u16.to_le_bytes());
-        bytes.extend_from_slice(&0u16.to_le_bytes());
-        bytes.extend_from_slice(&(central.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(&(central.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(&cd_size.to_le_bytes());
-        bytes.extend_from_slice(&cd_offset.to_le_bytes());
-        bytes.extend_from_slice(&0u16.to_le_bytes());
-        let c = read_archive(&bytes).unwrap();
+        let entries: Vec<Entry<'_>> = files
+            .iter()
+            .map(|f| Entry {
+                method: METHOD_DEFLATE,
+                ..stored(&f.path, &f.bytes, f.mode << 16)
+            })
+            .collect();
+        let c = read_archive(&zip(&entries)).unwrap();
         assert_eq!(c.meta.id, "service-monitor");
         assert_eq!(c.skills.len(), 1);
     }
@@ -816,71 +743,29 @@ mod tests {
         // Sanity: the honest archive reads.
         assert!(read_archive(&bytes).is_ok());
         // Now a lying central directory: one entry declares 1000 bytes packed into 5.
-        let bomb = lying_zip("t/README.md", b"# T\n", 1000, 5);
+        let readme = stored("t/README.md", b"# T\n", 0o100644 << 16);
+        let bomb = zip(&[Entry {
+            central_packed: Some(5),
+            central_unpacked: Some(1000),
+            ..readme
+        }]);
         let err = read_archive(&bomb).unwrap_err();
         assert!(err
             .iter()
             .any(|p| p.code == ProblemCode::TemplateTooLarge && p.message.contains("100 times")));
         // A declared size the data does not have.
-        let lying = deflate_zip("t/README.md", b"# T\n", true);
+        let lying = zip(&[Entry {
+            method: METHOD_DEFLATE,
+            local_unpacked: Some(5),
+            central_unpacked: Some(5),
+            ..readme
+        }]);
         let err = read_archive(&lying).unwrap_err();
         assert!(
             err.iter()
                 .any(|p| p.message.contains("declared size does not match")
                     || p.message.contains("declared"))
         );
-    }
-
-    /// A stored zip whose central directory lies about the sizes.
-    fn lying_zip(name: &str, data: &[u8], declared: usize, compressed_decl: usize) -> Vec<u8> {
-        let crc = {
-            let mut h = Crc::new();
-            h.update(data);
-            h.finalize()
-        };
-        let mut out: Vec<u8> = Vec::new();
-        out.extend_from_slice(&LOCAL_SIG.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&FLAG_UTF8.to_le_bytes());
-        out.extend_from_slice(&METHOD_STORED.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0x0021u16.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
-        out.extend_from_slice(data);
-        let cd_offset = out.len() as u32;
-        out.extend_from_slice(&CENTRAL_SIG.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&FLAG_UTF8.to_le_bytes());
-        out.extend_from_slice(&METHOD_STORED.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0x0021u16.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(compressed_decl as u32).to_le_bytes());
-        out.extend_from_slice(&(declared as u32).to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&(0o100644u32 << 16).to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
-        let cd_size = out.len() as u32 - cd_offset;
-        out.extend_from_slice(&EOCD_SIG.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&cd_size.to_le_bytes());
-        out.extend_from_slice(&cd_offset.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out
     }
 
     /// A hostile central directory that points at a valid local header whose declared name and
