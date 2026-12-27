@@ -2,7 +2,7 @@
 //!
 //! Defaults follow `docs/15-deployment-operations.md` "Configuration reference".
 //! Enum-like values are kept as strings here and validated (with all errors
-//! collected) by `RawConfig::validate_for`.
+//! collected) by the per-service `RawConfig::*_config` methods.
 
 use crate::redacted::Redacted;
 use serde::Deserialize;

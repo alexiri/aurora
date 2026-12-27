@@ -64,10 +64,9 @@ fn rotation() {
     let a = aad("conn", 1, 2);
     let s = ring("k1").seal(&a, b"v").unwrap();
     let r2 = ring("k2");
-    assert!(r2.needs_rekey(&s));
     assert_eq!(r2.open(&a, &s).unwrap().expose(), b"v");
     let s2 = r2.seal(&a, b"v").unwrap();
-    assert!(!r2.needs_rekey(&s2));
+    assert!(s2.starts_with("inline:v1:k2:"), "{s2}");
 }
 
 #[test]

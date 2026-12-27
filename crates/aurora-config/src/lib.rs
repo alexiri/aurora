@@ -3,7 +3,7 @@
 //!
 //! ```ignore
 //! let raw = aurora_config::load(None, std::env::vars())?;
-//! let api = raw.api_config()?; // or validate_for(Service::Api)
+//! let api = raw.api_config()?; // each service has its own `*_config`
 //! ```
 #![forbid(unsafe_code)]
 

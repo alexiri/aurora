@@ -32,5 +32,4 @@ aurora-db.workspace = true
 # (FIX-101) the skip policy of the env-gated Redis tests (`require_or_skip`: CI=true fails instead of skipping).
 aurora-testkit.workspace = true
 sqlx.workspace = true
-futures.workspace = true
 redis = { version = "1.5", default-features = false, features = ["tokio-comp", "script"] }

@@ -46,16 +46,8 @@ fn mask6(bits: u8) -> u128 {
 }
 
 impl Cidr {
-    /// Parses `addr/prefix`. `allow_zero` admits `/0` (never used for BYO lists).
+    /// Parses `addr/prefix`. `/0` is refused.
     pub fn parse(s: &str) -> Result<Self, CidrError> {
-        Self::parse_inner(s, false)
-    }
-
-    pub fn parse_allow_zero(s: &str) -> Result<Self, CidrError> {
-        Self::parse_inner(s, true)
-    }
-
-    fn parse_inner(s: &str, allow_zero: bool) -> Result<Self, CidrError> {
         let (ip, len) = s.split_once('/').ok_or(CidrError::Syntax)?;
         if len.is_empty() || !len.bytes().all(|b| b.is_ascii_digit()) || len.len() > 3 {
             return Err(CidrError::Syntax);
@@ -66,7 +58,7 @@ impl Cidr {
         if bits > max {
             return Err(CidrError::Syntax);
         }
-        if bits == 0 && !allow_zero {
+        if bits == 0 {
             return Err(CidrError::ZeroPrefix);
         }
         let host_bits_clear = match ip {
@@ -156,7 +148,6 @@ mod tests {
         assert_eq!(Cidr::parse("10.0.0.0"), Err(CidrError::Syntax));
         assert_eq!(Cidr::parse("10.0.0.0/+8"), Err(CidrError::Syntax));
         assert_eq!(Cidr::parse("x/8"), Err(CidrError::Syntax));
-        assert!(Cidr::parse_allow_zero("0.0.0.0/0").is_ok());
         assert_eq!(c("2001:db8::/32").to_string(), "2001:db8::/32");
         assert_eq!(c("203.0.113.7/32").to_string(), "203.0.113.7/32");
     }

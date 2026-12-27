@@ -661,7 +661,6 @@ dependencies = [
  "base64 0.23.1",
  "futures",
  "http",
- "http-body-util",
  "metrics",
  "metrics-exporter-prometheus",
  "opentelemetry",
@@ -691,7 +690,6 @@ dependencies = [
  "aurora-counters",
  "aurora-db",
  "aurora-testkit",
- "futures",
  "metrics",
  "redis",
  "rustls",
@@ -914,7 +912,6 @@ dependencies = [
 name = "aurora-plugin-sdk"
 version = "0.3.7"
 dependencies = [
- "aurora-hook-wit",
  "aurora-registry",
  "wit-bindgen 0.62.0",
 ]

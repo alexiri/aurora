@@ -211,7 +211,6 @@ fn registry_validation() {
     // Unmanaged default is rejected.
     let mut reg =
         StoreRegistry::from_config(&cfg("inline", &[("m", "memory")]), keyring("k1")).unwrap();
-    assert!(reg.any_references());
     reg.set_default("m").unwrap();
     assert!(
         StoreRegistry::from_config(&cfg("inline", &[("inline", "inline")]), keyring("k1")).is_ok()

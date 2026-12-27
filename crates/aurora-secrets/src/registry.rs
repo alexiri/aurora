@@ -221,9 +221,4 @@ impl StoreRegistry {
     pub fn stores(&self) -> impl Iterator<Item = &Arc<dyn SecretStore>> {
         self.stores.values()
     }
-
-    /// True when some store supports references (dashboard form visibility).
-    pub fn any_references(&self) -> bool {
-        self.stores.values().any(|s| s.capabilities().references)
-    }
 }

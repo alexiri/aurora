@@ -30,21 +30,9 @@ pub fn path_prefix_matches(prefix: Option<&str>, path: &str) -> bool {
     }
 }
 
-/// Does the tool's host cover the request host? An `{instance}` tool covers the host of a
-/// registered instance (`instance`, decided by the caller from the exact-host instance match)
-/// and the app's `default_host` (D-74).
-#[must_use]
-pub fn tool_serves_host(
-    app: &AppEntry,
-    t: &ToolItem,
-    host: &str,
-    port: u16,
-    instance: bool,
-) -> bool {
-    host_serves(app, &t.host, host, port, instance)
-}
-
-/// [`tool_serves_host`] for a host written as a tool's (or a route's) `host`.
+/// Does a tool's (or a route's) `host` cover the request host? An `{instance}` pattern covers
+/// the host of a registered instance (`instance`, decided by the caller from the exact-host
+/// instance match) and the app's `default_host` (D-74).
 #[must_use]
 pub fn host_serves(app: &AppEntry, pattern: &str, host: &str, port: u16, instance: bool) -> bool {
     if pattern == crate::manifest::CONNECTION_HOST {

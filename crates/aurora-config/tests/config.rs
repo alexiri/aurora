@@ -692,8 +692,8 @@ fn per_service_validation() {
         &[],
     )
     .unwrap();
-    let r = raw.validate_for(Service::Runner).unwrap();
-    assert!(matches!(r, ServiceConfig::Runner(r) if r.held_awake_ceiling == 3));
+    let r = raw.runner_config().unwrap();
+    assert_eq!(r.held_awake_ceiling, 3);
 }
 
 #[test]

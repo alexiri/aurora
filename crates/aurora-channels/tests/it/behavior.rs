@@ -260,14 +260,8 @@ fn capability_decisions() {
         capability::PrivateNotice::DirectMessage
     );
     assert_eq!(none.link_method(), capability::LinkMethod::SignInLink);
-    assert_eq!(
-        CapabilitySet::new([PresenceShared]).presence_modes(),
-        (false, true)
-    );
     assert_eq!(CapabilitySet::new([Files]).file_limit(10, 5), 5);
-    assert!(
-        !none.can_read_history() && !none.settings_via_commands() && !none.user_token_features()
-    );
+    assert!(!none.can_read_history());
 }
 
 #[test]

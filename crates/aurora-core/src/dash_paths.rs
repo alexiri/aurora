@@ -45,11 +45,6 @@ pub fn admin_ai_models() -> String {
     "/admin/ai-models".into()
 }
 
-#[must_use]
-pub fn admin_internet_access() -> String {
-    "/admin/internet-access".into()
-}
-
 /// The review of one agent template version (C-1114, FIX-245): a sub-page of What agents may do ›
 /// Agent templates. The attention items and notices link it (`web` `adminRoutes.templateReview`).
 #[must_use]
@@ -122,18 +117,8 @@ pub fn org_app_setup(org: &str, app: &str) -> String {
 }
 
 #[must_use]
-pub fn org_people(org: &str, tab: &str) -> String {
-    format!("/o/{org}/people?tab={tab}")
-}
-
-#[must_use]
 pub fn org_ai_models(org: &str) -> String {
     format!("/o/{org}/ai-models")
-}
-
-#[must_use]
-pub fn org_internet_access(org: &str) -> String {
-    format!("/o/{org}/internet-access")
 }
 
 #[must_use]
@@ -146,11 +131,6 @@ pub fn org_settings(org: &str, tab: &str) -> String {
 #[must_use]
 pub fn ws_overview(org: &str, workspace: &str) -> String {
     ws(org, workspace)
-}
-
-#[must_use]
-pub fn ws_agents(org: &str, workspace: &str) -> String {
-    format!("{}/agents", ws(org, workspace))
 }
 
 /// An agent's page on its Access tab; the page accepts an id (FIX-153).
@@ -204,16 +184,6 @@ pub fn ws_app_setup(org: &str, workspace: &str, app: &str) -> String {
 }
 
 #[must_use]
-pub fn ws_people(org: &str, workspace: &str) -> String {
-    format!("{}/people", ws(org, workspace))
-}
-
-#[must_use]
-pub fn ws_settings(org: &str, workspace: &str, tab: &str) -> String {
-    format!("{}/settings?tab={tab}", ws(org, workspace))
-}
-
-#[must_use]
 pub fn ws_internet_access(org: &str, workspace: &str) -> String {
     format!("{}/internet-access", ws(org, workspace))
 }
@@ -244,7 +214,6 @@ mod tests {
             ws_accounts("acme", "main"),
             "/o/acme/w/main/apps?tab=accounts"
         );
-        assert_eq!(ws_people("acme", "main"), "/o/acme/w/main/people");
         assert_eq!(
             ws_agent_connect("acme", "main", "a1", "app1"),
             "/o/acme/w/main/agents/a1?tab=access&connect=app1"
@@ -285,7 +254,6 @@ mod tests {
             admin_app_package("pkg"),
             admin_people("organizations"),
             admin_ai_models(),
-            admin_internet_access(),
             template_version_review("t", "1.4.0"),
             admin_chat_platforms(),
             org_overview("acme"),
@@ -293,16 +261,13 @@ mod tests {
             org_oauth_clients("acme"),
             org_self_hosted("acme"),
             org_app_setup("acme", "app1"),
-            org_people("acme", "members"),
             org_ai_models("acme"),
-            org_internet_access("acme"),
             org_settings("acme", "secret-stores"),
             org_chat_platforms("acme"),
             org_accounts("acme"),
             org_reconnect("acme", "c1"),
             org_skills("acme"),
             ws_overview("acme", "main"),
-            ws_agents("acme", "main"),
             ws_agent_access("acme", "main", "a1"),
             ws_agent_connect("acme", "main", "a1", "app1"),
             ws_apps("acme", "main", "apps"),
@@ -310,8 +275,6 @@ mod tests {
             ws_connect("acme", "main", "app1"),
             ws_reconnect("acme", "main", "c1"),
             ws_app_setup("acme", "main", "app1"),
-            ws_people("acme", "main"),
-            ws_settings("acme", "main", "web-address"),
             ws_internet_access("acme", "main"),
             ws_approvals("acme", "main", None),
         ];

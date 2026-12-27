@@ -14,7 +14,7 @@ const OVERRIDE_PREFIX: &str = "AURORA__";
 ///
 /// `path` overrides `AURORA_CONFIG` in `env`, which overrides the default
 /// `/etc/aurora/aurora.toml`. A missing file is tolerated only for the default
-/// path (env may then supply everything; `validate_for` checks completeness).
+/// path (env may then supply everything; each service's `*_config` checks completeness).
 pub fn load(path: Option<&Path>, env: impl Iterator<Item = (String, String)>) -> Result<RawConfig> {
     let (table, env) = read_table(path, env)?;
     build_raw(&table, &env)

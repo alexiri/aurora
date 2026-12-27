@@ -84,10 +84,6 @@ impl Keyring {
         })
     }
 
-    pub fn active_key_id(&self) -> &str {
-        &self.active
-    }
-
     /// Seal under the active key with a fresh random nonce.
     pub fn seal(&self, aad: &Aad<'_>, plaintext: &[u8]) -> Result<String> {
         let key = self.keys.get(&self.active).ok_or(CryptoError::UnknownKey)?;
@@ -106,12 +102,6 @@ impl Keyring {
             .decode(b64)
             .map_err(|_| CryptoError::Malformed)?;
         aead_open(key.expose(), aad.render().as_bytes(), &blob)
-    }
-
-    /// True when the value is sealed under a key other than the active one.
-    /// Malformed values return false (they cannot be re-sealed without opening).
-    pub fn needs_rekey(&self, sealed: &str) -> bool {
-        split(sealed).is_ok_and(|(id, _)| id != self.active)
     }
 }
 

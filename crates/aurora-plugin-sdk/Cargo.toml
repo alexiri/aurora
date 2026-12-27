@@ -18,4 +18,3 @@ wit-bindgen = { workspace = true }
 
 [dev-dependencies]
 aurora-registry = { workspace = true }
-aurora-hook-wit = { workspace = true }

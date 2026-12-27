@@ -38,17 +38,6 @@ pub const BUILTIN_KNOWN_LLM_HOSTS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Service {
-    Api,
-    Gateway,
-    Hookhost,
-    Runner,
-    Connector,
-    Relay,
-    Terminator,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignupMode {
     Open,
     InviteOnly,
@@ -460,31 +449,7 @@ pub struct TerminatorConfig {
     pub telemetry: TelemetrySection,
 }
 
-#[derive(Debug, Clone)]
-pub enum ServiceConfig {
-    Api(Box<ApiConfig>),
-    Gateway(Box<GatewayConfig>),
-    Hookhost(Box<HookhostConfig>),
-    Runner(Box<RunnerConfig>),
-    Connector(Box<ConnectorConfig>),
-    Relay(Box<RelayConfig>),
-    Terminator(Box<TerminatorConfig>),
-}
-
 impl RawConfig {
-    /// Validate exactly what `service` needs; all errors are collected.
-    pub fn validate_for(&self, service: Service) -> Result<ServiceConfig> {
-        Ok(match service {
-            Service::Api => ServiceConfig::Api(Box::new(self.api_config()?)),
-            Service::Gateway => ServiceConfig::Gateway(Box::new(self.gateway_config()?)),
-            Service::Hookhost => ServiceConfig::Hookhost(Box::new(self.hookhost_config()?)),
-            Service::Runner => ServiceConfig::Runner(Box::new(self.runner_config()?)),
-            Service::Connector => ServiceConfig::Connector(Box::new(self.connector_config()?)),
-            Service::Relay => ServiceConfig::Relay(Box::new(self.relay_config()?)),
-            Service::Terminator => ServiceConfig::Terminator(Box::new(self.terminator_config()?)),
-        })
-    }
-
     /// Resolve only the `governance` and `[byo]` sections (SET-2: the live readers rebuild the
     /// instance ceiling from the settings snapshot on a swap without validating the rest).
     pub fn governance_config(&self) -> Result<Governance> {

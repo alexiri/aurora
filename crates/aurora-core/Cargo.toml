@@ -64,6 +64,5 @@ tracing-opentelemetry = { workspace = true }
 opentelemetry = { workspace = true }
 axum = { workspace = true }
 tracing = { workspace = true }
-http-body-util = { workspace = true }
 # HTML rendering for the markdown_safe fidelity corpus.
 pulldown-cmark = { workspace = true, features = ["html"] }

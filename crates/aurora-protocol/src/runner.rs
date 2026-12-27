@@ -688,9 +688,6 @@ pub struct PreviewStartFrame {
 
 // ------------------------------------------------------- preview byte streams (W18)
 
-/// Max bytes of one binary stream-data frame payload (`PREVIEW_CHUNK`, docs/16 §W18).
-pub const PREVIEW_CHUNK_MAX: usize = limits::PREVIEW_CHUNK;
-
 /// The runner asks its supervisor to open a byte stream to a loopback port of the sandbox
 /// (`16 §W18` leg 2). Outside the seq/ack lineage (`seq: 0`); stream ids are allocated by the
 /// runner, increasing per channel connection. `window` is the sender's credit window
@@ -791,9 +788,6 @@ impl Validate for StreamCredit {
 }
 
 // ---------------------------------------------------- terminal PTY frames (W19, P4-TERM, C-619)
-
-/// Max bytes of one binary terminal-data frame payload (`TERMINAL_CHUNK`, docs/16 §W19).
-pub const TERMINAL_CHUNK_MAX: usize = limits::TERMINAL_CHUNK;
 
 /// The runner asks its supervisor to spawn the image shell in a PTY (`16 §W19` leg 2, C-619).
 /// Outside the seq/ack lineage (`seq: 0`); pty ids are allocated by the runner, increasing per

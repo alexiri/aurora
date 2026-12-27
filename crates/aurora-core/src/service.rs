@@ -88,16 +88,13 @@ where
     filter_fn(|m| m.is_span()).or(level)
 }
 
-/// Initialise JSON logging on stdout. Returns the generated instance id
+/// Initialise JSON logging on stdout and tracing. Returns the generated instance id
 /// (`HOSTNAME` if set, otherwise a random UUID).
 ///
 /// `level` is an `EnvFilter` directive (e.g. `info`); `RUST_LOG` overrides it.
 /// An invalid directive falls back to `info`.
-pub fn init_tracing(service: &str, level: &str) -> String {
-    init_telemetry(service, level, None, 1.0)
-}
-
-/// [`init_tracing`] plus tracing (docs/15 §Observability, D-232). The W3C propagator and a tracer
+///
+/// Tracing (docs/15 §Observability, D-232): the W3C propagator and a tracer
 /// provider with the sampling rule (`sample_ratio` = `telemetry.sample_ratio`) are always
 /// installed, so every request has a trace id (the `request_id` of its log lines) and
 /// propagates it; the OTLP exporter is added only when `otlp_endpoint`

@@ -82,8 +82,6 @@ aurora-channels = { path = "crates/aurora-channels" }
 aurora-client = { path = "crates/aurora-client" }
 aurora-connector-sdk = { path = "crates/aurora-connector-sdk" }
 aurora-testkit = { path = "crates/aurora-testkit" }
-aurora-hook-wit = { path = "crates/aurora-hook-wit" }
-aurora-plugin-sdk = { path = "crates/aurora-plugin-sdk" }
 aurora-hookhost = { path = "services/aurora-hookhost" }
 
 # runtime / http
@@ -91,7 +89,6 @@ tokio = { version = "1.50", features = ["rt-multi-thread", "macros", "net", "tim
 socket2 = { version = "0.6", features = ["all"] }
 axum = { version = "0.8", features = ["macros", "multipart", "ws"] }
 tower = { version = "0.5", features = ["util", "timeout", "limit"] }
-tower-http = { version = "0.7", features = ["trace", "request-id", "limit", "timeout", "sensitive-headers"] }
 hyper = { version = "1.8", features = ["full"] }
 hyper-util = { version = "0.1", features = ["full"] }
 http = "1"
@@ -136,7 +133,6 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde_path_to_error = "0.1"
 serde_yaml = "0.9"
 schemars = { version = "1", features = ["uuid1", "chrono04"] }
-jsonschema = { version = "0.33", default-features = false }
 utoipa = { version = "6", features = ["axum_extras", "uuid", "chrono"] }
 utoipa-axum = "0.3"
 uuid = { version = "1.22", features = ["v7", "serde"] }

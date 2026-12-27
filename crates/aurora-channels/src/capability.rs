@@ -119,27 +119,9 @@ impl CapabilitySet {
         }
     }
 
-    /// Presence modes offered: (dedicated, shared). If neither is declared,
-    /// both are offered (nothing to restrict by).
-    pub fn presence_modes(&self) -> (bool, bool) {
-        let d = self.has(&Capability::PresenceDedicated);
-        let s = self.has(&Capability::PresenceShared);
-        if !d && !s { (true, true) } else { (d, s) }
-    }
-
-    /// `user_tokens` absent hides read/send-as-user features.
-    pub fn user_token_features(&self) -> bool {
-        self.has(&Capability::UserTokens)
-    }
-
     /// `history` absent: no mid-thread context, `read_conversation` unavailable.
     pub fn can_read_history(&self) -> bool {
         self.has(&Capability::History)
-    }
-
-    /// `commands` absent: settings only in the dashboard.
-    pub fn settings_via_commands(&self) -> bool {
-        self.has(&Capability::Commands)
     }
 
     /// `files`: the effective limit is min(core cap, platform cap); no `files` => 0.

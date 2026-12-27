@@ -143,14 +143,6 @@ pub fn build_exporter(endpoint: &str) -> Result<SpanExporter, String> {
     .map_err(|e| e.to_string())
 }
 
-/// Build (but do not register) a tracer provider exporting to `endpoint`.
-pub fn build_provider(service: &str, endpoint: &str) -> Result<SdkTracerProvider, String> {
-    let exporter = build_exporter(endpoint)?;
-    Ok(provider_builder(service, 1.0)
-        .with_batch_exporter(exporter)
-        .build())
-}
-
 /// Always register the W3C propagator and a tracer provider with the sampling rule (D-232 (a)),
 /// so every request has a trace id and propagates it. An exporter is added only with an
 /// `endpoint`; one that cannot be built is reported on stderr and the provider stays
@@ -923,13 +915,6 @@ mod tests {
             traces_url("http://c:4318/v1/traces"),
             "http://c:4318/v1/traces"
         );
-    }
-
-    #[test]
-    fn provider_builds_without_a_collector() {
-        let p = build_provider("aurora-test", "http://127.0.0.1:1").unwrap();
-        let _ = p.tracer("t");
-        let _ = p.shutdown();
     }
 
     #[test]

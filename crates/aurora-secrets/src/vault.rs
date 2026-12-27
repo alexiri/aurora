@@ -33,12 +33,6 @@ impl SecretVault {
         self.registry.load_full()
     }
 
-    /// Replace the registry (live reload on a change of the `secrets` settings).
-    pub fn swap_registry(&self, registry: StoreRegistry) {
-        self.registry.store(Arc::new(registry));
-        self.failures.store(Arc::new(Vec::new()));
-    }
-
     /// Rebuild the registry from the merged `secrets` settings (FIX-124): a store that fails to
     /// initialise stays out of the registry and is reported by [`Self::failures`]; the default
     /// falls back to `inline` when it is one of them. Stores defined in the dashboard are

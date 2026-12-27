@@ -44,12 +44,6 @@ impl GitAddress {
         };
         host.parse().ok()
     }
-
-    /// The last repository segment without `.git` (the suggested label's source).
-    #[must_use]
-    pub fn last_segment(&self) -> &str {
-        self.repo_display.rsplit('/').next().unwrap_or("")
-    }
 }
 
 /// Why an address was refused (`details.reason` of 422 `library_url_invalid`).
@@ -402,12 +396,6 @@ mod tests {
         assert_eq!(ip6.url, "https://[fd00::1]:8443/a");
         assert_eq!(ip6.ip_literal(), Some("fd00::1".parse().unwrap()));
         assert_eq!(parse("https://git.example/a").unwrap().ip_literal(), None);
-        assert_eq!(
-            parse("https://g.example/a/skills.git")
-                .unwrap()
-                .last_segment(),
-            "skills"
-        );
     }
 
     #[test]

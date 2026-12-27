@@ -164,12 +164,6 @@ pub struct ChannelGrantResponse {
     pub runner_endpoint: String,
 }
 
-/// 409 body of `channels` while the sandbox is not running yet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct NotRunningDetails {
-    pub retry_after_secs: u32,
-}
-
 /// One session's heartbeat figures (counts and bytes only; never content).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionBeat {
