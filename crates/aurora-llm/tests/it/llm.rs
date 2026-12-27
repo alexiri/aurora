@@ -24,21 +24,7 @@ fn ep(provider: &str, base: &str) -> Endpoint {
         provider: provider.into(),
         display_name: "E".into(),
         base_url: base.into(),
-        dialects: vec![],
-        default_model: None,
-        models: vec![],
-        allowed_models: vec![],
-        key_origin: None,
-        allowed_paths: vec![],
-        organization: None,
-        project: None,
-        auth_header: None,
-        models_path: None,
-        region: None,
-        project_id: None,
-        location: None,
-        model_roles: Default::default(),
-        model_info: Default::default(),
+        ..Endpoint::default()
     }
 }
 

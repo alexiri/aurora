@@ -168,6 +168,17 @@ pub struct ModelInfo {
     pub display_name: Option<String>,
 }
 
+/// The endpoint's configured model list, for a provider that cannot (or could not) list them.
+pub(crate) fn static_models(ep: &Endpoint) -> Vec<ModelInfo> {
+    ep.models
+        .iter()
+        .map(|id| ModelInfo {
+            id: id.clone(),
+            display_name: None,
+        })
+        .collect()
+}
+
 /// Which model a request asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelRef {
@@ -328,7 +339,9 @@ pub trait LlmProvider: Send + Sync {
     fn validates_by_origin(&self) -> bool {
         false
     }
-    fn default_model(&self, ep: &Endpoint) -> Option<String>;
+    fn default_model(&self, ep: &Endpoint) -> Option<String> {
+        ep.default_model.clone()
+    }
     /// Placeholder-only environment for a sandboxed client.
     fn client_env(&self, ep: &Endpoint, dialect: Dialect, mode: &AuthMode)
     -> Vec<(String, String)>;

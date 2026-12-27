@@ -1,4 +1,5 @@
 use crate::http_util::{check, host_of, json, send};
+use crate::types::static_models;
 use crate::{
     AuthMode, Dialect, Endpoint, EndpointKind, InjectionHeader, KeyOrigin, LlmError, LlmInjection,
     LlmProvider, ModelInfo, OriginMethod, Result,
@@ -149,14 +150,9 @@ impl LlmProvider for LitellmProvider {
         http: &reqwest::Client,
     ) -> Result<Vec<ModelInfo>> {
         match Self::fetch_models(ep, key, http).await {
-            Err(e) if !matches!(e, LlmError::InvalidKey) && !ep.models.is_empty() => Ok(ep
-                .models
-                .iter()
-                .map(|id| ModelInfo {
-                    id: id.clone(),
-                    display_name: None,
-                })
-                .collect()),
+            Err(e) if !matches!(e, LlmError::InvalidKey) && !ep.models.is_empty() => {
+                Ok(static_models(ep))
+            }
             other => other,
         }
     }
@@ -194,9 +190,6 @@ impl LlmProvider for LitellmProvider {
             Ok(m) => Ok(group.unwrap_or(m)),
             Err(e) => group.or(Err(e)),
         }
-    }
-    fn default_model(&self, ep: &Endpoint) -> Option<String> {
-        ep.default_model.clone()
     }
     fn client_env(
         &self,
@@ -330,23 +323,9 @@ mod tests {
         Endpoint {
             id: "central".into(),
             provider: "litellm".into(),
-            display_name: String::new(),
             base_url: base.into(),
-            dialects: vec![],
-            default_model: None,
-            models: vec![],
-            allowed_models: vec![],
-            key_origin: None,
             allowed_paths: allowed.iter().map(|s| (*s).to_owned()).collect(),
-            organization: None,
-            project: None,
-            auth_header: None,
-            models_path: None,
-            region: None,
-            project_id: None,
-            location: None,
-            model_roles: Default::default(),
-            model_info: Default::default(),
+            ..Endpoint::default()
         }
     }
 

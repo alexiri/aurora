@@ -228,21 +228,7 @@ mod tests {
             provider: "azure_openai".into(),
             display_name: "Azure".into(),
             base_url: "https://acme.openai.azure.com".into(),
-            dialects: vec![],
-            default_model: None,
-            models: vec![],
-            allowed_models: vec![],
-            key_origin: None,
-            allowed_paths: vec![],
-            organization: None,
-            project: None,
-            auth_header: None,
-            models_path: None,
-            region: None,
-            project_id: None,
-            location: None,
-            model_roles: Default::default(),
-            model_info: Default::default(),
+            ..Endpoint::default()
         }
     }
 

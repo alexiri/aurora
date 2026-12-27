@@ -19,21 +19,9 @@ fn endpoint(base: &str) -> Endpoint {
         provider: "bedrock".into(),
         display_name: "Bedrock".into(),
         base_url: base.into(),
-        dialects: vec![],
-        default_model: None,
         models: vec!["static-model".into()],
-        allowed_models: vec![],
-        key_origin: None,
-        allowed_paths: vec![],
-        organization: None,
-        project: None,
-        auth_header: None,
-        models_path: None,
         region: Some("us-east-1".into()),
-        project_id: None,
-        location: None,
-        model_roles: Default::default(),
-        model_info: Default::default(),
+        ..Endpoint::default()
     }
 }
 

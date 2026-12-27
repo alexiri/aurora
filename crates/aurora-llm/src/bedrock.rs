@@ -2,6 +2,7 @@ use crate::http_util::host_of;
 use crate::mint::sts::{self, SessionCredentials};
 use crate::mint::{self, MintClass, MintCtx, MintError};
 use crate::sigv4::{self, SignParams};
+use crate::types::static_models;
 use crate::{
     AuthMode, Dialect, Endpoint, EndpointKind, InjectionHeader, KeyCheck, KeyOrigin, LlmError,
     LlmInjection, LlmProvider, ModelInfo, ModelRef, OriginMethod, Overrides, Result,
@@ -265,16 +266,6 @@ async fn send_built(http: &reqwest::Client, req: http::Request<Vec<u8>>) -> Resu
     ))
 }
 
-fn static_models(ep: &Endpoint) -> Vec<ModelInfo> {
-    ep.models
-        .iter()
-        .map(|id| ModelInfo {
-            id: id.clone(),
-            display_name: None,
-        })
-        .collect()
-}
-
 #[async_trait::async_trait]
 impl LlmProvider for BedrockProvider {
     fn id(&self) -> &'static str {
@@ -411,9 +402,6 @@ impl LlmProvider for BedrockProvider {
             Ok(()) => Ok(static_models(ep)),
         }
     }
-    fn default_model(&self, ep: &Endpoint) -> Option<String> {
-        ep.default_model.clone()
-    }
     fn client_env(
         &self,
         ep: &Endpoint,
@@ -496,21 +484,9 @@ mod tests {
             provider: "bedrock".into(),
             display_name: "Bedrock".into(),
             base_url: base.into(),
-            dialects: vec![],
-            default_model: None,
             models: vec!["m1".into()],
-            allowed_models: vec![],
-            key_origin: None,
-            allowed_paths: vec![],
-            organization: None,
-            project: None,
-            auth_header: None,
-            models_path: None,
             region: Some(region.into()),
-            project_id: None,
-            location: None,
-            model_roles: Default::default(),
-            model_info: Default::default(),
+            ..Endpoint::default()
         }
     }
 

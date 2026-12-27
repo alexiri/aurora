@@ -1,7 +1,7 @@
 use crate::{Dialect, KeyOriginRule};
 
 /// A configured (or implicit) provider endpoint.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Endpoint {
     pub id: String,
     pub provider: String,

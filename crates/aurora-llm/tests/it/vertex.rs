@@ -14,22 +14,10 @@ fn endpoint() -> Endpoint {
         id: "v".into(),
         provider: "vertex".into(),
         display_name: "Vertex".into(),
-        base_url: String::new(),
-        dialects: vec![],
-        default_model: None,
         models: vec!["claude-x".into()],
-        allowed_models: vec![],
-        key_origin: None,
-        allowed_paths: vec![],
-        organization: None,
-        project: None,
-        auth_header: None,
-        models_path: None,
-        region: None,
         project_id: Some("inference-proj".into()),
         location: Some("us-east5".into()),
-        model_roles: Default::default(),
-        model_info: Default::default(),
+        ..Endpoint::default()
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::http_util::{check, host_of, json, send};
+use crate::types::static_models;
 use crate::{
     AuthMode, Dialect, Endpoint, EndpointKind, InjectionHeader, KeyOrigin, LlmError, LlmInjection,
     LlmProvider, ModelInfo, OriginMethod, Result,
@@ -159,14 +160,9 @@ impl LlmProvider for OpenaiProvider {
     ) -> Result<Vec<ModelInfo>> {
         match self.fetch(ep, key, http).await {
             Ok((m, _)) => Ok(m),
-            Err(e) if !matches!(e, LlmError::InvalidKey) && !ep.models.is_empty() => Ok(ep
-                .models
-                .iter()
-                .map(|id| ModelInfo {
-                    id: id.clone(),
-                    display_name: None,
-                })
-                .collect()),
+            Err(e) if !matches!(e, LlmError::InvalidKey) && !ep.models.is_empty() => {
+                Ok(static_models(ep))
+            }
             Err(e) => Err(e),
         }
     }
@@ -177,9 +173,6 @@ impl LlmProvider for OpenaiProvider {
         http: &reqwest::Client,
     ) -> Result<Vec<ModelInfo>> {
         self.fetch(ep, key, http).await.map(|(m, _)| m)
-    }
-    fn default_model(&self, ep: &Endpoint) -> Option<String> {
-        ep.default_model.clone()
     }
     fn client_env(
         &self,

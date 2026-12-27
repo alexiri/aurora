@@ -138,20 +138,7 @@ impl ProviderRegistry {
                 display_name: "Anthropic".into(),
                 base_url: crate::ANTHROPIC_BASE_URL.into(),
                 dialects: vec![Dialect::AnthropicMessages],
-                default_model: None,
-                models: vec![],
-                allowed_models: vec![],
-                key_origin: None,
-                allowed_paths: vec![],
-                organization: None,
-                project: None,
-                auth_header: None,
-                models_path: None,
-                region: None,
-                project_id: None,
-                location: None,
-                model_roles: Default::default(),
-                model_info: Default::default(),
+                ..Endpoint::default()
             });
         }
         Ok(Self {

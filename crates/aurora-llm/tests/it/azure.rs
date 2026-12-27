@@ -27,21 +27,9 @@ fn endpoint(base: &str) -> Endpoint {
         provider: "azure_openai".into(),
         display_name: "Azure".into(),
         base_url: base.into(),
-        dialects: vec![],
         default_model: Some("gpt-4o".into()),
         models: vec!["gpt-4o".into()],
-        allowed_models: vec![],
-        key_origin: None,
-        allowed_paths: vec![],
-        organization: None,
-        project: None,
-        auth_header: None,
-        models_path: None,
-        region: None,
-        project_id: None,
-        location: None,
-        model_roles: Default::default(),
-        model_info: Default::default(),
+        ..Endpoint::default()
     }
 }
 

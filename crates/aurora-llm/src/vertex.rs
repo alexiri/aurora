@@ -1,5 +1,6 @@
 use crate::http_util::host_of;
 use crate::mint::{self, MintClass, MintCtx};
+use crate::types::static_models;
 use crate::{
     AuthMode, Dialect, Endpoint, EndpointKind, InjectionHeader, KeyOrigin, LlmError, LlmInjection,
     LlmProvider, ModelInfo, ModelRef, OriginMethod, Overrides, Result,
@@ -163,9 +164,6 @@ impl LlmProvider for VertexProvider {
     fn validates_by_origin(&self) -> bool {
         true
     }
-    fn default_model(&self, ep: &Endpoint) -> Option<String> {
-        ep.default_model.clone()
-    }
     fn client_env(
         &self,
         ep: &Endpoint,
@@ -216,16 +214,6 @@ impl LlmProvider for VertexProvider {
     }
 }
 
-fn static_models(ep: &Endpoint) -> Vec<ModelInfo> {
-    ep.models
-        .iter()
-        .map(|id| ModelInfo {
-            id: id.clone(),
-            display_name: None,
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,21 +224,10 @@ mod tests {
             provider: "vertex".into(),
             display_name: "Vertex".into(),
             base_url: String::new(),
-            dialects: vec![],
-            default_model: None,
             models: vec!["claude-x".into()],
-            allowed_models: vec![],
-            key_origin: None,
-            allowed_paths: vec![],
-            organization: None,
-            project: None,
-            auth_header: None,
-            models_path: None,
-            region: None,
             project_id: Some("proj-1".into()),
             location: Some(location.into()),
-            model_roles: Default::default(),
-            model_info: Default::default(),
+            ..Endpoint::default()
         }
     }
 

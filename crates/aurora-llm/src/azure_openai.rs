@@ -1,5 +1,6 @@
 use crate::http_util::{check, host_of, json, send};
 use crate::mint::{self, MintClass, MintCtx};
+use crate::types::static_models;
 use crate::{
     AuthMode, Dialect, Endpoint, EndpointKind, InjectionHeader, KeyCheck, KeyOrigin, LlmError,
     LlmInjection, LlmProvider, ModelInfo, OriginMethod, Overrides, Result,
@@ -82,16 +83,6 @@ impl AzureOpenaiProvider {
     }
 }
 
-fn static_models(ep: &Endpoint) -> Vec<ModelInfo> {
-    ep.models
-        .iter()
-        .map(|id| ModelInfo {
-            id: id.clone(),
-            display_name: None,
-        })
-        .collect()
-}
-
 #[async_trait::async_trait]
 impl LlmProvider for AzureOpenaiProvider {
     fn id(&self) -> &'static str {
@@ -157,9 +148,6 @@ impl LlmProvider for AzureOpenaiProvider {
             Err(e) => Err(e),
             Ok(()) => Ok(static_models(ep)),
         }
-    }
-    fn default_model(&self, ep: &Endpoint) -> Option<String> {
-        ep.default_model.clone()
     }
     fn client_env(
         &self,
@@ -227,21 +215,9 @@ mod tests {
             provider: "azure_openai".into(),
             display_name: "Azure".into(),
             base_url: "https://acme.openai.azure.com/".into(),
-            dialects: vec![],
             default_model: Some("gpt-4o".into()),
             models: vec!["gpt-4o".into()],
-            allowed_models: vec![],
-            key_origin: None,
-            allowed_paths: vec![],
-            organization: None,
-            project: None,
-            auth_header: None,
-            models_path: None,
-            region: None,
-            project_id: None,
-            location: None,
-            model_roles: Default::default(),
-            model_info: Default::default(),
+            ..Endpoint::default()
         }
     }
 
