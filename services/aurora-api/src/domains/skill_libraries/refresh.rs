@@ -143,7 +143,7 @@ pub async fn refresh_library_within(
     // (SEC-148) The replica's shared read permits: a refresh waits for one (it never fails for
     // want of one), and the budget starts once it has it.
     let _permit = state.library.reads.background().await;
-    let result = match tokio::time::timeout(budget, compare(state, &lib, owner)).await {
+    let result = match tokio::time::timeout(budget, compare(state, &lib)).await {
         Ok(r) => r,
         Err(_) => Err("the refresh took too long and was stopped; it will retry".into()),
     };
@@ -311,7 +311,7 @@ type Finding = (
     i32,
 );
 
-async fn compare(state: &AppState, lib: &LibraryRow, _owner: Uuid) -> Result<Done, Fail> {
+async fn compare(state: &AppState, lib: &LibraryRow) -> Result<Done, Fail> {
     // (P5-SKLIB-1, C-1125) The API reads the repository itself, with the library's token when
     // it has one (opened for this pass only).
     let url = row_url(lib)?;

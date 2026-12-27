@@ -192,7 +192,9 @@ pub async fn record_read(
     Ok(())
 }
 
-/// The minute sweep (docs/05 §Background jobs): every API replica, idempotent.
+/// (FIX-236, C-1164) The emergency-access expiry sweep: every API replica, every minute, ends
+/// the grants whose `expires_at` passed (`end_reason = 'expired'`, one critical audit row each).
+/// Use never waits for it: every check reads `expires_at > now()` itself. Idempotent.
 pub fn spawn_emergency_expiry(state: crate::app::AppState) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(crate::jobs::EMERGENCY_SWEEP_EVERY);

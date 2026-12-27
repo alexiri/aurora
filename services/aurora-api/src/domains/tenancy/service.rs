@@ -88,10 +88,7 @@ fn agent_handle(name: &str) -> String {
 
 fn random_hex32() -> String {
     let t = token::generate(TokenPrefix::Session);
-    token::hash(t.expose())[..16]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::encode(&token::hash(t.expose())[..16])
 }
 
 /// Org creation transaction body (docs/04 §Sign-up and organization creation, steps 1-4).

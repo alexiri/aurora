@@ -581,7 +581,7 @@ async fn serve(
     // (P4-UTOK) discard the sealed values of finished sends and ended person tokens.
     aurora_api::jobs::spawn_user_token_sweep(state.clone());
     // (FIX-236, C-1164) end the emergency-access grants whose expires_at passed.
-    aurora_api::jobs::spawn_emergency_expiry(state.clone());
+    aurora_api::domains::emergency_access::service::spawn_emergency_expiry(state.clone());
     // (P6-XORG-1 review) the cross-organization governance gate's stored reach, at most a minute old.
     aurora_api::jobs::spawn_cross_org_reach_refresh(state.clone());
     aurora_api::jobs::spawn_eval_retention(state.pool.clone());

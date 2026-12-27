@@ -953,7 +953,6 @@ async fn verify_within(
             "Only active LLM secrets can be verified.",
         ));
     }
-    let c = ctx(row);
     let key = open_key(state, row).await?;
     let lc = llm_ctx(
         state,
@@ -993,7 +992,6 @@ async fn verify_within(
         }
     }
     .map_err(llm::KeyFail::into_error)?;
-    let _ = c;
     let j = serde_json::to_value(&o).map_err(|_| ApiError::internal("Internal error."))?;
     let mut tx = state.pool.begin().await.map_err(DbError::from)?;
     repo::set_origin(&mut *tx, row.id, &j).await?;

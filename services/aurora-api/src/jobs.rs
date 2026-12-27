@@ -683,14 +683,8 @@ pub async fn preview_housekeeping(pool: &PgPool) -> Result<u64, aurora_db::DbErr
     Ok(cleared)
 }
 
-/// (FIX-236, C-1164) The emergency-access expiry sweep: every API replica, every minute, ends
-/// the grants whose `expires_at` passed (`end_reason = 'expired'`, one critical audit row each).
-/// Use never waits for it: every check reads `expires_at > now()` itself. Idempotent.
+/// How often the emergency-access expiry sweep runs.
 pub const EMERGENCY_SWEEP_EVERY: Duration = Duration::from_secs(60);
-
-pub fn spawn_emergency_expiry(state: crate::app::AppState) {
-    crate::domains::emergency_access::service::spawn_emergency_expiry(state);
-}
 
 /// (P6-XORG-1 security review) The stored reach of the organizations with links across
 /// organizations, recomputed every minute under the instance ceiling in force (see

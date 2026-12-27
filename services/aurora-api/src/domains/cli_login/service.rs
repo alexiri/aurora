@@ -213,7 +213,7 @@ pub async fn token(s: &AppState, device_code: &str) -> Result<Consumed, ApiError
         return Err(oauth_err("expired_token", "The login has expired."));
     }
     if login.status == "pending" {
-        let key: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+        let key = hex::encode(hash);
         // Slightly under `interval` to tolerate client jitter.
         if s.rate_limiter
             .check_quota(

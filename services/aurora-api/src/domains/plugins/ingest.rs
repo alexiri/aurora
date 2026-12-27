@@ -71,11 +71,6 @@ fn reject(v: &[Violation]) -> ApiError {
         .with_details(json!({"violations": items}))
 }
 
-/// `reject` for sibling domains (addon sources surface the same violations).
-pub fn reject_public(v: &Violation) -> ApiError {
-    reject(std::slice::from_ref(v))
-}
-
 /// Reserved hosts (09 §6): LLM endpoints, the external and service hosts,
 /// `*.aurora.internal`.
 pub fn reserved_names(state: &AppState) -> Vec<String> {

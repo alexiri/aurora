@@ -1453,12 +1453,12 @@ async fn apply_inner(
             discard_secrets(&st, dropped, limits::SECRET_MIGRATION_DISCARD_GRACE).await;
         });
     }
-    notify_admins(state, via, &changed, &reqs);
+    notify_admins(state, via, &changed);
     Ok(Applied { changed: written })
 }
 
 /// E-mail every instance admin who is not disabled: actor, time and key names only.
-fn notify_admins(state: &AppState, via: &Via, changed: &[&Plan], _reqs: &[SectionRequest]) {
+fn notify_admins(state: &AppState, via: &Via, changed: &[&Plan]) {
     let state = state.clone();
     let actor = via.label();
     let mut titles = Vec::new();
@@ -1527,23 +1527,29 @@ pub async fn proposed_effective(
         .map_err(|p| problems_error_in(state, p))
 }
 
-pub async fn preview(
+/// What saving `values` to `section` would do, computed without writing: the effective settings
+/// before and after, the section plan, the diff and what it loosens. `import` normalises the
+/// values as an import does (locked keys are ignored with a warning).
+async fn effect(
     state: &AppState,
     section: &str,
-    generation: i64,
+    rows: &[repo::SettingsRow],
     values: &Map<String, Value>,
-    caller: Option<Uuid>,
-) -> Result<SettingsPreview, ApiError> {
-    section_def(section)?;
+    import: bool,
+) -> Result<
+    (
+        Effective,
+        Effective,
+        Plan,
+        Vec<DiffItem>,
+        Vec<LooseningItem>,
+    ),
+    ApiError,
+> {
     let h = &state.settings;
-    let rows = repo::list_all_named(&state.pool).await.map_err(dberr)?;
     let row = rows.iter().find(|r| r.section == section);
-    let current = row.map_or(0, |r| r.generation);
-    if generation != current {
-        return Err(stale(section, current));
-    }
-    let plan = plan_section(state, section, row, values, false, true, &mut Vec::new()).await?;
-    let (stored_before, _) = stored_from_rows(&rows);
+    let plan = plan_section(state, section, row, values, import, true, &mut Vec::new()).await?;
+    let (stored_before, _) = stored_from_rows(rows);
     let mut stored_after = stored_before.clone();
     overlay(&mut stored_after, &[&plan]);
     let before = h.source.effective(&stored_before).map_err(|e| {
@@ -1553,14 +1559,34 @@ pub async fn preview(
                 .collect(),
         )
     })?;
-    let after = match h.evaluate(&stored_after) {
-        Ok(e) => e,
-        Err(p) => return Err(problems_error_in(state, p)),
-    };
+    let after = h
+        .evaluate(&stored_after)
+        .map_err(|p| problems_error_in(state, p))?;
     let (diff, mut loosening) = effective_diff(section, &before, &after, &plan.old, &plan.new);
     if section == "sign_in" {
         loosening.extend(super::sign_in::entry_loosening(&before, &after));
     }
+    Ok((before, after, plan, diff, loosening))
+}
+
+pub async fn preview(
+    state: &AppState,
+    section: &str,
+    generation: i64,
+    values: &Map<String, Value>,
+    caller: Option<Uuid>,
+) -> Result<SettingsPreview, ApiError> {
+    section_def(section)?;
+    let rows = repo::list_all_named(&state.pool).await.map_err(dberr)?;
+    let current = rows
+        .iter()
+        .find(|r| r.section == section)
+        .map_or(0, |r| r.generation);
+    if generation != current {
+        return Err(stale(section, current));
+    }
+    let (before, after, plan, diff, loosening) =
+        effect(state, section, &rows, values, false).await?;
     let (mut affected_orgs, affected_orgs_total, mut warnings) =
         super::sections::affected(state, section, &diff, &before, &after, caller).await?;
     // At most SETTINGS_PREVIEW_ORGS_MAX are listed; `affected_orgs_total` counts the rest.
@@ -1989,10 +2015,6 @@ pub fn export_document(state: &AppState, only: Option<&[String]>) -> Result<Valu
 
 // ---------------------------------------------------------------------------------- import
 
-pub struct ImportPlan {
-    pub reqs: Vec<SectionRequest>,
-}
-
 fn parse_document(doc: &str, format: &str) -> Result<Value, ApiError> {
     let v: Value = match format {
         "json" => serde_json::from_str(doc).map_err(|e| bad_doc(&e.to_string()))?,
@@ -2139,28 +2161,9 @@ async fn preview_import(
     generation: i64,
     values: &Map<String, Value>,
 ) -> Result<SettingsPreview, ApiError> {
-    // The same computation as a preview, with the import's normalisation (locked keys ignored with a warning).
-    let h = &state.settings;
+    // The same computation as a preview, with the import's normalisation.
     let rows = repo::list_all_named(&state.pool).await.map_err(dberr)?;
-    let row = rows.iter().find(|r| r.section == section);
-    let plan = plan_section(state, section, row, values, true, true, &mut Vec::new()).await?;
-    let (stored_before, _) = stored_from_rows(&rows);
-    let mut stored_after = stored_before.clone();
-    overlay(&mut stored_after, &[&plan]);
-    let before = h.source.effective(&stored_before).map_err(|e| {
-        problems_error(
-            e.0.into_iter()
-                .map(|e| Problem::new(e.key, "invalid", e.message))
-                .collect(),
-        )
-    })?;
-    let after = h
-        .evaluate(&stored_after)
-        .map_err(|p| problems_error_in(state, p))?;
-    let (diff, mut loosening) = effective_diff(section, &before, &after, &plan.old, &plan.new);
-    if section == "sign_in" {
-        loosening.extend(super::sign_in::entry_loosening(&before, &after));
-    }
+    let (_, _, plan, diff, loosening) = effect(state, section, &rows, values, true).await?;
     Ok(SettingsPreview {
         generation,
         diff,

@@ -207,16 +207,6 @@ fn candidates<'a>(
     }
 }
 
-/// sha256 hex of `bytes`.
-fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut s = String::with_capacity(64);
-    for b in Sha256::digest(bytes) {
-        let _ = write!(s, "{b:02x}");
-    }
-    s
-}
-
 /// The short reason a failed ingest is reported and stored with (`code: message` of the first
 /// violation, or the error's own message).
 fn ingest_reason(e: &ApiError) -> String {
@@ -300,7 +290,7 @@ async fn ingest_version(
         Ok(b) => b,
         Err(e) => return Ok(Err(e.reason())),
     };
-    let actual = sha256_hex(&bytes);
+    let actual = hex::encode(Sha256::digest(&bytes));
     // The digest is the integrity anchor: nothing is parsed before it matches the manifest.
     if !actual.eq_ignore_ascii_case(&ver.sha256) {
         let reason = "digest_mismatch: the archive does not match the manifest's sha256";

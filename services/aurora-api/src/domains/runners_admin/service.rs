@@ -9,10 +9,7 @@ use aurora_db::{DbError, conflict_code};
 use uuid::Uuid;
 
 fn fingerprint(tok: &str) -> String {
-    token::hash(tok)[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::encode(&token::hash(tok)[..8])
 }
 
 async fn summary(s: &AppState, r: RunnerRow) -> Result<RunnerSummary, ApiError> {
