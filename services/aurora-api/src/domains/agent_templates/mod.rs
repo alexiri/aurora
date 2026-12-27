@@ -23,13 +23,14 @@ use aurora_core::git_url::{self, UrlError};
 use aurora_core::sanitize;
 use aurora_core::{ApiError, ids, limits};
 use aurora_db::repo::agent_templates::{self as repo, SourceRow};
-use aurora_secrets::{Purpose, SealContext, SecretRef, ValueSource};
+use aurora_secrets::{Purpose, SealContext};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::skill_libraries::git::Token;
+use crate::domains::skill_libraries::source::{self, Invalid, SourceAddr};
 use dto::{
     AddTemplateSourceRequest, AgentTemplateSource, AgentTemplateSourcePreview, ManifestRepoView,
     PreviewTemplateSourceRequest, PreviewTemplateView, ResolvedRefView, SourceTemplateView,
@@ -78,118 +79,18 @@ fn url_invalid(e: UrlError) -> ApiError {
         .with_details(json!({ "reason": e.reason() }))
 }
 
-fn check_ref(r: &str) -> Result<(), ApiError> {
-    aurora_registry::library::check_ref(r).map_err(|_| {
-        bad(
-            "/ref",
-            "a branch, tag or commit: letters, digits and `._/-`",
-        )
-    })
-}
-
-/// Validated source folder: at most 4 plain segments, no `.`/`..` (C-1103).
-fn normalize_path(p: &str) -> Result<String, ApiError> {
-    let p = p.trim().trim_matches('/');
-    if p.is_empty() {
-        return Ok(String::new());
+fn source_error(e: Invalid) -> ApiError {
+    match e {
+        Invalid::Url(e) => url_invalid(e),
+        Invalid::AddressRefused => ApiError::unprocessable(
+            "template_unreachable",
+            format!(
+                "The repository could not be read: {}.",
+                crate::domains::skill_libraries::git::reason::ADDRESS_REFUSED
+            ),
+        ),
+        Invalid::Field { pointer, message } => bad(pointer, message),
     }
-    let segs: Vec<&str> = p.split('/').collect();
-    let ok = segs.len() <= 4
-        && p.len() <= 200
-        && segs.iter().all(|s| {
-            !s.is_empty()
-                && *s != "."
-                && *s != ".."
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-        });
-    if ok {
-        Ok(p.to_owned())
-    } else {
-        Err(bad(
-            "/path",
-            "at most 4 folder names of letters, digits, `.`, `_` and `-`",
-        ))
-    }
-}
-
-/// A parsed, normalized source address: what a source stores and reads (C-1123).
-pub struct SourceAddr {
-    pub url: String,
-    pub repo: String,
-    pub reference: Option<String>,
-    pub path: String,
-}
-
-/// Parses `url` (C-1123); `ref`/`path` from a page URL only when the fields are absent.
-fn address(
-    state: &AppState,
-    url: &str,
-    reference: Option<&str>,
-    path: Option<&str>,
-) -> Result<SourceAddr, ApiError> {
-    let a = git_url::parse(url).map_err(url_invalid)?;
-    // An IP-literal host is checked against the destination guard now (and again at dial time).
-    if let Some(ip) = a.ip_literal() {
-        let host = ip.to_string();
-        if !state.connect.allow.load().permits(ip, &host) {
-            return Err(ApiError::unprocessable(
-                "template_unreachable",
-                format!(
-                    "The repository could not be read: {}.",
-                    crate::domains::skill_libraries::git::reason::ADDRESS_REFUSED
-                ),
-            ));
-        }
-    }
-    let reference = match reference {
-        Some(r) => Some(r.to_owned()),
-        None => a.ref_hint.clone(),
-    }
-    .filter(|r| !r.is_empty());
-    if let Some(r) = &reference {
-        check_ref(r)?;
-    }
-    let path = normalize_path(path.or(a.path_hint.as_deref()).unwrap_or(""))?;
-    Ok(SourceAddr {
-        url: a.url.clone(),
-        repo: a.repo_display.clone(),
-        reference,
-        path,
-    })
-}
-
-/// The token of a request (C-1122): 1..1024 printable ASCII without whitespace; the user name
-/// 1..100 of `[A-Za-z0-9._@-]`, default `x-access-token`; a user name needs a token.
-fn token_input(token: Option<&str>, username: Option<&str>) -> Result<Option<Token>, ApiError> {
-    let Some(t) = token else {
-        if username.is_some() {
-            return Err(bad("/token_username", "a user name needs a token"));
-        }
-        return Ok(None);
-    };
-    if t.is_empty() || t.len() > 1024 || !t.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
-        return Err(bad(
-            "/token",
-            "1 to 1024 printable characters without spaces",
-        ));
-    }
-    let username = username.unwrap_or("x-access-token");
-    if username.is_empty()
-        || username.len() > 100
-        || !username
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'@' | b'-'))
-    {
-        return Err(bad(
-            "/token_username",
-            "1 to 100 letters, digits, `.`, `_`, `@` or `-`",
-        ));
-    }
-    Ok(Some(Token {
-        username: username.to_owned(),
-        token: aurora_core::Secret::new(t.to_owned()),
-    }))
 }
 
 // ---- the sealed token (C-1126, purpose TemplateSourceToken) ---------------------------------
@@ -205,29 +106,17 @@ fn token_ctx(source: Uuid) -> SealContext {
 }
 
 async fn seal_token(state: &AppState, source: Uuid, t: &Token) -> Result<String, ApiError> {
-    let plain = json!({"username": t.username, "token": t.token.expose()}).to_string();
-    let r = state
-        .vault
-        .seal(
-            &token_ctx(source),
-            aurora_core::Secret::new(plain.into_bytes()),
-        )
+    source::seal(state, &token_ctx(source), t)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "template source token not sealed");
             store_unavailable()
-        })?;
-    Ok(r.to_column())
+        })
 }
 
 /// Best effort: a sealed value in an external store is deleted (inline values live in the row).
 async fn discard_token(state: &AppState, source: Uuid, token_ref: &str) {
-    if let Ok(r) = token_ref.parse::<SecretRef>()
-        && let Err(e) = state
-            .vault
-            .discard(&token_ctx(source), &r, ValueSource::Managed)
-            .await
-    {
+    if let Err(e) = source::discard(state, &token_ctx(source), token_ref).await {
         tracing::warn!(source = %source, error = %e, "a template source token was not discarded");
     }
 }
@@ -247,25 +136,10 @@ pub(crate) async fn open_source_token(
     let Some(tr) = row.token_ref.as_deref() else {
         return Ok(None);
     };
-    let r: SecretRef = tr.parse().map_err(|_| store_unavailable())?;
-    let plain = state
-        .vault
-        .open(&token_ctx(row.id), &r)
+    source::unseal(state, &token_ctx(row.id), tr)
         .await
-        .map_err(|_| store_unavailable())?;
-    let v: Value = serde_json::from_slice(plain.expose()).map_err(|_| store_unavailable())?;
-    let username = v["username"]
-        .as_str()
-        .ok_or_else(store_unavailable)?
-        .to_owned();
-    let token = v["token"]
-        .as_str()
-        .ok_or_else(store_unavailable)?
-        .to_owned();
-    Ok(Some(Token {
-        username,
-        token: aurora_core::Secret::new(token),
-    }))
+        .map(Some)
+        .ok_or_else(store_unavailable)
 }
 
 // ---- the manifest ---------------------------------------------------------------------------
@@ -335,13 +209,15 @@ pub async fn preview(
     user: Uuid,
     req: &PreviewTemplateSourceRequest,
 ) -> Result<AgentTemplateSourcePreview, ApiError> {
-    let addr = address(
+    let addr = source::address(
         state,
         &req.url,
         req.reference.as_deref(),
         req.path.as_deref(),
-    )?;
-    let token = token_input(req.token.as_deref(), req.token_username.as_deref())?;
+    )
+    .map_err(source_error)?;
+    let token = source::token_input(req.token.as_deref(), req.token_username.as_deref())
+        .map_err(source_error)?;
     if repo::addr_taken(
         &state.pool,
         &addr.url,
@@ -451,13 +327,15 @@ pub async fn add(
     user: Uuid,
     req: &AddTemplateSourceRequest,
 ) -> Result<SourceRow, ApiError> {
-    let addr = address(
+    let addr = source::address(
         state,
         &req.url,
         req.reference.as_deref(),
         req.path.as_deref(),
-    )?;
-    let token = token_input(req.token.as_deref(), req.token_username.as_deref())?;
+    )
+    .map_err(source_error)?;
+    let token = source::token_input(req.token.as_deref(), req.token_username.as_deref())
+        .map_err(source_error)?;
     let interval = req
         .update_interval
         .clone()
@@ -595,13 +473,18 @@ pub async fn update(
             if r.is_empty() {
                 Some(None)
             } else {
-                check_ref(r)?;
+                source::check_ref(r).map_err(source_error)?;
                 Some(Some(r.to_owned()))
             }
         }
         None => None,
     };
-    let new_path = req.path.as_deref().map(normalize_path).transpose()?;
+    let new_path = req
+        .path
+        .as_deref()
+        .map(source::normalize_path)
+        .transpose()
+        .map_err(source_error)?;
     // The address a source gets: what the patch sets, and the source's own for the rest.
     let address_on = |r: &SourceRow| {
         (
@@ -613,7 +496,8 @@ pub async fn update(
         None => TokenChange::Keep,
         Some(None) => TokenChange::Remove,
         Some(Some(t)) => {
-            let token = token_input(Some(t), req.token_username.as_deref())?;
+            let token = source::token_input(Some(t), req.token_username.as_deref())
+                .map_err(source_error)?;
             TokenChange::Set(token.ok_or_else(|| bad("/token", "a token was expected"))?)
         }
     };

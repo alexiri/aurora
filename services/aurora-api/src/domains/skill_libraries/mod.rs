@@ -10,6 +10,7 @@ pub mod git;
 pub mod refresh;
 pub(crate) mod routes;
 pub mod service;
+pub mod source;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

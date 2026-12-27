@@ -6,13 +6,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 
-use aurora_core::git_url::{self, GitAddress, UrlError};
+use aurora_core::git_url::{self, UrlError};
 use aurora_core::sanitize::{label as clean_label, one_line};
-use aurora_core::{ApiError, Secret, limits};
+use aurora_core::{ApiError, limits};
 use aurora_db::DbError;
 use aurora_db::repo::skill_libraries::{self as repo, LibraryPatch, LibraryRow, NewLibrary};
 use aurora_registry::library;
-use aurora_secrets::{Purpose, SealContext, SecretRef, ValueSource};
+use aurora_secrets::{Purpose, SealContext};
 use axum::http::StatusCode;
 use base64::Engine as _;
 use serde_json::json;
@@ -27,6 +27,7 @@ use super::dto::{
     SkillLibrary,
 };
 use super::git::{self, GitRepo, Token};
+use super::source::{self, Invalid, SourceAddr};
 use super::{CachedListing, LibraryEnv};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
@@ -95,32 +96,6 @@ pub fn read_failure(e: &ReadError) -> ApiError {
     }
 }
 
-/// Validated library path: at most 4 plain segments, no `.`/`..`.
-pub fn normalize_path(p: &str) -> Result<String, ApiError> {
-    let p = p.trim().trim_matches('/');
-    if p.is_empty() {
-        return Ok(String::new());
-    }
-    let segs: Vec<&str> = p.split('/').collect();
-    let ok = segs.len() <= 4
-        && p.len() <= 200
-        && segs.iter().all(|s| {
-            !s.is_empty()
-                && *s != "."
-                && *s != ".."
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-        });
-    if ok {
-        Ok(p.to_owned())
-    } else {
-        Err(bad(
-            "/path",
-            "at most 4 folder names of letters, digits, `.`, `_` and `-`",
-        ))
-    }
-}
-
 fn clean_label_field(l: &str) -> Result<String, ApiError> {
     let l = clean_label(l);
     if l.is_empty() || l.chars().count() > 80 {
@@ -129,102 +104,25 @@ fn clean_label_field(l: &str) -> Result<String, ApiError> {
     Ok(l)
 }
 
-fn check_ref(r: &str) -> Result<(), ApiError> {
-    library::check_ref(r).map_err(|_| {
-        bad(
-            "/ref",
-            "a branch, tag or commit: letters, digits and `._/-`",
-        )
-    })
-}
-
 // ---- the address and the token (C-1122, C-1123) ---------------------------------------------
-
-/// A parsed, normalized source: what a library stores and reads.
-#[derive(Debug, Clone)]
-pub struct SourceAddr {
-    pub url: String,
-    pub repo: String,
-    pub reference: Option<String>,
-    pub path: String,
-    pub address: GitAddress,
-}
 
 fn url_invalid(e: UrlError) -> ApiError {
     ApiError::unprocessable("library_url_invalid", e.message())
         .with_details(json!({"reason": e.reason()}))
 }
 
-/// Parses `url` (C-1123); `ref`/`path` from a page URL only when the fields are absent.
-pub fn address(
-    state: &AppState,
-    url: &str,
-    reference: Option<&str>,
-    path: Option<&str>,
-) -> Result<SourceAddr, ApiError> {
-    let a = git_url::parse(url).map_err(url_invalid)?;
-    // An IP-literal host is checked against the destination guard now (and again at dial time).
-    if let Some(ip) = a.ip_literal() {
-        let host = ip.to_string();
-        if !state.connect.allow.load().permits(ip, &host) {
-            return Err(ApiError::unprocessable(
-                "library_unreachable",
-                format!(
-                    "The repository could not be reached: {}.",
-                    git::reason::ADDRESS_REFUSED
-                ),
-            ));
-        }
+fn source_error(e: Invalid) -> ApiError {
+    match e {
+        Invalid::Url(e) => url_invalid(e),
+        Invalid::AddressRefused => ApiError::unprocessable(
+            "library_unreachable",
+            format!(
+                "The repository could not be reached: {}.",
+                git::reason::ADDRESS_REFUSED
+            ),
+        ),
+        Invalid::Field { pointer, message } => bad(pointer, message),
     }
-    let reference = match reference {
-        Some(r) => Some(r.to_owned()),
-        None => a.ref_hint.clone(),
-    }
-    .filter(|r| !r.is_empty());
-    if let Some(r) = &reference {
-        check_ref(r)?;
-    }
-    let path = normalize_path(path.or(a.path_hint.as_deref()).unwrap_or(""))?;
-    Ok(SourceAddr {
-        url: a.url.clone(),
-        repo: a.repo_display.clone(),
-        reference,
-        path,
-        address: a,
-    })
-}
-
-/// The token of a request (C-1122): 1..1024 printable ASCII without whitespace; the user name
-/// 1..100 of `[A-Za-z0-9._@-]`, default `x-access-token`; a user name needs a token.
-pub fn token_input(token: Option<&str>, username: Option<&str>) -> Result<Option<Token>, ApiError> {
-    let Some(t) = token else {
-        if username.is_some() {
-            return Err(bad("/token_username", "a user name needs a token"));
-        }
-        return Ok(None);
-    };
-    if t.is_empty() || t.len() > 1024 || !t.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
-        return Err(bad(
-            "/token",
-            "1 to 1024 printable characters without spaces",
-        ));
-    }
-    let username = username.unwrap_or("x-access-token");
-    if username.is_empty()
-        || username.len() > 100
-        || !username
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'@' | b'-'))
-    {
-        return Err(bad(
-            "/token_username",
-            "1 to 100 letters, digits, `.`, `_`, `@` or `-`",
-        ));
-    }
-    Ok(Some(Token {
-        username: username.to_owned(),
-        token: Secret::new(t.to_owned()),
-    }))
 }
 
 /// The seal context of a library's token (C-1126).
@@ -250,26 +148,17 @@ async fn seal_token(
     org: Option<Uuid>,
     t: &Token,
 ) -> Result<String, ApiError> {
-    let plain = json!({"username": t.username, "token": t.token.expose()}).to_string();
-    let r = state
-        .vault
-        .seal(&token_ctx(library, org), Secret::new(plain.into_bytes()))
+    source::seal(state, &token_ctx(library, org), t)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "skill library token not sealed");
             store_unavailable()
-        })?;
-    Ok(r.to_column())
+        })
 }
 
 /// Best effort: a sealed value in an external store is deleted (inline values live in the row).
 async fn discard_token(state: &AppState, library: Uuid, org: Option<Uuid>, token_ref: &str) {
-    if let Ok(r) = token_ref.parse::<SecretRef>()
-        && let Err(e) = state
-            .vault
-            .discard(&token_ctx(library, org), &r, ValueSource::Managed)
-            .await
-    {
+    if let Err(e) = source::discard(state, &token_ctx(library, org), token_ref).await {
         tracing::warn!(library = %library, error = %e, "a skill library token was not discarded");
     }
 }
@@ -282,20 +171,10 @@ pub(crate) async fn open_token(
     let Some(tr) = row.token_ref.as_deref() else {
         return Ok(None);
     };
-    let fail = || "the access token could not be opened; try again later".to_owned();
-    let r: SecretRef = tr.parse().map_err(|_| fail())?;
-    let plain = state
-        .vault
-        .open(&token_ctx(row.id, row.org_id), &r)
+    source::unseal(state, &token_ctx(row.id, row.org_id), tr)
         .await
-        .map_err(|_| fail())?;
-    let v: serde_json::Value = serde_json::from_slice(plain.expose()).map_err(|_| fail())?;
-    let username = v["username"].as_str().ok_or_else(fail)?.to_owned();
-    let token = v["token"].as_str().ok_or_else(fail)?.to_owned();
-    Ok(Some(Token {
-        username,
-        token: Secret::new(token),
-    }))
+        .map(Some)
+        .ok_or_else(|| "the access token could not be opened; try again later".to_owned())
 }
 
 /// The stored URL of a row (a migrated row without one cannot be read).
@@ -421,13 +300,15 @@ pub async fn create(
     req: &CreateSkillLibraryRequest,
 ) -> Result<LibraryRow, ApiError> {
     let label = clean_label_field(&req.label)?;
-    let src = address(
+    let src = source::address(
         state,
         &req.url,
         req.reference.as_deref(),
         req.path.as_deref(),
-    )?;
-    let token = token_input(req.token.as_deref(), req.token_username.as_deref())?;
+    )
+    .map_err(source_error)?;
+    let token = source::token_input(req.token.as_deref(), req.token_username.as_deref())
+        .map_err(source_error)?;
     // Early refusals before the slow read of the repository; the authoritative checks run
     // under the org's advisory lock right before the insert (below).
     {
@@ -520,13 +401,15 @@ pub async fn check(
     state: &AppState,
     req: &CheckSkillLibraryRequest,
 ) -> Result<LibraryCheck, ApiError> {
-    let src = address(
+    let src = source::address(
         state,
         &req.url,
         req.reference.as_deref(),
         req.path.as_deref(),
-    )?;
-    let token = token_input(req.token.as_deref(), req.token_username.as_deref())?;
+    )
+    .map_err(source_error)?;
+    let token = source::token_input(req.token.as_deref(), req.token_username.as_deref())
+        .map_err(source_error)?;
     // (SEC-148) One of the replica's read permits, under the overall read deadline.
     let (resolved, listing, root) = state
         .library
@@ -793,12 +676,10 @@ pub async fn patch(
                 "The repository address cannot change; add a new library for another repository.",
             ));
         }
-        Some(u) => Some(address(
-            state,
-            u,
-            req.reference.as_deref(),
-            req.path.as_deref(),
-        )?),
+        Some(u) => Some(
+            source::address(state, u, req.reference.as_deref(), req.path.as_deref())
+                .map_err(source_error)?,
+        ),
         None => None,
     };
     if let Some(s) = &new_src {
@@ -812,7 +693,7 @@ pub async fn patch(
             p.reference = Some(None);
             effective_ref = None;
         } else {
-            check_ref(r)?;
+            source::check_ref(r).map_err(source_error)?;
             new_ref = r.clone();
             p.reference = Some(Some(&new_ref));
             effective_ref = Some(new_ref.clone());
@@ -828,7 +709,7 @@ pub async fn patch(
     let mut effective_path = cur.path.clone();
     let new_path;
     if let Some(path) = &req.path {
-        new_path = normalize_path(path)?;
+        new_path = source::normalize_path(path).map_err(source_error)?;
         effective_path.clone_from(&new_path);
         p.path = Some(&new_path);
         changed.push("path");
@@ -841,7 +722,9 @@ pub async fn patch(
     }
     // `token`: a value sets or replaces, null removes, absent keeps.
     let new_token = match &req.token {
-        Some(Some(t)) => token_input(Some(t), req.token_username.as_deref())?,
+        Some(Some(t)) => {
+            source::token_input(Some(t), req.token_username.as_deref()).map_err(source_error)?
+        }
         Some(None) | None => {
             if req.token_username.is_some() {
                 return Err(bad("/token_username", "a user name needs a token"));
@@ -903,8 +786,9 @@ pub async fn patch(
             repo: String::new(),
             reference: effective_ref.clone(),
             path: effective_path.clone(),
-            address: git_url::parse(u).map_err(url_invalid)?,
         };
+        // The stored URL is checked again before it is read.
+        git_url::parse(u).map_err(url_invalid)?;
         // (SEC-148) A patch that re-reads is a read like a check: the same per-person rate.
         super::routes::check_rate(caller, state)?;
         let (resolved, found) = probe(state, &src, token).await?;
