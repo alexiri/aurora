@@ -6,7 +6,7 @@
 use super::dto::*;
 use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
-use crate::domains::conversations::service::notify_work;
+use crate::domains::conversations::service::{load_agent, notify_work};
 use crate::domains::freeze::service as freeze;
 use crate::http::auth::Caller;
 use aurora_core::limits::{PREVIEW_WAKE_WAIT, PREVIEW_WAKE_WINDOW};
@@ -173,20 +173,6 @@ fn parse_state(s: &str) -> Result<&'static str, ApiError> {
         "paused" => Ok("paused"),
         _ => Err(bad("/state", "must be `active` or `paused`")),
     }
-}
-
-/// The agent of an `/agents/{agent}/previews` route, visible (`can_use`) to the caller. Agent
-/// credentials never get this far (the `Caller` extractors refuse `aug_` tokens; SEC-80).
-async fn load_agent(
-    s: &AppState,
-    c: &Caller,
-    agent: Uuid,
-) -> Result<agents_repo::AgentRow, ApiError> {
-    let a = agents_repo::get(&s.pool, agent)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    c.workspace(s, a.workspace_id).await?;
-    Ok(a)
 }
 
 /// The share of a `/v1/previews/{id}` route: 404 unless the caller can use its workspace (key

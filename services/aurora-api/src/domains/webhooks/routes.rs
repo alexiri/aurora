@@ -6,6 +6,7 @@ use crate::domains::automations::{
     dto::ReassignCreatorRequest,
     service::{self as auto, Acting, To},
 };
+use crate::domains::conversations::service::{load_agent, load_agent_read_auth};
 use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
 use crate::http::auth::{Caller, require_own};
 use crate::http::error::ErrorEnvelope;
@@ -33,48 +34,26 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(receive::receive))
 }
 
-/// Webhooks need `can_use` on the agent's workspace.
-async fn visible_agent(c: &Caller, s: &AppState, id: Uuid) -> Result<agents::AgentRow, ApiError> {
-    let row = agents::get(&s.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    // Membership is the check: `c.workspace` is 404 for a non-member or inactive member.
-    c.workspace(s, row.workspace_id).await?;
-    Ok(row)
-}
-
+/// Load a webhook and check access through its agent: `can_use` on its workspace.
 async fn authorized(
     c: &Caller,
     s: &AppState,
     id: Uuid,
 ) -> Result<(WebhookRow, agents::AgentRow), ApiError> {
     let row = service::get(s, id).await?;
-    let agent = visible_agent(c, s, row.agent_id).await?;
+    let agent = load_agent(s, c, row.agent_id).await?;
     Ok((row, agent))
 }
 
-/// [`visible_agent`] for a *read* (C-1165): the emergency reader of the workspace lists the
-/// webhooks. Never for a write. The caller records what it returns ([`record_read`] with this
-/// authority).
-async fn visible_agent_read(
-    c: &Caller,
-    s: &AppState,
-    id: Uuid,
-) -> Result<aurora_db::authz::ReadAuth, ApiError> {
-    let row = agents::get(&s.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    c.workspace_read(s, row.workspace_id).await
-}
-
-/// [`authorized`] for a *read* (C-1165).
+/// [`authorized`] for a *read* (C-1165). The caller records what it returns ([`record_read`]
+/// with this authority).
 async fn authorized_read(
     c: &Caller,
     s: &AppState,
     id: Uuid,
 ) -> Result<(WebhookRow, aurora_db::authz::ReadAuth), ApiError> {
     let row = service::get(s, id).await?;
-    let read = visible_agent_read(c, s, row.agent_id).await?;
+    let (_, read) = load_agent_read_auth(s, c, row.agent_id).await?;
     Ok((row, read))
 }
 
@@ -100,7 +79,7 @@ async fn list_webhooks(
     State(s): State<AppState>,
     Path(agent): Path<Uuid>,
 ) -> Result<Json<Page<Webhook>>, ApiError> {
-    let read = visible_agent_read(&c, &s, agent).await?;
+    let (_, read) = load_agent_read_auth(&s, &c, agent).await?;
     let items = service::list(&s, agent).await?;
     record_read(
         &s,
@@ -129,7 +108,7 @@ async fn create_webhook(
     Path(agent): Path<Uuid>,
     Json(req): Json<CreateWebhookRequest>,
 ) -> Result<(StatusCode, Json<WebhookWithUrl>), ApiError> {
-    let a = visible_agent(&c, &s, agent).await?;
+    let a = load_agent(&s, &c, agent).await?;
     let anchor = match req.anchor.as_deref() {
         Some(v) => auto::parse_anchor(v)?,
         None => "creator",

@@ -12,6 +12,7 @@ use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent};
 use crate::domains::conversations::service::{self as conv, load_agent};
 use crate::domains::runner_plane::boot;
+use crate::domains::terminal::service::take_wake_quota;
 
 /// Body of `POST …/sandbox/delete-files`: the agent's handle. A missing `confirm` is an empty one,
 /// so the rights are checked first and the answer is 422 `confirmation_mismatch`.
@@ -574,18 +575,7 @@ async fn sleep_sandbox(
             .await
             .map_err(DbError::from)?;
     // The wake budget is shared (C-1060): only a computer that is awake spends it.
-    if matches!(state.as_deref(), Some("starting" | "running"))
-        && s.rate_limiter
-            .check_quota(
-                "terminal_wake",
-                &agent.to_string(),
-                crate::http::ratelimit::Quota {
-                    capacity: aurora_core::limits::TERMINAL_WAKES_PER_AGENT_HOUR,
-                    per: std::time::Duration::from_secs(3600),
-                },
-            )
-            .is_err()
-    {
+    if matches!(state.as_deref(), Some("starting" | "running")) && !take_wake_quota(&s, agent) {
         return Err(ApiError::rate_limited(
             60,
             "The computer was woken or put to sleep too often; try again later.",
@@ -724,18 +714,7 @@ async fn delete_files(
             .await
             .map_err(DbError::from)?;
     // The wake budget is shared (C-1060): only a computer that is awake spends it.
-    if matches!(state.as_deref(), Some("starting" | "running"))
-        && s.rate_limiter
-            .check_quota(
-                "terminal_wake",
-                &agent.to_string(),
-                crate::http::ratelimit::Quota {
-                    capacity: aurora_core::limits::TERMINAL_WAKES_PER_AGENT_HOUR,
-                    per: std::time::Duration::from_secs(3600),
-                },
-            )
-            .is_err()
-    {
+    if matches!(state.as_deref(), Some("starting" | "running")) && !take_wake_quota(&s, agent) {
         return Err(ApiError::rate_limited(
             60,
             "The computer was woken or put to sleep too often; try again later.",

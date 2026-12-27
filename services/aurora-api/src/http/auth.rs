@@ -505,6 +505,23 @@ pub async fn principal_live(state: &AppState, c: &Caller) -> Result<bool, ApiErr
     })
 }
 
+/// For long-lived streams: `false` only when a dashboard session is definitely no longer live
+/// (revoked, expired, user disabled, or gone). A database error keeps the stream.
+pub(crate) async fn session_live(pool: &sqlx::PgPool, c: &Caller) -> bool {
+    let Principal::Session { id } = c.principal else {
+        return true;
+    };
+    let live: Result<Option<bool>, _> = sqlx::query_scalar(
+        "SELECT (s.revoked_at IS NULL AND s.expires_at > now() AND u.disabled_at IS NULL) \
+         FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map(Option::flatten);
+    !matches!(live, Ok(Some(false) | None))
+}
+
 /// Resolves once the authenticating session / key is revoked, expired, or its user suspended.
 /// Re-validates on every auth-revocation NOTIFY and at least every [`STREAM_RECHECK`]. Use as
 /// `stream.take_until(revoked(..))` so SSE responses end promptly (docs/04 §Sessions). Database

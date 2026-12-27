@@ -6,6 +6,7 @@ use crate::domains::automations::{
     dto::ReassignCreatorRequest,
     service::{self as auto, Acting, To},
 };
+use crate::domains::conversations::service::{load_agent, load_agent_read_auth};
 use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
 use crate::http::auth::{Caller, require_own};
 use crate::http::error::ErrorEnvelope;
@@ -32,50 +33,27 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(reassign_creator))
 }
 
-/// Schedules need `can_use` on the agent's workspace.
-async fn visible_agent(c: &Caller, s: &AppState, id: Uuid) -> Result<agents::AgentRow, ApiError> {
-    let row = agents::get(&s.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    // Membership is the check: `c.workspace` is 404 for a non-member or inactive member.
-    c.workspace(s, row.workspace_id).await?;
-    Ok(row)
-}
-
-/// [`visible_agent`] for a *read* (C-1165): the emergency reader of the workspace lists the
-/// schedules. Never for a write. Returns the read authority (the origin-conversation redaction
-/// does not apply to an emergency reader: they read every conversation).
-async fn visible_agent_read(
-    c: &Caller,
-    s: &AppState,
-    id: Uuid,
-) -> Result<(agents::AgentRow, aurora_db::authz::ReadAuth), ApiError> {
-    let row = agents::get(&s.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    let read = c.workspace_read(s, row.workspace_id).await?;
-    Ok((row, read))
-}
-
-/// Load a schedule and check access through its agent.
+/// Load a schedule and check access through its agent: `can_use` on its workspace.
 async fn authorized(
     c: &Caller,
     s: &AppState,
     id: Uuid,
 ) -> Result<(ScheduleRow, agents::AgentRow), ApiError> {
     let row = service::get(&s.pool, id).await?;
-    let agent = visible_agent(c, s, row.agent_id).await?;
+    let agent = load_agent(s, c, row.agent_id).await?;
     Ok((row, agent))
 }
 
-/// [`authorized`] for a *read* (C-1165); returns the read authority as well.
+/// [`authorized`] for a *read* (C-1165); returns the read authority as well (the
+/// origin-conversation redaction does not apply to an emergency reader: they read every
+/// conversation).
 async fn authorized_read(
     c: &Caller,
     s: &AppState,
     id: Uuid,
 ) -> Result<(ScheduleRow, agents::AgentRow, aurora_db::authz::ReadAuth), ApiError> {
     let row = service::get(&s.pool, id).await?;
-    let (agent, read) = visible_agent_read(c, s, row.agent_id).await?;
+    let (agent, read) = load_agent_read_auth(s, c, row.agent_id).await?;
     Ok((row, agent, read))
 }
 
@@ -157,7 +135,7 @@ async fn list_schedules(
     State(s): State<AppState>,
     Path(agent): Path<Uuid>,
 ) -> Result<Json<Page<Schedule>>, ApiError> {
-    let (_, read) = visible_agent_read(&c, &s, agent).await?;
+    let (_, read) = load_agent_read_auth(&s, &c, agent).await?;
     let items = service::list(&s.pool, agent).await?;
     let mut items: Vec<Schedule> = items.into_iter().map(Schedule::from).collect();
     redact_all(
@@ -194,7 +172,7 @@ async fn create_schedule(
     Path(agent): Path<Uuid>,
     Json(req): Json<CreateScheduleRequest>,
 ) -> Result<(StatusCode, Json<Schedule>), ApiError> {
-    let a = visible_agent(&c, &s, agent).await?;
+    let a = load_agent(&s, &c, agent).await?;
     let anchor = match req.anchor.as_deref() {
         Some(v) => auto::parse_anchor(v)?,
         None => "creator",
@@ -383,7 +361,7 @@ async fn preview_schedule(
     Path(agent): Path<Uuid>,
     Json(req): Json<SchedulePreviewRequest>,
 ) -> Result<Json<SchedulePreview>, ApiError> {
-    let a = visible_agent(&c, &s, agent).await?;
+    let a = load_agent(&s, &c, agent).await?;
     let tz = match req.timezone {
         Some(t) => t,
         None => aurora_db::repo::workspaces::get(&s.pool, a.workspace_id)

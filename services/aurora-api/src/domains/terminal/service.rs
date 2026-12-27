@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::domains::conversations::service::load_agent;
-use crate::http::auth::Caller;
+use crate::http::auth::{Caller, session_live};
 use aurora_core::limits::{
     TERMINAL_CHUNK, TERMINAL_GRANT_TTL, TERMINAL_IDLE_TIMEOUT, TERMINAL_MAX_LIFETIME,
     TERMINAL_STREAM_WINDOW, TERMINAL_WAKES_PER_AGENT_HOUR,
@@ -500,6 +500,20 @@ async fn demand_wake(s: &AppState, a: &AgentRow, sandbox: Uuid) -> Result<(), Ap
         .ok_or_else(too_many_sessions)
 }
 
+/// Spends one of the agent's hourly wake/sleep requests; `false` when the budget is spent.
+pub(crate) fn take_wake_quota(s: &AppState, agent: Uuid) -> bool {
+    s.rate_limiter
+        .check_quota(
+            "terminal_wake",
+            &agent.to_string(),
+            crate::http::ratelimit::Quota {
+                capacity: TERMINAL_WAKES_PER_AGENT_HOUR,
+                per: Duration::from_secs(3600),
+            },
+        )
+        .is_ok()
+}
+
 /// The shared wake helper (C-621; P5-FILES-1 C-900 and the SSH path share the one budget):
 /// `Ok(false)` when the per-agent hourly budget is spent, `Ok(true)` once the demand is set.
 pub(crate) async fn wake_demand(
@@ -507,17 +521,7 @@ pub(crate) async fn wake_demand(
     a: &AgentRow,
     sandbox: Uuid,
 ) -> Result<bool, ApiError> {
-    if s.rate_limiter
-        .check_quota(
-            "terminal_wake",
-            &a.id.to_string(),
-            crate::http::ratelimit::Quota {
-                capacity: TERMINAL_WAKES_PER_AGENT_HOUR,
-                per: Duration::from_secs(3600),
-            },
-        )
-        .is_err()
-    {
+    if !take_wake_quota(s, a.id) {
         return Ok(false);
     }
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
@@ -607,21 +611,10 @@ impl Recheck {
     /// not kill a shell): the dashboard session is no longer live, or the admission law
     /// (`admit`: feature on, hosted, `can_use`, not frozen) now refuses.
     async fn still_allowed(&self) -> bool {
-        if let crate::http::auth::Principal::Session { id } = self.c.principal {
-            // Revoked / expired / disabled user. Not the idle clock: a shell in active use
-            // makes no other API calls, and its own idle timeout is the runner's.
-            let live: Result<Option<bool>, _> = sqlx::query_scalar(
-                "SELECT (s.revoked_at IS NULL AND s.expires_at > now() AND u.disabled_at IS NULL) \
-                 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = $1",
-            )
-            .bind(id)
-            .fetch_optional(&self.s.pool)
-            .await
-            .map(Option::flatten);
-            match live {
-                Ok(Some(true)) | Err(_) => {}
-                Ok(Some(false) | None) => return false,
-            }
+        // Not the idle clock: a shell in active use makes no other API calls, and its own idle
+        // timeout is the runner's.
+        if !session_live(&self.s.pool, &self.c).await {
+            return false;
         }
         match admit(&self.s, &self.c, self.agent).await {
             Ok(_) => true,

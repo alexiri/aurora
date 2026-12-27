@@ -19,7 +19,7 @@ use super::sftp::{Attr, BLOCK, Fail, OpenError, PIPELINE, Sftp};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::domains::conversations::service::load_agent;
-use crate::http::auth::Caller;
+use crate::http::auth::{Caller, session_live};
 use aurora_core::limits::{
     FILE_TRANSFERS_PER_USER, FILES_AWAKE_GRACE, FILES_DELETE_MAX, FILES_EDIT_MAX, FILES_GRANT_TTL,
     FILES_LIST_MAX, FILES_SESSION_IDLE, FILES_SESSION_LIFETIME, FILES_TRANSFER_IDLE,
@@ -325,18 +325,8 @@ impl Recheck {
     /// `false` only on a definite refusal (a 4xx: lost access, frozen, feature off); an
     /// infrastructure error keeps the transfer. Also keeps the `files` stamp fresh.
     pub async fn still_allowed(&self) -> bool {
-        if let crate::http::auth::Principal::Session { id } = self.c.principal {
-            let live: Result<Option<bool>, _> = sqlx::query_scalar(
-                "SELECT (s.revoked_at IS NULL AND s.expires_at > now() AND u.disabled_at IS NULL) \
-                 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = $1",
-            )
-            .bind(id)
-            .fetch_optional(&self.s.pool)
-            .await
-            .map(Option::flatten);
-            if matches!(live, Ok(Some(false) | None)) {
-                return false;
-            }
+        if !session_live(&self.s.pool, &self.c).await {
+            return false;
         }
         match admit(&self.s, &self.c, self.agent).await {
             Ok(_) => {
