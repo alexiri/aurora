@@ -184,11 +184,7 @@ pub async fn end_user_tokens(
 }
 
 /// Org API keys of the user (never of other orgs; never revived by a reactivation).
-pub async fn revoke_org_keys(
-    conn: &mut PgConnection,
-    org: Uuid,
-    user: Uuid,
-) -> Result<u64, ApiError> {
+async fn revoke_org_keys(conn: &mut PgConnection, org: Uuid, user: Uuid) -> Result<(), ApiError> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE api_keys SET revoked_at = now(), updated_at = now()
          WHERE user_id = $2 AND org_id = $1 AND revoked_at IS NULL
@@ -202,12 +198,12 @@ pub async fn revoke_org_keys(
     for id in &ids {
         aurora_db::repo::notify_auth_revoked(&mut *conn, "key", *id).await?;
     }
-    Ok(ids.len() as u64)
+    Ok(())
 }
 
 /// Sessions are revoked only when the user has no other active membership in any org
-/// (`04 §SCIM`; otherwise they stay signed in to the other orgs). Returns the count.
-pub async fn revoke_sessions_if_last(conn: &mut PgConnection, user: Uuid) -> Result<u64, ApiError> {
+/// (`04 §SCIM`; otherwise they stay signed in to the other orgs).
+async fn revoke_sessions_if_last(conn: &mut PgConnection, user: Uuid) -> Result<(), ApiError> {
     let other: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM org_members
          WHERE user_id = $1 AND status = 'active')",
@@ -216,12 +212,10 @@ pub async fn revoke_sessions_if_last(conn: &mut PgConnection, user: Uuid) -> Res
     .fetch_one(&mut *conn)
     .await
     .map_err(aurora_db::DbError::from)?;
-    if other {
-        return Ok(0);
+    if !other {
+        sessions::revoke_all_for_user_except_tx(&mut *conn, user, None).await?;
     }
-    sessions::revoke_all_for_user_except_tx(&mut *conn, user, None)
-        .await
-        .map_err(ApiError::from)
+    Ok(())
 }
 
 /// Pending invitations of **this org** for the person are cancelled: addressed to the link's
@@ -249,7 +243,7 @@ pub async fn cancel_invitations(
 }
 
 /// Ends what a suspended or removed membership still holds. Returns the turns to flush after
-/// commit. [`abort_turns`] comes first: it locks the computer rows, then the conversations.
+/// commit. `abort_turns` comes first: it locks the computer rows, then the conversations.
 pub async fn cut_access(
     conn: &mut PgConnection,
     org: Uuid,
@@ -266,7 +260,7 @@ pub async fn cut_access(
 /// The speaker turns of `user` in `org`: queued ones `aborted`, live ones `turn.abort` then
 /// `aborted` with `error_code = user_deprovisioned` (docs/10 line 226). Returns the
 /// `(conversation, turn)` pairs whose buffered deltas must be flushed after commit.
-pub async fn abort_turns(
+async fn abort_turns(
     conn: &mut PgConnection,
     org: Uuid,
     user: Uuid,
@@ -288,8 +282,8 @@ const DEPROVISIONED: TurnEnd = TurnEnd {
     message: "The speaker was deactivated in this organization.",
 };
 
-/// [`abort_turns`] for the speaker turns of `user` in `org`, or only in workspace `ws` (P5-APIGAP-4,
-/// C-1051: a workspace suspension), ended with `end`. Returns the pairs to flush after commit.
+/// Ends the speaker turns of `user` in `org`, or only in workspace `ws` (P5-APIGAP-4,
+/// C-1051: a workspace suspension), with `end`. Returns the pairs to flush after commit.
 pub async fn abort_speaker_turns(
     conn: &mut PgConnection,
     org: Uuid,
@@ -344,7 +338,7 @@ pub async fn abort_speaker_turns(
 }
 
 /// Active speaker turns of `user` in the org (conversations reach the org through their
-/// workspace; speaker turns only, `joining` follow-ups are handled by [`abort_turns`]'s
+/// workspace; speaker turns only, `joining` follow-ups are handled by [`abort_speaker_turns`]'s
 /// promotion loop).
 async fn active_speaker_turns(
     conn: &mut PgConnection,
