@@ -5,6 +5,7 @@
 
 use crate::common::*;
 use crate::hosted::{Live, Rig, rig};
+use aurora_api::domains::conversations::bus::BusMsg;
 use http::Method;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -76,6 +77,22 @@ async fn rows(r: &Rig, turn: &str) -> i64 {
         .fetch_one(r.h.pool())
         .await
         .unwrap()
+}
+
+/// The kind of the next delta on the bus. A `details.changed` goes out a second after the change, so
+/// one for details stored earlier in the test can still arrive: it is passed over.
+async fn next_delta(bus: &mut tokio::sync::broadcast::Receiver<BusMsg>) -> String {
+    loop {
+        let msg = tokio::time::timeout(std::time::Duration::from_secs(10), bus.recv())
+            .await
+            .expect("no delta")
+            .unwrap();
+        if let BusMsg::Delta { kind, .. } = msg
+            && kind != "details.changed"
+        {
+            return kind;
+        }
+    }
 }
 
 /// One call with its input and output, between two pieces of the answer.
@@ -631,19 +648,7 @@ async fn a_turn_that_reads_a_private_chat_elsewhere_stores_no_more_details() {
         .await;
         assert_eq!(rows(&r, &turn).await, 1, "{label}");
         // The next delta on the bus is the activity line: the thinking was not published.
-        loop {
-            match tokio::time::timeout(std::time::Duration::from_secs(10), bus.recv())
-                .await
-                .expect("no delta")
-                .unwrap()
-            {
-                aurora_api::domains::conversations::bus::BusMsg::Delta { kind, .. } => {
-                    assert_eq!(kind, "activity", "{label}");
-                    break;
-                }
-                _ => continue,
-            }
-        }
+        assert_eq!(next_delta(&mut bus).await, "activity", "{label}");
         let (_, v) = r.user_call(Method::GET, &base(conv, &turn), None).await;
         assert_eq!(v["withheld"], true, "{v}");
         done(&r, &lv, &turn).await;
@@ -730,19 +735,7 @@ async fn the_turns_after_a_private_read_store_no_details_either() {
         .await;
         // The first delta on the bus says whether the thought went out.
         let expected = if i == 0 { "thinking.delta" } else { "activity" };
-        loop {
-            match tokio::time::timeout(std::time::Duration::from_secs(10), bus.recv())
-                .await
-                .expect("no delta")
-                .unwrap()
-            {
-                aurora_api::domains::conversations::bus::BusMsg::Delta { kind, .. } => {
-                    assert_eq!(kind, expected, "turn {i}");
-                    break;
-                }
-                _ => continue,
-            }
-        }
+        assert_eq!(next_delta(&mut bus).await, expected, "turn {i}");
         done(&r, &lv, &turn).await;
         turns.push(turn);
     }
@@ -1108,8 +1101,7 @@ async fn details_changed_is_not_sent_for_a_report_that_did_not_commit() {
     assert!(s >= 500, "{s} {v}");
     let got = tokio::time::timeout(std::time::Duration::from_secs(3), async {
         loop {
-            if let aurora_api::domains::conversations::bus::BusMsg::Delta { kind, .. } =
-                bus.recv().await.unwrap()
+            if let BusMsg::Delta { kind, .. } = bus.recv().await.unwrap()
                 && kind == "details.changed"
             {
                 break;
