@@ -809,30 +809,3 @@ export function ByoChats(props: { agentId: string; agentName: string; orgId?: st
     </div>
   );
 }
-
-export function AgentChannelsTab({
-  agentId,
-  agentName,
-  orgId,
-  canOwn,
-  wsId,
-  narrationCards = false,
-}: {
-  agentId: string;
-  agentName?: string;
-  orgId?: string;
-  canOwn: boolean;
-  wsId?: string;
-  narrationCards?: boolean;
-}) {
-  // The organization's integrations this agent can be attached to (attached ones included): `GET /v1/connectors` lists
-  // the connector types installed on the instance, not what the organization has connected.
-  const options = usePresenceOptions(agentId);
-  const presences = usePresences(agentId);
-  // (P5-POLISH-6, C6) The organization has no chat integration and the agent is attached nowhere: the whole tab is one
-  // empty state. Presences, Space bindings, Reach requests and Show progress in chat appear only when there is one.
-  if (options.data && options.data.items.length === 0 && presences.data && presences.data.items.length === 0) {
-    return <NoChatYet agentName={agentName} wsId={wsId} />;
-  }
-  return <ChannelsBody agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} narrationCards={narrationCards} />;
-}

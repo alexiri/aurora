@@ -138,30 +138,3 @@ export function EmptyState({
     </div>
   );
 }
-
-/**
- * (P5-POLISH-2, C6) A list with a detail pane that hides the pane, and its "Select a … to edit it." text, while the list
- * is empty: an empty list shows only the `empty` state, full width.
- */
-export function MasterDetail({
-  count,
-  empty,
-  list,
-  detail,
-  className,
-}: {
-  /** How many rows the list has. */
-  count: number;
-  empty: ReactNode;
-  list: ReactNode;
-  detail: ReactNode;
-  className?: string;
-}) {
-  if (count === 0) return <>{empty}</>;
-  return (
-    <div className={className ?? "grid gap-4 md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]"}>
-      <div className="min-w-0">{list}</div>
-      <div className="min-w-0">{detail}</div>
-    </div>
-  );
-}

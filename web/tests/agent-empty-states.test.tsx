@@ -2,7 +2,7 @@ import { screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { EvalsTab } from "@/components/agents/evals/evals-tab";
-import { AgentChannelsTab } from "@/components/channels/agent-channels-tab";
+import { NoChatYet } from "@/components/channels/agent-channels-tab";
 import { MemoryTab } from "@/components/memory/memory-tab";
 import { SkillsTab } from "@/components/skills/skills-tab";
 import { AutomationsTab } from "@/components/automations/automations-tab";
@@ -62,19 +62,11 @@ describe("empty states on the agent's pages", () => {
     expect(screen.getAllByRole("button", { name: "New automation" }).length).toBeGreaterThan(0);
   });
 
-  it("Channels: with no chat platform the whole tab is one empty state and none of the sections show", async () => {
-    mockFetch({
-      // No integration the agent could be attached to (the organization's, not the instance's connector types).
-      "GET /v1/agents/a1/presence-options": page(),
-      "GET /v1/agents/a1/presences": page(),
-    });
-    wrap(<AgentChannelsTab agentId="a1" agentName="Daneel" orgId="o1" canOwn wsId="w1" />);
+  it("Channels: with no chat platform there is one empty state", async () => {
+    mockFetch({});
+    wrap(<NoChatYet agentName="Daneel" wsId="w1" />);
     expect(await screen.findByRole("heading", { name: "Daneel isn't in any chat yet" })).toBeInTheDocument();
     expect(screen.getByText("Only organization owners and admins can connect a chat platform.")).toBeInTheDocument();
-    expect(screen.queryByText("Presences")).toBeNull();
-    expect(screen.queryByText("Space bindings")).toBeNull();
-    expect(screen.queryByText("Reach requests")).toBeNull();
-    expect(screen.queryByText(/Show progress in chat/)).toBeNull();
   });
 
   it("Evals: a fresh agent shows one empty state; Judge, Runs and Schedules wait for the first question", async () => {

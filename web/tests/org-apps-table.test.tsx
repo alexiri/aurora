@@ -96,6 +96,22 @@ describe("apps table", () => {
     await waitFor(() => expect(puts).toHaveLength(2));
     expect(puts[1]).toEqual({ posture: "open", allow: [] });
   });
+
+  it("disables the switches for someone who cannot change them, and says who can", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: Request) => {
+        const path = new URL(input.url).pathname;
+        if (path === "/v1/apps") return json(200, { items: [app("sentry", "Sentry")] });
+        if (path === "/v1/orgs/o1/app-availability") return json(200, { posture: "open", allow: [] });
+        if (path === "/v1/apps/sentry/setup") return json(200, setup("sentry", "Sentry", null));
+        return json(200, {});
+      }),
+    );
+    wrap(<OrgAppsTable orgId="o1" orgSlug="acme" canEdit={false} />);
+    expect(await screen.findByRole("switch", { name: "People may connect Sentry" })).toBeDisabled();
+    expect(screen.getByText("Only owners and admins can change this.")).toBeInTheDocument();
+  });
 });
 
 describe("member sentences, BYO words and agent labels", () => {

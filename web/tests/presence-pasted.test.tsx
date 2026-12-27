@@ -17,7 +17,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 
-import { AgentChannelsTab } from "@/components/channels/agent-channels-tab";
+import { ChannelsBody } from "@/components/channels/agent-channels-tab";
 
 const SECRET = "mm-account-token-SECRET";
 const T = "2026-12-01T00:00:00Z";
@@ -53,7 +53,7 @@ function setup({ options = [option()], presences = [] as unknown[], routes = {} 
     "GET /v1/agents/a1/reach": () => json(200, { items: [], next_cursor: null }),
     ...routes,
   });
-  wrap(<AgentChannelsTab agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn={canOwn} />);
+  wrap(<ChannelsBody agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn={canOwn} />);
   return calls;
 }
 

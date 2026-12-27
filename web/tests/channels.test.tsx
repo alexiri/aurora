@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { AccountChannelsView } from "@/components/channels/account-channels-view";
-import { AgentChannelsTab } from "@/components/channels/agent-channels-tab";
+import { ChannelsBody } from "@/components/channels/agent-channels-tab";
 import { ChannelsView } from "@/components/channels/channels-view";
 import { LinkConfirmView } from "@/components/channels/link-confirm-view";
 import { ConnectorsAdminView } from "@/components/connectors/connectors-admin-view";
@@ -254,7 +254,7 @@ describe("ConnectorsAdminView", () => {
   });
 });
 
-describe("AgentChannelsTab", () => {
+describe("ChannelsBody", () => {
   const grant = {
     id: "g1", agent_id: "a1", integration_id: "i1", subject_kind: "space", subject_ref: "C1", subject_label: "#general",
     state: "pending", listen: "mentions", revision: 3, decided_by: null, decided_at: null, expires_at: null, created_at: T,
@@ -283,7 +283,7 @@ describe("AgentChannelsTab", () => {
 
   it("offers only the modes the connector supports and maps no_shared_bot", async () => {
     const calls = setup({ "POST /v1/agents/a1/presences": () => err(422, "no_shared_bot") });
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     fireEvent.change(await screen.findByLabelText("Integration"), { target: { value: "i1" } });
     const mode = screen.getByLabelText("Identity");
     const opts = within(mode).getAllByRole("option").map((o) => o.textContent);
@@ -298,7 +298,7 @@ describe("AgentChannelsTab", () => {
 
   it("attaches through presence-options without the owner-only integration list", async () => {
     const calls = setup({ "GET /v1/orgs/o1/channel-integrations": () => err(403, "forbidden") });
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn={false} />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn={false} />);
     fireEvent.change(await screen.findByLabelText("Integration"), { target: { value: "i1" } });
     expect(screen.getByLabelText("Identity")).toBeInTheDocument();
     expect(calls.some((c) => c.key === "GET /v1/orgs/o1/channel-integrations")).toBe(false);
@@ -307,7 +307,7 @@ describe("AgentChannelsTab", () => {
 
   it("approves a reach request with its revision and refetches on stale_revision", async () => {
     const calls = setup({ "POST /v1/reach-grants/g1/decision": () => err(409, "stale_revision") });
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     fireEvent.click(await screen.findByRole("button", { name: "Approve #general" }));
     expect((await screen.findAllByRole("alert")).some((a) => a.textContent?.includes("changed in the meantime"))).toBe(true);
     expect(calls.find((c) => c.key.endsWith("/decision"))?.body).toEqual({ decision: "approve", listen: "mentions", revision: 3 });
@@ -320,7 +320,7 @@ describe("AgentChannelsTab", () => {
       "PATCH /v1/space-bindings/b1": () => json(200, {}),
       "DELETE /v1/space-bindings/b1": () => json(204, null),
     });
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     fireEvent.change(await screen.findByLabelText("Listen mode for #general"), { target: { value: "all" } });
     fireEvent.click(screen.getByLabelText("Follow-ups need a mention"));
     fireEvent.click(screen.getByRole("button", { name: "Remove binding #general" }));
@@ -335,7 +335,7 @@ describe("AgentChannelsTab", () => {
 
   it("hides owner-only controls without can_own", async () => {
     const calls = setup();
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn={false} />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn={false} />);
     expect(await screen.findByText("#general", { selector: "span" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve #general" })).toBeNull();
     expect(screen.queryByText("Space bindings")).toBeNull();
@@ -349,7 +349,7 @@ describe("AgentChannelsTab", () => {
       "POST /v1/presences/p1/reattach": () => json(200, {}),
       "DELETE /v1/presences/p1": () => json(204, null),
     });
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     expect(await screen.findByText("token revoked")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Re-attach" }));
     fireEvent.click(screen.getByRole("button", { name: "Detach" }));

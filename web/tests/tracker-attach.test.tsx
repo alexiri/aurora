@@ -24,7 +24,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 
-import { AgentChannelsTab } from "@/components/channels/agent-channels-tab";
+import { ChannelsBody } from "@/components/channels/agent-channels-tab";
 
 const TOKEN = "glpat-very-secret-1234";
 const OWNER_ONLY = "Only owners of Operations can give Daneel its own GitLab account, because everyone there could then give it work.";
@@ -45,7 +45,7 @@ function setup(options: unknown[], extra: Record<string, Handler> = {}, presence
 }
 
 function view(canOwn = true) {
-  return wrap(<AgentChannelsTab agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn={canOwn} />);
+  return wrap(<ChannelsBody agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn={canOwn} />);
 }
 
 async function openDialog(platform = "GitLab") {

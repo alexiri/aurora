@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { EmptyState, MasterDetail } from "@/components/states";
+import { EmptyState } from "@/components/states";
 import { AttentionChip } from "@/components/ui/attention-chip";
 import { Badge } from "@/components/ui/badge";
 import { LinkCard } from "@/components/ui/link-card";
@@ -155,15 +155,6 @@ for (const theme of ["light", "dark"] as const) {
       expect(screen.queryByRole("button", { name: "New memory" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Ask" }));
       expect(onAsk).toHaveBeenCalled();
-    });
-
-    it("MasterDetail hides the detail pane while the list is empty", () => {
-      themed();
-      const { rerender } = render(<MasterDetail count={0} empty={<p>Empty</p>} list={<p>List</p>} detail={<p>Select a skill to edit it.</p>} />);
-      expect(screen.getByText("Empty")).toBeInTheDocument();
-      expect(screen.queryByText(/Select a skill/)).toBeNull();
-      rerender(<MasterDetail count={2} empty={<p>Empty</p>} list={<p>List</p>} detail={<p>Select a skill to edit it.</p>} />);
-      expect(screen.getByText(/Select a skill/)).toBeInTheDocument();
     });
 
     it("SettingField is a two-column row; a locked one has the Set in Helm pill and no control; SettingsCard carries one guide", () => {

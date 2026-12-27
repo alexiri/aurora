@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({
 
 import { MemberChatPlatformRows } from "@/components/channels/instance-org-row";
 import { AccountChannelsView } from "@/components/channels/account-channels-view";
-import { AgentChannelsTab } from "@/components/channels/agent-channels-tab";
+import { ChannelsBody } from "@/components/channels/agent-channels-tab";
 import { ChannelsView } from "@/components/channels/channels-view";
 import { LinkConfirmView } from "@/components/channels/link-confirm-view";
 import { ConnectorsAdminView } from "@/components/connectors/connectors-admin-view";
@@ -672,7 +672,7 @@ describe("A presence that is not served", () => {
 
   it("shows Paused for the organization, no Re-attach and no next steps", async () => {
     agentPage([{ ...presence, served: false }]);
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     const paused = await screen.findByTestId("presence-not-served");
     await waitFor(() => expect(paused).toHaveTextContent("Paused for Acme"));
     expect(paused).toHaveTextContent(`Acme doesn't use ${LABEL} at the moment.`);
@@ -684,7 +684,7 @@ describe("A presence that is not served", () => {
 
   it("does the same on an issue tracker's row, without Listening or the tag line", async () => {
     agentPage([{ ...trackerPresence({ served: false, status_reason: "credential_dead" }), tenant_label: LABEL }]);
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     const row = await screen.findByTestId("tracker-presence-row");
     await waitFor(() => expect(within(row).getByTestId("presence-not-served")).toHaveTextContent("Paused for Acme"));
     expect(row).not.toHaveTextContent("Listening");
@@ -695,7 +695,7 @@ describe("A presence that is not served", () => {
 
   it("shows nothing for a presence that is served", async () => {
     agentPage([{ ...presence, served: true }]);
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     expect(await screen.findByRole("button", { name: "Re-attach" })).toBeInTheDocument();
     expect(screen.queryByTestId("presence-not-served")).not.toBeInTheDocument();
   });

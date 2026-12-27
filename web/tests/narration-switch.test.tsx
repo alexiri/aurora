@@ -10,7 +10,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 
-import { AgentChannelsTab } from "@/components/channels/agent-channels-tab";
+import { ChannelsBody } from "@/components/channels/agent-channels-tab";
 
 function mockFetch(patch: (body: unknown) => Response) {
   const calls: { key: string; body: unknown }[] = [];
@@ -40,7 +40,7 @@ function mockFetch(patch: (body: unknown) => Response) {
 describe("Show progress in chat (P4-NARR, C-852)", () => {
   it("is off by default and sends narration_cards on change", async () => {
     const calls = mockFetch(() => json(200, {}));
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn wsId="w1" />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn wsId="w1" />);
     const box = (await screen.findByLabelText("Show progress in chat")) as HTMLInputElement;
     expect(box.checked).toBe(false);
     fireEvent.click(box);
@@ -50,7 +50,7 @@ describe("Show progress in chat (P4-NARR, C-852)", () => {
 
   it("shows the saved value and the help text", async () => {
     mockFetch(() => json(200, {}));
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn wsId="w1" narrationCards />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn wsId="w1" narrationCards />);
     const box = (await screen.findByLabelText("Show progress in chat")) as HTMLInputElement;
     expect(box.checked).toBe(true);
     expect(screen.getByText(/In shared channels the card shows step names, not details/)).toBeTruthy();
@@ -58,7 +58,7 @@ describe("Show progress in chat (P4-NARR, C-852)", () => {
 
   it("shows an inline error when the save fails", async () => {
     mockFetch(() => json(403, { error: { code: "forbidden", message: "Only an owner can change this." } }));
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn wsId="w1" />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn wsId="w1" />);
     fireEvent.click(await screen.findByLabelText("Show progress in chat"));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent?.length).toBeGreaterThan(0);
@@ -66,7 +66,7 @@ describe("Show progress in chat (P4-NARR, C-852)", () => {
 
   it("is read-only for a caller who cannot own the agent", async () => {
     mockFetch(() => json(200, {}));
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn={false} wsId="w1" />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn={false} wsId="w1" />);
     const box = (await screen.findByLabelText("Show progress in chat")) as HTMLInputElement;
     expect(box.disabled).toBe(true);
   });

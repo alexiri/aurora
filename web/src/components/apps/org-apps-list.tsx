@@ -1,22 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
 
-import { EmptyState } from "@/components/states";
-import { AppIcon } from "@/components/ui/app-icon";
 import { Button } from "@/components/ui/button";
 import { SkeletonRows } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { ItemList, ListRow } from "@/components/ui/section";
 import { appDisplayName } from "@/lib/api/app-name";
 import { connectDeepLink, useApps, type AppSummary } from "@/lib/api/apps";
 import { useMe, useWorkspaces } from "@/lib/api/queries";
 import { splitWorkspaces } from "@/lib/accounts";
-
-import { AppLink } from "./app-link";
-import { OrgConnectJourney } from "./connect-journey/org-journey";
 
 /** One owned workspace in the Connect dialog: shows whether the app is available there (C-894). */
 function WorkspaceChoice({
@@ -125,84 +118,5 @@ export function ConnectInWorkspaceDialog({
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-/**
- * (FIX-153, C-894) The installed apps with **Connect…**, whatever the org posture. (P5-UX-9, C-933) Each name leads to
- * the app's setup page; with `switches` (the organization allows only some apps) each row has its on/off switch.
- */
-export function OrgAppsList({
-  orgId,
-  orgSlug,
-  apps,
-  switches,
-  canOrg = false,
-}: {
-  orgId: string;
-  orgSlug: string;
-  apps: AppSummary[];
-  switches?: { isOn: (appId: string) => boolean; onToggle: (appId: string) => void; disabled?: boolean };
-  /** Organization owners and admins may connect an app for the whole organization (C-936). */
-  canOrg?: boolean;
-}) {
-  const [choosing, setChoosing] = useState<AppSummary | null>(null);
-  const [forOrg, setForOrg] = useState<string | null>(null);
-  if (apps.length === 0)
-    return (
-      <EmptyState title="No apps installed">
-        Apps come from packages an instance admin approves.
-      </EmptyState>
-    );
-  return (
-    <>
-      <ItemList aria-label="Installed apps">
-        {apps.map((a) => (
-          <ListRow
-            key={a.app_id}
-            actions={
-              <>
-                {switches ? (
-                  <label className="inline-flex items-center gap-2 text-sm text-ink-2">
-                    <Switch
-                      aria-label={appDisplayName(a)}
-                      checked={switches.isOn(a.app_id)}
-                      disabled={switches.disabled}
-                      onCheckedChange={() => switches.onToggle(a.app_id)}
-                    />
-                    {switches.isOn(a.app_id) ? "On" : "Off"}
-                  </label>
-                ) : null}
-                <Button size="sm" variant="outline" aria-label={`Connect ${appDisplayName(a)}`} onClick={() => setChoosing(a)}>
-                  Connect…
-                </Button>
-              </>
-            }
-          >
-            <AppIcon appId={a.app_id} name={appDisplayName(a)} hasDarkIcon={a.has_dark_icon} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-ink">
-                <AppLink app={a}>{appDisplayName(a)}</AppLink>
-              </p>
-              <p className="line-clamp-2 text-xs text-ink-2">{a.description}</p>
-            </div>
-          </ListRow>
-        ))}
-      </ItemList>
-      {choosing ? (
-        <ConnectInWorkspaceDialog
-          orgId={orgId}
-          orgSlug={orgSlug}
-          app={choosing}
-          canOrg={canOrg}
-          onOrg={() => {
-            setForOrg(choosing.app_id);
-            setChoosing(null);
-          }}
-          onClose={() => setChoosing(null)}
-        />
-      ) : null}
-      {forOrg ? <OrgConnectJourney orgId={orgId} appId={forOrg} onClose={() => setForOrg(null)} /> : null}
-    </>
   );
 }

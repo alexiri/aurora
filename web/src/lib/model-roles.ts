@@ -30,20 +30,6 @@ export function roleWarning(role: Role, warning: string, model?: string | null):
   return `${name} is not set. On this endpoint, subagents and background requests may ask for a model it does not serve.`;
 }
 
-/** `subagent_warning` in words. */
-export function subagentWarning(subagent: string, warning: string): string {
-  const name = isRole(subagent) ? ROLE_LABEL[subagent] : subagent;
-  return warning === "subagent_role_unset"
-    ? `Subagents use ${name}, which is not set, so they may ask for a model this endpoint does not serve.`
-    : warning;
-}
-
-/** A role the agent set that is no longer usable and is left out of the next turn; `why` is the reason in words. */
-export function droppedRoleWarning(role: string, why?: string): string {
-  const name = isRole(role) ? ROLE_LABEL[role] : role;
-  return `The ${name} set for this agent is no longer usable, so the next turn leaves it out${why ? `: ${why}` : ""}. Choose another.`;
-}
-
 /** (P6-MIX-3, C-1207) A size as the person picks it: a key and one of its models. */
 export interface SizeChoice {
   secret_id: string;
@@ -86,10 +72,3 @@ export function errorTarget(field: unknown): { role?: Role; subagent?: true; mod
   if (f.includes("subagent")) return { subagent: true };
   return { model: true };
 }
-
-/** Where a resolved role comes from (`RoleView.source`). */
-export const ROLE_SOURCE_COPY: Record<string, string> = {
-  agent: "set on this agent",
-  endpoint: "from the endpoint",
-  none: "not set",
-};

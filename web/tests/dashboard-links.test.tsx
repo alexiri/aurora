@@ -1,5 +1,5 @@
 // (FIX-153, C-891, C-894) The gateway's dashboard links are real routes; the agent page accepts an id; the org Apps
-// page lists apps with Connect…; the org Connections empty state points at it.
+// page's Connect… dialog; the org Connections empty state points at it.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { existsSync, readFileSync } from "node:fs";
@@ -22,7 +22,7 @@ vi.mock("@/components/memory/memory-tab", () => ({ MemoryTab: () => <div /> }));
 vi.mock("@/components/agents/connect-tab", () => ({ ConnectTab: () => <div /> }));
 
 import { AgentPage } from "@/components/agents/agent-page";
-import { AvailabilityView } from "@/components/apps/availability-view";
+import { ConnectInWorkspaceDialog } from "@/components/apps/org-apps-list";
 import { AccountsList } from "@/components/accounts/accounts-list";
 import { AGENT_PAGE_IDS } from "@/components/agents/sections";
 import { legacyTarget } from "@/lib/legacy-routes";
@@ -125,7 +125,6 @@ describe("org Apps page (C-894)", () => {
   });
   const ws = (id: string, slug: string, role: string) => ({ id, org_id: "o1", name: slug.toUpperCase(), slug, my_role: role });
   const routes = (): Record<string, Handler> => ({
-    "GET /v1/orgs/o1/app-availability": () => json(200, { posture: "open", allow: [] }),
     "GET /v1/orgs/o1/workspaces": () =>
       json(200, { items: [ws("w1", "ops", "owner"), ws("w2", "lab", "member"), ws("w3", "dev", "owner")], next_cursor: null }),
     "GET /v1/apps": (req) => {
@@ -135,13 +134,12 @@ describe("org Apps page (C-894)", () => {
     },
   });
 
-  it("lists the apps under the open posture; Connect… offers only owned workspaces and navigates to the deep link", async () => {
+  const dialog = (onOrg = vi.fn()) =>
+    wrap(<ConnectInWorkspaceDialog orgId="o1" orgSlug="acme" app={{ app_id: "cern-phonebook", name: "CERN Phonebook" }} canOrg onOrg={onOrg} onClose={() => {}} />);
+
+  it("Connect offers only owned workspaces and navigates to the deep link", async () => {
     mockFetch(routes());
-    wrap(<AvailabilityView orgId="o1" orgSlug="acme" canEdit />);
-    const list = await screen.findByRole("list", { name: "Installed apps" });
-    expect(within(list).getByText("CERN Phonebook")).toBeInTheDocument();
-    expect(screen.getByLabelText("People can connect every app")).toBeChecked();
-    fireEvent.click(within(list).getByRole("button", { name: "Connect CERN Phonebook" }));
+    dialog();
     const dlg = await screen.findByRole("dialog");
     await within(dlg).findByRole("list", { name: "Where to connect" });
     expect(within(dlg).getByText("For the whole organization")).toBeInTheDocument();
@@ -160,11 +158,13 @@ describe("org Apps page (C-894)", () => {
       ...routes(),
       "GET /v1/orgs/o1/workspaces": () => json(200, { items: [ws("w2", "lab", "member")], next_cursor: null }),
     });
-    wrap(<AvailabilityView orgId="o1" orgSlug="acme" canEdit />);
-    fireEvent.click(await screen.findByRole("button", { name: "Connect CERN Phonebook" }));
+    const onOrg = vi.fn();
+    dialog(onOrg);
     const dlg = await screen.findByRole("dialog");
     expect(await within(dlg).findByText("For the whole organization")).toBeInTheDocument();
     expect(within(dlg).queryByRole("button", { name: /^Connect in / })).toBeNull();
+    fireEvent.click(within(dlg).getByRole("button", { name: "Connect for the whole organization" }));
+    expect(onOrg).toHaveBeenCalled();
   });
 });
 

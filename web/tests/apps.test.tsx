@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { AvailabilityEditor } from "@/components/apps/availability-view";
 import { DynamicForm } from "@/components/apps/dynamic-form";
 import { Markdown, safeHref } from "@/components/ui/markdown";
 import { OAuthClientsPanel } from "@/components/apps/oauth-clients-panel";
@@ -121,40 +120,6 @@ describe("availability editor", () => {
   it("toggles allow entries", () => {
     expect(toggleAllow([], "a", null)).toEqual([{ app_id: "a" }]);
     expect(toggleAllow([{ app_id: "a" }], "a", null)).toEqual([]);
-  });
-  const availabilityFetch = (state: { posture: string; allow: unknown[] }, puts: unknown[]) =>
-    vi.stubGlobal("fetch", vi.fn(async (input: Request) => {
-      if (input.method === "PUT") {
-        const b = (await input.json()) as { posture: string; allow: unknown[] };
-        puts.push(b);
-        return json(200, b);
-      }
-      return json(200, state);
-    }));
-
-  const GH = { app_id: "gh", name: "GitHub", package_id: "github", description: "Code", has_dark_icon: false, available: true } as unknown as Parameters<typeof AvailabilityEditor>[0]["apps"][number];
-
-  it("(C-933) one Save sends the choice and the list together; the switches show when only some apps are allowed", async () => {
-    const puts: unknown[] = [];
-    availabilityFetch({ posture: "open", allow: [] }, puts);
-    wrap(<AvailabilityEditor orgId="o1" orgSlug="acme" initial={{ posture: "open", allow: [] }} apps={[GH]} canEdit />);
-    // open: the list has no switches; the app's name leads to its setup page
-    expect(screen.getByLabelText("People can connect every app")).toBeChecked();
-    expect(screen.queryByRole("switch", { name: "GitHub" })).toBeNull();
-    expect(screen.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", "/o/o1/w/w1/apps/gh");
-    fireEvent.click(screen.getByLabelText("People can connect only the apps switched on below"));
-    fireEvent.click(screen.getByRole("switch", { name: "GitHub" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(puts).toEqual([{ posture: "restricted", allow: [{ app_id: "gh" }] }]));
-    await screen.findByText("Saved");
-  });
-
-  it("a restricted organization shows its switches; a member sees who can change them instead of Save", () => {
-    availabilityFetch({ posture: "restricted", allow: [{ app_id: "gh" }] }, []);
-    wrap(<AvailabilityEditor orgId="o1" orgSlug="acme" initial={{ posture: "restricted", allow: [{ app_id: "gh" }] }} apps={[GH]} canEdit={false} />);
-    expect(screen.getByRole("switch", { name: "GitHub" })).toBeChecked();
-    expect(screen.getByRole("switch", { name: "GitHub" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 });
 

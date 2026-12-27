@@ -557,7 +557,6 @@ function EndpointLine({ c }: { c: SetupCheck }) {
  * feed's items): apps people cannot sign in to, and e-mail not being set up. `null` when there is none.
  */
 function useNeedsExtra(setup: SetupStatus | undefined): ReactNode {
-  const placement = usePlacement();
   if (!setup) return null;
   const gaps = gapsFromChecks(stepOf(setup, "optional")?.checks ?? []);
   const blocked = gaps.filter((g) => !g.tokenOnly);
@@ -565,7 +564,7 @@ function useNeedsExtra(setup: SetupStatus | undefined): ReactNode {
   if (blocked.length === 0 && !noMail) return null;
   return (
     <>
-      <SignInGapRows gaps={blocked} where={{ level: "admin", orgSlug: placement.data?.default_org?.slug }} />
+      <SignInGapRows gaps={blocked} />
       {noMail ? (
         <NeedsYouRow
           data-reason="email_not_configured"
@@ -591,7 +590,6 @@ function HealthView({ setup, onRunSetup }: { setup: SetupStatus; onRunSetup: () 
   const gaps = gapsFromChecks(optional?.checks ?? []);
   const blocked = gaps.filter((g) => !g.tokenOnly);
   const noMail = !emailDone(setup);
-  const orgSlug = placement.data?.default_org?.slug;
   const extra = useNeedsExtra(setup);
   const roles = stepOf(setup, "roles");
   const llm = stepOf(setup, "llm");
@@ -629,7 +627,7 @@ function HealthView({ setup, onRunSetup }: { setup: SetupStatus; onRunSetup: () 
       </header>
       {/* (setup-5) One Needs you list: the requests and the setup gaps in the same rows; History is under the page, never first. */}
       <AttentionSection extra={extra} history={false} />
-      {blocked.length === 0 && gaps.some((g) => g.tokenOnly) ? <SignInGaps gaps={gaps.filter((g) => g.tokenOnly)} where={{ level: "admin", orgSlug }} /> : null}
+      {blocked.length === 0 && gaps.some((g) => g.tokenOnly) ? <SignInGaps gaps={gaps.filter((g) => g.tokenOnly)} /> : null}
       <Card className="p-0">
         <h2 className="px-4 pt-4 font-display text-base font-semibold text-ink">Health</h2>
         <ul aria-label="Health" className="divide-y divide-line">

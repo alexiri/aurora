@@ -22,7 +22,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 
-import { AgentChannelsTab } from "@/components/channels/agent-channels-tab";
+import { ChannelsBody } from "@/components/channels/agent-channels-tab";
 
 const app = {
   app_id: "gitlab",
@@ -48,7 +48,7 @@ function setup(presence: unknown, extra: Record<string, Handler> = {}) {
   });
 }
 
-const view = (canOwn = true) => wrap(<AgentChannelsTab agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn={canOwn} />);
+const view = (canOwn = true) => wrap(<ChannelsBody agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn={canOwn} />);
 
 describe("the tracker row", () => {
   it("shows the account, the server, Listening, the renewal line and how to tag it", async () => {
@@ -83,7 +83,10 @@ describe("the tracker row", () => {
       "POST /v1/presences/p1/reattach": () => json(200, trackerPresence()),
     });
     view();
-    fireEvent.click(await screen.findByRole("button", { name: "Replace token" }));
+    const replace = await screen.findByRole("button", { name: "Replace token" });
+    // Disabled until the account has loaded.
+    await waitFor(() => expect(replace).toBeEnabled());
+    fireEvent.click(replace);
     const dialog = await screen.findByRole("dialog", { name: /Reconnect GitLab/ });
     fireEvent.change(await within(dialog).findByLabelText(/^Token/), { target: { value: "glpat-new" } });
     expect(calls.some((c) => c.key.endsWith("/reattach"))).toBe(false);

@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 
-import { AgentChannelsTab, ByoChats } from "@/components/channels/agent-channels-tab";
+import { ChannelsBody, ByoChats } from "@/components/channels/agent-channels-tab";
 
 // P6-CHL-3 (`14 §16`, C-1225): why an agent is silent, on its chats.
 
@@ -39,7 +39,7 @@ function setup(bindings: unknown[], extra: Record<string, Handler> = {}, { orgRo
   });
 }
 
-const view = (canOwn = true) => wrap(<AgentChannelsTab agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn={canOwn} />);
+const view = (canOwn = true) => wrap(<ChannelsBody agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn={canOwn} />);
 
 describe("a closed channel", () => {
   const cases: [string, unknown, string][] = [

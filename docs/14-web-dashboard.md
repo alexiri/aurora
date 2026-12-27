@@ -2218,9 +2218,7 @@ structure for every level". Members don't see Manage, D-508(e).)
     claude-opus-4-5 any more. Pick another model." A size that is fine shows nothing: no ready line, no
     readiness list and no other role warnings (an endpoint's own size with a warning is not the person's
     choice, so it gets no line). Saving the agent reads readiness again.
-    The full **Model readiness** section is not shown on any page (D-385 took it off Access); its
-    component names each size's key ("Strongest model: claude-opus-4-5, from the key personal"), the
-    default key, a dropped size's reason in words and the other-format words.
+    No page shows a **Model readiness** section (D-385 took it off Access).
     The turn error `model_connection_unavailable` reads "<Agent>'s computer couldn't reach its AI models.
     Restart the computer." with **Restart** (the Computer tab's confirmation; not for a frozen agent or an
     emergency reader).
@@ -2242,14 +2240,8 @@ structure for every level". Members don't see Manage, D-508(e).)
     tools the review also shows the conversion counts and the routes added, §17). Grants: connections (full / custom with allow/ask/block per
     tool, read/write groups, wildcard umbrellas only where valid, inert-tool
     flags; the editor is the shared `GrantForm`, also used by "Give agents access"), secrets, LLM keys; "effective" view with org-ceiling explanations.
-    (phase 4, FIX-021, D-136; **no longer shown here since P5-POLISH-6, D-385**: Access has only the
-    "Can't answer" line, and no page shows the section) For hosted agents, a **Model readiness** section
-    (owners) from `GET /v1/agents/{a}/model-readiness`: each granted LLM key
-    with "Ready" or its reason in words and the fix as a link (`08 §Model
-    readiness`), the model the next turn will use, or "No model chosen —
-    choose one on Instructions" when `default` is null. (phase 5, P5-MODELS-3, C-878) Under the
-    default model it lists the resolved roles with their source ("from the endpoint", "set on this
-    agent") and any role warnings, linking to Instructions. The kind column says
+    (P5-POLISH-6, D-385) Access has only the "Can't answer" line for a hosted agent's model
+    readiness; no page shows a Model readiness section. The kind column says
     "LLM key" for LLM secrets in the effective view too. (The connection grant
     editor above is FIX-022: specified since phase 0, not yet built.)
   - **Channels** — presences (attach dedicated/shared per integration

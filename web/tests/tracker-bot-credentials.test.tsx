@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 
-import { AgentChannelsTab } from "@/components/channels/agent-channels-tab";
+import { ChannelsBody } from "@/components/channels/agent-channels-tab";
 
 // The chat form for an agent's own bot sends the bot's credentials: the query client must not keep them afterwards.
 
@@ -47,7 +47,7 @@ async function attach(answer: () => Response) {
   seedMoreControls(qc);
   const view = render(
     <QueryClientProvider client={qc}>
-      <AgentChannelsTab agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn />
+      <ChannelsBody agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn />
     </QueryClientProvider>,
   );
   fireEvent.change(await screen.findByLabelText("Identity"), { target: { value: "paste" } });

@@ -46,7 +46,6 @@ export function PageHeader({
   breadcrumb,
   actions,
   className,
-  compact = false,
   level,
 }: {
   title: ReactNode;
@@ -54,8 +53,6 @@ export function PageHeader({
   breadcrumb?: Crumb[];
   actions?: ReactNode;
   className?: string;
-  /** One-line variant for pages that must fit the viewport: the description sits on the title line. */
-  compact?: boolean;
   /** Plain-text level above the title; only for a page the switcher does not place (D-389). */
   level?: PageLevel;
 }) {
@@ -76,7 +73,7 @@ export function PageHeader({
   }
   const crumbs =
     breadcrumb && breadcrumb.length > 0 ? (
-      <nav aria-label="Breadcrumb" className={cn("text-xs text-muted", compact ? "mb-1" : "mb-2")}>
+      <nav aria-label="Breadcrumb" className="mb-2 text-xs text-muted">
         <ol className="flex flex-wrap items-center gap-1">
           {breadcrumb.map((c, i) => (
             <li key={`${c.label}-${i}`} className="flex items-center gap-1">
@@ -94,21 +91,6 @@ export function PageHeader({
       </nav>
     ) : null;
   const badge = shown ? <LevelBadge level={shown} className="mb-1" /> : null;
-  if (compact) {
-    return (
-      <header className={cn("mb-2", className)}>
-        {crumbs}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="min-w-0 font-display text-xl font-semibold leading-7 text-ink">{title}</h1>
-            {shown ? <LevelBadge level={shown} /> : null}
-            {description ? <div className="text-sm text-ink-2">{description}</div> : null}
-          </div>
-          {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
-        </div>
-      </header>
-    );
-  }
   return (
     <header className={cn("mb-6", className)}>
       {crumbs}

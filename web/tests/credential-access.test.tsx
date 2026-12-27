@@ -16,7 +16,6 @@ vi.mock("@/components/apps/apps-tab", () => ({ AppsTab: () => <div>apps-tab</div
 vi.mock("@/components/apps/oauth-clients-panel", () => ({ OAuthClientsPanel: () => <div>oauth-tab</div> }));
 
 import { AccessTab } from "@/components/agents/access-tab";
-import { ModelReadinessSection } from "@/components/agents/model-readiness";
 import { AccessDialog, GiveAccessStep, type GrantSubject } from "@/components/credentials/give-access";
 import { LlmKeyForm } from "@/components/credentials/llm-form";
 import { OriginView, originDetailText } from "@/components/credentials/origin-view";
@@ -119,109 +118,16 @@ describe("origin view", () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-const ROLES_OK = {
-  roles: {
-    large: { model_id: null, source: "none", warning: null },
-    medium: { model_id: null, source: "none", warning: null },
-    small: { model_id: null, source: "none", warning: null },
-  },
-  roles_dropped: [],
-  subagent_model: "inherit",
-  subagent_warning: null,
-};
-
 describe("model readiness on the Access tab", () => {
   const readiness = (keys: unknown[], dflt: unknown, over: Record<string, unknown> = {}) =>
     json(200, { harness: "claude-code", keys, default: dflt, override_dropped: false, ...over });
   const key = (over: Record<string, unknown>) => ({
     secret_id: "k" + Math.random(), name: "Team key", scope: "workspace", endpoint_id: "aigw", provider: "litellm", usable: true, reason: null, ...over,
   });
-  // (P5-POLISH-6, D-385) The Access page no longer shows this block (it shows one "Can't answer" line); the section is kept
-  // for the endpoint's page, so these tests render it on its own.
-  const tab = () => wrap(<ModelReadinessSection agentId="a1" base="/o/acme/w/ops" />);
   beforeEach(() => {
     routes["GET /v1/workspaces/w1/secrets"] = () => json(200, { items: [] });
     routes["GET /v1/orgs/o1/secrets"] = () => json(200, { items: [] });
     routes["GET /v1/workspaces/w1/accounts"] = () => json(200, { items: [], next_cursor: null });
-  });
-
-  it.each([
-    ["not_active", /not active/, "Accept it or replace the value."],
-    ["endpoint_unknown", /no longer configured/, "Ask your operator, or add a key on a configured endpoint."],
-    ["provider_disabled", /provider is disabled/, "Ask your operator to enable it."],
-    ["scope_not_permitted", /does not permit this key scope/, "An organization admin can change this."],
-    ["origin_unverified", /not verified/, "Re-verify the key."],
-    ["origin_not_compliant", /not an allowed one/, "Use a key from an allowed account."],
-    ["no_shared_dialect", /no dialect/, "Ask your operator to add a dialect, or use another harness."],
-  ])("explains %s in words with its fix", async (reason, text, fix) => {
-    routes["GET /v1/agents/a1/model-readiness"] = () => readiness([key({ usable: false, reason })], null);
-    tab();
-    const list = await screen.findByRole("list", { name: "AI keys this agent uses" });
-    expect(within(list).getByText("Not usable")).toBeTruthy();
-    expect(within(list).getByText(text)).toBeTruthy();
-    expect(list.textContent).toContain(fix);
-  });
-
-  it("links the fix to the right page", async () => {
-    routes["GET /v1/agents/a1/model-readiness"] = () =>
-      readiness([key({ usable: false, reason: "origin_unverified" }), key({ name: "Org key", scope: "organization", usable: false, reason: "scope_not_permitted" })], null);
-    tab();
-    expect((await screen.findByRole("link", { name: "Re-verify the key." })).getAttribute("href")).toBe("/o/acme/w/ops/apps?tab=accounts&kind=ai-key");
-    expect(screen.getByRole("link", { name: "An organization admin can change this." }).getAttribute("href")).toBe("/o/acme/ai-models");
-  });
-
-  it("shows Ready and the model the next turn uses", async () => {
-    routes["GET /v1/agents/a1/model-readiness"] = () =>
-      readiness([key({})], { endpoint_id: "aigw", provider: "litellm", model_id: "gpt-4o", source: "endpoint_default", ...ROLES_OK });
-    tab();
-    expect(await screen.findByText("Ready")).toBeTruthy();
-    const next = screen.getByTestId("next-model");
-    expect(next.textContent).toContain("gpt-4o");
-    expect(next.textContent).toContain("the endpoint's default model");
-  });
-
-  // (phase 5, P5-MODELS-3, C-878) Resolved roles with their source, the warnings, the dropped roles and the subagent default.
-  it("lists the resolved roles with their source, an unset role on LiteLLM, a dropped role and a role not allowed for the org", async () => {
-    routes["GET /v1/agents/a1/model-readiness"] = () =>
-      readiness([key({})], {
-        endpoint_id: "aigw", provider: "litellm", model_id: "gpt-4o", source: "override",
-        roles: {
-          large: { model_id: "claude-opus", source: "agent", warning: "role_not_allowed" },
-          medium: { model_id: "glm-4.6", source: "endpoint", warning: null },
-          small: { model_id: null, source: "none", warning: "role_unset" },
-        },
-        roles_dropped: ["small"], subagent_model: "small", subagent_warning: "subagent_role_unset",
-      });
-    tab();
-    const list = await screen.findByRole("list", { name: "Model roles" });
-    const rows = within(list).getAllByRole("listitem").map((r) => r.textContent);
-    // (P6-MIX-3) "<Size>: <model>", then where it comes from (the key's name is in model-levels.test.tsx).
-    expect(rows[0]).toContain("Strongest model: claude-opusset on this agent");
-    expect(rows[1]).toContain("Everyday model: glm-4.6from the endpoint");
-    expect(rows[2]).toContain("Fastest model: nonenot set");
-    const notes = screen.getAllByTestId("role-warning").map((n) => n.textContent ?? "");
-    expect(notes.some((t) => t.includes("Strongest model (claude-opus) is not allowed for your organization"))).toBe(true);
-    expect(notes.some((t) => t.includes("Fastest model is not set. On this endpoint, subagents and background requests may ask for a model it does not serve."))).toBe(true);
-    expect(notes.some((t) => t.includes("The Fastest model set for this agent is no longer usable"))).toBe(true);
-    expect(notes.some((t) => t.includes("Subagents use Fastest model, which is not set"))).toBe(true);
-    expect(screen.getByTestId("subagent-model").textContent).toBe("Subagents use Fastest model.");
-    expect(screen.getAllByRole("link", { name: "Change the roles on Instructions" })[0]!.getAttribute("href")).toContain("tab=instructions");
-  });
-
-  it("says 'No model chosen' with the Instructions link when default is null", async () => {
-    routes["GET /v1/agents/a1/model-readiness"] = () => readiness([key({})], null);
-    tab();
-    expect(await screen.findByText(/No model chosen/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Choose one on Instructions" }).getAttribute("href")).toBe("/o/acme/w/ops/credentials?tab=instructions#a-model"); // relative to the (mocked) current path
-    expect(screen.queryByTestId("next-model")).toBeNull();
-  });
-
-  it("warns when the agent's model override would be dropped, and when no key is granted", async () => {
-    routes["GET /v1/agents/a1/model-readiness"] = () => readiness([], null, { override_dropped: true });
-    tab();
-    expect(await screen.findByText(/This agent has no AI key/)).toBeTruthy();
-    expect(screen.getByText(/will ignore it/)).toBeTruthy();
-    expect(screen.queryByText(/No model chosen/)).toBeNull();
   });
 
   it("the Access page shows no readiness block, and makes no readiness request for non-owners or BYO agents", async () => {

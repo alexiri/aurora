@@ -11,7 +11,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 
-import { AgentChannelsTab } from "@/components/channels/agent-channels-tab";
+import { ChannelsBody, NoChatYet } from "@/components/channels/agent-channels-tab";
 
 // FIX-127 Part C: the agent's Channels tab — next steps after attaching, "Add to a channel", empty states.
 
@@ -73,7 +73,7 @@ function setup(extra: Record<string, Handler> = {}, presences: unknown[] = [pres
 }
 
 async function openPicker() {
-  wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+  wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
   fireEvent.click(await screen.findByRole("button", { name: "Add to a channel" }));
   return screen.findByLabelText("Channel");
 }
@@ -81,7 +81,7 @@ async function openPicker() {
 describe("next steps after attaching", () => {
   it("shows a DM link and the channel step for an active shared presence", async () => {
     setup();
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     const panel = await screen.findByTestId("next-steps");
     const dm = await screen.findByRole("link", { name: "Open a DM with @daneel" });
     expect(dm).toHaveAttribute("href", "https://chat.example.com/alpha/messages/@daneel");
@@ -90,7 +90,7 @@ describe("next steps after attaching", () => {
 
   it("has no DM link, but still the step, when the integration list is refused", async () => {
     setup({ "GET /v1/orgs/o1/channel-integrations": () => err(403, "forbidden") });
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     const panel = await screen.findByTestId("next-steps");
     expect(panel.querySelector("a")).toBeNull();
     expect(panel.textContent).toContain("Open a direct message with @daneel.");
@@ -99,20 +99,20 @@ describe("next steps after attaching", () => {
 
   it("is not shown without can_own, for a dedicated presence, or before the presence is active", async () => {
     const calls = setup();
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn={false} />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn={false} />);
     await screen.findByText("@daneel on chat.example.com", { selector: "span" });
     expect(screen.queryByTestId("next-steps")).toBeNull();
     expect(calls.some((c) => c.key.includes("/spaces"))).toBe(false);
     cleanup();
 
     setup({}, [{ ...presence, mode: "dedicated" }]);
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     await screen.findByText("Own bot @daneel");
     expect(screen.queryByTestId("next-steps")).toBeNull();
     cleanup();
 
     setup({}, [{ ...presence, status: "pending_setup" }]);
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     await screen.findByText("pending setup");
     expect(screen.queryByTestId("next-steps")).toBeNull();
   });
@@ -148,7 +148,7 @@ describe("Add to a channel", () => {
   it("says to invite the bot when no channel is listed, and reloads on demand", async () => {
     let n = 0;
     const calls = setup({ "GET /v1/integrations/i1/spaces": () => json(200, n++ === 0 ? { items: [] } : spaces) });
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     fireEvent.click(await screen.findByRole("button", { name: "Add to a channel" }));
     expect(await screen.findByText(/Invite @daneel to a channel you are in/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add to this channel" })).toBeNull();
@@ -159,7 +159,7 @@ describe("Add to a channel", () => {
 
   it("link_required: names the link-account action", async () => {
     setup({ "GET /v1/integrations/i1/spaces": () => err(409, "link_required", "Link your account first") });
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     fireEvent.click(await screen.findByRole("button", { name: "Add to a channel" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Link your chat account first");
@@ -192,7 +192,7 @@ describe("Add to a channel", () => {
 
   it("a connector timeout while listing is shown and can be retried", async () => {
     setup({ "GET /v1/integrations/i1/spaces": () => err(503, "connector_unavailable") });
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     fireEvent.click(await screen.findByRole("button", { name: "Add to a channel" }));
     expect((await screen.findByRole("alert")).textContent).toContain("did not answer in time");
     expect(screen.getByRole("button", { name: "Reload channels" })).toBeInTheDocument();
@@ -202,7 +202,7 @@ describe("Add to a channel", () => {
 describe("attach empty states", () => {
   it("preselects the only integration and a shared bot", async () => {
     const calls = setup({ "POST /v1/agents/a1/presences": () => json(201, { id: "p9" }) }, [], [option]);
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<ChannelsBody agentId="a1" orgId="o1" canOwn />);
     expect(await screen.findByRole("heading", { name: "Attach this agent to Mattermost" })).toBeInTheDocument();
     expect(screen.getByLabelText("Integration")).toHaveValue("i1");
     expect(screen.getByLabelText("Identity")).toHaveValue("shared");
@@ -211,20 +211,17 @@ describe("attach empty states", () => {
     expect(calls.find((c) => c.key === "POST /v1/agents/a1/presences")?.body).toEqual({ integration_id: "i1", mode: "shared" });
   });
 
-  // (P5-POLISH-6, C6) No chat integration and no presence: the whole tab is one empty state, and nothing else of the
-  // tab (Presences, bindings, reach, Show progress in chat) is shown.
+  // (P5-POLISH-6, C6) No chat integration and no presence: one empty state.
   it("no integration: the whole tab is one empty state", async () => {
     setup({}, [], []);
-    wrap(<AgentChannelsTab agentId="a1" agentName="Daneel" orgId="o1" canOwn />);
+    wrap(<NoChatYet agentName="Daneel" />);
     expect(await screen.findByText("Daneel isn't in any chat yet")).toBeInTheDocument();
     expect(screen.getByText("Only organization owners and admins can connect a chat platform.")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Show progress in chat")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
   });
 
   it("no integration: a plain member gets the same empty state and no link to create one", async () => {
     setup({ "GET /v1/orgs/o1": () => json(200, { id: "o1", slug: "acme", name: "Acme", external_id: null, app_posture: "open", settings: {}, my_role: "member", created_at: T }) }, [], []);
-    wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
+    wrap(<NoChatYet />);
     expect(await screen.findByText("This agent isn't in any chat yet")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("link", { name: "Connect a chat platform" })).toBeNull());
   });

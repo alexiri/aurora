@@ -10,7 +10,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { AskAdmin, AskAdminForm } from "@/components/ask-admin";
-import { AgentChannelsTab } from "@/components/channels/agent-channels-tab";
+import { NoChatYet } from "@/components/channels/agent-channels-tab";
 import { OrgChatPlatformsPage } from "@/components/org/org-topics";
 import { SetupRequestItem } from "@/components/overview/setup-request-row";
 import type { WhoCanValue } from "@/lib/who-can";
@@ -101,7 +101,7 @@ describe("Ask <Name> for a chat platform or an AI key (P5-APIGAP-2, C-1047)", ()
 
   it("an agent's Chats with no chat platform: Ask an admin to connect the platforms, a reason, Send request, then Asked an admin · Undo (never a person's name, D-407)", async () => {
     const calls = mockApi();
-    wrap(<AgentChannelsTab agentId="a1" agentName="Bot" orgId="org1" canOwn={false} wsId="ws1" />);
+    wrap(<NoChatYet agentName="Bot" wsId="ws1" />);
     expect(await screen.findByText("Only organization owners and admins can connect a chat platform.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Ask / })).toBeNull();
     fireEvent.change(await screen.findByLabelText(/Why do you need it\?/), { target: { value: "So Bot can answer in #ops" } });

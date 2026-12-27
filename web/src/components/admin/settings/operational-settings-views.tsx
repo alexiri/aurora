@@ -391,15 +391,8 @@ export function SkillsSettingsView({ bare = false }: { bare?: boolean }) {
 }
 
 /** Admin › Settings › Previews (SET-5). */
-export function PreviewsSettingsView({ bare = false }: { bare?: boolean }) {
-  return (
-    <OperationalView
-      bare={bare}
-      sectionId="previews"
-      page={PREVIEWS_PAGE}
-      notice={() => previewsNotice(bare)}
-    />
-  );
+export function PreviewsSettingsView() {
+  return <OperationalView sectionId="previews" page={PREVIEWS_PAGE} notice={() => previewsNotice(false)} />;
 }
 
 function previewsNotice(bare: boolean): ReactNode {
@@ -448,15 +441,8 @@ export function ScimSettingsView() {
 }
 
 /** Admin › Settings › Terminal (SET-5). */
-export function TerminalSettingsView({ bare = false }: { bare?: boolean }) {
-  return (
-    <OperationalView
-      bare={bare}
-      sectionId="terminal"
-      page={TERMINAL_PAGE}
-      unavailable={terminalUnavailable}
-    />
-  );
+export function TerminalSettingsView() {
+  return <OperationalView sectionId="terminal" page={TERMINAL_PAGE} unavailable={terminalUnavailable} />;
 }
 
 /** Administration › Health & runners › Computers (C-967): the terminal and the previews as one run of titled groups, one Save. */

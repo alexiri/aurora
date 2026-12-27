@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { diffFingerprints } from "@/components/agents/evals/fingerprint-diff";
 import { InstructionsTab } from "@/components/agents/instructions-tab";
-import { ModelReadinessSection } from "@/components/agents/model-readiness";
 import { MessageGroup } from "@/components/chat/message-group";
 import type { TranscriptEvent } from "@/lib/api/conversations";
 import type { components } from "@/lib/api/schema";
@@ -407,65 +406,6 @@ describe("Instructions: one line under a size that can't be used now (P6-MIX-3, 
     choose(await size("Strongest model"), "Claude Opus");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls.filter((c) => c.path.endsWith("/model-readiness"))).toHaveLength(2));
-  });
-});
-
-describe("Model readiness: each size names its key (P6-MIX-3, C-1209)", () => {
-  const section = () => wrap(<ModelReadinessSection agentId="a1" base="/o/acme/w/ops" />);
-  const lines = async () => {
-    const list = await screen.findByRole("list", { name: "Model roles" });
-    return within(list).getAllByRole("listitem").map((li) => li.textContent);
-  };
-
-  it("names the default key and each size's key", async () => {
-    mockFetch(routes());
-    section();
-    expect(await screen.findByTestId("next-model")).toHaveTextContent("The next turn uses claude-sonnet from the key Team");
-    expect(await lines()).toEqual([
-      "Strongest model: claude-opus-4-5, from the key personalset on this agent",
-      "Everyday model: claude-sonnet, from the key Teamfrom the endpoint",
-      "Fastest model: nonenot set",
-    ]);
-    expectTransparent();
-  });
-
-  const reasons: [string, string][] = [
-    ["not_granted", "its key is no longer given to this agent"],
-    ["dialect", "its key's AI service no longer speaks the program's format"],
-    ["not_allowed", "the model is no longer allowed"],
-    ["provider_disabled", "the endpoint's provider is disabled on this instance"],
-  ];
-  for (const [reason, words] of reasons) {
-    it(`says why a size was left out: ${reason}`, async () => {
-      mockFetch(routes({ "GET /v1/agents/a1/model-readiness": () => json(200, readiness({ roles_dropped: ["small"], roles_dropped_reasons: { small: reason } })) }));
-      section();
-      await screen.findByTestId("next-model");
-      expect(screen.getByTestId("role-warning")).toHaveTextContent(
-        `The Fastest model set for this agent is no longer usable, so the next turn leaves it out: ${words}. Choose another.`,
-      );
-      expectTransparent();
-    });
-  }
-
-  it("says a size or the default is reached through a different API format, only when the API says so", async () => {
-    const mixed = readiness({ translated: true });
-    mixed.default.roles.large = roleView({ model_id: "gpt-5", source: "agent", secret_id: "k-tr", key_name: "Other format", harness_model_id: "other-format:gpt-5", warning: "translated" });
-    mockFetch(routes({ "GET /v1/agents/a1/model-readiness": () => json(200, { ...mixed, warnings: ["translated"] }) }));
-    section();
-    expect(await screen.findByTestId("next-model")).toHaveTextContent("reached through a different API format");
-    const all = await lines();
-    expect(all[0]).toContain("Strongest model: gpt-5, from the key Other format");
-    expect(all[0]).toContain("reached through a different API format");
-    expect(all[1]).not.toContain("different API format");
-    // The flag is words beside the line, never a warning of its own ("is not set", or the raw value).
-    expect(screen.queryAllByTestId("role-warning")).toHaveLength(0);
-    expect(screen.queryAllByTestId("readiness-warning")).toHaveLength(0);
-    expectTransparent();
-    cleanup();
-    mockFetch(routes());
-    section();
-    await screen.findByTestId("next-model");
-    expect(screen.queryByText(/different API format/)).toBeNull();
   });
 });
 
