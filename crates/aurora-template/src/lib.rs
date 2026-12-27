@@ -28,9 +28,7 @@ mod test_fixtures;
 mod validate;
 mod yaml;
 
-pub use aurora_core::skill_rules::{
-    FILES_PER_SKILL_MAX, PATH_MAX_DEPTH, PATH_MAX_LEN, check_name, is_text, path_ok,
-};
+pub use aurora_core::skill_rules::is_text;
 pub use hash::{content_sha256, helpers_hash, instructions_hash, skill_hash, skill_ref_key};
 pub use manifest::{ManifestProblem, parse_manifest, render_package_url};
 pub use meta::parse_meta;
