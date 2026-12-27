@@ -253,11 +253,20 @@ async fn apply(
             if done.failed {
                 fail_start(&mut tx, r.sandbox_id, upd.reason_code, upd.message).await?;
             }
-            if a == Applied::Applied && matches!(upd.state, "stopped" | "failed") {
+            // `running` gives work too: the supervisor can be connected and ready before the runner
+            // reports it, and then nothing else would wake the poll that sends the home.
+            let news = match upd.state {
+                "stopped" | "failed" => Some("slot_free"),
+                "running" => Some("running"),
+                _ => None,
+            };
+            if a == Applied::Applied
+                && let Some(reason) = news
+            {
                 bus::notify(
                     &mut *tx,
                     Channel::Work,
-                    &serde_json::json!({"reason": "slot_free"}),
+                    &serde_json::json!({ "reason": reason }),
                 )
                 .await
                 .map_err(|e| ApiError::internal(e.to_string()))?;

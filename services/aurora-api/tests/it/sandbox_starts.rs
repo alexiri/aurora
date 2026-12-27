@@ -120,6 +120,33 @@ async fn supervisor_ready(r: &Rig, lv: &Live) -> String {
     .await
 }
 
+/// The supervisor of a quick start is ready before the runner reports `running`: that report wakes
+/// the waiting poll, which sends the home at once instead of at its timeout.
+#[tokio::test]
+async fn a_running_report_after_the_supervisor_was_ready_wakes_the_poll() {
+    let r = rig().await;
+    let agent = r.agent("quick", true).await;
+    let (lv, token) = claim(&r, agent).await;
+    channel(&r, &lv, &token).await;
+    supervisor_ready(&r, &lv).await;
+    assert!(r.work().await.is_empty());
+    let long_poll = r.runner(
+        Some(r.rep),
+        "/v1/runner/work",
+        json!({"wait_secs": 20, "capacity": {"running": 1, "max": 4}}),
+    );
+    let running = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        assert_eq!(status(&r, &lv, "running", None).await, "applied");
+    };
+    let began = std::time::Instant::now();
+    let ((s, v), ()) = tokio::join!(long_poll, running);
+    assert_eq!(s, 200, "{v}");
+    let items = v["items"].as_array().unwrap();
+    assert!(items.iter().any(|i| i["kind"] == "home.sync"), "{v}");
+    assert!(began.elapsed().as_secs() < 15, "only its timeout woke it");
+}
+
 #[tokio::test]
 async fn a_boot_has_one_row_with_every_phase_once_and_in_order() {
     let r = rig().await;
