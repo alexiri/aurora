@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use super::turn::{self, Signal, TASK_ENDED};
 use crate::adapters::claude_code::subagent;
+use crate::adapters::mapping::{SUMMARY_MAX, overlong, text_blocks, trunc, usage_report};
 use crate::adapters::{provider_error, skill_use};
 use crate::detail;
 use crate::harness::HarnessEvent;
@@ -31,8 +32,6 @@ use crate::harness::HarnessEvent;
 /// Name of the MCP server the adapter configures.
 pub const MCP_SERVER: &str = "aurora";
 const MCP_TOOL_PREFIX: &str = "mcp__aurora__";
-const SUMMARY_MAX: usize = 120;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InitInfo {
     pub session_id: Option<String>,
@@ -137,14 +136,6 @@ impl Backgrounds {
 
 pub type BackgroundSink = Arc<StdMutex<Backgrounds>>;
 
-fn trunc(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
-        out.push('…');
-    }
-    out
-}
-
 /// (C-1175) The skill a call loads: Claude Code's own `Skill` tool, or a read of a skill's
 /// `SKILL.md` (`Read`, or a read command in `Bash`).
 fn loaded_skill(name: &str, input: &Value) -> Option<String> {
@@ -166,18 +157,6 @@ pub fn summarize(name: &str, input: &Value) -> String {
     }
     let n = input.as_object().map_or(0, serde_json::Map::len);
     format!("{name} ({n} args)")
-}
-
-fn result_text(content: &Value) -> String {
-    match content {
-        Value::String(s) => s.clone(),
-        Value::Array(a) => a
-            .iter()
-            .filter_map(|b| b.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    }
 }
 
 impl StreamMapper {
@@ -211,10 +190,7 @@ impl StreamMapper {
     pub fn map_line(&mut self, line: &str) -> Mapped {
         let mut out = Mapped::default();
         if line == super::launcher::OVERLONG_LINE {
-            out.terminal = Some(HarnessEvent::Error {
-                code: "harness_failed".into(),
-                message: "claude produced an output line over the size limit".into(),
-            });
+            out.terminal = Some(overlong("claude"));
             return out;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else {
@@ -474,7 +450,7 @@ impl StreamMapper {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             self.tool_names.remove(call_id);
-            let text = b.get("content").map(result_text).unwrap_or_default();
+            let text = text_blocks(b.get("content"));
             let failed = b.get("is_error").and_then(Value::as_bool).unwrap_or(false);
             // (FIX-265) A background call that failed started nothing.
             if failed
@@ -551,8 +527,7 @@ impl StreamMapper {
             .baseline
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut by_model = Vec::new();
-        let mut total = [0_i64; 4];
+        let mut rows = Vec::new();
         for (model, e) in report {
             let n = |k: &str| e.get(k).and_then(Value::as_i64).unwrap_or(0).max(0);
             let cur = [
@@ -573,28 +548,12 @@ impl StreamMapper {
                 cur
             };
             base.insert(model.clone(), cur);
-            if delta == [0; 4] {
-                continue;
+            if delta != [0; 4] {
+                rows.push((model.clone(), delta));
             }
-            for (t, d) in total.iter_mut().zip(delta) {
-                *t = t.saturating_add(d);
-            }
-            by_model.push(json!({
-                "model": model,
-                "input_tokens": delta[0],
-                "output_tokens": delta[1],
-                "cache_read_tokens": delta[2],
-                "cache_write_tokens": delta[3],
-            }));
         }
-        by_model.sort_by(|a, b| a["model"].as_str().cmp(&b["model"].as_str()));
-        Some(json!({
-            "input_tokens": total[0],
-            "output_tokens": total[1],
-            "cache_read_tokens": total[2],
-            "cache_write_tokens": total[3],
-            "by_model": by_model,
-        }))
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(usage_report(&rows))
     }
 }
 

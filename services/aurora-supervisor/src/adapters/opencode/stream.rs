@@ -17,14 +17,15 @@
 //!   so a subagent's `step_finish` never ends the turn.
 
 use aurora_core::sanitize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use crate::adapters::mapping::{
+    MESSAGE_MAX, SUMMARY_MAX, classify_as, first_arg_summary, overlong, strip_status, trunc,
+    usage_report,
+};
 use crate::adapters::skill_use;
 use crate::detail;
 use crate::harness::HarnessEvent;
-
-const SUMMARY_MAX: usize = 120;
-const MESSAGE_MAX: usize = 500;
 
 /// OpenCode retries a 429 or 5xx (`isRetryable`) about six times with a growing delay before it
 /// reports the error (*verified*: about 72 s for a 429 on every request, no setting in 1.19.6). The
@@ -50,17 +51,8 @@ pub struct StreamMapper {
     session: Option<String>,
     /// The model the turn ran on: the events do not say.
     model: String,
-    open: Vec<String>,
     /// Sum of the `step_finish` tokens: input, output, cache read, cache write.
     steps: [i64; 4],
-}
-
-fn trunc(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
-        out.push('…');
-    }
-    out
 }
 
 fn platform_name(name: &str) -> String {
@@ -68,31 +60,6 @@ fn platform_name(name: &str) -> String {
         Some(rest) => format!("mcp__aurora__{rest}"),
         None => name.to_owned(),
     }
-}
-
-fn summary(name: &str, state: &Value) -> String {
-    let input = state.get("input").and_then(Value::as_object);
-    let pick = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|k| input.and_then(|o| o.get(*k)).and_then(Value::as_str))
-    };
-    if let Some(c) = pick(&[
-        "command",
-        "filePath",
-        "path",
-        "pattern",
-        "description",
-        "url",
-    ]) {
-        return format!(
-            "{name}: {}",
-            trunc(
-                sanitize::body_head(c).lines().next().unwrap_or(""),
-                SUMMARY_MAX
-            )
-        );
-    }
-    format!("{name} ({} args)", input.map_or(0, serde_json::Map::len))
 }
 
 impl StreamMapper {
@@ -108,10 +75,7 @@ impl StreamMapper {
     pub fn map_line(&mut self, line: &str) -> Mapped {
         let mut out = Mapped::default();
         if line == super::launcher::OVERLONG_LINE {
-            out.error = Some(HarnessEvent::Error {
-                code: "harness_failed".into(),
-                message: "opencode produced an output line over the size limit".into(),
-            });
+            out.error = Some(overlong("opencode"));
             return out;
         }
         if !line.starts_with('{') {
@@ -159,7 +123,6 @@ impl StreamMapper {
                 }
             }
             Some("error") => {
-                self.finish_open(&mut out);
                 let (code, message) = classify(v.get("error"));
                 out.error = Some(HarnessEvent::Error { code, message });
             }
@@ -188,7 +151,18 @@ impl StreamMapper {
         let detail_in = detail::tool_input(call, &name, &body);
         out.events.push(HarnessEvent::ToolStarted {
             call_id: call.to_owned(),
-            summary: summary(&name, &state),
+            summary: first_arg_summary(
+                &name,
+                input,
+                &[
+                    "command",
+                    "filePath",
+                    "path",
+                    "pattern",
+                    "description",
+                    "url",
+                ],
+            ),
             name,
             skill,
         });
@@ -229,46 +203,11 @@ impl StreamMapper {
     }
 
     /// A call still open when the turn ends is finished as failed, so every start has its finish.
-    fn finish_open(&mut self, out: &mut Mapped) {
-        for call in std::mem::take(&mut self.open) {
-            out.events.push(HarnessEvent::ToolFinished {
-                call_id: call,
-                ok: false,
-                summary: Some("the turn ended before the tool finished".into()),
-            });
-        }
-    }
-
     /// The usage when `opencode db` is not available: one entry, for the default model, from the
     /// `step_finish` tokens (D-304: the model is the one the turn was asked to run).
     pub fn usage_fallback(&self) -> Value {
-        usage_json(&[(
-            self.model.clone(),
-            self.steps[0],
-            self.steps[1],
-            self.steps[2],
-            self.steps[3],
-        )])
+        usage_report(&[(self.model.clone(), self.steps)])
     }
-}
-
-type Row = (String, i64, i64, i64, i64);
-
-fn usage_json(rows: &[Row]) -> Value {
-    let sum = |f: fn(&Row) -> i64| rows.iter().map(f).sum::<i64>();
-    json!({
-        "input_tokens": sum(|r| r.1),
-        "output_tokens": sum(|r| r.2),
-        "cache_read_tokens": sum(|r| r.3),
-        "cache_write_tokens": sum(|r| r.4),
-        "by_model": rows.iter().map(|(m, i, o, r, w)| json!({
-            "model": m,
-            "input_tokens": i,
-            "output_tokens": o,
-            "cache_read_tokens": r,
-            "cache_write_tokens": w,
-        })).collect::<Vec<_>>(),
-    })
 }
 
 /// The per-model usage from the output of the `opencode db` query (`--format json`: an array of
@@ -276,21 +215,18 @@ fn usage_json(rows: &[Row]) -> Value {
 /// no row: the caller uses [`StreamMapper::usage_fallback`]. The cost is never read (D-304).
 pub fn usage_from_rows(text: &str) -> Option<Value> {
     let v: Value = serde_json::from_str(text.trim()).ok()?;
-    let rows: Vec<Row> = v
+    let rows: Vec<(String, [i64; 4])> = v
         .as_array()?
         .iter()
         .filter_map(|r| {
             let n = |k: &str| r.get(k).and_then(Value::as_i64).unwrap_or(0).max(0);
             Some((
                 r.get("model")?.as_str()?.to_owned(),
-                n("input"),
-                n("output"),
-                n("cache_read"),
-                n("cache_write"),
+                [n("input"), n("output"), n("cache_read"), n("cache_write")],
             ))
         })
         .collect();
-    (!rows.is_empty()).then(|| usage_json(&rows))
+    (!rows.is_empty()).then(|| usage_report(&rows))
 }
 
 /// The session id from the output of `ROOT_SESSION_SQL`.
@@ -337,16 +273,8 @@ pub fn classify(error: Option<&Value>) -> (String, String) {
         (None, Some(b)) => b.to_owned(),
         (None, None) => message.to_owned(),
     };
-    let (code, mut m) = crate::adapters::codex::stream::classify_failure(&text);
-    if m == "codex failed" {
-        m = "opencode failed".into();
-    }
-    if let Some(s) = status
-        && let Some(rest) = m.strip_prefix(&format!("status {s} "))
-    {
-        m = rest.to_owned();
-    }
-    let mut m = trunc(&m, MESSAGE_MAX);
+    let (code, m) = classify_as(&text, "opencode");
+    let mut m = trunc(&strip_status(m, status), MESSAGE_MAX);
     if retried {
         m = format!("{m} ({RETRY_NOTE})");
     }

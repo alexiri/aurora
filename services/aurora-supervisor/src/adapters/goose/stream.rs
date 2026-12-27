@@ -18,14 +18,15 @@
 use aurora_core::sanitize;
 use std::collections::HashSet;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use crate::adapters::mapping::{
+    MESSAGE_MAX, SUMMARY_MAX, classify_as, first_arg_summary, overlong, strip_status, trunc,
+    usage_report,
+};
 use crate::adapters::skill_use;
 use crate::detail;
 use crate::harness::HarnessEvent;
-
-const SUMMARY_MAX: usize = 120;
-const MESSAGE_MAX: usize = 500;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Mapped {
@@ -42,14 +43,6 @@ pub struct StreamMapper {
     model: String,
     started: HashSet<String>,
     open: Vec<String>,
-}
-
-fn trunc(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
-        out.push('…');
-    }
-    out
 }
 
 fn platform_name(name: &str) -> String {
@@ -75,24 +68,6 @@ fn loaded_skill(name: &str, args: Option<&Value>) -> Option<String> {
     }
 }
 
-fn summary(name: &str, args: Option<&Value>) -> String {
-    let obj = args.and_then(Value::as_object);
-    let pick = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|k| obj.and_then(|o| o.get(*k)).and_then(Value::as_str))
-    };
-    if let Some(c) = pick(&["command", "path", "file_path", "instructions"]) {
-        return format!(
-            "{name}: {}",
-            trunc(
-                sanitize::body_head(c).lines().next().unwrap_or(""),
-                SUMMARY_MAX
-            )
-        );
-    }
-    format!("{name} ({} args)", obj.map_or(0, serde_json::Map::len))
-}
-
 impl StreamMapper {
     pub fn new(model: &str) -> Self {
         Self {
@@ -105,10 +80,7 @@ impl StreamMapper {
     pub fn map_line(&mut self, line: &str) -> Mapped {
         let mut out = Mapped::default();
         if line == super::launcher::OVERLONG_LINE {
-            out.terminal = Some(HarnessEvent::Error {
-                code: "harness_failed".into(),
-                message: "goose produced an output line over the size limit".into(),
-            });
+            out.terminal = Some(overlong("goose"));
             return out;
         }
         if !line.starts_with('{') {
@@ -177,7 +149,11 @@ impl StreamMapper {
                         );
                         out.events.push(HarnessEvent::ToolStarted {
                             call_id: call.to_owned(),
-                            summary: summary(&name, args),
+                            summary: first_arg_summary(
+                                &name,
+                                args,
+                                &["command", "path", "file_path", "instructions"],
+                            ),
                             skill: loaded_skill(&name, args),
                             name,
                         });
@@ -245,19 +221,7 @@ impl StreamMapper {
         let (read, write) = (n("cache_read_input_tokens"), n("cache_write_input_tokens"));
         let input = (n("input_tokens") - read - write).max(0);
         let output = n("output_tokens");
-        json!({
-            "input_tokens": input,
-            "output_tokens": output,
-            "cache_read_tokens": read,
-            "cache_write_tokens": write,
-            "by_model": [{
-                "model": self.model,
-                "input_tokens": input,
-                "output_tokens": output,
-                "cache_read_tokens": read,
-                "cache_write_tokens": write,
-            }],
-        })
+        usage_report(&[(self.model.clone(), [input, output, read, write])])
     }
 }
 
@@ -291,23 +255,17 @@ pub fn classify(text: &str) -> (String, String) {
     } else {
         text
     };
-    let (mut code, mut message) = crate::adapters::codex::stream::classify_failure(for_table);
+    let (mut code, message) = classify_as(for_table, "goose");
     if lower.contains("quota") || lower.contains("billing") || lower.contains("credit balance") {
         code = "provider_quota".into();
     }
-    if message == "codex failed" {
-        message = "goose failed".into();
-    }
-    if let Some(s) = status
-        && let Some(rest) = message.strip_prefix(&format!("status {s} "))
-    {
-        message = rest.to_owned();
-    }
-    (code, trunc(&message, MESSAGE_MAX))
+    (code, trunc(&strip_status(message, status), MESSAGE_MAX))
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn run(lines: &[&str]) -> (Vec<HarnessEvent>, Option<HarnessEvent>) {

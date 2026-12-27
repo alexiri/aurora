@@ -6,6 +6,7 @@ mod child;
 pub mod claude_code;
 pub mod codex;
 pub mod goose;
+pub(crate) mod mapping;
 pub mod opencode;
 pub mod pi;
 pub(crate) mod provider_error;

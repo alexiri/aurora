@@ -20,12 +20,11 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
+use crate::adapters::mapping::{MESSAGE_MAX, SUMMARY_MAX, overlong, trunc};
 use crate::adapters::{provider_error, skill_use};
 use crate::detail;
 use crate::harness::HarnessEvent;
 
-const SUMMARY_MAX: usize = 120;
-const MESSAGE_MAX: usize = 500;
 /// Prefix of platform tools, as `claude-code` names them.
 const MCP_TOOL_PREFIX: &str = "mcp__";
 
@@ -39,14 +38,6 @@ pub struct Mapped {
 #[derive(Debug, Default)]
 pub struct StreamMapper {
     started: HashSet<String>,
-}
-
-fn trunc(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
-        out.push('…');
-    }
-    out
 }
 
 /// `/bin/bash -lc 'echo hi'` -> `echo hi`.
@@ -83,10 +74,7 @@ impl StreamMapper {
     pub fn map_line(&mut self, line: &str) -> Mapped {
         let mut out = Mapped::default();
         if line == super::launcher::OVERLONG_LINE {
-            out.terminal = Some(HarnessEvent::Error {
-                code: "harness_failed".into(),
-                message: "codex produced an output line over the size limit".into(),
-            });
+            out.terminal = Some(overlong("codex"));
             return out;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else {

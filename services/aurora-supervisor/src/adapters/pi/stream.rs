@@ -20,15 +20,16 @@ use aurora_core::sanitize;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use uuid::Uuid;
 
+use crate::adapters::mapping::{
+    MESSAGE_MAX, SUMMARY_MAX, classify_as, first_arg_summary, overlong, text_blocks, trunc,
+    usage_report,
+};
 use crate::adapters::skill_use;
 use crate::detail;
 use crate::harness::HarnessEvent;
-
-const SUMMARY_MAX: usize = 120;
-const MESSAGE_MAX: usize = 500;
 
 /// A steer the adapter has handed to Pi and not yet seen join: `(followup id, rendered text)`.
 pub type PendingSteers = Arc<Mutex<Vec<(Uuid, String)>>>;
@@ -63,45 +64,6 @@ pub struct StreamMapper {
     pending: PendingSteers,
 }
 
-fn trunc(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
-        out.push('…');
-    }
-    out
-}
-
-/// What a person sees for a tool call: `bash: <command>`, `read: <path>`, `mcp__… (2 args)`.
-fn tool_summary(name: &str, args: Option<&Value>) -> String {
-    let obj = args.and_then(Value::as_object);
-    let pick = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|k| obj.and_then(|o| o.get(*k)).and_then(Value::as_str))
-    };
-    if let Some(c) = pick(&["command", "path", "file_path", "pattern"]) {
-        return format!(
-            "{name}: {}",
-            trunc(
-                sanitize::body_head(c).lines().next().unwrap_or(""),
-                SUMMARY_MAX
-            )
-        );
-    }
-    format!("{name} ({} args)", obj.map_or(0, serde_json::Map::len))
-}
-
-fn text_of(content: Option<&Value>) -> String {
-    match content {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(a)) => a
-            .iter()
-            .filter_map(|b| b.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    }
-}
-
 impl StreamMapper {
     pub fn new(pending: PendingSteers) -> Self {
         Self {
@@ -122,10 +84,7 @@ impl StreamMapper {
     pub fn map_line(&mut self, line: &str) -> Mapped {
         let mut out = Mapped::default();
         if line == super::launcher::OVERLONG_LINE {
-            out.terminal = Some(HarnessEvent::Error {
-                code: "harness_failed".into(),
-                message: "pi produced an output line over the size limit".into(),
-            });
+            out.terminal = Some(overlong("pi"));
             return out;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else {
@@ -189,7 +148,7 @@ impl StreamMapper {
                 self.current = Some(format!("pi-m{}", self.messages));
             }
             Some("user") => {
-                let text = text_of(m.and_then(|m| m.get("content")));
+                let text = text_blocks(m.and_then(|m| m.get("content")));
                 if let Ok(mut p) = self.pending.lock()
                     && let Some(i) = p.iter().position(|(_, t)| *t == text)
                 {
@@ -287,7 +246,11 @@ impl StreamMapper {
         out.events.push(HarnessEvent::ToolStarted {
             call_id: id.to_owned(),
             name: name.to_owned(),
-            summary: tool_summary(name, v.get("args")),
+            summary: first_arg_summary(
+                name,
+                v.get("args"),
+                &["command", "path", "file_path", "pattern"],
+            ),
             skill,
         });
         let args = v.get("args").unwrap_or(&Value::Null);
@@ -307,7 +270,7 @@ impl StreamMapper {
             return;
         };
         self.open_tools.remove(i);
-        let text = text_of(v.pointer("/result/content"));
+        let text = text_blocks(v.pointer("/result/content"));
         let ok = !v.get("isError").and_then(Value::as_bool).unwrap_or(false);
         let whole = v
             .pointer("/result/content")
@@ -338,29 +301,8 @@ impl StreamMapper {
         if self.usage.is_empty() {
             return None;
         }
-        let mut total = [0_i64; 4];
-        let by_model: Vec<Value> = std::mem::take(&mut self.usage)
-            .into_iter()
-            .map(|(model, u)| {
-                for (t, d) in total.iter_mut().zip(u) {
-                    *t = t.saturating_add(d);
-                }
-                json!({
-                    "model": model,
-                    "input_tokens": u[0],
-                    "output_tokens": u[1],
-                    "cache_read_tokens": u[2],
-                    "cache_write_tokens": u[3],
-                })
-            })
-            .collect();
-        Some(json!({
-            "input_tokens": total[0],
-            "output_tokens": total[1],
-            "cache_read_tokens": total[2],
-            "cache_write_tokens": total[3],
-            "by_model": by_model,
-        }))
+        let rows: Vec<_> = std::mem::take(&mut self.usage).into_iter().collect();
+        Some(usage_report(&rows))
     }
 }
 
@@ -371,18 +313,14 @@ pub fn classify(error_message: &str) -> (String, String) {
     if error_message.trim().is_empty() {
         return ("harness_failed".into(), "pi failed".into());
     }
-    let (code, message) =
-        crate::adapters::codex::stream::classify_failure(&format!("status {error_message}"));
-    let message = if message == "codex failed" {
-        "pi failed".to_owned()
-    } else {
-        trunc(&message, MESSAGE_MAX)
-    };
-    (code, message)
+    let (code, message) = classify_as(&format!("status {error_message}"), "pi");
+    (code, trunc(&message, MESSAGE_MAX))
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn run(lines: &[&str]) -> (Vec<HarnessEvent>, Option<HarnessEvent>) {
