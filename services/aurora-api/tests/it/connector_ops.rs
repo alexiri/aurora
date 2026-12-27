@@ -231,6 +231,18 @@ impl W {
         extra: &[(&str, &str)],
         body: Vec<u8>,
     ) -> (u16, Vec<u8>) {
+        let (s, _, body) = self.raw_parts(replica, method, path, extra, body).await;
+        (s, body)
+    }
+
+    async fn raw_parts(
+        &self,
+        replica: Uuid,
+        method: Method,
+        path: &str,
+        extra: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> (u16, axum::http::HeaderMap, Vec<u8>) {
         let mut b = Request::builder()
             .method(method)
             .uri(format!("/v1/connector{path}"))
@@ -249,6 +261,7 @@ impl W {
         let (p, body) = res.into_parts();
         (
             p.status.as_u16(),
+            p.headers,
             body.collect().await.unwrap().to_bytes().to_vec(),
         )
     }
@@ -938,10 +951,19 @@ async fn file_put_and_get_authorization_and_size_cap() {
         .raw(r2, Method::GET, &format!("/files/{att}"), &[], vec![])
         .await;
     assert_eq!(s, 404, "claimed by someone else");
-    let (s, body) = w
-        .raw(r1, Method::GET, &format!("/files/{att}"), &[], vec![])
+    let (s, headers, body) = w
+        .raw_parts(r1, Method::GET, &format!("/files/{att}"), &[], vec![])
         .await;
     assert_eq!((s, body.as_slice()), (200, b"hello".as_slice()));
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    assert_eq!(header("content-type"), Some("application/octet-stream"));
+    assert_eq!(
+        header("content-disposition"),
+        Some("attachment; filename=\"pa_ss.txt\"")
+    );
+    assert_eq!(header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(header("cache-control"), Some("private, no-store"));
+    assert_eq!(header("content-security-policy"), None);
     // Once the op is done the file is no longer readable.
     w.result(r1, json!({"op_id": p, "outcome": "ok", "data": {}}))
         .await;
