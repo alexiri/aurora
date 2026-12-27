@@ -1121,6 +1121,42 @@ async fn oversize_is_413_and_an_aborted_body_cleans_up() {
     assert!(!t.ws("abort").exists());
 }
 
+/// A running transfer re-checks the dashboard session: revoking it during an upload ends the
+/// upload `403`, and nothing is written.
+#[tokio::test]
+async fn an_upload_ends_403_when_the_session_is_revoked() {
+    let t = env().await;
+    let (pool, root) = (t.r.h.pool().clone(), t.fake.root.clone());
+    let block = axum::body::Bytes::from(vec![7u8; 40 * 1024]);
+    let chunks = futures::stream::iter(0..2).then(move |i| {
+        let (pool, root, block) = (pool.clone(), root.clone(), block.clone());
+        async move {
+            if i == 1 {
+                // The upload is running once its temp file exists.
+                while std::fs::read_dir(&root).unwrap().next().is_none() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                sqlx::query("UPDATE sessions SET revoked_at = now()")
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                // Past the re-check interval, so the next chunk is checked.
+                tokio::time::sleep(aurora_api::domains::files::service::ACCESS_RECHECK).await;
+            }
+            Ok::<_, std::io::Error>(block)
+        }
+    });
+    let res = t
+        .rb(reqwest::Method::PUT, "/content?path=%2Fworkspace%2Frevoked")
+        .header("content-length", (80 * 1024).to_string())
+        .body(reqwest::Body::wrap_stream(chunks))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 403);
+    assert!(!t.ws("revoked").exists());
+}
+
 /// Recursive delete never follows a symlink (a link to an outside directory is removed as a
 /// link), and refuses up front over `FILES_DELETE_MAX` with nothing deleted.
 #[tokio::test]

@@ -569,6 +569,36 @@ async fn open_terminal_closes_4403_when_access_is_lost() {
     assert_eq!(end, Some(4403));
 }
 
+/// An open terminal re-checks the dashboard session: revoking it mid-session closes the shell
+/// `4403`, while the holder keeps their membership.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn open_terminal_closes_4403_when_the_session_is_revoked() {
+    let r = term_rig().await;
+    let (url, _api) = served::serve(&r).await;
+    served::fake_runner_multi(&r).await;
+    let (agent, _, _) = sandbox_on(&r, "session-recheck", "running").await;
+    let (mut ws, leg) = open_term(&url, &r.cookie, agent).await;
+    assert_eq!(leg, Leg::Open);
+    sqlx::query("UPDATE sessions SET revoked_at = now()")
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    let end = tokio::time::timeout(std::time::Duration::from_secs(40), async {
+        loop {
+            match ws.next().await {
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(f))) => {
+                    return f.map(|f| u16::from(f.code));
+                }
+                Some(Ok(_)) => {}
+                _ => return None,
+            }
+        }
+    })
+    .await
+    .expect("the session re-check never closed the leg");
+    assert_eq!(end, Some(4403));
+}
+
 /// FIX-061 item 4: the runner's terminal keep-awake report needs the runner credential.
 #[tokio::test]
 async fn terminal_keep_awake_requires_the_runner_credential() {
