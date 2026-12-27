@@ -635,19 +635,6 @@ pub async fn runs_with_results<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// (C-1077) One run with its result.
-pub async fn run_with_result<'e, E: PgExecutor<'e>>(
-    exec: E,
-    run: Uuid,
-) -> Result<Option<RunResultRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{RUN_RESULT_SELECT} WHERE r.id = $1"
-    )))
-    .bind(run)
-    .fetch_optional(exec)
-    .await?)
-}
-
 /// (C-1077) The newest run of each of `schedules`, with its result (one query per page).
 pub async fn latest_runs<'e, E: PgExecutor<'e>>(
     exec: E,

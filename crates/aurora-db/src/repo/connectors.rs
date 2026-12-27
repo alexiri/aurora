@@ -396,22 +396,6 @@ pub async fn list_live_replicas<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-pub async fn count_live_replicas<'e, E: PgExecutor<'e>>(
-    exec: E,
-    connector_id: &str,
-    within_secs: f64,
-) -> Result<i64, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM connector_replicas
-         WHERE connector_id=$1 AND retired_at IS NULL
-           AND last_seen_at > now() - make_interval(secs => $2)",
-    )
-    .bind(connector_id)
-    .bind(within_secs)
-    .fetch_one(exec)
-    .await?)
-}
-
 /// Marks the replica retired. `false` when it was unknown or already retired.
 pub async fn retire_replica<'e, E: PgExecutor<'e>>(
     exec: E,

@@ -43,23 +43,6 @@ pub async fn list_keys<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// One of the person's keys (another person's id is `None`).
-pub async fn get_key<'e, E: PgExecutor<'e>>(
-    exec: E,
-    user: Uuid,
-    id: Uuid,
-) -> Result<Option<SshKeyRow>, DbError> {
-    Ok(sqlx::query_as(concat!(
-        "SELECT ",
-        cols!(),
-        " FROM ssh_keys WHERE user_id = $1 AND id = $2"
-    ))
-    .bind(user)
-    .bind(id)
-    .fetch_optional(exec)
-    .await?)
-}
-
 /// The person's key with this fingerprint, if registered.
 pub async fn find_key_by_fingerprint<'e, E: PgExecutor<'e>>(
     exec: E,

@@ -437,7 +437,7 @@ pub async fn open_task(
         return Ok(refuse(why));
     }
     // (FIX-253 security review, high) A `waiting` task occupies the pair's slot like an `open`
-    // one: a second task queues behind it (see `repo::open_exists`).
+    // one: a second task queues behind it.
     let slot = repo::slot_status(&mut *conn, r.from.id, r.to.id).await?;
     let queued = slot.is_some();
     // (FIX-110) A task queued behind the open one costs a conversation, a notice of up to

@@ -450,9 +450,11 @@ async fn repo_revoke_notifies_and_audit() {
         h.get("/t/whoami", &[("cookie", &cookie(&tok))]).await.0,
         401
     );
-    let n = aurora_db::repo::sessions::revoke_all_for_user_except(h.pool(), u, None)
+    let mut conn = h.pool().acquire().await.unwrap();
+    let n = aurora_db::repo::sessions::revoke_all_for_user_except_tx(&mut conn, u, None)
         .await
         .unwrap();
+    drop(conn);
     assert_eq!(n, 1);
     assert_eq!(
         h.get("/t/whoami", &[("cookie", &cookie(&tok2))]).await.0,

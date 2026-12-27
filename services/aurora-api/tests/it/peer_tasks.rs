@@ -1477,7 +1477,6 @@ impl Duo {
             state: "running".into(),
             boot_id: Some(w.boot),
             channel_replica_id: Some(w.replica),
-            harness_steer: false,
         };
         let r = aurora_protocol::runner::Report {
             report_id: Uuid::now_v7(),
@@ -1745,7 +1744,6 @@ async fn the_watch_firing_resumes_the_task_and_returns_it_to_open() {
         state: "running".into(),
         boot_id: Some(w.boot),
         channel_replica_id: Some(w.replica),
-        harness_steer: false,
     };
     let r = aurora_protocol::runner::Report {
         report_id: Uuid::now_v7(),

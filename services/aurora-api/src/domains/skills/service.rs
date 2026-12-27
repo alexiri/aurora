@@ -552,14 +552,6 @@ pub async fn get_agent_named(
     view(&mut c, r).await
 }
 
-pub async fn get_org_named(pool: &PgPool, org: Uuid, name: &str) -> Result<SkillView, ApiError> {
-    let mut c = pool.acquire().await.map_err(DbError::from)?;
-    let r = repo::get_org_named(&mut c, org, name)
-        .await?
-        .ok_or_else(not_found)?;
-    view(&mut c, r).await
-}
-
 /// One file of the skill, bytes as stored (C-1099): the path is validated as for a write, and the lookup is
 /// by (skill id, path), so another skill's file is never reachable.
 pub async fn file(pool: &PgPool, id: Uuid, path: &str) -> Result<repo::FileRow, ApiError> {

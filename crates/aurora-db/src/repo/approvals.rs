@@ -130,27 +130,6 @@ pub async fn batch_undecidable(
     .await?)
 }
 
-/// Pending approvals the user can *see the existence of* (`can_use`, conversation visible) but may
-/// **not** decide (phase 2, RFE-012: plain members). Used only to answer a refused
-/// `approve <code>` with the right ephemeral.
-pub async fn list_pending_undecidable_for(
-    pool: &PgPool,
-    user: Uuid,
-    limit: i64,
-) -> Result<Vec<ApprovalRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{SELECT} WHERE a.status = 'pending' \
-         AND {MEMBER_ONLY} \
-         AND NOT {} \
-         ORDER BY a.created_at ASC, a.id ASC LIMIT $2",
-        crate::authz::hidden_direct_conversation_sql("a.conversation_id", "$1", "a.workspace_id")
-    )))
-    .bind(user)
-    .bind(limit)
-    .fetch_all(pool)
-    .await?)
-}
-
 /// FIX-112: pending approvals the user may decide whose chat code (`sha256(id)[..5]`, the five
 /// bytes `code_prefix` decodes from) matches, found in SQL: the newest approval is as reachable as
 /// the oldest, whatever else is pending.
@@ -173,7 +152,9 @@ pub async fn list_pending_by_code(
     .await?)
 }
 
-/// [`list_pending_undecidable_for`] narrowed to one chat code (FIX-112).
+/// Pending approvals the user can *see the existence of* (`can_use`, conversation visible) but may
+/// **not** decide (phase 2, RFE-012: plain members), narrowed to one chat code (FIX-112). Used only
+/// to answer a refused `approve <code>` with the right ephemeral.
 pub async fn list_pending_undecidable_by_code(
     pool: &PgPool,
     user: Uuid,

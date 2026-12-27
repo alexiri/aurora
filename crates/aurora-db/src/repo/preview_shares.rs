@@ -515,12 +515,6 @@ pub async fn record_start_attempt(
     Ok(true)
 }
 
-/// Result of the runner-reported process outcome (docs/12 §Previews).
-pub struct StartOutcome<'a> {
-    pub exit_code: Option<i32>,
-    pub tail: &'a str,
-}
-
 /// Store the last start outcome of a share (dashboard churn columns).
 pub async fn record_start_outcome(
     conn: &mut PgConnection,
@@ -551,19 +545,6 @@ pub async fn touch_accessed(conn: &mut PgConnection, share: Uuid) -> Result<(), 
     .execute(conn)
     .await?;
     Ok(())
-}
-
-/// Count of the org's active shares (the `aurora_preview_shares` gauge, docs/05 §Background jobs).
-pub async fn count_active_in_org<'e, E: PgExecutor<'e>>(
-    exec: E,
-    org: Uuid,
-) -> Result<i64, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM preview_shares WHERE org_id = $1 AND state = 'active'",
-    )
-    .bind(org)
-    .fetch_one(exec)
-    .await?)
 }
 
 /// Stale churn of `sandboxes`: the wake demand and start-request stamps are due for

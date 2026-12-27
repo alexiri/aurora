@@ -113,19 +113,8 @@ pub async fn revoke_counted(pool: &PgPool, id: Uuid) -> Result<(bool, u64), DbEr
     Ok((r.rows_affected() > 0, push))
 }
 
-/// Revoke all of a user's sessions except `except`; returns the count.
-pub async fn revoke_all_for_user_except(
-    pool: &PgPool,
-    user_id: Uuid,
-    except: Option<Uuid>,
-) -> Result<u64, DbError> {
-    let mut tx = pool.begin().await?;
-    let n = revoke_all_for_user_except_tx(&mut tx, user_id, except).await?;
-    tx.commit().await?;
-    Ok(n)
-}
-
-/// [`revoke_all_for_user_except`] inside the caller's transaction.
+/// Revoke all of a user's sessions except `except`, inside the caller's transaction; returns the
+/// count.
 pub async fn revoke_all_for_user_except_tx(
     conn: &mut sqlx::PgConnection,
     user_id: Uuid,

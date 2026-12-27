@@ -491,23 +491,6 @@ pub async fn id_taken_elsewhere<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// A stored template of one source by its template id.
-pub async fn template_by_id<'e, E: PgExecutor<'e>>(
-    exec: E,
-    source_id: Uuid,
-    template_id: &str,
-) -> Result<Option<TemplateRow>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT id, template_id, source_id, dir, name, summary, head_version, head_state,
-            head_problems, offered, removed_upstream, created_at, updated_at
-         FROM agent_templates WHERE source_id = $1 AND template_id = $2",
-    )
-    .bind(source_id)
-    .bind(template_id)
-    .fetch_optional(exec)
-    .await?)
-}
-
 pub struct NewTemplate<'a> {
     pub id: Uuid,
     pub template_id: &'a str,
@@ -724,20 +707,6 @@ pub async fn finish_version(
     Ok(res.rows_affected())
 }
 
-/// The versions of a template, newest first (the admin list, C-1108).
-pub async fn versions_of<'e, E: PgExecutor<'e>>(
-    exec: E,
-    agent_template_id: Uuid,
-) -> Result<Vec<VersionRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {VSEL} FROM agent_template_versions
-         WHERE agent_template_id = $1 ORDER BY created_at DESC, id DESC"
-    )))
-    .bind(agent_template_id)
-    .fetch_all(exec)
-    .await?)
-}
-
 /// One version of one template (the review, approve and reject routes).
 pub async fn get_version<'e, E: PgExecutor<'e>>(
     exec: E,
@@ -750,19 +719,6 @@ pub async fn get_version<'e, E: PgExecutor<'e>>(
     )))
     .bind(agent_template_id)
     .bind(version)
-    .fetch_optional(exec)
-    .await?)
-}
-
-/// One version row by its id (the avatar route, the review of the check's writes).
-pub async fn version_by_id<'e, E: PgExecutor<'e>>(
-    exec: E,
-    id: Uuid,
-) -> Result<Option<VersionRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {VSEL} FROM agent_template_versions WHERE id = $1"
-    )))
-    .bind(id)
     .fetch_optional(exec)
     .await?)
 }

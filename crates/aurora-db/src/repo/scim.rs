@@ -51,20 +51,6 @@ pub async fn token_by_hash<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-pub async fn token_by_id<'e, E: PgExecutor<'e>>(
-    exec: E,
-    org: Uuid,
-    id: Uuid,
-) -> Result<Option<TokenRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {TOKEN_COLS} FROM scim_tokens WHERE org_id = $1 AND id = $2"
-    )))
-    .bind(org)
-    .bind(id)
-    .fetch_optional(exec)
-    .await?)
-}
-
 /// The org's tokens, newest first (management list; the hash column is projected away by the
 /// API layer).
 pub async fn tokens_of<'e, E: PgExecutor<'e>>(

@@ -82,19 +82,6 @@ pub async fn key_by_id(pool: &PgPool, id: Uuid) -> Result<Option<VapidKeyRow>, D
     .await?)
 }
 
-/// The key whose public point is `public_key`, active or retired (`push_key_stale` decision).
-pub async fn key_by_public(
-    pool: &PgPool,
-    public_key: &str,
-) -> Result<Option<VapidKeyRow>, DbError> {
-    Ok(sqlx::query_as(sqlf!(
-        "SELECT {KEY_COLS} FROM webpush_vapid_keys WHERE public_key = $1"
-    ))
-    .bind(public_key)
-    .fetch_optional(pool)
-    .await?)
-}
-
 /// Every key with the number of subscriptions that reference it (`push status`).
 pub async fn keys_with_counts(pool: &PgPool) -> Result<Vec<(VapidKeyRow, i64)>, DbError> {
     let rows: Vec<VapidKeyRow> = sqlx::query_as(sqlf!(

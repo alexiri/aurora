@@ -246,19 +246,6 @@ pub async fn org_over_budget(
     .await?)
 }
 
-/// The libraries over budget for an organization.
-pub async fn org_over_budget_libraries(
-    conn: &mut PgConnection,
-    org: Uuid,
-) -> Result<Vec<Uuid>, DbError> {
-    Ok(
-        sqlx::query_scalar("SELECT library_id FROM skill_library_org_state WHERE org_id = $1")
-            .bind(org)
-            .fetch_all(conn)
-            .await?,
-    )
-}
-
 /// Whether any organization is over budget for the library (an unchanged head is then compared
 /// again: space may be free).
 pub async fn has_org_state(conn: &mut PgConnection, library: Uuid) -> Result<bool, DbError> {
@@ -752,15 +739,6 @@ pub async fn insert_update(
     .await?)
 }
 
-pub async fn get_update(conn: &mut PgConnection, id: Uuid) -> Result<Option<UpdateRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {UPD_COLS} FROM skill_library_updates WHERE id = $1"
-    )))
-    .bind(id)
-    .fetch_optional(conn)
-    .await?)
-}
-
 pub async fn get_update_for_update(
     conn: &mut PgConnection,
     id: Uuid,
@@ -1059,19 +1037,6 @@ pub async fn finish_refresh(conn: &mut PgConnection, d: &RefreshDone<'_>) -> Res
     .await?
     .rows_affected()
         > 0)
-}
-
-/// Releases a lease without recording an outcome (shutdown).
-pub async fn release_lease(conn: &mut PgConnection, id: Uuid, owner: Uuid) -> Result<(), DbError> {
-    sqlx::query(
-        "UPDATE skill_libraries SET refresh_lease_until = NULL, lease_owner = NULL
-         WHERE id = $1 AND lease_owner = $2",
-    )
-    .bind(id)
-    .bind(owner)
-    .execute(conn)
-    .await?;
-    Ok(())
 }
 
 /// Daily retention: prune decided proposals older than 90 days and expire stale leases.

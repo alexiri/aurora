@@ -515,7 +515,6 @@ mod tests {
             failure_message: None,
             lease_until: None,
             start_failures: 0,
-            attempt_secs: None,
             waiting_for_runner: false,
         }
     }

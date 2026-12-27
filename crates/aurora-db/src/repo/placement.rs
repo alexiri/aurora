@@ -235,22 +235,6 @@ pub async fn setup_pending<'e, E: PgExecutor<'e>>(exec: E) -> Result<bool, DbErr
     )
 }
 
-/// Default agents of the personal workspaces of `org` (a person who still owns one: the owner
-/// id is cleared when the account is deleted), oldest first (C-922).
-pub async fn personal_default_agents<'e, E: PgExecutor<'e>>(
-    exec: E,
-    org: Uuid,
-) -> Result<Vec<Uuid>, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT a.id FROM workspaces w JOIN agents a ON a.workspace_id = w.id AND a.is_default
-         WHERE w.org_id = $1 AND w.personal_owner_user_id IS NOT NULL
-         ORDER BY w.created_at, w.id",
-    )
-    .bind(org)
-    .fetch_all(exec)
-    .await?)
-}
-
 /// How many personal workspaces of `org` have a default agent that lacks at least one of the
 /// starter credentials (C-922, `personal_workspaces_without_starter`).
 pub async fn count_personal_without_starter<'e, E: PgExecutor<'e>>(

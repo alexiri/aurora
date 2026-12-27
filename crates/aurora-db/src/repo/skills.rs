@@ -149,35 +149,6 @@ pub async fn get_agent_named(
     .await?)
 }
 
-pub async fn get_org_named(
-    conn: &mut PgConnection,
-    org: Uuid,
-    name: &str,
-) -> Result<Option<SkillRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLS} FROM skills WHERE org_id = $1 AND agent_id IS NULL
-         AND workspace_id IS NULL AND name = $2"
-    )))
-    .bind(org)
-    .bind(name)
-    .fetch_optional(conn)
-    .await?)
-}
-
-pub async fn get_workspace_named(
-    conn: &mut PgConnection,
-    workspace: Uuid,
-    name: &str,
-) -> Result<Option<SkillRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLS} FROM skills WHERE workspace_id = $1 AND name = $2"
-    )))
-    .bind(workspace)
-    .bind(name)
-    .fetch_optional(conn)
-    .await?)
-}
-
 pub async fn list_workspace(
     conn: &mut PgConnection,
     workspace: Uuid,
@@ -407,16 +378,6 @@ pub async fn count_agent_own(conn: &mut PgConnection, agent: Uuid) -> Result<i64
         .bind(agent)
         .fetch_one(conn)
         .await?,
-    )
-}
-
-/// Files of one skill (FIX-110 cap).
-pub async fn count_files(conn: &mut PgConnection, skill: Uuid) -> Result<i64, DbError> {
-    Ok(
-        sqlx::query_scalar("SELECT count(*) FROM skill_files WHERE skill_id = $1")
-            .bind(skill)
-            .fetch_one(conn)
-            .await?,
     )
 }
 

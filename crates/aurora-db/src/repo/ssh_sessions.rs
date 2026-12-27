@@ -403,15 +403,6 @@ pub async fn list_open_for_agent<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// Number of open, lease-current sessions across the instance (Admin › Overview, C-795).
-pub async fn count_open<'e, E: PgExecutor<'e>>(exec: E) -> Result<i64, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM ssh_sessions WHERE state = 'open' AND lease_until > now()",
-    )
-    .fetch_one(exec)
-    .await?)
-}
-
 /// Retention: closed rows older than `retention_secs`, grants and replicas older than 24 h.
 pub async fn prune<'e, E: PgExecutor<'e> + Copy>(
     exec: E,

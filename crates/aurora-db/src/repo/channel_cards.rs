@@ -66,21 +66,6 @@ pub async fn get<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<Option<Card
     .await?)
 }
 
-pub async fn for_subject<'e, E: PgExecutor<'e>>(
-    exec: E,
-    kind: &str,
-    subject: Uuid,
-) -> Result<Vec<CardRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLS} FROM channel_cards WHERE subject_kind=$1 AND subject_id=$2
-          ORDER BY created_at, id"
-    )))
-    .bind(kind)
-    .bind(subject)
-    .fetch_all(exec)
-    .await?)
-}
-
 /// Cards that are not settled or failed yet, oldest first.
 pub async fn unsettled<'e, E: PgExecutor<'e>>(
     exec: E,

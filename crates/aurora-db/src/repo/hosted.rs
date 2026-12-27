@@ -20,7 +20,6 @@ pub struct SandboxFacts {
     pub state: String,
     pub boot_id: Option<Uuid>,
     pub channel_replica_id: Option<Uuid>,
-    pub harness_steer: bool,
 }
 
 pub async fn sandbox_facts(
@@ -28,8 +27,7 @@ pub async fn sandbox_facts(
     sandbox: Uuid,
 ) -> Result<Option<SandboxFacts>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT id AS sandbox_id, agent_id, runner_id, state, boot_id, channel_replica_id,
-            coalesce(resource_profile->'harness'->'capabilities' ? 'steer', false) AS harness_steer
+        "SELECT id AS sandbox_id, agent_id, runner_id, state, boot_id, channel_replica_id
          FROM sandboxes WHERE id = $1",
     )
     .bind(sandbox)
@@ -127,7 +125,6 @@ pub struct OverdueTurn {
     pub failure_message: Option<String>,
     pub lease_until: Option<chrono::DateTime<chrono::Utc>>,
     pub start_failures: i32,
-    pub attempt_secs: Option<f64>,
     /// (D-524) No connected runner may start the sandbox and reach its home.
     pub waiting_for_runner: bool,
 }
@@ -156,7 +153,6 @@ pub async fn overdue_turns(
             coalesce(s.home_applied_generation >= {DESIRED}, false) AS home_synced,
             s.start_phase, s.start_detail, s.failure_code, s.failure_message,
             s.lifecycle_lease_until AS lease_until, coalesce(s.start_failures, 0) AS start_failures,
-            extract(epoch from now() - s.start_attempt_at)::float8 AS attempt_secs,
             coalesce({waits}, false) AS waiting_for_runner
          FROM turns t JOIN agents a ON a.id = t.agent_id JOIN workspaces w ON w.id = a.workspace_id
            LEFT JOIN sandboxes s ON s.agent_id = t.agent_id
@@ -780,7 +776,6 @@ pub enum Stale {
 pub struct StaleTurn {
     pub turn_id: Uuid,
     pub conversation_id: Uuid,
-    pub revived: bool,
     /// The agent's sandbox is not running the boot the turn was dispatched to.
     pub sandbox_dead: bool,
     pub sandbox_id: Option<Uuid>,
@@ -821,7 +816,7 @@ pub async fn stale_turns(
         }
     };
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT t.id AS turn_id, t.conversation_id, t.revived_at IS NOT NULL AS revived,
+        "SELECT t.id AS turn_id, t.conversation_id,
             NOT (s.state = 'running' AND s.boot_id IS NOT DISTINCT FROM t.boot_id) AS sandbox_dead,
             s.id AS sandbox_id, s.boot_id,
             coalesce(s.channel_replica_id = $2 AND s.state = 'running', false) AS channel_here

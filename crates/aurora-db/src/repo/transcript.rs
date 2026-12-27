@@ -119,14 +119,6 @@ pub async fn tool_events_of_turn<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// Emit an ephemeral delta on `aurora_delta` (`t` is the turn id; `m` the optional message id).
-pub async fn notify_delta<'e, E: PgExecutor<'e>>(
-    exec: E,
-    payload: &serde_json::Value,
-) -> Result<(), BusError> {
-    bus::notify(exec, Channel::Delta, payload).await
-}
-
 /// One event as a quote target (C-725): the event, its turn's speaker kind (for `turn.queued`),
 /// and whether it was redacted.
 #[derive(Debug, Clone, sqlx::FromRow)]

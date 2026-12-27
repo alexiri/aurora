@@ -974,8 +974,6 @@ pub struct StatusUpdate<'a> {
 pub const PHASE_WAITING_CAPACITY: &str = "waiting_capacity";
 /// (FIX-025) Phase after the runner reported the container running: the supervisor must connect.
 pub const PHASE_WAITING_SUPERVISOR: &str = "waiting_supervisor";
-/// (FIX-025) Phase before any runner progress: the start item is claimed, not yet acknowledged.
-pub const PHASE_CLAIMED: &str = "claimed";
 
 /// Phase vocabulary accepted from a runner; anything else is stored as `starting`.
 const RUNNER_PHASES: [&str; 8] = [
@@ -2064,17 +2062,6 @@ pub async fn existing_ids(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<U
 pub async fn occupied(conn: &mut PgConnection, runner: Uuid) -> Result<i64, DbError> {
     Ok(sqlx::query_scalar(
         "SELECT count(*) FROM sandboxes WHERE runner_id=$1 AND state IN ('starting','running','stopping')",
-    )
-    .bind(runner)
-    .fetch_one(conn)
-    .await?)
-}
-
-/// Recompute-once wait helper: does any sandbox of the runner have a stop/start in flight?
-/// (kept for diagnostics and tests)
-pub async fn lifecycle_in_flight(conn: &mut PgConnection, runner: Uuid) -> Result<i64, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM sandboxes WHERE runner_id=$1 AND state IN ('starting','stopping')",
     )
     .bind(runner)
     .fetch_one(conn)

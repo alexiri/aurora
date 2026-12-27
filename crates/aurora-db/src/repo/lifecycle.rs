@@ -276,16 +276,6 @@ pub async fn complete_purge(
         > 0)
 }
 
-/// Number of purges of an agent still pending (Computer tab, tests).
-pub async fn pending_count(conn: &mut PgConnection, agent: Uuid) -> Result<i64, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM session_purges WHERE agent_id = $1 AND done_at IS NULL",
-    )
-    .bind(agent)
-    .fetch_one(conn)
-    .await?)
-}
-
 // ------------------------------------------------------------------ redaction
 
 #[derive(Debug, Clone, sqlx::FromRow)]
