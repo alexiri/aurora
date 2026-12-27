@@ -13,8 +13,8 @@ endpoint is reachable only through a proxy, set config.gateway.egress_proxy inst
 
 UPGRADE NOTE: the Mattermost, GitLab and Jira connectors no longer follow HTTPS_PROXY, HTTP_PROXY or ALL_PROXY, and
 refuse more non-public address ranges, unless private networks are allowed for them
-(AURORA_MM_ALLOW_PRIVATE_NETWORKS, AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS, AURORA_JIRA_ALLOW_PRIVATE_NETWORKS)
-(docs/15, Upgrades).
+(AURORA_MM_ALLOW_PRIVATE_NETWORKS, AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS, AURORA_JIRA_ALLOW_PRIVATE_NETWORKS).
+Allowing them turns the whole address check off for that connector (docs/15, Upgrades).
 {{ end }}
 
 {{- if and .Values.networkPolicy.enabled (.Values.networkPolicy.selfHostedPrivateEgress | default dict).enabled }}

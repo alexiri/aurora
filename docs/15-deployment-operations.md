@@ -729,8 +729,11 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
   **If a connector reaches its server only through one of those variables, or the
   server is on one of those ranges, set `AURORA_MM_ALLOW_PRIVATE_NETWORKS=true`,
   `AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS=true` or
-  `AURORA_JIRA_ALLOW_PRIVATE_NETWORKS=true` for it before upgrading.** The
-  chart's notes repeat this on `helm upgrade`.
+  `AURORA_JIRA_ALLOW_PRIVATE_NETWORKS=true` for it before upgrading**
+  (`connectorHost.extraEnv`). That turns the whole address check off for this
+  connector: whoever may set its server address can then point it at any address
+  it can reach, inside the cluster too. Where only a proxy is in the way, give the
+  connector direct egress instead. The chart's notes repeat this on `helm upgrade`.
 - (FIX-234, C-1163) **Run the access report before upgrading to a release with
   C-1160.** `aurora-api access-report` (JSON, or `--text`) lists, per
   organization, the workspaces with no active own-right owner, the schedules
