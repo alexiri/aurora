@@ -10,57 +10,6 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-struct Metered<T> {
-    inner: T,
-    count: Arc<AtomicU64>,
-    last: Arc<AtomicU64>,
-    start: Instant,
-}
-
-impl<T> Metered<T> {
-    fn touch(&self) {
-        let ms = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        self.last.store(ms, Ordering::Relaxed);
-    }
-}
-
-impl<T: AsyncRead + Unpin> AsyncRead for Metered<T> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        let before = buf.filled().len();
-        let r = Pin::new(&mut self.inner).poll_read(cx, buf);
-        if let Poll::Ready(Ok(())) = &r {
-            self.count
-                .fetch_add((buf.filled().len() - before) as u64, Ordering::Relaxed);
-            self.touch();
-        }
-        r
-    }
-}
-
-impl<T: AsyncWrite + Unpin> AsyncWrite for Metered<T> {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        let r = Pin::new(&mut self.inner).poll_write(cx, buf);
-        if let Poll::Ready(Ok(_)) = &r {
-            self.touch();
-        }
-        r
-    }
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
-    }
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(cx)
-    }
-}
-
 /// Copies both ways until EOF, error, idle timeout or shutdown. Returns
 /// `(client->upstream, upstream->client)` byte counts.
 pub async fn bridge<A, B>(
@@ -73,33 +22,21 @@ where
     A: AsyncRead + AsyncWrite + Unpin,
     B: AsyncRead + AsyncWrite + Unpin,
 {
-    let up = Arc::new(AtomicU64::new(0));
-    let down = Arc::new(AtomicU64::new(0));
-    let last = Arc::new(AtomicU64::new(0));
-    let start = Instant::now();
-    let mut a = Metered {
+    let act = Activity::new();
+    let mut a = Active {
         inner: client,
-        count: up.clone(),
-        last: last.clone(),
-        start,
+        act: act.clone(),
+        read: 0,
     };
-    let mut b = Metered {
+    let mut b = Active {
         inner: upstream,
-        count: down.clone(),
-        last: last.clone(),
-        start,
+        act: act.clone(),
+        read: 0,
     };
     let idle_watch = async {
         match idle {
-            None => std::future::pending::<()>().await,
-            Some(d) => loop {
-                let now = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-                let since = Duration::from_millis(now.saturating_sub(last.load(Ordering::Relaxed)));
-                if since >= d {
-                    break;
-                }
-                tokio::time::sleep(d - since).await;
-            },
+            None => std::future::pending().await,
+            Some(d) => act.expired(d).await,
         }
     };
     tokio::select! {
@@ -107,7 +44,7 @@ where
         () = idle_watch => {}
         () = stopped(&mut stop) => {}
     }
-    (up.load(Ordering::Relaxed), down.load(Ordering::Relaxed))
+    (a.read, b.read)
 }
 
 /// (FIX-106, `06` §Tunnel limits) Inbound bounds of a `CONNECT` tunnel.
@@ -256,6 +193,8 @@ impl Drop for InFlight {
 pub(super) struct Active<T> {
     pub(super) inner: T,
     pub(super) act: Arc<Activity>,
+    /// Bytes read from `inner`.
+    pub(super) read: u64,
 }
 
 impl<T: AsyncRead + Unpin> AsyncRead for Active<T> {
@@ -264,8 +203,10 @@ impl<T: AsyncRead + Unpin> AsyncRead for Active<T> {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
         let r = Pin::new(&mut self.inner).poll_read(cx, buf);
         if let Poll::Ready(Ok(())) = &r {
+            self.read += (buf.filled().len() - before) as u64;
             self.act.touch();
         }
         r
@@ -295,4 +236,26 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Active<T> {
 /// Resolves when shutdown has been signalled.
 pub(super) async fn stopped(rx: &mut watch::Receiver<bool>) {
     let _ = rx.wait_for(|s| *s).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn bridge_counts_the_bytes_of_each_direction() {
+        let (mut client, near) = tokio::io::duplex(64);
+        let (mut server, far) = tokio::io::duplex(64);
+        let (_stop, stopped) = watch::channel(false);
+        let pipe = tokio::spawn(bridge(near, far, None, stopped));
+        let mut buf = [0u8; 7];
+        client.write_all(b"hello").await.unwrap();
+        server.read_exact(&mut buf[..5]).await.unwrap();
+        server.write_all(b"goodbye").await.unwrap();
+        client.read_exact(&mut buf).await.unwrap();
+        drop((client, server));
+        assert_eq!(pipe.await.unwrap(), (5, 7));
+    }
 }

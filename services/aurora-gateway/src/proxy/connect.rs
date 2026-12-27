@@ -214,6 +214,7 @@ impl Proxy {
             TokioIo::new(Active {
                 inner: io,
                 act: act.clone(),
+                read: 0,
             }),
             svc,
         );
