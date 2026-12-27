@@ -193,3 +193,23 @@ impl IntoResponse for ScimError {
 }
 
 pub type ScimResult<T> = Result<T, ScimError>;
+
+pub(super) fn db(e: aurora_db::DbError) -> ScimError {
+    tracing::error!(error = %e, "scim: database error");
+    ScimError::internal()
+}
+
+/// A query error (not yet a `DbError`) → `ScimError`.
+pub(super) fn sq(e: sqlx::Error) -> ScimError {
+    tracing::error!(error = %e, "scim: database error");
+    ScimError::internal()
+}
+
+/// A unique violation is 409 `uniqueness` with `detail`; anything else is a database error.
+pub(super) fn uniqueness(e: aurora_db::DbError, detail: &str) -> ScimError {
+    if matches!(e, aurora_db::DbError::UniqueViolation { .. }) {
+        ScimError::uniqueness(detail)
+    } else {
+        db(e)
+    }
+}

@@ -10,7 +10,7 @@
 
 use super::deprovision;
 use super::dto::{Active, Email, ListResponse, Name, PatchOp, UserInput, UserResource};
-use super::error::{ScimError, ScimResult};
+use super::error::{self, ScimError, ScimResult, db, sq};
 use super::pending;
 use super::service::{
     self, Filter, USER_REFUSED_ATTRS, clean_external_id, clean_name, email_domain_allowed,
@@ -26,25 +26,11 @@ use axum::http::header;
 use serde_json::json;
 use uuid::Uuid;
 
-fn db(e: aurora_db::DbError) -> ScimError {
-    tracing::error!(error = %e, "scim: database error");
-    ScimError::internal()
-}
-
-/// A repo error (already `DbError`) → `ScimError`.
-fn sq(e: sqlx::Error) -> ScimError {
-    tracing::error!(error = %e, "scim: database error");
-    ScimError::internal()
-}
-
 fn uniqueness(e: aurora_db::DbError) -> ScimError {
-    if matches!(e, aurora_db::DbError::UniqueViolation { .. }) {
-        ScimError::uniqueness(
-            "A resource with the same userName or externalId already exists in this organization.",
-        )
-    } else {
-        db(e)
-    }
+    error::uniqueness(
+        e,
+        "A resource with the same userName or externalId already exists in this organization.",
+    )
 }
 
 /// Has this account signed in — an identity or a verified e-mail (the definition of
@@ -467,13 +453,7 @@ pub async fn create_user(
                 )
                 .await
                 .map_err(scim_of_api)?;
-                flush = deprovision::abort_turns(&mut tx, org.org_id, user_id)
-                    .await
-                    .map_err(scim_of_api)?;
-                deprovision::revoke_org_keys(&mut tx, org.org_id, user_id)
-                    .await
-                    .map_err(scim_of_api)?;
-                deprovision::end_user_tokens(
+                flush = deprovision::cut_access(
                     &mut tx,
                     org.org_id,
                     user_id,
@@ -481,9 +461,6 @@ pub async fn create_user(
                 )
                 .await
                 .map_err(scim_of_api)?;
-                deprovision::revoke_sessions_if_last(&mut tx, user_id)
-                    .await
-                    .map_err(scim_of_api)?;
             }
             // (FIX-080) A pending invitation of an adopted, inactive person is cancelled
             // like on the update and move paths (also when the suspension stays human-owned:
@@ -1238,16 +1215,7 @@ async fn apply_update(
             )
             .await
             .map_err(scim_of_api)?;
-            flush = deprovision::abort_turns(&mut tx, org.org_id, row.user_id)
-                .await
-                .map_err(scim_of_api)?;
-            deprovision::revoke_org_keys(&mut tx, org.org_id, row.user_id)
-                .await
-                .map_err(scim_of_api)?;
-            deprovision::end_user_tokens(&mut tx, org.org_id, row.user_id, &actor)
-                .await
-                .map_err(scim_of_api)?;
-            deprovision::revoke_sessions_if_last(&mut tx, row.user_id)
+            flush = deprovision::cut_access(&mut tx, org.org_id, row.user_id, &actor)
                 .await
                 .map_err(scim_of_api)?;
             deprovision::cancel_invitations(&mut tx, org.org_id, &row.user_name, row.user_id)
@@ -1429,16 +1397,7 @@ async fn move_link(
                 deprovision::suspend_membership(&mut *tx, org, to, actor)
                     .await
                     .map_err(scim_of_api)?;
-                flush = deprovision::abort_turns(&mut *tx, org, to)
-                    .await
-                    .map_err(scim_of_api)?;
-                deprovision::revoke_org_keys(&mut *tx, org, to)
-                    .await
-                    .map_err(scim_of_api)?;
-                deprovision::end_user_tokens(&mut *tx, org, to, actor)
-                    .await
-                    .map_err(scim_of_api)?;
-                deprovision::revoke_sessions_if_last(&mut *tx, to)
+                flush = deprovision::cut_access(&mut *tx, org, to, actor)
                     .await
                     .map_err(scim_of_api)?;
                 deprovision::cancel_invitations(&mut *tx, org, &link.user_name, to)
@@ -1576,16 +1535,7 @@ pub async fn delete_user(
         )
         .await
         .map_err(scim_of_api)?;
-        flush = deprovision::abort_turns(&mut tx, org.org_id, row.user_id)
-            .await
-            .map_err(scim_of_api)?;
-        deprovision::revoke_org_keys(&mut tx, org.org_id, row.user_id)
-            .await
-            .map_err(scim_of_api)?;
-        deprovision::end_user_tokens(&mut tx, org.org_id, row.user_id, &actor)
-            .await
-            .map_err(scim_of_api)?;
-        deprovision::revoke_sessions_if_last(&mut tx, row.user_id)
+        flush = deprovision::cut_access(&mut tx, org.org_id, row.user_id, &actor)
             .await
             .map_err(scim_of_api)?;
         deprovision::cancel_invitations(&mut tx, org.org_id, &row.user_name, row.user_id)

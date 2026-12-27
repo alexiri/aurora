@@ -248,6 +248,21 @@ pub async fn cancel_invitations(
     .map_err(aurora_db::DbError::from)?)
 }
 
+/// Ends what a suspended or removed membership still holds. Returns the turns to flush after
+/// commit. [`abort_turns`] comes first: it locks the computer rows, then the conversations.
+pub async fn cut_access(
+    conn: &mut PgConnection,
+    org: Uuid,
+    user: Uuid,
+    actor: &AuditActor,
+) -> Result<Vec<(Uuid, Uuid)>, ApiError> {
+    let flush = abort_turns(conn, org, user).await?;
+    revoke_org_keys(conn, org, user).await?;
+    end_user_tokens(conn, org, user, actor).await?;
+    revoke_sessions_if_last(conn, user).await?;
+    Ok(flush)
+}
+
 /// The speaker turns of `user` in `org`: queued ones `aborted`, live ones `turn.abort` then
 /// `aborted` with `error_code = user_deprovisioned` (docs/10 line 226). Returns the
 /// `(conversation, turn)` pairs whose buffered deltas must be flushed after commit.
@@ -363,22 +378,4 @@ async fn notify(conn: &mut PgConnection, org: Uuid, user: Uuid) -> Result<(), Ap
         .await
         .map_err(ApiError::from)?;
     Ok(())
-}
-
-/// BYO agents the person created in the org (the audit metadata and the offboarding list).
-pub async fn byo_agents_created(
-    conn: &mut PgConnection,
-    org: Uuid,
-    user: Uuid,
-) -> Result<Vec<(Uuid, String)>, ApiError> {
-    Ok(sqlx::query_as(
-        "SELECT a.id, a.name FROM agents a
-         JOIN workspaces w ON w.id = a.workspace_id
-         WHERE w.org_id = $1 AND a.created_by = $2 ORDER BY a.created_at LIMIT 50",
-    )
-    .bind(org)
-    .bind(user)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(aurora_db::DbError::from)?)
 }

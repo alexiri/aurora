@@ -5,7 +5,7 @@
 
 use super::auth::ScimToken;
 use super::dto;
-use super::error::{ScimError, ScimResult};
+use super::error::{self, ScimError, ScimResult, db, sq};
 use super::service::{self, VIA};
 use crate::app::AppState;
 use crate::audit::{AuditEvent, Outcome};
@@ -15,25 +15,11 @@ use aurora_db::repo::scim as repo;
 use serde_json::json;
 use uuid::Uuid;
 
-fn db(e: aurora_db::DbError) -> ScimError {
-    tracing::error!(error = %e, "scim: database error");
-    ScimError::internal()
-}
-
-/// A repo error (already `DbError`) → `ScimError`.
-fn sq(e: sqlx::Error) -> ScimError {
-    tracing::error!(error = %e, "scim: database error");
-    ScimError::internal()
-}
-
 fn uniqueness(e: aurora_db::DbError) -> ScimError {
-    if matches!(e, aurora_db::DbError::UniqueViolation { .. }) {
-        ScimError::uniqueness(
-            "A resource with the same displayName or externalId already exists in this organization.",
-        )
-    } else {
-        db(e)
-    }
+    error::uniqueness(
+        e,
+        "A resource with the same displayName or externalId already exists in this organization.",
+    )
 }
 
 /// The SCIM group of this org, or 404 (a manual or IdP-linked group is invisible here).
