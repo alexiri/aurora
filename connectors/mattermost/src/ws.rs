@@ -50,7 +50,7 @@ fn tls_config() -> Result<Arc<rustls::ClientConfig>, WsError> {
         let _ = roots.add(cert);
     }
     // `tls.extra_ca_bundle` (docs/15): trusted by the socket as well as by the REST client.
-    for der in crate::tls::extra_root_ders() {
+    for der in aurora_connector_sdk::net::extra_root_ders() {
         let _ = roots.add(rustls::pki_types::CertificateDer::from(der.clone()));
     }
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());

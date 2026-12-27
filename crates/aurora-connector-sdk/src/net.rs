@@ -150,6 +150,20 @@ pub fn server_label(server: &str) -> String {
         .to_owned()
 }
 
+/// Holds `builder` to `policy` for `url`: unless private networks are allowed, a host written
+/// as a non-public address is refused and names resolve to public addresses only.
+pub fn guard(
+    builder: reqwest::ClientBuilder,
+    url: &reqwest::Url,
+    policy: &NetPolicy,
+) -> Result<reqwest::ClientBuilder, String> {
+    if policy.allow_private {
+        return Ok(builder);
+    }
+    check_host(url)?;
+    Ok(builder.dns_resolver(Arc::new(PublicOnly)))
+}
+
 /// The HTTP client of one tenant-supplied server and its normalized address: no redirects, the
 /// extra trusted CAs, and under `policy` only public addresses.
 pub fn guarded_client(
@@ -165,11 +179,9 @@ pub fn guarded_client(
     for cert in extra_roots() {
         builder = builder.add_root_certificate(cert);
     }
-    if !policy.allow_private {
-        check_host(&url)?;
-        builder = builder.dns_resolver(Arc::new(PublicOnly));
-    }
-    let http = builder.build().map_err(|e| e.to_string())?;
+    let http = guard(builder, &url, policy)?
+        .build()
+        .map_err(|e| e.to_string())?;
     Ok((http, base))
 }
 
@@ -249,8 +261,8 @@ pub fn parse_pem_bundle(pem: &str) -> Vec<Vec<u8>> {
 /// The PEM bundle named by `AURORA_TLS_EXTRA_CA_BUNDLE` (the deployment mounts the same file the
 /// other workloads read as `tls.extra_ca_bundle`), read once. An unreadable or empty bundle is
 /// logged and ignored: a connector that cannot reach a private-CA server says so with its own TLS
-/// error instead of refusing to start.
-fn bundle() -> &'static [Vec<u8>] {
+/// error instead of refusing to start. DER, for a TLS client that is not `reqwest`.
+pub fn extra_root_ders() -> &'static [Vec<u8>] {
     static DER: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
     DER.get_or_init(|| {
         let Ok(path) = std::env::var("AURORA_TLS_EXTRA_CA_BUNDLE") else {
@@ -277,7 +289,7 @@ fn bundle() -> &'static [Vec<u8>] {
 
 /// The extra roots for the `reqwest` client.
 pub fn extra_roots() -> Vec<reqwest::Certificate> {
-    bundle()
+    extra_root_ders()
         .iter()
         .filter_map(|d| reqwest::Certificate::from_der(d).ok())
         .collect()

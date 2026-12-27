@@ -36,7 +36,7 @@ fn placeholder_settings() -> Settings {
         token_check: Duration::from_secs(DEFAULT_TOKEN_CHECK_SECS),
         capabilities: None,
         test_control: false,
-        net: crate::api::NetPolicy::from_env(),
+        net: crate::api::NetPolicy::from_env_var("AURORA_MM_ALLOW_PRIVATE_NETWORKS"),
     }
 }
 
@@ -88,7 +88,7 @@ pub fn settings_from_assignment(
         )?),
         capabilities: None,
         test_control: false,
-        net: crate::api::NetPolicy::from_env(),
+        net: crate::api::NetPolicy::from_env_var("AURORA_MM_ALLOW_PRIVATE_NETWORKS"),
     })
 }
 

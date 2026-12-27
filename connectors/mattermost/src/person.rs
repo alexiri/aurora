@@ -9,10 +9,11 @@
 //! in no log line, error text or metric label: a `401` answers `credential_dead` with no detail
 //! (`api::map_status` never echoes a body).
 
+use aurora_connector_sdk::net;
 use aurora_protocol::connector::{ErrorCode, OpError};
 use serde_json::Value;
 
-use crate::api::{R, check, map_transport};
+use crate::api::{R, check};
 
 /// A Mattermost server as seen with a person's token (see the module docs).
 #[derive(Clone)]
@@ -34,7 +35,7 @@ impl PersonClient {
             .bearer_auth(token)
             .send()
             .await
-            .map_err(|e| map_transport(&e))?;
+            .map_err(|e| net::map_transport("mattermost", &e))?;
         check(resp).await?.json::<Value>().await.map_err(|_| {
             OpError::new(
                 ErrorCode::Unavailable,
@@ -52,7 +53,7 @@ impl PersonClient {
             .json(body)
             .send()
             .await
-            .map_err(|e| map_transport(&e))?;
+            .map_err(|e| net::map_transport("mattermost", &e))?;
         check(resp).await?.json::<Value>().await.map_err(|_| {
             OpError::new(
                 ErrorCode::Unavailable,

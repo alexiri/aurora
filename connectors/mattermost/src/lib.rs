@@ -16,7 +16,6 @@ pub mod person;
 pub mod presence;
 pub mod render;
 pub mod stats;
-pub mod tls;
 pub mod typing;
 pub mod ws;
 

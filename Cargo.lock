@@ -594,7 +594,6 @@ dependencies = [
  "futures",
  "hmac 0.13.0",
  "http-body-util",
- "percent-encoding",
  "proptest",
  "pulldown-cmark",
  "regex",
