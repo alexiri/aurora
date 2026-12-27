@@ -11,8 +11,8 @@ use aurora_db::bus::{Channel, Listener};
 use aurora_db::repo::sandbox_starts::FinishedStart;
 use aurora_db::repo::{credentials, home_retention, runners::RunnerRow, sandboxes};
 use aurora_protocol::runner::{
-    Capacity, HomeDelete, RunnerCapabilities, SandboxStart, SandboxStop, StopReason, WorkItem,
-    WorkItemBody, WorkResponse,
+    Capacity, HomeDelete, RunnerCapabilities, SandboxSpec, SandboxStart, SandboxStop, StopReason,
+    WorkItem, WorkItemBody, WorkResponse,
 };
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -280,7 +280,7 @@ async fn compute(
     crate::domains::hosted::watches::expire(&mut tx).await?;
     // Arm 10 (evals, P4-EVAL-2): eval schedule fires, then the eval run engine.
     crate::domains::evals::schedules::arm(s, &mut tx).await?;
-    let judge_jobs = crate::domains::evals::engine::arm(s, &mut tx).await?;
+    let judge_jobs = crate::domains::evals::engine::arm(&mut tx).await?;
     tx.commit().await.map_err(DbError::from)?;
     for start in superseded {
         super::start_metrics::record(Some(start));
@@ -379,15 +379,15 @@ async fn mint_start(
         ("aurora.sandbox".to_owned(), c.sandbox_id.to_string()),
         ("aurora.boot".to_owned(), boot_id.to_string()),
     ]);
-    let spec = boot::spec(
+    let spec = SandboxSpec {
         image,
-        app_boot.env,
-        secret,
+        env: app_boot.env,
+        boot_secret: secret,
         home_ref,
         home_gib,
         resources,
         labels,
-    );
+    };
     // (FIX-146, D-232 (7)) A start triggered by a queued turn carries that turn's trace context.
     let trace_context = aurora_db::repo::turns::queued_trace_context(&mut *tx, c.agent_id).await?;
     Ok((

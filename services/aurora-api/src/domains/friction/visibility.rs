@@ -17,9 +17,11 @@ use aurora_db::DbError;
 use aurora_db::repo::friction::{self as repo, IssueFilter, IssueRow, IssueSort};
 use aurora_db::repo::friction_triage::{self as triage_repo, ExportReport};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::Deserialize;
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use std::collections::{BTreeMap, HashMap};
+use utoipa::IntoParams;
 use uuid::Uuid;
 
 use crate::http::pagination::{Cursor, Pagination};
@@ -59,18 +61,29 @@ const TARGETS_SHOWN: usize = 5;
 const VERSIONS_SHOWN: usize = 5;
 const DAYS: usize = 30;
 
-/// The list query as it arrives (C-1197).
-#[derive(Debug, Default)]
-pub struct ListQuery {
+/// The list's query (C-1197). An unknown value is 400.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ToolProblemListParams {
+    /// `unresolved` (default), `resolved`, `ignored` or `all`.
     pub tab: Option<String>,
+    /// Text in titles and targets, at most 100 characters (never report text).
     pub q: Option<String>,
+    /// A target kind.
     pub kind: Option<String>,
+    /// An app id.
     pub app: Option<String>,
+    /// A package id.
     pub package: Option<String>,
+    /// `new`, `regressed` or `back_from_ignore`.
     pub badge: Option<String>,
+    /// `true`: only issues with a published known issue.
     pub known_issue: Option<String>,
+    /// `true`: also issues without a report for 60 days.
     pub include_quiet: Option<String>,
+    /// `agents` (default), `reports`, `last_seen`, `first_seen` or `trend`; descending.
     pub sort: Option<String>,
+    /// 1..=100 (default 25).
     pub limit: Option<u32>,
     pub cursor: Option<String>,
 }
@@ -264,7 +277,7 @@ pub async fn unresolved_issues(
 pub async fn list(
     pool: &PgPool,
     viewer: Viewer,
-    q: ListQuery,
+    q: ToolProblemListParams,
 ) -> Result<ToolProblemList, ApiError> {
     let tab = one_of(
         "/tab",

@@ -152,17 +152,27 @@ pub async fn view(
     c: &Caller,
     row: TurnRow,
 ) -> Result<Followup, ApiError> {
+    let facts = agent_facts(state, conn, row.agent_id).await?;
+    view_with(conn, c, row, &facts).await
+}
+
+/// [`view`] with agent facts the caller has already read.
+async fn view_with(
+    conn: &mut PgConnection,
+    c: &Caller,
+    row: TurnRow,
+    facts: &AgentFacts,
+) -> Result<Followup, ApiError> {
     let parent = match row.parent_turn_id {
         Some(p) => turns::get(&mut *conn, p).await?,
         None => None,
     };
-    let a = agent_facts(state, conn, row.agent_id).await?;
     let promoted = if row.status == "promoted" {
         turns::promoted_turn_id(&mut *conn, row.conversation_id, row.id).await?
     } else {
         None
     };
-    let ctl = controls(&row, parent.as_ref(), &a, c.user_id);
+    let ctl = controls(&row, parent.as_ref(), facts, c.user_id);
     let mut f = Followup::new(row, ctl);
     f.promoted_turn_id = promoted;
     Ok(f)
@@ -191,8 +201,12 @@ pub async fn list(
     let mut conn = state.pool.acquire().await.map_err(DbError::from)?;
     let rows = turns::waiting_of_conversation(&mut *conn, conv.id, LIST_MAX).await?;
     let mut items = Vec::with_capacity(rows.len());
-    for r in rows {
-        items.push(view(state, &mut conn, c, r).await?);
+    if !rows.is_empty() {
+        // One conversation, so one agent: its facts are read once for the whole list.
+        let facts = agent_facts(state, &mut conn, conv.agent_id).await?;
+        for r in rows {
+            items.push(view_with(&mut conn, c, r, &facts).await?);
+        }
     }
     Ok(FollowupList { items })
 }

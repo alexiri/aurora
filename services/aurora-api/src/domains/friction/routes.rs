@@ -3,7 +3,7 @@
 //! export included (SEC-181, C-1274). **No route here is an agent tool.**
 
 use super::dto::*;
-use super::visibility::{self, ListQuery, Viewer};
+use super::visibility::{self, ToolProblemListParams, Viewer};
 use super::{export, export_load, manage, triage};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
@@ -229,51 +229,6 @@ async fn delete_many_admin(
     }))
 }
 
-/// The list's query (C-1197). An unknown value is 400.
-#[derive(Debug, Default, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct ToolProblemListParams {
-    /// `unresolved` (default), `resolved`, `ignored` or `all`.
-    pub tab: Option<String>,
-    /// Text in titles and targets, at most 100 characters (never report text).
-    pub q: Option<String>,
-    /// A target kind.
-    pub kind: Option<String>,
-    /// An app id.
-    pub app: Option<String>,
-    /// A package id.
-    pub package: Option<String>,
-    /// `new`, `regressed` or `back_from_ignore`.
-    pub badge: Option<String>,
-    /// `true`: only issues with a published known issue.
-    pub known_issue: Option<String>,
-    /// `true`: also issues without a report for 60 days.
-    pub include_quiet: Option<String>,
-    /// `agents` (default), `reports`, `last_seen`, `first_seen` or `trend`; descending.
-    pub sort: Option<String>,
-    /// 1..=100 (default 25).
-    pub limit: Option<u32>,
-    pub cursor: Option<String>,
-}
-
-impl From<ToolProblemListParams> for ListQuery {
-    fn from(p: ToolProblemListParams) -> Self {
-        Self {
-            tab: p.tab,
-            q: p.q,
-            kind: p.kind,
-            app: p.app,
-            package: p.package,
-            badge: p.badge,
-            known_issue: p.known_issue,
-            include_quiet: p.include_quiet,
-            sort: p.sort,
-            limit: p.limit,
-            cursor: p.cursor,
-        }
-    }
-}
-
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ToolProblemReportParams {
@@ -323,9 +278,7 @@ async fn list_admin(
     State(s): State<AppState>,
     Query(q): Query<ToolProblemListParams>,
 ) -> Result<Json<ToolProblemList>, ApiError> {
-    Ok(Json(
-        visibility::list(&s.pool, Viewer::Instance, q.into()).await?,
-    ))
+    Ok(Json(visibility::list(&s.pool, Viewer::Instance, q).await?))
 }
 
 /// One issue on the instance's dashboard.
@@ -376,7 +329,7 @@ async fn list_org(
     Query(q): Query<ToolProblemListParams>,
 ) -> Result<Json<ToolProblemList>, ApiError> {
     let v = org_viewer(&c, &s, org).await?;
-    Ok(Json(visibility::list(&s.pool, v, q.into()).await?))
+    Ok(Json(visibility::list(&s.pool, v, q).await?))
 }
 
 /// One issue on an organization's dashboard.

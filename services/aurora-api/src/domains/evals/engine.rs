@@ -6,7 +6,6 @@
 //! (SEC-116).
 
 use super::{judge, scoring};
-use crate::app::AppState;
 use crate::domains::conversations::service::{self as conv, NewMessage};
 use aurora_core::{ApiError, limits};
 use aurora_db::authz;
@@ -31,12 +30,12 @@ const JUDGE_LEASE_MARGIN: std::time::Duration = std::time::Duration::from_secs(3
 /// Arm: claim active runs and advance each in its own savepoint. Judge calls (P4-EVAL-3) are not
 /// made here: a run waiting for one keeps a lease that outlasts the call, and its [`judge::Job`] is
 /// returned for the caller to [`judge::spawn`] once the work transaction has committed.
-pub async fn arm(s: &AppState, tx: &mut PgConnection) -> Result<Vec<judge::Job>, ApiError> {
+pub async fn arm(tx: &mut PgConnection) -> Result<Vec<judge::Job>, ApiError> {
     let ids = repo::claim_runs(tx, CLAIM_LEASE_SECS, ARM_LIMIT).await?;
     let mut jobs = Vec::new();
     for id in ids {
         let mut sp = tx.begin().await.map_err(aurora_db::DbError::from)?;
-        match tick(s, &mut sp, id).await {
+        match tick(&mut sp, id).await {
             Ok(job) => {
                 match job {
                     Some(job) => {
@@ -70,11 +69,7 @@ enum Step {
     Ended,
 }
 
-async fn tick(
-    s: &AppState,
-    conn: &mut PgConnection,
-    id: Uuid,
-) -> Result<Option<judge::Job>, ApiError> {
+async fn tick(conn: &mut PgConnection, id: Uuid) -> Result<Option<judge::Job>, ApiError> {
     let Some(run) = repo::get_run(&mut *conn, id).await? else {
         return Ok(None);
     };
@@ -85,7 +80,7 @@ async fn tick(
         repo::mark_running(conn, id).await?;
     }
     for _ in 0..STEPS_PER_TICK {
-        match step(s, conn, &run).await? {
+        match step(conn, &run).await? {
             Step::Continue => {}
             Step::Wait | Step::Ended => break,
             Step::Judge(job) => return Ok(Some(*job)),
@@ -94,7 +89,7 @@ async fn tick(
     Ok(None)
 }
 
-async fn step(s: &AppState, conn: &mut PgConnection, run: &RunRow) -> Result<Step, ApiError> {
+async fn step(conn: &mut PgConnection, run: &RunRow) -> Result<Step, ApiError> {
     let Some(agent) = agents::get(&mut *conn, run.agent_id).await? else {
         return Ok(Step::Ended);
     };
@@ -107,7 +102,7 @@ async fn step(s: &AppState, conn: &mut PgConnection, run: &RunRow) -> Result<Ste
         return end(conn, run, "cancelled", Some("cancelled"), Some("cancelled")).await;
     }
     let Some(open) = repo::next_open_result(&mut *conn, run.id).await? else {
-        return finish_done(s, conn, run).await;
+        return finish_done(conn, run).await;
     };
     let reference = format!("eval:{}:{}", run.id, open.position);
     let (c, _) = convs::get_or_create(
@@ -304,12 +299,7 @@ async fn end(
 }
 
 /// All questions ended: wait for the request log to flush (the gateway's refusals), then finish.
-async fn finish_done(
-    s: &AppState,
-    conn: &mut PgConnection,
-    run: &RunRow,
-) -> Result<Step, ApiError> {
-    let _ = s;
+async fn finish_done(conn: &mut PgConnection, run: &RunRow) -> Result<Step, ApiError> {
     if let Some(last) = repo::last_result_end(&mut *conn, run.id).await?
         && (Utc::now() - last)
             .to_std()

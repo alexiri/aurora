@@ -4,7 +4,7 @@ use crate::app::AppState;
 use aurora_core::ApiError;
 use aurora_db::repo::agents::AgentRow;
 use aurora_protocol::common::SecretString;
-use aurora_protocol::runner::{Pairs, RunnerCapabilities, SandboxResources, SandboxSpec};
+use aurora_protocol::runner::{Pairs, RunnerCapabilities, SandboxResources};
 use aurora_registry::snapshot::AppEntry;
 use aurora_registry::validate::{env_name_reserved, env_name_valid, stub_path_ok};
 use base64::Engine;
@@ -353,26 +353,6 @@ pub fn boot_secret(s: &AppState, i: &BootInput<'_>) -> Result<SecretString, ApiE
 /// runner applies its own `runner.image` regardless (docs/11 §Sandbox image).
 pub fn default_image() -> String {
     format!("aurora-sandbox:{}", env!("CARGO_PKG_VERSION"))
-}
-
-pub fn spec(
-    image: String,
-    env: Pairs,
-    boot_secret: SecretString,
-    home_ref: String,
-    home_gib: u32,
-    resources: SandboxResources,
-    labels: BTreeMap<String, String>,
-) -> SandboxSpec {
-    SandboxSpec {
-        image,
-        env,
-        boot_secret,
-        home_ref,
-        home_gib,
-        resources,
-        labels,
-    }
 }
 
 /// The gateway CA certificate (`gateway.ca_dir/ca.pem`).

@@ -13,7 +13,6 @@ use aurora_db::repo::{
 use aurora_db::{DbError, repo::sandboxes::Applied};
 use aurora_protocol::common::Validate;
 use aurora_protocol::runner::*;
-use http::StatusCode;
 use uuid::Uuid;
 
 pub async fn register(
@@ -469,14 +468,6 @@ pub fn strays(runner: &RunnerRow, req: &StraysRequest) {
         tracing::warn!(runner = %runner.id, sandbox = ?o.sandbox_id, boot = ?o.boot_id,
             container = %o.container_ref, "stray container reported");
     }
-}
-
-pub fn not_implemented() -> ApiError {
-    ApiError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        "not_implemented",
-        "This runner-plane call is not implemented yet.",
-    )
 }
 
 pub use work::poll;
