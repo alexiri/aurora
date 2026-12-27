@@ -7,12 +7,12 @@ use http::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-struct Rig {
-    h: Harness,
-    org: Uuid,
-    ws: Uuid,
+pub(crate) struct Rig {
+    pub(crate) h: Harness,
+    pub(crate) org: Uuid,
+    pub(crate) ws: Uuid,
     tok: String,
-    runner_id: Uuid,
+    pub(crate) runner_id: Uuid,
 }
 
 fn caps(max: u32) -> Value {
@@ -20,31 +20,19 @@ fn caps(max: u32) -> Value {
 }
 
 fn caps_with(max: u32, ceiling: Option<u32>) -> Value {
-    let mut v = caps_base(max);
+    let mut v = runner_caps(max, &["fake"]);
     if let Some(c) = ceiling {
         v["held_awake_ceiling"] = json!(c);
     }
     v
 }
 
-fn caps_base(max: u32) -> Value {
-    json!({
-        "backend": "fake", "home_durability": "resident",
-        "resources": {"cpu": {"min": 250, "max": 4000}, "memory_mib": {"min": 256, "max": 8192},
-                      "pids": {"min": 64, "max": 4096}, "home_gib": {"min": 1, "max": 100}},
-        "max_sandboxes": max, "harnesses": ["fake"], "max_attachment_bytes": 1048576
-    })
-}
-
-async fn rig() -> Rig {
+pub(crate) async fn rig() -> Rig {
     rig_cfg(|_| {}).await
 }
 
 async fn rig_cfg(extra: impl FnOnce(&mut aurora_config::ApiConfig) + 'static) -> Rig {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let d = dir.to_string_lossy().into_owned();
+    let d = test_ca_dir();
     let h = Harness::with_config(move |c| {
         c.gateway_ca_dir = d;
         c.hosted.allow_fake_harness = true;
@@ -53,19 +41,8 @@ async fn rig_cfg(extra: impl FnOnce(&mut aurora_config::ApiConfig) + 'static) ->
     .await;
     let admin = h.user("admin@x.io", true).await;
     let (_, sess) = h.good_session(admin).await;
-    let c = cookie(&sess);
-    let (s, _, v) = h
-        .send(
-            Method::POST,
-            "/v1/admin/runners",
-            &[("cookie", &c), ("origin", ORIGIN)],
-            Some(json!({"name": "r1"})),
-        )
-        .await;
-    assert_eq!(s, 201, "{v}");
-    let tok = v["token"].as_str().unwrap().to_owned();
+    let (tok, runner_id) = h.add_runner(&cookie(&sess), "r1").await;
     assert!(tok.starts_with("aur_"));
-    let runner_id = v["runner"]["id"].as_str().unwrap().parse().unwrap();
     let org = h.org().await;
     let ws = h.workspace(org).await;
     Rig {
@@ -78,7 +55,12 @@ async fn rig_cfg(extra: impl FnOnce(&mut aurora_config::ApiConfig) + 'static) ->
 }
 
 impl Rig {
-    async fn call(&self, replica: Option<Uuid>, uri: &str, body: Option<Value>) -> (u16, Value) {
+    pub(crate) async fn call(
+        &self,
+        replica: Option<Uuid>,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
         self.call_as(&self.tok, replica, uri, body).await
     }
 
@@ -104,7 +86,7 @@ impl Rig {
         (s.as_u16(), v)
     }
 
-    async fn register(&self, host: &str, max: u32) -> Uuid {
+    pub(crate) async fn register(&self, host: &str, max: u32) -> Uuid {
         self.register_with(host, caps(max)).await
     }
 
@@ -136,7 +118,7 @@ impl Rig {
         .await
     }
 
-    async fn work(&self, replica: Uuid, wait: u32) -> Value {
+    pub(crate) async fn work(&self, replica: Uuid, wait: u32) -> Value {
         let (s, v) = self
             .call(
                 Some(replica),
@@ -155,11 +137,11 @@ impl Rig {
         agent
     }
 
-    async fn agent(&self, handle: &str) -> Uuid {
+    pub(crate) async fn agent(&self, handle: &str) -> Uuid {
         self.h.hosted_agent(self.org, self.ws, handle).await
     }
 
-    async fn turn(&self, agent: Uuid) -> Uuid {
+    pub(crate) async fn turn(&self, agent: Uuid) -> Uuid {
         let conv = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
@@ -200,7 +182,7 @@ impl Rig {
         v
     }
 
-    async fn sandbox_state(&self, sb: &str) -> String {
+    pub(crate) async fn sandbox_state(&self, sb: &str) -> String {
         sqlx::query_scalar("SELECT state FROM sandboxes WHERE id = $1::uuid")
             .bind(sb)
             .fetch_one(self.h.pool())
@@ -243,7 +225,7 @@ async fn registration_refuses_an_advertised_host_that_is_not_a_plain_authority()
     }
 }
 
-fn first<'a>(w: &'a Value, kind: &str) -> &'a Value {
+pub(crate) fn first<'a>(w: &'a Value, kind: &str) -> &'a Value {
     w["items"]
         .as_array()
         .unwrap()
@@ -1104,7 +1086,7 @@ async fn slow_start_is_never_reclaimed_and_its_failure_reaches_the_turn() {
     assert_eq!(events.as_array().unwrap().len(), 1);
 }
 
-async fn post_reports(r: &Rig, rep: Uuid, reports: Value) -> Value {
+pub(crate) async fn post_reports(r: &Rig, rep: Uuid, reports: Value) -> Value {
     let (s, v) = r
         .call(
             Some(rep),
@@ -1893,7 +1875,7 @@ async fn boot_end_parks_or_loses_processes_and_converts_watches() {
 // ---- P1-003 (RFE-003, SEC-41): the browser capability of a boot ----
 
 fn caps_with_image(declared: &[&str]) -> Value {
-    let mut v = caps_base(4);
+    let mut v = runner_caps(4, &["fake"]);
     v["image_capabilities"] = json!(declared);
     v
 }

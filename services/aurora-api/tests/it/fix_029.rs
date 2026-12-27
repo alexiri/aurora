@@ -3,8 +3,9 @@
 //! per-agent start-failure history routes.
 
 use crate::common::*;
+use crate::runner_plane::{Rig, first, post_reports, rig};
 use http::Method;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -29,151 +30,7 @@ async fn fail_a_start(r: &Rig, rep: Uuid, agent: Uuid) -> (String, String, Uuid)
     (sb, boot, turn)
 }
 
-async fn post_reports(r: &Rig, rep: Uuid, reports: Value) -> Value {
-    let (s, v) = r
-        .call(
-            Some(rep),
-            "/v1/runner/reports",
-            Some(json!({ "reports": reports })),
-        )
-        .await;
-    assert_eq!(s, 200, "{v}");
-    v
-}
-
-fn first<'a>(w: &'a Value, kind: &str) -> &'a Value {
-    w["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["kind"] == kind)
-        .unwrap_or_else(|| panic!("no {kind} in {w}"))
-}
-
-struct Rig {
-    h: Harness,
-    org: Uuid,
-    ws: Uuid,
-    tok: String,
-    runner_id: Uuid,
-}
-
-async fn rig() -> Rig {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let d = dir.to_string_lossy().into_owned();
-    let h = Harness::with_config(move |c| {
-        c.gateway_ca_dir = d;
-        c.hosted.allow_fake_harness = true;
-    })
-    .await;
-    let admin = h.user("admin@x.io", true).await;
-    let (_, sess) = h.good_session(admin).await;
-    let c = cookie(&sess);
-    let (s, _, v) = h
-        .send(
-            Method::POST,
-            "/v1/admin/runners",
-            &[("cookie", &c), ("origin", ORIGIN)],
-            Some(json!({"name": "r1"})),
-        )
-        .await;
-    assert_eq!(s, 201, "{v}");
-    let tok = v["token"].as_str().unwrap().to_owned();
-    let runner_id = v["runner"]["id"].as_str().unwrap().parse().unwrap();
-    let org = h.org().await;
-    let ws = h.workspace(org).await;
-    Rig {
-        h,
-        org,
-        ws,
-        tok,
-        runner_id,
-    }
-}
-
 impl Rig {
-    async fn call(&self, replica: Option<Uuid>, uri: &str, body: Option<Value>) -> (u16, Value) {
-        let b = bearer(&self.tok);
-        let rid = replica.map(|r| r.to_string());
-        let mut hd = vec![("authorization", b.as_str())];
-        if let Some(r) = &rid {
-            hd.push(("x-aurora-replica", r.as_str()));
-        }
-        let (s, _, v) = self.h.send(Method::POST, uri, &hd, body).await;
-        (s.as_u16(), v)
-    }
-
-    async fn register(&self, host: &str, max: u32) -> Uuid {
-        let (s, v) = self
-            .call(
-                None,
-                "/v1/runner/register",
-                Some(json!({"version": "0.1", "backend": "fake",
-                        "capabilities": {"backend": "fake", "home_durability": "resident",
-                            "resources": {"cpu": {"min": 250, "max": 4000},
-                                          "memory_mib": {"min": 256, "max": 8192},
-                                          "pids": {"min": 64, "max": 4096},
-                                          "home_gib": {"min": 1, "max": 100}},
-                            "max_sandboxes": max, "harnesses": ["fake"],
-                            "max_attachment_bytes": 1048576},
-                        "advertised_host": host})),
-            )
-            .await;
-        assert_eq!(s, 200, "{v}");
-        v["replica_id"].as_str().unwrap().parse().unwrap()
-    }
-
-    async fn work(&self, replica: Uuid, wait: u32) -> Value {
-        let (s, v) = self
-            .call(
-                Some(replica),
-                "/v1/runner/work",
-                Some(json!({"wait_secs": wait, "capacity": {"running": 0, "max": 8}})),
-            )
-            .await;
-        assert_eq!(s, 200, "{v}");
-        v
-    }
-
-    async fn agent(&self, handle: &str) -> Uuid {
-        self.h.hosted_agent(self.org, self.ws, handle).await
-    }
-    async fn turn(&self, agent: Uuid) -> Uuid {
-        let conv = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'api',$1::text, now())",
-        )
-        .bind(conv)
-        .bind(agent)
-        .bind(self.ws)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        let t = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text)
-             VALUES ($1,$2,$3,'turn','queued','{}','system','s','hi')",
-        )
-        .bind(t)
-        .bind(conv)
-        .bind(agent)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        t
-    }
-
-    async fn sandbox_state(&self, sb: &str) -> String {
-        sqlx::query_scalar("SELECT state FROM sandboxes WHERE id = $1::uuid")
-            .bind(sb)
-            .fetch_one(self.h.pool())
-            .await
-            .unwrap()
-    }
-
     /// Sandbox row facts: `(state, failure_code, start_failures, lease_live)`.
     async fn facts(&self, agent: Uuid) -> (String, Option<String>, i32, bool) {
         sqlx::query_as(
@@ -250,8 +107,6 @@ impl Rig {
         vec![("cookie", cookie(&sess)), ("origin", ORIGIN.to_owned())]
     }
 }
-
-// The Rig above mirrors runner_plane.rs's.
 
 #[tokio::test]
 async fn retry_happy_path_clears_failure_and_claims_once() {

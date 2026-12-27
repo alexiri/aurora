@@ -17,10 +17,7 @@ struct W {
 }
 
 async fn world_with(f: impl FnOnce(&mut ApiConfig) + Send + 'static) -> W {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let d = dir.to_string_lossy().into_owned();
+    let d = test_ca_dir();
     let h = Harness::with_config(move |c| {
         c.gateway_ca_dir = d;
         f(c);

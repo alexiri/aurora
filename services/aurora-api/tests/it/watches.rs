@@ -3,7 +3,7 @@
 //! exactly as the runner sends it, and what it promises then happens. No test here inserts a
 //! `watches` row: the production route is the only thing that creates one.
 
-use crate::common::{ORIGIN, bearer, cookie};
+use crate::common::{bearer, cookie};
 use crate::hosted::{Live, Rig, rig};
 use http::Method;
 use serde_json::{Value, json};
@@ -427,16 +427,8 @@ async fn another_runner_cannot_arm_on_this_sandbox() {
     let (lv, turn) = running(&r, "foreign").await;
     let admin = r.h.user("second-admin@x.io", true).await;
     let (_, session) = r.h.good_session(admin).await;
-    let (s, _, v) =
-        r.h.send(
-            Method::POST,
-            "/v1/admin/runners",
-            &[("cookie", &cookie(&session)), ("origin", ORIGIN)],
-            Some(json!({"name": "r2"})),
-        )
-        .await;
-    assert_eq!(s, 201, "{v}");
-    let auth = bearer(v["token"].as_str().unwrap());
+    let (tok, _) = r.h.add_runner(&cookie(&session), "r2").await;
+    let auth = bearer(&tok);
     let (s, _, v) =
         r.h.send(
             Method::POST,

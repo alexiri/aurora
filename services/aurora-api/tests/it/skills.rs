@@ -45,13 +45,6 @@ impl Rig {
         )
     }
 
-    async fn as_user(&self, email: &str, role: &str) -> String {
-        let u = self.h.user(email, false).await;
-        self.h.member(self.org, u, role, "active").await;
-        let (_, st) = self.h.good_session(u).await;
-        cookie(&st)
-    }
-
     async fn call(&self, cookie: &str, m: Method, uri: &str, body: Option<Value>) -> (u16, Value) {
         self.h.call(cookie, m, uri, body).await
     }

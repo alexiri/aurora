@@ -34,15 +34,6 @@ struct Live {
 
 const NOTES: &[u8] = b"hello world";
 
-fn caps() -> Value {
-    json!({
-        "backend": "fake", "home_durability": "resident",
-        "resources": {"cpu": {"min": 250, "max": 4000}, "memory_mib": {"min": 256, "max": 8192},
-                      "pids": {"min": 64, "max": 4096}, "home_gib": {"min": 1, "max": 100}},
-        "max_sandboxes": 4, "harnesses": ["fake"], "max_attachment_bytes": 1048576
-    })
-}
-
 pub(crate) fn multipart(part: &str, filename: &str, ctype: &str, data: &[u8]) -> (String, Vec<u8>) {
     let b = "XBOUNDARYX";
     let mut body = format!(
@@ -84,16 +75,7 @@ fn json_of(b: &[u8]) -> Value {
 }
 
 async fn register(h: &Harness, admin_cookie: &str, name: &str) -> (String, Uuid) {
-    let (s, _, v) = h
-        .send(
-            Method::POST,
-            "/v1/admin/runners",
-            &[("cookie", admin_cookie), ("origin", ORIGIN)],
-            Some(json!({"name": name})),
-        )
-        .await;
-    assert_eq!(s, 201, "{v}");
-    let tok = v["token"].as_str().unwrap().to_owned();
+    let (tok, _) = h.add_runner(admin_cookie, name).await;
     let b = bearer(&tok);
     let (s, _, v) = h
         .send(
@@ -101,7 +83,7 @@ async fn register(h: &Harness, admin_cookie: &str, name: &str) -> (String, Uuid)
             "/v1/runner/register",
             &[("authorization", &b)],
             Some(
-                json!({"version": "0.1", "backend": "fake", "capabilities": caps(),
+                json!({"version": "0.1", "backend": "fake", "capabilities": runner_caps(4, &["fake"]),
                 "advertised_host": name}),
             ),
         )
@@ -111,10 +93,7 @@ async fn register(h: &Harness, admin_cookie: &str, name: &str) -> (String, Uuid)
 }
 
 async fn rig() -> Rig {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let d = dir.to_string_lossy().into_owned();
+    let d = test_ca_dir();
     let h = Harness::with_config(move |c| {
         c.gateway_ca_dir = d;
         c.llm.endpoints.push(aurora_config::LlmEndpoint {

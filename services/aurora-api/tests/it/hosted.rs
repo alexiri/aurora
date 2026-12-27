@@ -27,15 +27,11 @@ pub(crate) struct Live {
 }
 
 pub(crate) fn caps() -> Value {
-    json!({
-        "backend": "fake", "home_durability": "resident",
-        "resources": {"cpu": {"min": 250, "max": 4000}, "memory_mib": {"min": 256, "max": 8192},
-                      "pids": {"min": 64, "max": 4096}, "home_gib": {"min": 1, "max": 100}},
-        "max_sandboxes": 4, "harnesses": ["fake", "claude-code", "codex"], "max_attachment_bytes": 1048576,
-        "image": "registry.example/aurora-sandbox:9.9.9",
-        // (P6-LIM-8) This runner carries out a `home.delete` order.
-        "home_delete": true
-    })
+    let mut v = runner_caps(4, &["fake", "claude-code", "codex"]);
+    v["image"] = json!("registry.example/aurora-sandbox:9.9.9");
+    // (P6-LIM-8) This runner carries out a `home.delete` order.
+    v["home_delete"] = json!(true);
+    v
 }
 
 pub(crate) async fn rig() -> Rig {
@@ -60,10 +56,7 @@ pub(crate) async fn rig_with(extra: impl FnOnce(&mut aurora_config::ApiConfig) +
 /// The instance configuration a hosted turn needs: a gateway CA, proxy addresses and one AI
 /// endpoint.
 pub(crate) fn hosted_config(c: &mut aurora_config::ApiConfig) {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    c.gateway_ca_dir = dir.to_string_lossy().into_owned();
+    c.gateway_ca_dir = test_ca_dir();
     c.advertised_proxy_url = "https://aurora.example.org:4102".into();
     c.sandbox_proxy_url = "https://aurora-gateway:4102".into();
     c.llm.endpoints.push(aurora_config::LlmEndpoint {
@@ -79,16 +72,7 @@ pub(crate) fn hosted_config(c: &mut aurora_config::ApiConfig) {
 pub(crate) async fn rig_on(h: Harness, org: Uuid, ws: Uuid, user: Uuid) -> Rig {
     let admin = h.user("admin@x.io", true).await;
     let (_, sess) = h.good_session(admin).await;
-    let (s, _, v) = h
-        .send(
-            Method::POST,
-            "/v1/admin/runners",
-            &[("cookie", &cookie(&sess)), ("origin", ORIGIN)],
-            Some(json!({"name": "r1"})),
-        )
-        .await;
-    assert_eq!(s, 201, "{v}");
-    let tok = v["token"].as_str().unwrap().to_owned();
+    let (tok, _) = h.add_runner(&cookie(&sess), "r1").await;
     let (_, st) = h.good_session(user).await;
     let mut r = Rig {
         h,

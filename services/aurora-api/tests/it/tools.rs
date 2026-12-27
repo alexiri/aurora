@@ -1,157 +1,19 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use crate::common::*;
+use crate::runner_rig::{Booted, Rig, rig};
 use async_trait::async_trait;
 use aurora_api::domains::tools::{
     PlatformTool, Registry, ToolCallContext, ToolContext, ToolError, catalogue,
 };
 use aurora_protocol::tools::ToolContent;
-use http::Method;
 use serde_json::{Value, json};
 use std::time::Duration;
 use uuid::Uuid;
 
-struct Rig {
-    h: Harness,
-    org: Uuid,
-    ws: Uuid,
-    tok: String,
-    replica: Uuid,
-    runner_id: Uuid,
-}
-
-async fn rig() -> Rig {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let d = dir.to_string_lossy().into_owned();
-    let h = Harness::with_config(move |c| c.gateway_ca_dir = d).await;
-    let admin = h.user("admin@x.io", true).await;
-    let (_, sess) = h.good_session(admin).await;
-    let c = cookie(&sess);
-    let (s, _, v) = h
-        .send(
-            Method::POST,
-            "/v1/admin/runners",
-            &[("cookie", &c), ("origin", ORIGIN)],
-            Some(json!({"name": "r1"})),
-        )
-        .await;
-    assert_eq!(s, 201, "{v}");
-    let tok = v["token"].as_str().unwrap().to_owned();
-    let runner_id = v["runner"]["id"].as_str().unwrap().parse().unwrap();
-    let org = h.org().await;
-    let ws = h.workspace(org).await;
-    let mut r = Rig {
-        h,
-        org,
-        ws,
-        tok,
-        replica: Uuid::nil(),
-        runner_id,
-    };
-    let caps = json!({
-        "backend": "fake", "home_durability": "resident",
-        "resources": {"cpu": {"min": 250, "max": 4000}, "memory_mib": {"min": 256, "max": 8192},
-                      "pids": {"min": 64, "max": 4096}, "home_gib": {"min": 1, "max": 100}},
-        "max_sandboxes": 4, "harnesses": ["fake"], "max_attachment_bytes": 1048576
-    });
-    let (s, v) = r
-        .post(
-            None,
-            "/v1/runner/register",
-            json!({"version": "0.1", "backend": "fake", "capabilities": caps,
-                   "advertised_host": "h1"}),
-        )
-        .await;
-    assert_eq!(s, 200, "{v}");
-    r.replica = v["replica_id"].as_str().unwrap().parse().unwrap();
-    r
-}
-
-struct Booted {
-    agent: Uuid,
-    sandbox: Uuid,
-    boot: Uuid,
-    conv: Uuid,
-    turn: Uuid,
-}
-
 impl Rig {
-    async fn post(&self, replica: Option<Uuid>, uri: &str, body: Value) -> (u16, Value) {
-        let b = bearer(&self.tok);
-        let rid = replica.map(|r| r.to_string());
-        let mut hd = vec![("authorization", b.as_str())];
-        if let Some(r) = &rid {
-            hd.push(("x-aurora-replica", r.as_str()));
-        }
-        let (s, _, v) = self.h.send(Method::POST, uri, &hd, Some(body)).await;
-        (s.as_u16(), v)
-    }
-
-    async fn tool(&self, req: Value) -> (u16, Value) {
+    async fn send_tool(&self, req: Value) -> (u16, Value) {
         self.post(Some(self.replica), "/v1/runner/tool-calls", req)
             .await
-    }
-
-    /// Running sandbox + conversation + running turn for a fresh agent.
-    async fn booted(&self, handle: &str) -> Booted {
-        let agent = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness)
-             VALUES ($1,$2,$3,$4,$4,'hosted','fake')",
-        )
-        .bind(agent)
-        .bind(self.org)
-        .bind(self.ws)
-        .bind(handle)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        let (sandbox, boot, conv, turn) = (
-            Uuid::now_v7(),
-            Uuid::now_v7(),
-            Uuid::now_v7(),
-            Uuid::now_v7(),
-        );
-        sqlx::query(
-            "INSERT INTO sandboxes (id, agent_id, runner_id, state, boot_id)
-             VALUES ($1,$2,$3,'running',$4)",
-        )
-        .bind(sandbox)
-        .bind(agent)
-        .bind(self.runner_id)
-        .bind(boot)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'api',$1::text, now())",
-        )
-        .bind(conv)
-        .bind(agent)
-        .bind(self.ws)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text)
-             VALUES ($1,$2,$3,'turn','running','{}','system','s','hi')",
-        )
-        .bind(turn)
-        .bind(conv)
-        .bind(agent)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        Booted {
-            agent,
-            sandbox,
-            boot,
-            conv,
-            turn,
-        }
     }
 }
 
@@ -269,7 +131,7 @@ async fn list_agents_and_apps() {
     let r = rig().await;
     let a = r.booted("alpha").await;
     let _b = r.booted("beta").await;
-    let (s, v) = r.tool(call(&a, "list_agents", json!({}))).await;
+    let (s, v) = r.send_tool(call(&a, "list_agents", json!({}))).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["ok"], true, "{v}");
     assert_eq!(v["call_id"], "c1");
@@ -292,7 +154,7 @@ async fn list_agents_and_apps() {
     }
     sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, connection_id, mode) VALUES ($1,$2,$3,$4,'full')")
         .bind(Uuid::now_v7()).bind(r.ws).bind(a.agent).bind(conn).execute(r.h.pool()).await.unwrap();
-    let (s, v) = r.tool(call(&a, "list_apps", json!({}))).await;
+    let (s, v) = r.send_tool(call(&a, "list_apps", json!({}))).await;
     assert_eq!(s, 200, "{v}");
     let apps = v["content"][0]["value"]["apps"].as_array().unwrap();
     assert_eq!(apps.len(), 1, "{v}");
@@ -300,7 +162,7 @@ async fn list_agents_and_apps() {
     assert_eq!(apps[0]["app_id"], "acme_app");
 
     // Arguments are validated.
-    let (s, v) = r.tool(call(&a, "list_apps", json!({"x": 1}))).await;
+    let (s, v) = r.send_tool(call(&a, "list_apps", json!({"x": 1}))).await;
     assert_eq!(s, 200);
     assert_eq!(v["ok"], false);
     assert_eq!(v["error"]["code"], "invalid_arguments");
@@ -310,7 +172,7 @@ async fn list_agents_and_apps() {
 async fn unknown_tool_is_structured_error() {
     let r = rig().await;
     let a = r.booted("a1").await;
-    let (s, v) = r.tool(call(&a, "no_such_tool", json!({}))).await;
+    let (s, v) = r.send_tool(call(&a, "no_such_tool", json!({}))).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["ok"], false);
     assert_eq!(v["error"]["code"], "unknown_tool");
@@ -326,20 +188,20 @@ async fn identity_comes_from_authenticated_facts() {
     // Forged turn of another agent (and its conversation) -> error, no tool run.
     let mut forged = call(&a, "list_agents", json!({}));
     forged["turn_id"] = json!(b.turn);
-    let (s, v) = r.tool(forged).await;
+    let (s, v) = r.send_tool(forged).await;
     assert_eq!(s, 403, "{v}");
     assert_eq!(v["error"]["code"], "turn_not_active");
 
     let mut forged = call(&a, "list_agents", json!({}));
     forged["conversation_id"] = json!(b.conv);
     forged["turn_id"] = json!(b.turn);
-    let (s, _) = r.tool(forged).await;
+    let (s, _) = r.send_tool(forged).await;
     assert_eq!(s, 404);
 
     // Stale boot is fenced.
     let mut stale = call(&a, "list_agents", json!({}));
     stale["boot_id"] = json!(Uuid::now_v7());
-    let (s, v) = r.tool(stale).await;
+    let (s, v) = r.send_tool(stale).await;
     assert_eq!(s, 409, "{v}");
 
     // Finished turn is not active.
@@ -348,21 +210,21 @@ async fn identity_comes_from_authenticated_facts() {
         .execute(r.h.pool())
         .await
         .unwrap();
-    let (s, _) = r.tool(call(&a, "list_agents", json!({}))).await;
+    let (s, _) = r.send_tool(call(&a, "list_agents", json!({}))).await;
     assert_eq!(s, 403);
 
     // (FIX-110, SEC-24) The turn id is required: a call without one is refused, as is one
     // naming a finished turn, and neither runs the tool.
     let mut no_turn = call(&a, "list_agents", json!({}));
     no_turn.as_object_mut().unwrap().remove("turn_id");
-    let (s, v) = r.tool(no_turn).await;
+    let (s, v) = r.send_tool(no_turn).await;
     assert_eq!(s, 403, "{v}");
     assert_eq!(v["error"]["code"], "no_active_turn");
 
     // Unknown sandbox / missing replica / no token.
     let mut unk = call(&a, "list_agents", json!({}));
     unk["sandbox_id"] = json!(Uuid::now_v7());
-    assert_eq!(r.tool(unk).await.0, 404);
+    assert_eq!(r.send_tool(unk).await.0, 404);
     let (s, _) = r
         .post(
             None,
@@ -395,7 +257,7 @@ async fn a_frozen_agent_cannot_use_platform_tools() {
         ),
         ("list_agents", json!({})),
     ] {
-        let (s, v) = r.tool(call(&a, tool, args)).await;
+        let (s, v) = r.send_tool(call(&a, tool, args)).await;
         assert_eq!(s, 423, "{tool}: {v}");
     }
     sqlx::query("UPDATE agents SET frozen_at = NULL, frozen_reason = NULL, frozen_authority = NULL WHERE id = $1")
@@ -403,7 +265,7 @@ async fn a_frozen_agent_cannot_use_platform_tools() {
         .execute(r.h.pool())
         .await
         .unwrap();
-    let (s, v) = r.tool(call(&a, "list_agents", json!({}))).await;
+    let (s, v) = r.send_tool(call(&a, "list_agents", json!({}))).await;
     assert_eq!(s, 200, "{v}");
 }
 
@@ -437,7 +299,7 @@ async fn schedule_create_from_a_peer_turn_belongs_to_the_requester() {
     // conversation, and `origin_for_run` sends the fire there while the task is open.
     let (conv, turn) = peer("open", Some(requester)).await;
     let (s, v) = r
-        .tool(call_in(
+        .send_tool(call_in(
             &a,
             conv,
             turn,
@@ -488,7 +350,7 @@ async fn schedule_create_from_a_peer_turn_belongs_to_the_requester() {
     // A peer turn with no requester still refuses.
     let (conv, turn) = peer("open", None).await;
     let (s, v) = r
-        .tool(call_in(
+        .send_tool(call_in(
             &a,
             conv,
             turn,
@@ -510,7 +372,7 @@ async fn schedule_create_from_a_peer_turn_belongs_to_the_requester() {
         .await
         .unwrap();
     let (s, v) = r
-        .tool(call_in(
+        .send_tool(call_in(
             &a,
             conv,
             turn,
@@ -541,7 +403,7 @@ async fn only_a_peer_turn_of_an_open_task_schedules_for_the_requester() {
     for status in ["completed", "cancelled", "expired"] {
         let (conv, turn) = peer_task_conv(&r, a.agent, Some(requester), status).await;
         let (s, v) = r
-            .tool(call_in(
+            .send_tool(call_in(
                 &a,
                 conv,
                 turn,
@@ -578,7 +440,7 @@ async fn only_a_peer_turn_of_an_open_task_schedules_for_the_requester() {
     .await
     .unwrap();
     let (s, v) = r
-        .tool(call_in(
+        .send_tool(call_in(
             &a,
             conv,
             fired,
@@ -617,7 +479,7 @@ async fn a_wake_up_after_the_tasks_end_is_refused() {
         .format("%Y-%m-%dT%H:%M")
         .to_string();
     let (s, v) = r
-        .tool(call_in(
+        .send_tool(call_in(
             &a,
             conv,
             turn,
@@ -657,7 +519,7 @@ async fn a_peer_turn_sets_only_one_time_wakeups_and_at_most_three_open_ones() {
         let (conv, turn) = (conv, turn);
         async move {
             let (s, v) = r
-                .tool(call_in(a, conv, turn, "schedule_create", args))
+                .send_tool(call_in(a, conv, turn, "schedule_create", args))
                 .await;
             assert_eq!(s, 200, "{v}");
             v
@@ -725,7 +587,7 @@ async fn a_peer_turn_updates_and_deletes_only_its_own_task_schedules_and_rearmin
         let (conv, turn) = (conv, turn);
         let tool = tool.to_owned();
         async move {
-            let (s, v) = r.tool(call_in(a, conv, turn, &tool, args)).await;
+            let (s, v) = r.send_tool(call_in(a, conv, turn, &tool, args)).await;
             assert_eq!(s, 200, "{tool}: {v}");
             v
         }
@@ -901,7 +763,7 @@ async fn a_peer_created_wakeup_skips_and_disables_when_the_task_has_ended() {
     r.h.bind_ws(r.ws, requester, "member").await;
     let (conv, turn) = peer_task_conv(&r, a.agent, Some(requester), "open").await;
     let (s, v) = r
-        .tool(call_in(
+        .send_tool(call_in(
             &a,
             conv,
             turn,

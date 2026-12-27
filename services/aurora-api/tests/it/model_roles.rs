@@ -17,7 +17,7 @@ fn roles(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
-fn lite(id: &str) -> LlmEndpoint {
+pub(crate) fn lite(id: &str) -> LlmEndpoint {
     LlmEndpoint {
         id: id.into(),
         provider: "litellm".into(),
@@ -126,7 +126,8 @@ pub(crate) async fn agent_on(r: &Rig, handle: &str, endpoint: &str) -> Uuid {
     a
 }
 
-async fn owner(r: &Rig) -> String {
+/// A workspace owner's cookie.
+pub(crate) async fn owner(r: &Rig) -> String {
     let u = r.h.user("owner@x.io", false).await;
     r.h.member(r.org, u, "member", "active").await;
     r.h.bind_ws(r.ws, u, "owner").await;
@@ -134,14 +135,17 @@ async fn owner(r: &Rig) -> String {
     cookie(&s)
 }
 
-async fn call(r: &Rig, ck: &str, m: Method, uri: &str, body: Option<Value>) -> (u16, Value) {
-    let (s, _, v) =
-        r.h.send(m, uri, &[("cookie", ck), ("origin", ORIGIN)], body)
-            .await;
-    (s.as_u16(), v)
+pub(crate) async fn call(
+    r: &Rig,
+    ck: &str,
+    m: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (u16, Value) {
+    r.h.call(ck, m, uri, body).await
 }
 
-async fn readiness(r: &Rig, ck: &str, a: Uuid) -> Value {
+pub(crate) async fn readiness(r: &Rig, ck: &str, a: Uuid) -> Value {
     let (s, v) = call(
         r,
         ck,
@@ -154,7 +158,7 @@ async fn readiness(r: &Rig, ck: &str, a: Uuid) -> Value {
     v
 }
 
-async fn patch(r: &Rig, ck: &str, a: Uuid, body: Value) -> (u16, Value) {
+pub(crate) async fn patch(r: &Rig, ck: &str, a: Uuid, body: Value) -> (u16, Value) {
     call(r, ck, Method::PATCH, &format!("/v1/agents/{a}"), Some(body)).await
 }
 

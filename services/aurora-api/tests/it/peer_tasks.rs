@@ -1329,19 +1329,9 @@ impl Duo {
             )
             .await;
         let (_, session) = self.rig.h.good_session(admin).await;
-        let (s, _, v) = self
-            .rig
-            .h
-            .send(
-                http::Method::POST,
-                "/v1/admin/runners",
-                &[("cookie", &cookie(&session)), ("origin", ORIGIN)],
-                Some(json!({"name": format!("watch-{}", Uuid::now_v7().simple())})),
-            )
-            .await;
-        assert_eq!(s, 201, "{v}");
-        let auth = bearer(v["token"].as_str().unwrap());
-        let runner: Uuid = v["runner"]["id"].as_str().unwrap().parse().unwrap();
+        let name = format!("watch-{}", Uuid::now_v7().simple());
+        let (tok, runner) = self.rig.h.add_runner(&cookie(&session), &name).await;
+        let auth = bearer(&tok);
         let (s, _, v) = self
             .rig
             .h

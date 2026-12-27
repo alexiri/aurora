@@ -2613,10 +2613,7 @@ async fn permission_matrix_routes_by_principal() {
     let mut inconclusive: BTreeSet<String> = BTreeSet::new();
     // One shared database for all non-isolated rows (creating a migrated database is costly).
     // Agent creation reads the gateway CA to build the container config (503 without it).
-    let ca_dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&ca_dir).unwrap();
-    std::fs::write(ca_dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let ca = ca_dir.to_string_lossy().into_owned();
+    let ca = test_ca_dir();
     // The matrix asserts the access law; the BYO posture that further restricts creating BYO
     // agents (RFE-025, default `owners_only`) is covered in `byo.rs`, so the floor is `enabled`.
     let mut shared = Harness::with_config(move |c| {

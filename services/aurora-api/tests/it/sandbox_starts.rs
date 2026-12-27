@@ -437,17 +437,9 @@ async fn start_times_of_a_runner_over_the_last_day() {
     );
 
     // Another runner's starts are its own.
-    let (s, _, made) =
-        r.h.send(
-            Method::POST,
-            "/v1/admin/runners",
-            &[("cookie", &admin), ("origin", ORIGIN)],
-            Some(json!({"name": "r2"})),
-        )
-        .await;
-    assert_eq!(s, 201, "{made}");
-    let other = made["runner"]["id"].as_str().unwrap().to_owned();
-    let b2 = bearer(made["token"].as_str().unwrap());
+    let (tok, other) = r.h.add_runner(&admin, "r2").await;
+    let other = other.to_string();
+    let b2 = bearer(&tok);
     let (s, _, reg) =
         r.h.send(
             Method::POST,

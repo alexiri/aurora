@@ -745,17 +745,7 @@ async fn an_order_waits_for_the_computer_to_be_down_and_for_a_runner_that_can_do
     // A runner that does not report `home_delete` is handed nothing.
     let admin = w.r.h.user("admin-old@x.io", true).await;
     let (_, sess) = w.r.h.good_session(admin).await;
-    let (s, _, v) =
-        w.r.h
-            .send(
-                Method::POST,
-                "/v1/admin/runners",
-                &[("cookie", &cookie(&sess)), ("origin", ORIGIN)],
-                Some(json!({"name": "r-old"})),
-            )
-            .await;
-    assert_eq!(s, 201, "{v}");
-    let old_tok = v["token"].as_str().unwrap().to_owned();
+    let (old_tok, _) = w.r.h.add_runner(&cookie(&sess), "r-old").await;
     let b = bearer(&old_tok);
     let (s, _, v) =
         w.r.h
@@ -765,14 +755,7 @@ async fn an_order_waits_for_the_computer_to_be_down_and_for_a_runner_that_can_do
                 &[("authorization", &b)],
                 Some(
                     json!({"version": "0.1", "backend": "fake", "advertised_host": "runner-old",
-                   "capabilities": {
-                       "backend": "fake", "home_durability": "resident",
-                       "resources": {"cpu": {"min": 250, "max": 4000},
-                                     "memory_mib": {"min": 256, "max": 8192},
-                                     "pids": {"min": 64, "max": 4096},
-                                     "home_gib": {"min": 1, "max": 100}},
-                       "max_sandboxes": 4, "harnesses": ["fake"],
-                       "max_attachment_bytes": 1048576}}),
+                   "capabilities": runner_caps(4, &["fake"])}),
                 ),
             )
             .await;
@@ -1269,18 +1252,10 @@ async fn a_result_for_another_order_or_another_runner_is_ignored() {
     // Another runner (its own token): fenced, too.
     let admin = w.r.h.user("admin2@x.io", true).await;
     let (_, sess) = w.r.h.good_session(admin).await;
-    let (s, _, v) =
-        w.r.h
-            .send(
-                Method::POST,
-                "/v1/admin/runners",
-                &[("cookie", &cookie(&sess)), ("origin", ORIGIN)],
-                Some(json!({"name": "r2"})),
-            )
-            .await;
-    assert_eq!(s, 201, "{v}");
-    let tok = v["token"].as_str().unwrap().to_owned();
+    let (tok, _) = w.r.h.add_runner(&cookie(&sess), "r2").await;
     let b = bearer(&tok);
+    let mut caps = runner_caps(4, &["fake"]);
+    caps["home_delete"] = json!(true);
     let (s, _, reg) =
         w.r.h
             .send(
@@ -1289,14 +1264,7 @@ async fn a_result_for_another_order_or_another_runner_is_ignored() {
                 &[("authorization", &b)],
                 Some(
                     json!({"version": "0.1", "backend": "fake", "advertised_host": "r2",
-                        "capabilities": {
-                            "backend": "fake", "home_durability": "resident",
-                            "resources": {"cpu": {"min": 250, "max": 4000},
-                                          "memory_mib": {"min": 256, "max": 8192},
-                                          "pids": {"min": 64, "max": 4096},
-                                          "home_gib": {"min": 1, "max": 100}},
-                            "max_sandboxes": 4, "harnesses": ["fake"],
-                            "max_attachment_bytes": 1048576, "home_delete": true}}),
+                        "capabilities": caps}),
                 ),
             )
             .await;

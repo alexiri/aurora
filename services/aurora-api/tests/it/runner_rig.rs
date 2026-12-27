@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 pub(crate) struct Rig {
     pub(crate) h: Harness,
+    pub(crate) user: Uuid,
     pub(crate) org: Uuid,
     pub(crate) ws: Uuid,
     pub(crate) tok: String,
@@ -20,24 +21,11 @@ pub(crate) struct Rig {
 }
 
 pub(crate) async fn rig() -> Rig {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let d = dir.to_string_lossy().into_owned();
+    let d = test_ca_dir();
     let h = Harness::with_config(move |c| c.gateway_ca_dir = d).await;
     let admin = h.user("admin@x.io", true).await;
     let (_, sess) = h.good_session(admin).await;
-    let (s, _, v) = h
-        .send(
-            Method::POST,
-            "/v1/admin/runners",
-            &[("cookie", &cookie(&sess)), ("origin", ORIGIN)],
-            Some(json!({"name": "r1"})),
-        )
-        .await;
-    assert_eq!(s, 201, "{v}");
-    let tok = v["token"].as_str().unwrap().to_owned();
-    let runner_id = v["runner"]["id"].as_str().unwrap().parse().unwrap();
+    let (tok, runner_id) = h.add_runner(&cookie(&sess), "r1").await;
     let org = h.org().await;
     let ws = h.workspace(org).await;
     let user = h.user("o@x.io", false).await;
@@ -46,6 +34,7 @@ pub(crate) async fn rig() -> Rig {
     let (_, st) = h.good_session(user).await;
     let mut r = Rig {
         h,
+        user,
         org,
         ws,
         tok,
@@ -53,12 +42,7 @@ pub(crate) async fn rig() -> Rig {
         runner_id,
         cookie: cookie(&st),
     };
-    let caps = json!({
-        "backend": "fake", "home_durability": "resident",
-        "resources": {"cpu": {"min": 250, "max": 4000}, "memory_mib": {"min": 256, "max": 8192},
-                      "pids": {"min": 64, "max": 4096}, "home_gib": {"min": 1, "max": 100}},
-        "max_sandboxes": 4, "harnesses": ["fake"], "max_attachment_bytes": 1048576
-    });
+    let caps = runner_caps(4, &["fake"]);
     let (s, v) = r
         .post(
             None,
@@ -103,6 +87,14 @@ impl Rig {
             )
             .await;
         (s.as_u16(), v)
+    }
+
+    /// The session cookie of a new active member of the organization with `role`.
+    pub(crate) async fn as_user(&self, email: &str, role: &str) -> String {
+        let u = self.h.user(email, false).await;
+        self.h.member(self.org, u, role, "active").await;
+        let (_, st) = self.h.good_session(u).await;
+        cookie(&st)
     }
 
     pub(crate) async fn agent(&self, handle: &str) -> Uuid {

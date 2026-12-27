@@ -15,10 +15,7 @@ struct World {
 }
 
 async fn world() -> World {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let d = dir.to_string_lossy().into_owned();
+    let d = test_ca_dir();
     let h = Harness::with_config(move |c| {
         c.gateway_ca_dir = d;
         c.advertised_proxy_url = "https://aurora.example.org:4102".into();
@@ -377,10 +374,7 @@ async fn patch_and_delete_revoke() {
 
 #[tokio::test]
 async fn container_config_flags_an_operator_proxy_certificate() {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let d = dir.to_string_lossy().into_owned();
+    let d = test_ca_dir();
     let h = Harness::with_config(move |c| {
         c.gateway_ca_dir = d;
         c.gateway_proxy_operator_cert = true;

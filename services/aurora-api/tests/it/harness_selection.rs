@@ -4,6 +4,7 @@
 
 use crate::common::*;
 use crate::hosted::{Rig, rig_with};
+use crate::model_roles::{call, owner};
 use aurora_config::LlmEndpoint;
 use http::Method;
 use serde_json::{Value, json};
@@ -39,39 +40,15 @@ async fn rig_of(enabled: &[&str], translation: bool) -> Rig {
     .await
 }
 
-/// A workspace owner's cookie.
-async fn owner(r: &Rig) -> String {
-    let u = r.h.user("owner@x.io", false).await;
-    r.h.member(r.org, u, "member", "active").await;
-    r.h.bind_ws(r.ws, u, "owner").await;
-    let (_, s) = r.h.good_session(u).await;
-    cookie(&s)
-}
-
-async fn call(r: &Rig, ck: &str, m: Method, uri: &str, body: Option<Value>) -> (u16, Value) {
-    let (s, _, v) =
-        r.h.send(m, uri, &[("cookie", ck), ("origin", ORIGIN)], body)
-            .await;
-    (s.as_u16(), v)
-}
-
-fn caps(harnesses: &[&str]) -> Value {
-    json!({
-        "backend": "fake", "home_durability": "resident",
-        "resources": {"cpu": {"min": 250, "max": 4000}, "memory_mib": {"min": 256, "max": 8192},
-                      "pids": {"min": 64, "max": 4096}, "home_gib": {"min": 1, "max": 100}},
-        "max_sandboxes": 4, "harnesses": harnesses, "max_attachment_bytes": 1048576,
-        "image": "registry.example/aurora-sandbox:9.9.9"
-    })
-}
-
 /// The runner re-registers with the harnesses its image now contains.
 async fn register(r: &mut Rig, harnesses: &[&str]) {
+    let mut caps = runner_caps(4, harnesses);
+    caps["image"] = json!("registry.example/aurora-sandbox:9.9.9");
     let (s, v) = r
         .runner(
             None,
             "/v1/runner/register",
-            json!({"version": "0.1", "backend": "fake", "capabilities": caps(harnesses),
+            json!({"version": "0.1", "backend": "fake", "capabilities": caps,
                    "advertised_host": "runner-a"}),
         )
         .await;

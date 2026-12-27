@@ -43,6 +43,24 @@ use uuid::Uuid;
 
 pub const ORIGIN: &str = "http://localhost:4100";
 
+/// A fresh directory holding a dummy gateway CA certificate (`ApiConfig::gateway_ca_dir`).
+pub fn test_ca_dir() -> String {
+    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
+    dir.to_string_lossy().into_owned()
+}
+
+/// The capabilities document a fake runner registers with.
+pub fn runner_caps(max: u32, harnesses: &[&str]) -> Value {
+    json!({
+        "backend": "fake", "home_durability": "resident",
+        "resources": {"cpu": {"min": 250, "max": 4000}, "memory_mib": {"min": 256, "max": 8192},
+                      "pids": {"min": 64, "max": 4096}, "home_gib": {"min": 1, "max": 100}},
+        "max_sandboxes": max, "harnesses": harnesses, "max_attachment_bytes": 1048576
+    })
+}
+
 pub struct Harness {
     pub db: TestDb,
     pub state: AppState,
@@ -370,6 +388,17 @@ impl Harness {
             .send(m, uri, &[("cookie", cookie), ("origin", ORIGIN)], body)
             .await;
         (s.as_u16(), v)
+    }
+
+    /// Register a runner as the instance admin; returns its token and runner id.
+    pub async fn add_runner(&self, admin_cookie: &str, name: &str) -> (String, Uuid) {
+        let body = Some(json!({"name": name}));
+        let (s, v) = self
+            .call(admin_cookie, Method::POST, "/v1/admin/runners", body)
+            .await;
+        assert_eq!(s, 201, "{v}");
+        let tok = v["token"].as_str().unwrap().to_owned();
+        (tok, v["runner"]["id"].as_str().unwrap().parse().unwrap())
     }
 
     /// [`Self::call`] with a raw session token (as `good_session` returns it).

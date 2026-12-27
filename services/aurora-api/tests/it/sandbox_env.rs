@@ -59,10 +59,7 @@ struct W {
 }
 
 async fn world() -> W {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let d = dir.to_string_lossy().into_owned();
+    let d = test_ca_dir();
     let h = Harness::with_config(move |c| {
         c.gateway_ca_dir = d;
         c.llm.endpoints.push(aurora_config::LlmEndpoint {
@@ -106,12 +103,7 @@ async fn world() -> W {
         tok,
         rep: Uuid::nil(),
     };
-    let caps = json!({
-        "backend": "fake", "home_durability": "resident",
-        "resources": {"cpu": {"min": 250, "max": 4000}, "memory_mib": {"min": 256, "max": 8192},
-                      "pids": {"min": 64, "max": 4096}, "home_gib": {"min": 1, "max": 100}},
-        "max_sandboxes": 4, "harnesses": ["fake"], "max_attachment_bytes": 1048576
-    });
+    let caps = runner_caps(4, &["fake"]);
     let (s, v) = w
         .runner(
             None,
@@ -332,12 +324,8 @@ async fn a_boot_carries_the_agents_git_identity_and_a_rename_flags_restart_to_up
 impl W {
     /// Re-register the runner (same token) advertising `image`.
     async fn reregister(&mut self, image: &str) {
-        let caps = json!({
-            "backend": "fake", "home_durability": "resident", "image": image,
-            "resources": {"cpu": {"min": 250, "max": 4000}, "memory_mib": {"min": 256, "max": 8192},
-                          "pids": {"min": 64, "max": 4096}, "home_gib": {"min": 1, "max": 100}},
-            "max_sandboxes": 4, "harnesses": ["fake"], "max_attachment_bytes": 1048576
-        });
+        let mut caps = runner_caps(4, &["fake"]);
+        caps["image"] = json!(image);
         let (s, v) = self
             .runner(
                 None,

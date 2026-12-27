@@ -5,6 +5,7 @@
 
 use crate::common::*;
 use crate::hosted::{Live, Rig, rig_with};
+use crate::model_roles::{call, lite, owner, patch, readiness};
 use aurora_config::{KeyOrigin, LlmEndpoint, ModelInfoEntry};
 use aurora_core::token::{self, TokenPrefix};
 use http::Method;
@@ -12,16 +13,6 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-
-fn lite(id: &str) -> LlmEndpoint {
-    LlmEndpoint {
-        id: id.into(),
-        provider: "litellm".into(),
-        base_url: Some("http://127.0.0.1:1".into()),
-        default_model: Some("m-def".into()),
-        ..Default::default()
-    }
-}
 
 fn strs(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| (*s).to_owned()).collect()
@@ -201,38 +192,6 @@ async fn stored(r: &Rig, a: Uuid) -> Option<Value> {
         .fetch_one(r.h.pool())
         .await
         .unwrap()
-}
-
-async fn owner(r: &Rig) -> String {
-    let u = r.h.user("owner@x.io", false).await;
-    r.h.member(r.org, u, "member", "active").await;
-    r.h.bind_ws(r.ws, u, "owner").await;
-    let (_, s) = r.h.good_session(u).await;
-    cookie(&s)
-}
-
-async fn call(r: &Rig, ck: &str, m: Method, uri: &str, body: Option<Value>) -> (u16, Value) {
-    let (s, _, v) =
-        r.h.send(m, uri, &[("cookie", ck), ("origin", ORIGIN)], body)
-            .await;
-    (s.as_u16(), v)
-}
-
-async fn patch(r: &Rig, ck: &str, a: Uuid, body: Value) -> (u16, Value) {
-    call(r, ck, Method::PATCH, &format!("/v1/agents/{a}"), Some(body)).await
-}
-
-async fn readiness(r: &Rig, ck: &str, a: Uuid) -> Value {
-    let (s, v) = call(
-        r,
-        ck,
-        Method::GET,
-        &format!("/v1/agents/{a}/model-readiness"),
-        None,
-    )
-    .await;
-    assert_eq!(s, 200, "{v}");
-    v
 }
 
 fn code(v: &Value) -> Option<&str> {

@@ -108,12 +108,7 @@ async fn world() -> W {
 
 impl W {
     async fn call(&self, ck: &str, m: Method, uri: &str, body: Option<Value>) -> (u16, Value) {
-        let (s, _, v) = self
-            .r
-            .h
-            .send(m, uri, &[("cookie", ck), ("origin", ORIGIN)], body)
-            .await;
-        (s.as_u16(), v)
+        self.r.h.call(ck, m, uri, body).await
     }
 
     /// An org LLM key on `endpoint` (created through the API, so its value is really sealed),

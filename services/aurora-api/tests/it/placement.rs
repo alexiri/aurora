@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! P4-ONB-1 (D-140, SEC-79): new-user placement, against the in-process mock IdP.
 
-use crate::common::{Harness, ORIGIN, cookie};
+use crate::common::{Harness, ORIGIN, cookie, test_ca_dir};
 use crate::oidc::{authorize, callback, count, harness, has_session, header, location};
 use aurora_config::{OidcProvider, Redacted, SignupMode};
 use aurora_testkit::oidc::{CLIENT_ID, CLIENT_SECRET, MockIdp};
@@ -1731,10 +1731,7 @@ async fn fix080_placement_obeys_the_exclusive_gate_and_the_seat_cap() {
 
 /// [`env`] that can create hosted agents (they need the gateway CA directory).
 async fn env_hosted(mode: SignupMode) -> Env {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let ca = dir.to_string_lossy().into_owned();
+    let ca = test_ca_dir();
     let idp = MockIdp::start().await;
     let h = crate::oidc::harness_cfg(&idp, mode, |_| {}, &[], move |c| c.gateway_ca_dir = ca).await;
     h.unsave_placement().await;
