@@ -1354,7 +1354,7 @@ async fn sandbox_stuck_after_many_failures_recovers_on_the_next_message() {
     .await;
     // The state the owner's Daneel is in: many failures, backoff long over, never engaged.
     sqlx::query(
-        "UPDATE sandboxes SET start_failures = 6, last_engaged_at = NULL,
+        "UPDATE sandboxes SET start_failures = 6,
              lifecycle_lease_until = now() - interval '1 hour', updated_at = now() - interval '2 hours'
          WHERE id = $1::uuid",
     )

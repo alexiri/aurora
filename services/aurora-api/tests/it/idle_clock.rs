@@ -37,12 +37,22 @@ async fn engaged(r: &Rig, lv: &Live) -> Option<DateTime<Utc>> {
         .unwrap()
 }
 
+/// Polls until a turn is delivered, applying any home sync on the way (a new schedule or memory
+/// changes the computer's home).
 async fn deliver_and_start(r: &Rig, lv: &Live) -> Uuid {
-    let turn: Uuid = r.deliver().await["turn_id"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
+    let mut delivered = None;
+    for _ in 0..4 {
+        let items = r.work().await;
+        if let Some(d) = items.iter().find(|i| i["kind"] == "turn.deliver") {
+            delivered = Some(d["turn_id"].as_str().unwrap().parse::<Uuid>().unwrap());
+            break;
+        }
+        if let Some(part) = items.iter().rfind(|i| i["kind"] == "home.sync") {
+            let synced = json!({"kind": "home.synced", "generation": part["generation"]});
+            assert_eq!(r.report(lv, synced).await, "applied");
+        }
+    }
+    let turn = delivered.expect("turn.deliver");
     assert_eq!(
         r.report(lv, json!({"kind": "turn.started", "turn_id": turn}))
             .await,
@@ -78,7 +88,7 @@ async fn sleeps_in(r: &Rig, agent: Uuid) -> i64 {
         .user_call(Method::GET, &format!("/v1/agents/{agent}/sandbox"), None)
         .await;
     assert_eq!(s, 200, "{v}");
-    v["sleeps_in_secs"]
+    v["computer"]["sleeps_in_secs"]
         .as_i64()
         .unwrap_or_else(|| panic!("{v}"))
 }
@@ -94,7 +104,7 @@ async fn a_long_up_computer_keeps_its_idle_time_after_a_turn_however_it_ends() {
             let (s, v) = r
                 .user_call(Method::POST, &format!("/v1/turns/{turn}/abort"), None)
                 .await;
-            assert_eq!(s, 200, "{v}");
+            assert_eq!(s, 202, "{v}");
         }
         result(&r, &lv, turn, status).await;
         assert_eq!(stops(&r.work().await, &lv), None, "{status}");
@@ -144,21 +154,7 @@ async fn a_scheduled_turn_stamps_and_a_watch_turn_does_not_so_the_cap_still_ends
     .unwrap();
     pass(&r, &lv, 60).await;
     let before = engaged(&r, &lv).await.unwrap();
-    // The schedule fires in one poll and its turn is delivered in the next.
-    let first = r.work().await;
-    let scheduled: Uuid = match first.iter().find(|i| i["kind"] == "turn.deliver") {
-        Some(d) => d.clone(),
-        None => r.deliver().await,
-    }["turn_id"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert_eq!(
-        r.report(&lv, json!({"kind": "turn.started", "turn_id": scheduled}))
-            .await,
-        "applied"
-    );
+    let scheduled = deliver_and_start(&r, &lv).await;
     let delivered = engaged(&r, &lv).await.unwrap();
     assert!(delivered > before);
     result(&r, &lv, scheduled, "done").await;
@@ -231,15 +227,20 @@ async fn a_late_end_of_a_turn_of_an_older_boot_leaves_the_new_boot_alone() {
     assert_eq!(
         r.report(
             &lv,
-            json!({"kind": "sandbox.status", "state": "failed", "container_ref": "c",
-                "reason_code": "pod_failed"}),
+            json!({"kind": "sandbox.status", "state": "stopped", "container_ref": "c"}),
         )
         .await,
         "applied"
     );
-    // Another message brings up a new boot while the old turn is still open.
-    r.say(lv.conv, "still there?").await;
-    pass(&r, &lv, HOUR).await;
+    // Wake brings up a new boot while the old turn is still open.
+    let (s, v) = r
+        .user_call(
+            Method::POST,
+            &format!("/v1/agents/{}/sandbox/wake", lv.agent),
+            None,
+        )
+        .await;
+    assert_eq!(s, 202, "{v}");
     let start = r
         .work()
         .await
