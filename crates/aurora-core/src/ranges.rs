@@ -9,9 +9,9 @@
 //!
 //! Refused (IPv6): `::`, `::1`, `::/96` (IPv4-compatible), `fc00::/7`, `fe80::/10`,
 //! `fec0::/10` (site-local), `ff00::/8`, `2001::/32` (Teredo), `2001:db8::/32`,
-//! `64:ff9b:1::/48` (local-use NAT64), `100::/64` (discard), and every translated form that **embeds** a refused IPv4
-//! address: IPv4-mapped `::ffff:0:0/96`, NAT64 `64:ff9b::/96` and 6to4 `2002::/16` (the embedded
-//! address is judged; one embedding a public IPv4 address is public).
+//! `64:ff9b:1::/48` (local-use NAT64), `100::/64` (discard), and every translated form that
+//! **embeds** a refused IPv4 address: IPv4-mapped `::ffff:0:0/96`, NAT64 `64:ff9b::/96` and 6to4
+//! `2002::/16` (the embedded address is judged; one embedding a public IPv4 address is public).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
