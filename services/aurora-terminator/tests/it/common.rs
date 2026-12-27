@@ -46,6 +46,8 @@ pub struct Stub {
     pub ca_lines: Mutex<Vec<String>>,
     pub runner_endpoint: Mutex<String>,
     pub next: Mutex<Option<Uuid>>,
+    /// How long the API takes to answer a close report.
+    pub close_delay: Mutex<Duration>,
 }
 
 impl Stub {
@@ -156,6 +158,8 @@ async fn close(
     Path(id): Path<Uuid>,
     Json(b): Json<Value>,
 ) -> Json<Value> {
+    let delay = *s.close_delay.lock().unwrap();
+    tokio::time::sleep(delay).await;
     s.calls.lock().unwrap().push("close".into());
     s.closes.lock().unwrap().push((id, b));
     Json(json!({"ok": true}))
@@ -235,6 +239,8 @@ pub struct Rig {
     pub user_key: Arc<PrivateKey>,
     pub agent: Uuid,
     pub stop: watch::Sender<bool>,
+    /// The SSH server's task: it returns when the shutdown is complete.
+    pub server: tokio::task::JoinHandle<()>,
 }
 
 pub struct RigOpts {
@@ -271,6 +277,7 @@ pub async fn rig(o: RigOpts) -> Rig {
         ca_lines: Mutex::new(vec![ca.public_key().to_openssh().unwrap()]),
         runner_endpoint: Mutex::new(format!("ws://{}/v1/preview-stream", runner.addr)),
         next: Mutex::new(None),
+        close_delay: Mutex::default(),
     });
     let api = Router::new()
         .route("/v1/terminator/register", post(register))
@@ -295,7 +302,7 @@ pub async fn rig(o: RigOpts) -> Rig {
     tokio::spawn(shared.clone().run_plane());
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ssh = l.local_addr().unwrap();
-    tokio::spawn(aurora_terminator::server::serve(
+    let server = tokio::spawn(aurora_terminator::server::serve(
         l,
         shared.clone(),
         host,
@@ -318,6 +325,7 @@ pub async fn rig(o: RigOpts) -> Rig {
         user_key: Arc::new(key(0x11)),
         agent: Uuid::new_v4(),
         stop,
+        server,
     }
 }
 

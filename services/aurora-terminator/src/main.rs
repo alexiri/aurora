@@ -125,7 +125,7 @@ async fn run(cfg: TerminatorConfig) -> std::io::Result<()> {
     ));
     // SIGTERM/ctrl-c: stop accepting, say goodbye to every session, then exit.
     let stopper = tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
+        service::shutdown_signal().await;
         let _ = stop_tx.send(true);
     });
     let served = service::serve_all(vec![(ops_listener, ops)]).await;

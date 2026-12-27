@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use russh::ChannelMsg;
 use russh::client::Msg;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::common::*;
@@ -416,4 +417,71 @@ async fn shutdown_says_goodbye_to_every_session() {
         r.stub.closes.lock().unwrap()[0].1["reason"],
         "terminator_shutdown"
     );
+}
+
+/// The stop channel fires while one session is open and another has not signed in yet: both get
+/// the notice and end, and the server returns.
+async fn stop_with_a_session_open_and_one_signing_in(stop: impl FnOnce(watch::Sender<bool>)) {
+    let mut o = RigOpts::default();
+    o.settings.notice_wait = Duration::from_millis(500);
+    let r = rig(o).await;
+    let cert = r.good();
+    let c = login(&r).await;
+    let mut ch = c.channel_open_session().await.unwrap();
+    ch.request_shell(true).await.unwrap();
+    assert!(reply(&mut ch).await);
+    let mut late = connect(r.ssh).await;
+
+    stop(r.stop);
+    let (_, err, status) = drain(&mut ch).await;
+    assert!(String::from_utf8_lossy(&err).contains("restarting"));
+    assert_eq!(status, Some(255));
+
+    let res = late
+        .authenticate_openssh_cert(r.agent.to_string(), r.user_key.clone(), cert)
+        .await
+        .unwrap();
+    assert!(failure(&res).is_none());
+    let mut ch = late.channel_open_session().await.unwrap();
+    let (_, err, status) = drain(&mut ch).await;
+    let notice = String::from_utf8_lossy(&err).into_owned();
+    assert!(notice.contains("restarting"), "late session: {notice:?}");
+    assert_eq!(status, Some(255));
+
+    tokio::time::timeout(Duration::from_secs(10), r.server)
+        .await
+        .expect("the server did not return")
+        .unwrap();
+    wait_for(
+        || r.stub.closes.lock().unwrap().len() == 2,
+        "both close reports",
+    )
+    .await;
+    for (_, close) in r.stub.closes.lock().unwrap().iter() {
+        assert_eq!(close["reason"], "terminator_shutdown");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_signal_ends_open_and_late_sessions_with_the_notice() {
+    stop_with_a_session_open_and_one_signing_in(|stop| stop.send(true).unwrap()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_stop_channel_ends_open_and_late_sessions_with_the_notice() {
+    stop_with_a_session_open_and_one_signing_in(drop).await;
+}
+
+/// The process exits when the server returns, so the close report must be with the API by then.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_returns_only_after_the_close_report() {
+    let r = rig(RigOpts::default()).await;
+    let _c = login(&r).await;
+    *r.stub.close_delay.lock().unwrap() = Duration::from_millis(700);
+    r.stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), r.server)
+        .await
+        .expect("the server did not return")
+        .unwrap();
+    assert_eq!(r.stub.closes.lock().unwrap().len(), 1);
 }

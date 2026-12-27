@@ -841,9 +841,8 @@ async fn watch_session(
                 if r.is_err() { return; }
                 if let Some(r) = close_rx.borrow().clone() { break r; }
             }
-            _ = stop.changed() => {
-                if *stop.borrow() { break "terminator_shutdown".to_owned(); }
-            }
+            // An error means the sender is gone, which is a stop too.
+            _ = stop.wait_for(|v| *v) => break "terminator_shutdown".to_owned(),
             () = tokio::time::sleep(wait) => {}
         }
     };
@@ -856,6 +855,21 @@ async fn watch_session(
         "revoked" => "disconnected: access to this agent was revoked or the session was ended",
         _ => "disconnected",
     };
+    // A client that signed in while the service was stopping has not opened its channel yet:
+    // wait for it, so that the notice has somewhere to go.
+    if reason == "terminator_shutdown" && sess.opened.elapsed() < shared.settings.notice_wait {
+        let _ = tokio::time::timeout(shared.settings.notice_wait, async {
+            while ctl
+                .open
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+            {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+    }
     let channels: Vec<ChannelId> = ctl
         .open
         .lock()
