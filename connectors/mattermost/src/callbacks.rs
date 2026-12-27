@@ -228,10 +228,8 @@ async fn lose_results(
 /// wait until a presence it handed the core has been picked up.
 async fn test_bots(State(shared): State<Arc<Shared>>) -> Json<Value> {
     let ids: Vec<String> = shared
-        .integrations
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .values()
+        .all()
+        .iter()
         .flat_map(|i| {
             i.snapshot()
                 .presences
@@ -255,8 +253,8 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use std::collections::BTreeMap;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicU32;
-    use std::sync::{Mutex, RwLock};
     use tower::ServiceExt;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, Request as WmRequest, Respond, ResponseTemplate};
@@ -370,7 +368,7 @@ mod tests {
         }
         let shared = Arc::new(Shared {
             settings,
-            integrations: RwLock::new(map),
+            integrations: Arc::new(map.into()),
             core: Mutex::new(None),
             lose_results: AtomicU32::new(0),
         });

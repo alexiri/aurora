@@ -1,9 +1,10 @@
 //! The SDK [`Connector`] implementation for GitLab (docs/26).
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use aurora_connector_sdk::integrations::Integrations;
 use aurora_connector_sdk::{Connector, ConnectorError, CoreClient, EventSink, IntegrationHandle};
 use aurora_protocol::connector::*;
 use base64::Engine;
@@ -41,17 +42,13 @@ events* with the address and the secret token Aurora shows. GitLab sends the tok
 /// State shared with the doorbell.
 pub struct Shared {
     pub settings: Settings,
-    pub integrations: RwLock<BTreeMap<Uuid, Arc<Integ>>>,
+    pub integrations: Arc<Integrations<Integ>>,
     pub core: Arc<Mutex<Option<Arc<CoreClient>>>>,
 }
 
 impl Shared {
     pub fn integration(&self, id: Uuid) -> Option<Arc<Integ>> {
-        self.integrations
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&id)
-            .cloned()
+        self.integrations.get(id)
     }
 }
 
@@ -67,7 +64,7 @@ impl GitlabConnector {
         Self {
             shared: Arc::new(Shared {
                 settings,
-                integrations: RwLock::new(BTreeMap::new()),
+                integrations: Arc::default(),
                 core: Arc::new(Mutex::new(None)),
             }),
             publisher: "aurora".to_owned(),
@@ -218,12 +215,8 @@ impl GitlabConnector {
     }
 
     fn served(&self, presence: Uuid) -> Result<(Arc<Integ>, Arc<crate::integ::Account>), String> {
-        let all = self
-            .shared
+        self.shared
             .integrations
-            .read()
-            .unwrap_or_else(|e| e.into_inner());
-        all.values()
             .find_map(|i| Some((i.clone(), i.account(presence)?)))
             .ok_or_else(|| "unknown presence".to_owned())
     }
@@ -392,26 +385,12 @@ impl Connector for GitlabConnector {
             )
             .map_err(ConnectorError)?,
         );
-        self.shared
-            .integrations
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(integration.id, integ.clone());
-        self.open(integ.clone(), &presences, &integration);
-        let shared = self.shared.clone();
-        let (h, id) = (handle.clone(), integration.id);
-        tokio::spawn(async move {
-            h.closed().await;
-            integ.stop_all();
-            let mut all = shared
-                .integrations
-                .write()
-                .unwrap_or_else(|e| e.into_inner());
-            // A newer open of the same integration stays.
-            if all.get(&id).is_some_and(|i| Arc::ptr_eq(i, &integ)) {
-                all.remove(&id);
-            }
-        });
+        self.shared.integrations.insert_until_closed(
+            handle.clone(),
+            integ.clone(),
+            Integ::stop_all,
+        );
+        self.open(integ, &presences, &integration);
         Ok(handle)
     }
 
@@ -453,15 +432,7 @@ impl Connector for GitlabConnector {
         };
         // An operation can be claimed in the moment the configuration hands over its
         // integration: the open gets a few seconds.
-        let mut integ = self.shared.integration(id);
-        for _ in 0..100 {
-            if integ.is_some() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            integ = self.shared.integration(id);
-        }
-        let Some(integ) = integ else {
+        let Some(integ) = self.shared.integrations.wait(id).await else {
             return done(Err(OpError::new(
                 ErrorCode::Unavailable,
                 "integration is not open on this replica",

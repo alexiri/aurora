@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aurora_connector_sdk::EventAck;
+use aurora_connector_sdk::poll::{Next, pace_step, report_poll, wait_turn};
 use aurora_protocol::connector::*;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
@@ -102,28 +103,6 @@ pub async fn run(integ: Arc<Integ>, account: Arc<Account>) {
     }
 }
 
-/// When the next poll is: after `wait`, which a doorbell may shorten, but never below `floor`
-/// (what a rate limit asked for, or a slowed presence's interval).
-#[derive(Debug, Clone, Copy)]
-struct Next {
-    wait: Duration,
-    floor: Duration,
-}
-
-impl Next {
-    fn after(wait: Duration) -> Self {
-        Self {
-            wait,
-            floor: Duration::ZERO,
-        }
-    }
-
-    /// A wait no ring shortens.
-    fn held(wait: Duration) -> Self {
-        Self { wait, floor: wait }
-    }
-}
-
 /// Waits for the next turn, polls once, and says when the one after is.
 async fn cycle(
     integ: &Arc<Integ>,
@@ -135,25 +114,15 @@ async fn cycle(
     next: Next,
 ) -> Next {
     let base = integ.dynamic().poll;
-    let planned = Instant::now();
-    let due = planned + next.wait;
-    loop {
-        if blocked(account) {
-            account.changed.notified().await;
-            continue;
-        }
-        tokio::select! {
-            () = tokio::time::sleep_until(due) => break,
-            () = account.ring.notified() => {
-                // Sooner, but never more often than the gap, and never before the floor.
-                let gap = last.map_or(planned, |at| at + integ.settings.doorbell_gap);
-                let earliest = gap.max(planned + next.floor);
-                tokio::time::sleep_until(earliest.min(due)).await;
-                break;
-            }
-            () = account.changed.notified() => {}
-        }
-    }
+    wait_turn(
+        next,
+        *last,
+        integ.settings.doorbell_gap,
+        &account.ring,
+        &account.changed,
+        || blocked(account),
+    )
+    .await;
     if blocked(account) {
         return Next::after(base);
     }
@@ -217,38 +186,12 @@ async fn pace(
     over: bool,
     base: Duration,
 ) -> Duration {
-    if over || account.meter.used() > integ.settings.budget {
-        let was = slowed.unwrap_or(base);
-        let next = (was * 2).min(integ.settings.max_interval.max(base));
-        let first = slowed.is_none();
-        *slowed = Some(next);
-        if first || next != was {
-            report_poll(integ, account, PollState::Slowed, next).await;
-        }
-        next
-    } else {
-        if slowed.take().is_some() {
-            report_poll(integ, account, PollState::Normal, base).await;
-        }
-        base
+    let over = over || account.meter.used() > integ.settings.budget;
+    let (wait, changed) = pace_step(slowed, over, base, integ.settings.max_interval);
+    if let Some(state) = changed {
+        report_poll(integ.core_client(), account.presence_id, state, wait).await;
     }
-}
-
-async fn report_poll(integ: &Integ, account: &Account, state: PollState, interval: Duration) {
-    let Some(core) = integ.core_client() else {
-        return;
-    };
-    let report = PresenceReport {
-        presence_id: account.presence_id,
-        token: None,
-        poll: Some(PollReport {
-            state,
-            interval_secs: u32::try_from(interval.as_secs()).unwrap_or(u32::MAX),
-        }),
-    };
-    if let Err(e) = core.presence_report(&report).await {
-        tracing::warn!(error = %e, "the poll report was not taken");
-    }
+    wait
 }
 
 /// The token was refused. A person may just have replaced it, so it has to stay refused past

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use aurora_connector_sdk::cache::{CACHE_MAX, Cache};
+use aurora_connector_sdk::poll::number;
 use aurora_connector_sdk::{CoreClient, EventSink, IntegrationHandle};
 use aurora_protocol::connector::*;
 use serde_json::Value;
@@ -203,14 +204,6 @@ pub struct Dynamic {
 }
 
 const MIN_DOORBELL_SECRET: usize = 16;
-
-fn number(config: &Value, name: &str, default: i64, min: i64, max: i64) -> i64 {
-    config
-        .get(name)
-        .and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok()))
-        .unwrap_or(default)
-        .clamp(min, max)
-}
 
 impl Dynamic {
     fn of(i: &Integration, settings: &Settings) -> Self {

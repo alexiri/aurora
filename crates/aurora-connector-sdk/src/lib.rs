@@ -6,7 +6,9 @@
 pub mod cache;
 mod client;
 mod connector;
+pub mod integrations;
 pub mod net;
+pub mod poll;
 mod runtime;
 pub mod secret;
 mod sink;

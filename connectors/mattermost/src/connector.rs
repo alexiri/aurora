@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use aurora_connector_sdk::integrations::Integrations;
 use aurora_connector_sdk::{Connector, ConnectorError, CoreClient, EventSink, IntegrationHandle};
 use aurora_protocol::connector::*;
 use base64::Engine;
@@ -70,7 +71,7 @@ pub fn bot_display_name(bot_record: Option<&Value>, username: &str) -> String {
 /// State shared with the public callbacks.
 pub struct Shared {
     pub settings: Settings,
-    pub integrations: RwLock<BTreeMap<Uuid, Arc<Integ>>>,
+    pub integrations: Arc<Integrations<Integ>>,
     pub core: Mutex<Option<Arc<CoreClient>>>,
     /// Test profile: the next `n` successful `message.post` ops drop their result
     /// (the claim lease lapses), like a connector crashing after the platform call.
@@ -79,20 +80,11 @@ pub struct Shared {
 
 impl Shared {
     pub fn integration(&self, id: Uuid) -> Option<Arc<Integ>> {
-        self.integrations
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&id)
-            .cloned()
+        self.integrations.get(id)
     }
 
     pub fn all(&self) -> Vec<Arc<Integ>> {
-        self.integrations
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .cloned()
-            .collect()
+        self.integrations.values()
     }
 
     pub fn core_client(&self) -> Option<Arc<CoreClient>> {
@@ -129,7 +121,7 @@ impl MattermostConnector {
             declared,
             shared: Arc::new(Shared {
                 settings,
-                integrations: RwLock::new(BTreeMap::new()),
+                integrations: Arc::default(),
                 core: Mutex::new(None),
                 lose_results: AtomicU32::new(0),
             }),
@@ -845,24 +837,13 @@ impl Connector for MattermostConnector {
             )
             .map_err(ConnectorError)?,
         );
+        // Its sockets end on their own when the handle closes.
         self.shared
             .integrations
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(integration.id, integ.clone());
+            .insert_until_closed(handle.clone(), integ.clone(), |_| {});
         tokio::spawn(integ.clone().run_socket());
         integ.sync_bot_sockets();
-        tokio::spawn(Self::register_command(self.shared.clone(), integ.clone()));
-        let shared = self.shared.clone();
-        let (h, id) = (handle.clone(), integration.id);
-        tokio::spawn(async move {
-            h.closed().await;
-            shared
-                .integrations
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&id);
-        });
+        tokio::spawn(Self::register_command(self.shared.clone(), integ));
         Ok(handle)
     }
 
@@ -919,15 +900,7 @@ impl Connector for MattermostConnector {
         };
         // Ops can be claimed in the same moment the config poll hands us the
         // integration: give the open a few seconds before giving up.
-        let mut integ = self.shared.integration(id);
-        for _ in 0..100 {
-            if integ.is_some() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            integ = self.shared.integration(id);
-        }
-        let Some(integ) = integ else {
+        let Some(integ) = self.shared.integrations.wait(id).await else {
             return OpResult::err(
                 op.op_id,
                 OpError::new(
