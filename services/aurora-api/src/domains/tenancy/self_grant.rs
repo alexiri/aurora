@@ -13,7 +13,8 @@ use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
 use crate::domains::auth::mail::Mail;
 use crate::http::auth::Caller;
-use aurora_core::{ApiError, sanitize};
+use aurora_core::ApiError;
+use aurora_core::sanitize::label as name;
 use aurora_db::{DbError, PgPool};
 use axum::http::StatusCode;
 use serde_json::json;
@@ -61,12 +62,6 @@ pub async fn notify_committed(state: &AppState, org: Uuid, ws: Uuid, actor: &Cal
             "self-grant notice after the change failed; the change stands"
         );
     }
-}
-
-const NAME_MAX: usize = 80;
-
-fn name(s: &str) -> String {
-    sanitize::one_line(s, NAME_MAX)
 }
 
 /// One person to tell.

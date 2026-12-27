@@ -16,7 +16,8 @@ use crate::domains::connectors::{integration_seal_ctx, integration_seal_org};
 use crate::domains::user_tokens::custody;
 use crate::http::auth::{Caller, InstanceAdmin};
 use crate::http::pagination::{Page, Pagination};
-use aurora_core::{ApiError, FieldError, sanitize};
+use aurora_core::sanitize::label as name;
+use aurora_core::{ApiError, FieldError};
 use aurora_db::DbError;
 use aurora_db::repo::channel_integrations::{self as repo, IntegrationRow};
 use aurora_secrets::{SealContext, SecretError, SecretRef};
@@ -24,12 +25,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-const NAME_MAX: usize = 80;
 const ORG_IDS_MAX: usize = 1000;
-
-fn name(s: &str) -> String {
-    sanitize::one_line(s, NAME_MAX)
-}
 
 // ------------------------------------------------------------------- requests
 

@@ -7,11 +7,7 @@ use crate::domains::apps::setup::SetupNeed;
 use aurora_core::sanitize;
 use aurora_db::repo::attention::ExpiringTokenRow;
 
-const NAME_MAX: usize = 80;
-
-pub fn name(s: &str) -> String {
-    sanitize::one_line(s, NAME_MAX)
-}
+pub use aurora_core::sanitize::label as name;
 
 /// (FIX-357) A tool problem's title as an item shows it: one line, bounded, still plain text.
 pub fn title(s: &str) -> String {

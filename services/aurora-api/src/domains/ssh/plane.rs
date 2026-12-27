@@ -9,6 +9,7 @@
 use super::sessions::{self, OpenError};
 use crate::app::AppState;
 use crate::http::json::{Json, Path};
+use crate::http::machine::{replica_header, strict_bearer};
 use crate::http::ratelimit::Quota;
 use aurora_core::ApiError;
 use aurora_core::limits::SSH_API_RATE;
@@ -17,7 +18,7 @@ use aurora_db::repo::ssh_sessions as repo;
 use aurora_protocol::terminator as wire;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
-use http::{header, request::Parts};
+use http::request::Parts;
 use std::time::Duration;
 use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
@@ -52,11 +53,7 @@ impl FromRequestParts<AppState> for TerminatorToken {
         if !s.config.ssh.enabled {
             return Err(super::service::ssh_disabled());
         }
-        let presented = parts
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
+        let presented = strict_bearer(&parts.headers)
             .filter(|t| token::parse_prefix(t) == Some(TokenPrefix::SshTerminator));
         let (Some(presented), Some(anchor)) =
             (presented, s.config.bootstrap_terminator_token.as_ref())
@@ -84,12 +81,7 @@ impl FromRequestParts<AppState> for TerminatorCtx {
 
     async fn from_request_parts(parts: &mut Parts, s: &AppState) -> Result<Self, ApiError> {
         TerminatorToken::from_request_parts(parts, s).await?;
-        let replica = parts
-            .headers
-            .get("x-aurora-replica")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| Uuid::parse_str(v).ok())
-            .ok_or_else(replica_unknown)?;
+        let replica = replica_header(&parts.headers).ok_or_else(replica_unknown)?;
         s.rate_limiter.check_quota(
             "ssh_plane",
             &replica.to_string(),

@@ -10,13 +10,13 @@ use super::dto::{AttentionItem, AttentionKind, AttentionLevel, AttentionList};
 use crate::app::AppState;
 use crate::domains::auth::mail::Mail;
 use crate::domains::connectors::manifest;
+use aurora_core::sanitize::label as name;
 use aurora_core::{ApiError, dash_paths, limits, sanitize};
 use aurora_db::repo::admin_attention as repo;
 use aurora_db::repo::orgs;
 use sqlx::PgConnection;
 use std::time::Duration;
 
-const NAME_MAX: usize = 80;
 const DETAIL_MAX: usize = 300;
 /// Notices handled per sweep.
 const SWEEP_LIMIT: i64 = 100;
@@ -25,10 +25,6 @@ pub const SWEEP_EVERY: Duration = Duration::from_secs(10);
 pub const RETENTION_DAYS: i32 = 30;
 /// A push for an item older than this is not sent any more (a replica that was down).
 pub const PUSH_MAX_AGE: Duration = Duration::from_secs(3600);
-
-fn name(s: &str) -> String {
-    sanitize::one_line(s, NAME_MAX)
-}
 
 fn detail(s: &str) -> String {
     sanitize::one_line(s, DETAIL_MAX)

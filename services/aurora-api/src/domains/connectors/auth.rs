@@ -1,14 +1,14 @@
 //! Connector anchor-token authentication for `/v1/connector/*` (docs/13 §4, §6.5).
 
 use crate::app::AppState;
+use crate::http::machine::{check_protocol, required_replica, strict_bearer};
 use aurora_core::ApiError;
 use aurora_core::token::{self, TokenPrefix};
 use aurora_db::repo::connector_hosts;
 use aurora_db::repo::connectors::{self, ConnectorRow};
-use aurora_protocol::connector::HDR_REPLICA;
 use aurora_protocol::host::HDR_CONNECTOR;
 use axum::extract::FromRequestParts;
-use http::{StatusCode, header, request::Parts};
+use http::{StatusCode, request::Parts};
 use uuid::Uuid;
 
 /// Highest `connector/N` contract understood.
@@ -21,27 +21,6 @@ pub struct ConnectorToken(pub ConnectorRow);
 pub struct ConnectorCtx {
     pub connector: ConnectorRow,
     pub replica: Uuid,
-}
-
-fn check_protocol(parts: &Parts) -> Result<(), ApiError> {
-    if let Some(v) = parts
-        .headers
-        .get(aurora_protocol::version::HEADER)
-        .and_then(|v| v.to_str().ok())
-    {
-        let n = v
-            .strip_prefix("connector/")
-            .and_then(|n| n.parse::<u32>().ok());
-        if n.is_none_or(|n| n > PROTOCOL) {
-            return Err(ApiError::new(
-                StatusCode::UPGRADE_REQUIRED,
-                "protocol_unsupported",
-                "Unsupported connector protocol version.",
-            )
-            .with_details(serde_json::json!({"supported": ["connector/1"]})));
-        }
-    }
-    Ok(())
 }
 
 /// A live connector-host token (FIX-120, D-189): `type_ids = None` is the shared bootstrap token,
@@ -100,12 +79,14 @@ impl FromRequestParts<AppState> for ConnectorToken {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, ApiError> {
-        check_protocol(parts)?;
-        let tok = parts
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
+        check_protocol(
+            &parts.headers,
+            "connector/",
+            PROTOCOL,
+            "Unsupported connector protocol version.",
+            &["connector/1"],
+        )?;
+        let tok = strict_bearer(&parts.headers)
             .ok_or_else(|| ApiError::unauthenticated("Connector token required."))?;
         if token::parse_prefix(tok) == Some(TokenPrefix::ConnectorHost) {
             return delegated(parts, st, tok).await.map(Self);
@@ -133,18 +114,7 @@ impl FromRequestParts<AppState> for ConnectorCtx {
 
     async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, ApiError> {
         let ConnectorToken(connector) = ConnectorToken::from_request_parts(parts, st).await?;
-        let replica = parts
-            .headers
-            .get(HDR_REPLICA)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| Uuid::parse_str(v).ok())
-            .ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::FORBIDDEN,
-                    "replica_unknown",
-                    "X-Aurora-Replica missing or invalid; register again.",
-                )
-            })?;
+        let replica = required_replica(&parts.headers)?;
         if !connectors::touch_replica(&st.pool, &connector.id, replica).await? {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,

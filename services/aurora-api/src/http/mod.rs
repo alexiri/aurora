@@ -7,6 +7,7 @@ pub mod counters;
 pub mod csrf;
 pub mod error;
 pub mod json;
+pub mod machine;
 pub mod pagination;
 pub mod ratelimit;
 pub mod trace_trust;

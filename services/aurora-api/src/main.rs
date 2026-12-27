@@ -688,10 +688,9 @@ fn keys_command(cli: &Cli, command: &KeysCommand) -> ExitCode {
                 eprintln!("error: random number generator failure");
                 return ExitCode::FAILURE;
             }
-            let id = id.clone().unwrap_or_else(|| {
-                let hex: String = idb.iter().map(|b| format!("{b:02x}")).collect();
-                format!("k{hex}")
-            });
+            let id = id
+                .clone()
+                .unwrap_or_else(|| format!("k{}", hex::encode(idb)));
             if !aurora_crypto::valid_ring_id(&id) {
                 eprintln!("error: key id must match [a-z0-9]{{1,16}}");
                 return ExitCode::FAILURE;

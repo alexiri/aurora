@@ -119,12 +119,7 @@ pub fn event(c: &Caller, action: &str) -> AuditEvent {
 /// The command text is never audited (SEC-80): only that it is set and the first 12 hex
 /// characters of its SHA-256.
 fn hex_prefix(cmd: &str) -> String {
-    let h = token::hash(cmd);
-    let mut s = String::with_capacity(12);
-    for b in h.iter().take(6) {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
+    hex::encode(&token::hash(cmd)[..6])
 }
 
 /// Trimmed command, one line, at most `PREVIEW_START_COMMAND_MAX` characters.

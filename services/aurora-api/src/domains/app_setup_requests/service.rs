@@ -23,6 +23,7 @@ use crate::domains::apps::service as apps;
 use crate::domains::apps::setup::{self, Facts, ReadinessState, SetupNeed, SetupView};
 use crate::domains::auth::mail::Mail;
 use crate::http::auth::{Caller, require_own};
+use aurora_core::sanitize::label as name;
 use aurora_core::{ApiError, dash_paths, ids, sanitize};
 use aurora_db::DbError;
 use aurora_db::repo::app_setup_requests::{self as repo, Closing, RequestRow};
@@ -121,10 +122,6 @@ fn chat_label(connector: &str) -> String {
         None => "A chat platform".to_owned(),
         Some(f) => format!("{}{}", f.to_uppercase(), c.as_str()),
     }
-}
-
-fn name(s: &str) -> String {
-    sanitize::one_line(s, 80)
 }
 
 /// An app's name from a snapshot read once (a list reads the registry snapshot once, not per row).

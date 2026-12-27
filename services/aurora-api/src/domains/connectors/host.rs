@@ -12,6 +12,7 @@ use super::plane::verify_manifest;
 use super::setup;
 use crate::app::AppState;
 use crate::http::json::{Json, Query};
+use crate::http::machine::strict_bearer;
 use aurora_core::token::{self, TokenPrefix};
 use aurora_core::{ApiError, limits, sanitize};
 use aurora_db::repo::connector_hosts;
@@ -51,11 +52,7 @@ impl FromRequestParts<AppState> for HostToken {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, ApiError> {
-        let tok = parts
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
+        let tok = strict_bearer(&parts.headers)
             .filter(|t| token::parse_prefix(t) == Some(TokenPrefix::ConnectorHost))
             .ok_or_else(|| ApiError::unauthenticated("Connector host token required."))?;
         host_auth(st, tok)

@@ -19,17 +19,11 @@ use crate::audit::AuditActor;
 use crate::domains::auth::mail::Mail;
 use crate::domains::freeze::service::Target;
 use crate::domains::push::deliver::Kind;
-use aurora_core::sanitize;
+use aurora_core::sanitize::label as name;
 use aurora_db::{DbError, PgPool};
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use uuid::Uuid;
-
-const NAME_MAX: usize = 80;
-
-fn name(s: &str) -> String {
-    sanitize::one_line(s, NAME_MAX)
-}
 
 /// What happened to the workspace or organization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

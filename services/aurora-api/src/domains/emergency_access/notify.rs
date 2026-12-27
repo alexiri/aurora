@@ -8,17 +8,12 @@
 
 use crate::app::AppState;
 use crate::domains::auth::mail::Mail;
-use aurora_core::{ApiError, sanitize};
+use aurora_core::ApiError;
+use aurora_core::sanitize::label as name;
 use aurora_db::{DbError, PgPool};
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use uuid::Uuid;
-
-const NAME_MAX: usize = 80;
-
-fn name(s: &str) -> String {
-    sanitize::one_line(s, NAME_MAX)
-}
 
 /// One person to tell: their e-mail and their own time zone (C-1165: "until <time, recipient's
 /// timezone>").

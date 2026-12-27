@@ -238,7 +238,7 @@ fn boot_hash(env: &Pairs, files: &[Value]) -> String {
     let digest = Sha256::digest(aurora_core::canonical_json::to_bytes(&json!({
         "env": env, "files": files, "gateway": {"tls": true}
     })));
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    hex::encode(digest)
 }
 
 /// The boot env/files for `agent`: apps with an effective (selected) connection grant, in the same
@@ -380,10 +380,7 @@ mod tests {
         let two = boot_hash(&env, &file(r#"{"mode":"0644","path":"/workspace/a"}"#));
         assert_eq!(one, two);
         let sorted = r#"{"env":[["A","1"]],"files":[{"mode":"0644","path":"/workspace/a"}],"gateway":{"tls":true}}"#;
-        let want: String = Sha256::digest(sorted.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let want = hex::encode(Sha256::digest(sorted.as_bytes()));
         assert_eq!(one, want);
     }
 

@@ -7,18 +7,13 @@
 //! never a person without that right, never an e-mail address in a body. Everything runs after
 //! the commit; a failure is logged and never fails or undoes the approval.
 
-use aurora_core::{ApiError, sanitize};
+use aurora_core::ApiError;
+use aurora_core::sanitize::label as name;
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::domains::auth::mail::Mail;
 use aurora_db::repo::agent_templates::{self as repo};
-
-const NAME_MAX: usize = 80;
-
-fn name(s: &str) -> String {
-    sanitize::one_line(s, NAME_MAX)
-}
 
 /// One workspace to tell: its ids, slugs and names, and how many of its agents made from the
 /// template are behind the offered version.

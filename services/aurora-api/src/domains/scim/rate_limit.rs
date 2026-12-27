@@ -6,6 +6,7 @@
 //! `/scim/v2` is outside the `/v1` limiter's scope, so this middleware is the SCIM plane's
 //! own limiter. A refusal is 429 in SCIM error format with `retry-after`.
 
+use super::auth::bearer;
 use super::error::ScimError;
 use crate::app::AppState;
 use crate::http::apilimit::{Charge, Spec};
@@ -32,16 +33,6 @@ fn token_key(id: uuid::Uuid) -> String {
 /// The rejected-bearer bucket key of one client IP.
 fn rejected_key(ip: &str) -> String {
     format!("scim-rejected:{ip}")
-}
-
-fn bearer(headers: &http::HeaderMap) -> Option<&str> {
-    let v = headers.get(http::header::AUTHORIZATION)?;
-    let s = v.to_str().ok()?;
-    let (scheme, rest) = s.split_once(' ')?;
-    scheme
-        .eq_ignore_ascii_case("bearer")
-        .then(|| rest.trim())
-        .filter(|t| !t.is_empty())
 }
 
 /// Local + shared take for one charge; `Err` is the answer. On `Err` no token stays charged:

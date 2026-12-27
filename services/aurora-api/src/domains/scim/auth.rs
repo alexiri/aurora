@@ -68,7 +68,7 @@ fn domain_in(domains: &[String], email: &str) -> bool {
     domains.iter().any(|d| d.eq_ignore_ascii_case(domain))
 }
 
-fn bearer(headers: &http::HeaderMap) -> Option<&str> {
+pub(super) fn bearer(headers: &http::HeaderMap) -> Option<&str> {
     let v = headers.get(http::header::AUTHORIZATION)?;
     let s = v.to_str().ok()?;
     let (scheme, rest) = s.split_once(' ')?;
