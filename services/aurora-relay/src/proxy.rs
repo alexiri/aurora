@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use crate::api::StreamsAnswer;
 use crate::edge::RelayBody;
-use crate::state::State;
 use crate::stream::{LiveStream, Slot, StreamKey, Streams, dial, run_leg};
 use bytes::Bytes;
 use http_body_util::BodyExt;
@@ -56,7 +55,6 @@ pub struct Exchange {
 
 #[allow(clippy::too_many_arguments)]
 pub async fn forward(
-    state: Arc<State>,
     streams: Arc<Streams>,
     key: StreamKey,
     sa: StreamsAnswer,
@@ -69,7 +67,7 @@ pub async fn forward(
 ) -> Result<hyper::Response<RelayBody>, HttpError> {
     let head_limit = streams.timeouts().header;
     // A failed dial drops `slot` (the concurrent-stream reservation) on this return.
-    let ws = dial(&state, &sa).await?;
+    let ws = dial(&sa).await?;
     let mut live = run_leg(streams, key, ws, slot);
     let tx = live.tx().clone();
     // The head goes first, then the body (the pump frames everything at leg size).

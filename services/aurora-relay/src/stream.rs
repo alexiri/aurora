@@ -22,7 +22,6 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 use crate::api::StreamsAnswer;
 use crate::limits::Timeouts;
-use crate::state::State;
 
 /// The runner's connect timeout (`PREVIEW_CONNECT_TIMEOUT`): the dial either completes or
 /// the relay answers 504.
@@ -76,11 +75,6 @@ impl LiveTx {
             }
         }
         true
-    }
-
-    /// Whether the validate cycle revoked this stream (`docs/04` step 5).
-    pub fn revoked(&self) -> bool {
-        *self.revoked_rx.borrow()
     }
 
     /// Wakes when `revoke` flags this stream (the pumps select on it).
@@ -444,7 +438,7 @@ fn authority_ok(h: &str) -> bool {
         })
 }
 
-pub async fn dial(_state: &State, sa: &StreamsAnswer) -> Result<LegWs, u16> {
+pub async fn dial(sa: &StreamsAnswer) -> Result<LegWs, u16> {
     if !endpoint_ok(&sa.runner_endpoint) {
         tracing::warn!("the API named a runner endpoint that is not host[:port]; not dialling");
         metrics::counter!("aurora_relay_stream_dial_errors_total", "kind" => "endpoint")
@@ -735,7 +729,6 @@ pub(crate) fn run_leg(streams: Arc<Streams>, key: StreamKey, ws: LegWs, slot: Sl
         streams.remove(&key, &sig, bytes_to_app, bytes_from_app);
         drop(slot);
         metrics::counter!("aurora_relay_stream_closed_total", "reason" => reason).increment(1);
-        let _ = close_code;
     });
     LiveStream {
         tx: LiveTx {

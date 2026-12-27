@@ -980,6 +980,7 @@ version = "0.3.7"
 dependencies = [
  "aurora-config",
  "aurora-core",
+ "base64 0.23.1",
  "bytes",
  "clap",
  "futures",
@@ -988,7 +989,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "metrics",
- "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",

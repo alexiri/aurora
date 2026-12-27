@@ -21,13 +21,6 @@ pub enum ApiError {
     Decode(String),
 }
 
-impl ApiError {
-    /// The anchor token is not accepted: re-register (which re-authenticates).
-    pub fn is_auth(&self) -> bool {
-        matches!(self, ApiError::Status(401 | 403))
-    }
-}
-
 const SHORT: Duration = Duration::from_secs(20);
 
 pub struct RelayApi {
@@ -124,9 +117,6 @@ pub struct ReportShare {
     pub last_request_at: Option<String>,
 }
 
-/// A live `(label, session_hash)` pair of open streams (the heartbeat's validate input).
-pub type LivePair = (String, String);
-
 /// SHA-256 of the preview cookie token as `hex` — never the token itself (`16 §W17`).
 pub fn session_hash(token: &str) -> String {
     let mut h = Sha256::new();
@@ -214,20 +204,7 @@ impl RelayApi {
         if wait_secs > 0 {
             body["wait_secs"] = serde_json::json!(wait_secs);
         }
-        let resp = self
-            .post("/resolve")
-            .timeout(timeout)
-            .json(&body)
-            .send_internal("aurora-api")
-            .await
-            .map_err(|e| ApiError::Transport(e.without_url().to_string()))?;
-        let status = resp.status();
-        if !status.is_success() {
-            return Err(ApiError::Status(status.as_u16()));
-        }
-        resp.json::<ResolveAnswer>()
-            .await
-            .map_err(|e| ApiError::Decode(e.without_url().to_string()))
+        Self::send(self.post("/resolve").timeout(timeout).json(&body)).await
     }
 
     pub async fn redeem(

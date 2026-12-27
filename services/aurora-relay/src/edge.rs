@@ -15,6 +15,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::alphabet;
+use base64::engine::DecodePaddingMode;
+use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, URL_SAFE_NO_PAD};
 use hyper::body::{Body, Bytes, Frame, Incoming};
 use hyper::header::{HeaderMap, HeaderValue};
 use hyper::{Method, StatusCode, Uri};
@@ -56,28 +60,13 @@ impl RelayBody {
     /// A body whose bytes are already queued (one frame, sender gone).
     pub(crate) fn ready(bytes: Bytes) -> Self {
         let (tx, rx) = mpsc::channel(1);
+        let exact = Some(bytes.len() as u64);
         let _ = tx.try_send(Ok(Frame::data(bytes)));
         Self {
             rx,
-            exact: None,
+            exact,
             aborted: None,
         }
-        .with_exact_len()
-    }
-
-    /// Peeks the queued frame to learn the exact length (the sender is gone, so nothing
-    /// else will enqueue; `try_recv` + requeue is safe on a capacity-1 channel).
-    fn with_exact_len(mut self) -> Self {
-        if let Ok(Ok(f)) = self.rx.try_recv()
-            && let Ok(d) = f.into_data()
-        {
-            let n = d.len() as u64;
-            let (tx, rx) = mpsc::channel(1);
-            let _ = tx.try_send(Ok(Frame::data(d)));
-            self.rx = rx;
-            self.exact = Some(n);
-        }
-        self
     }
 }
 
@@ -618,7 +607,7 @@ pub async fn handle(
     }
     // ---- 1. the reserved namespace is never forwarded
     if req.path().starts_with(AURORA_PREFIX) {
-        return aurora_path(state, streams, &label, req, client_ip).await;
+        return aurora_path(state, &label, req, client_ip).await;
     }
     // ---- 2. Fetch Metadata matrix (docs/04 rule 4)
     if cross_site(&req) {
@@ -668,7 +657,7 @@ pub async fn handle(
         );
     };
     proxy(
-        state, streams, label, who, req, hash, nav, client_ip, body_max, body, upgrade, outcome,
+        state, streams, label, who, req, hash, client_ip, body_max, body, upgrade, outcome,
     )
     .await
 }
@@ -725,16 +714,11 @@ async fn login_or_wait(
     let nonce = crate::edge::nonce();
     // The full request target is the post-login return URL (query included).
     let path = req.target().to_owned();
-    let pstate = format!(
-        "{nonce}.{}",
-        percent_encoding::percent_encode(path.as_bytes(), percent_encoding::NON_ALPHANUMERIC)
-    );
     // The path is stored base64url so it can never carry cookie syntax.
     let b64 = base64url(path.as_bytes());
     let cookie = format!(
         "{PSTATE_COOKIE}={nonce}.{b64}; Path=/; Max-Age={PSTATE_MAX_AGE}; Secure; HttpOnly; SameSite=Lax"
     );
-    let _ = pstate;
     let to = format!(
         "{}/v1/previews/authorize?host={label}&state={nonce}",
         state.external_url.trim_end_matches('/')
@@ -753,10 +737,15 @@ async fn login_or_wait(
     }
 }
 
+/// The refusal of a grant redemption, counted under `result`.
+fn grant_invalid(result: &'static str) -> hyper::Response<RelayBody> {
+    metrics::counter!("aurora_relay_grants_total", "result" => result).increment(1);
+    simple(StatusCode::BAD_REQUEST, "grant_invalid\n", &[])
+}
+
 /// `/_aurora/*`: grant redemption and nothing else.
 async fn aurora_path(
     state: Arc<State>,
-    _streams: Arc<Streams>,
     label: &str,
     req: Request,
     client_ip: Option<std::net::IpAddr>,
@@ -769,20 +758,16 @@ async fn aurora_path(
         return simple(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.\n", &[]);
     }
     let Some(pstate) = req.cookie(PSTATE_COOKIE) else {
-        metrics::counter!("aurora_relay_grants_total", "result" => "no_state").increment(1);
-        return simple(StatusCode::BAD_REQUEST, "grant_invalid\n", &[]);
+        return grant_invalid("no_state");
     };
     let Some((nonce, b64)) = pstate.split_once('.') else {
-        metrics::counter!("aurora_relay_grants_total", "result" => "no_state").increment(1);
-        return simple(StatusCode::BAD_REQUEST, "grant_invalid\n", &[]);
+        return grant_invalid("no_state");
     };
     let Some(path) = unbase64url(b64) else {
-        metrics::counter!("aurora_relay_grants_total", "result" => "invalid").increment(1);
-        return simple(StatusCode::BAD_REQUEST, "grant_invalid\n", &[]);
+        return grant_invalid("invalid");
     };
     if !path.starts_with('/') || path.starts_with("//") || path.starts_with(AURORA_PREFIX) {
-        metrics::counter!("aurora_relay_grants_total", "result" => "invalid").increment(1);
-        return simple(StatusCode::BAD_REQUEST, "grant_invalid\n", &[]);
+        return grant_invalid("invalid");
     }
     let grant = req
         .uri
@@ -837,10 +822,7 @@ async fn aurora_path(
                     .unwrap()
             }
         }
-        Err(crate::api::ApiError::Status(400)) => {
-            outcome("invalid");
-            simple(StatusCode::BAD_REQUEST, "grant_invalid\n", &[])
-        }
+        Err(crate::api::ApiError::Status(400)) => grant_invalid("invalid"),
         // The grant was sound but the person no longer passes the access law: the uniform
         // not-found page (404), the frozen page (423) or the paused page (403).
         Err(crate::api::ApiError::Status(404)) => {
@@ -875,7 +857,6 @@ async fn proxy(
     who: (uuid::Uuid, String),
     req: Request,
     hash: Option<String>,
-    nav: Nav,
     client_ip: Option<std::net::IpAddr>,
     body_max: usize,
     body: hyper::body::Incoming,
@@ -963,7 +944,6 @@ async fn proxy(
             }
         }
     };
-    let state_for_page = state.clone();
     let hash_for_page = h.clone();
     // The rebuilt outbound header set: filtered (hop-by-hop, Aurora credentials, client
     // forwarding chain removed), `Host` = the runner endpoint, `X-Forwarded-For` added.
@@ -972,15 +952,10 @@ async fn proxy(
     // An upgraded request (WebSocket): `upgrade`/`connection` are hop-by-hop and were
     // dropped above, but the upgrade handshake itself must cross the leg (`16 §W18`: the
     // relay forwards the `Upgrade` handshake over the stream) — re-add the browser's.
-    if req.headers.contains_key("upgrade")
-        && let Some(v) = req.headers.get("upgrade")
-        && let Ok(name) = hyper::header::HeaderName::from_bytes("upgrade".as_bytes())
-    {
-        out_headers.insert(name, v.clone());
-        if let Some(cv) = req.headers.get("connection")
-            && let Ok(cname) = hyper::header::HeaderName::from_bytes("connection".as_bytes())
-        {
-            out_headers.insert(cname, cv.clone());
+    if let Some(v) = req.headers.get("upgrade") {
+        out_headers.insert("upgrade", v.clone());
+        if let Some(c) = req.headers.get("connection") {
+            out_headers.insert("connection", c.clone());
         }
     }
     // How the body is framed over the leg: an exact `content-length` passes through, a
@@ -1007,13 +982,12 @@ async fn proxy(
         out_headers.insert("connection", HeaderValue::from_static("close"));
     }
     let head = crate::proxy::build_request_head(&req.method, req.target(), &out_headers, body_len);
-    let _ = nav;
     let exchange = crate::proxy::Exchange {
         head_request: req.method == Method::HEAD,
         body_max,
     };
     match crate::proxy::forward(
-        state, streams, key, sa, head, body_len, body, upgrade, slot, exchange,
+        streams, key, sa, head, body_len, body, upgrade, slot, exchange,
     )
     .await
     {
@@ -1027,8 +1001,7 @@ async fn proxy(
             // has exited: say so (the refreshing "starting" page, the exit page) instead of
             // a bare 502. No waiting here: the request body was already consumed.
             if matches!(code, 502 | 504)
-                && let NotReady::Page(r) =
-                    not_ready(&state_for_page, &label, &hash_for_page, 0).await
+                && let NotReady::Page(r) = not_ready(&state, &label, &hash_for_page, 0).await
             {
                 return r;
             }
@@ -1074,30 +1047,7 @@ pub fn nonce() -> String {
 
 /// Unpadded base64url (the same alphabet as the tokens).
 pub fn base64url(data: &[u8]) -> String {
-    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b = [
-            chunk[0],
-            chunk.get(1).copied().unwrap_or(0),
-            chunk.get(2).copied().unwrap_or(0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 {
-            T[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            T[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    // Trim padding for the URL-safe alphabet.
-    out.trim_end_matches('=').to_owned()
+    URL_SAFE_NO_PAD.encode(data)
 }
 
 /// Inverse of [`base64url`]; `None` on any non-alphabet byte.
@@ -1105,42 +1055,16 @@ pub fn unbase64url(s: &str) -> Option<String> {
     unbase64url_bytes(s).and_then(|b| String::from_utf8(b).ok())
 }
 
-/// Byte-level inverse of [`base64url`]; `None` on any non-alphabet byte.
+/// Byte-level inverse of [`base64url`]; `None` on any non-alphabet byte. Padding is refused;
+/// unused trailing bits are not checked.
 pub fn unbase64url_bytes(s: &str) -> Option<Vec<u8>> {
-    const INVALID: u8 = 255;
-    let mut table = [INVALID; 256];
-    for (i, c) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-        .iter()
-        .enumerate()
-    {
-        table[*c as usize] = i as u8;
-    }
-    let bytes = s.as_bytes();
-    if bytes.len() % 4 == 1 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
-    for chunk in bytes.chunks(4) {
-        let mut n: u32 = 0;
-        let mut got = 0;
-        for &c in chunk {
-            let v = table[c as usize];
-            if v == INVALID {
-                return None;
-            }
-            n = (n << 6) | u32::from(v);
-            got += 1;
-        }
-        n <<= 6 * (4 - got);
-        out.push((n >> 16) as u8);
-        if got > 2 {
-            out.push((n >> 8) as u8);
-        }
-        if got > 3 {
-            out.push(n as u8);
-        }
-    }
-    Some(out)
+    const LENIENT: GeneralPurpose = GeneralPurpose::new(
+        &alphabet::URL_SAFE,
+        GeneralPurposeConfig::new()
+            .with_decode_padding_mode(DecodePaddingMode::RequireNone)
+            .with_decode_allow_trailing_bits(true),
+    );
+    LENIENT.decode(s).ok()
 }
 
 /// The XFF value for the outbound head: the observed client IP, or `unknown`.
@@ -1427,6 +1351,10 @@ mod tests {
         assert_eq!(unbase64url(&e), None); // not valid UTF-8
         assert_eq!(unbase64url_bytes(&e).as_deref(), Some(raw));
         assert!(unbase64url("ab!c").is_none());
+        // Trailing bits are not checked; padding and a lone character are refused.
+        assert!(unbase64url_bytes("Zh").is_some());
+        assert!(unbase64url_bytes("Zg==").is_none());
+        assert!(unbase64url_bytes("Z").is_none());
     }
 
     #[test]
