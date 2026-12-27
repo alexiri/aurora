@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect as baseExpect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { agent, mockApi, ws } from "./support/mock-api";
 import { CANVAS, overflow } from "./support/open";
 
@@ -102,11 +102,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(dlg.getByLabel("tidy.sh (executable) as text")).toHaveText("#!/bin/sh\necho tidied\n");
         // Dialogs scroll inside themselves; nothing in them may be wider than the dialog.
         expect(await dlg.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        const bad = violations
-          .filter((v) => v.impact === "serious" || v.impact === "critical")
-          .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).slice(0, 5).join(" | ")}`);
-        expect(bad).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
         expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(CANVAS[scheme]);
         expect(errors).toEqual([]);

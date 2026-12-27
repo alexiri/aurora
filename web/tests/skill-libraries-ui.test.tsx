@@ -5,7 +5,7 @@ import { AdminSkillsPage } from "@/components/admin/admin-topics";
 import { SkillLibrariesTab } from "@/components/skills/libraries-page";
 import { OrgSkills } from "@/components/skills/org-skills";
 import { SkillsList } from "@/components/skills/skills-list";
-import { json, type Handler } from "./support/api";
+import { json, mockFetch, type Handler } from "./support/api";
 import { wrap } from "./support/render";
 
 // P5-SKLIB-3 (D-450, C-1129): the organization's Libraries page (two sections), the two-step Add dialog, Edit, the
@@ -16,17 +16,6 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ org: "acme" }),
   useSearchParams: () => new URLSearchParams(),
 }));
-
-function mockFetch(routes: Record<string, Handler>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input as Request;
-    const url = new URL(req.url, "http://localhost");
-    const h = routes[`${req.method} ${decodeURIComponent(url.pathname)}`];
-    return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 const T = "2026-01-01T00:00:00Z";
 const SHA_A = "0123456789abcdef0123456789abcdef01234567";

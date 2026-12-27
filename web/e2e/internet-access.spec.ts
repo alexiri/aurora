@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { id, mockApi, org, ws } from "./support/mock-api";
 import { overflow } from "./support/open";
 
@@ -180,8 +180,7 @@ test.describe("Internet access (mocked API)", () => {
         }
         expect(requested.filter((p) => p.endsWith("/policy") || p.endsWith("/policy/warnings") || p.endsWith("/policy/generations"))).toEqual([]);
         expect(await overflow(page), "scrolls sideways").toBeLessThanOrEqual(0);
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
     }
   }

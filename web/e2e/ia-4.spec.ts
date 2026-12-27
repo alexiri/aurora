@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect as baseExpect, test, type Page } from "@playwright/test";
+import { expect as baseExpect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { ws } from "./support/mock-api";
 import { openRoute, overflow } from "./support/open";
 
@@ -9,13 +9,6 @@ const expect = baseExpect.configure({ timeout: 30_000 });
 
 // P5-IA-4 (C-967..C-970): People, Data, Platform, Chat platforms and Settings as coherent pages. Old addresses landing
 // on the right tabs are checked by ia-navigation.spec.ts.
-
-async function axeClean(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations
-    .filter((v) => v.impact === "serious" || v.impact === "critical")
-    .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).slice(0, 5).join(" | ")}`);
-}
 
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [1280, 390]) {
@@ -39,7 +32,7 @@ for (const scheme of ["light", "dark"] as const) {
         expect((await put).postDataJSON()).toEqual({ conversations_days: 180, attachments_days: 60, attachment_quota_mib: null });
         await expect(page.getByText("Saved. Retention applies from now on.")).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         // Storage shows usage only: the limits are the form on the first tab.
         await page.getByRole("tab", { name: "Storage" }).click();
         await expect(page.getByRole("heading", { name: "Usage" })).toBeVisible();
@@ -61,7 +54,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByRole("heading", { name: "Directory sync", exact: true })).toBeVisible();
         await expect(page.getByRole("tab")).toHaveText(["Users", "Organizations", "Sign-in", "New users"]);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       test("a workspace owner opens People from the sidebar", async ({ page }) => {
@@ -74,7 +67,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page).toHaveURL(/\/o\/acme\/w\/main\/people$/);
         await expect(page.getByRole("heading", { name: "People", level: 1 })).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       test("the Agents page has no BYO block; the owner chooses it in Settings › General (D-442) and it reads back", async ({ page }) => {
@@ -84,7 +77,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByText("Bring-your-own agents")).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Restrict further…" })).toHaveCount(0);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         // The workspace remembers its PATCH (the shared mock's workspace is read-only).
         let own: string | null = null;
         const patches: Record<string, unknown>[] = [];
@@ -103,7 +96,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(field).toBeVisible();
         await expect(page.getByText("Your organization allows: members can create BYO agents. A workspace can only be stricter.")).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         await field.selectOption("disabled");
         // At 390 px `next dev`'s own indicator can sit over Save and take the pointer, so the click is dispatched.
         await page.getByRole("button", { name: "Save", exact: true }).dispatchEvent("click");

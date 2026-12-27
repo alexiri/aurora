@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
 
 let search = "";
 const replace = vi.fn();
@@ -24,20 +24,6 @@ const instance = {
   setup_errors: [],
   oidc_providers: [{ id: "g", display_name: "Google" }],
 };
-
-function mockFetch(routes: Record<string, (init?: RequestInit) => Response>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL, init?: RequestInit) => {
-      const req = input instanceof Request ? input : null;
-      const url = new URL(req ? req.url : String(input), "http://localhost");
-      const key = `${req?.method ?? init?.method ?? "GET"} ${url.pathname}`;
-      const h = routes[key];
-      if (!h) return json(404, { error: { code: "not_found", message: "nf" } });
-      return h(init);
-    }),
-  );
-}
 
 beforeEach(() => {
   search = "";

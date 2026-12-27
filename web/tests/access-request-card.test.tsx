@@ -1,13 +1,13 @@
 // (P5-UX-17, C-984, D-348) An agent's request for access: the card in the conversation in each state, and the
 // banner above the workspace's Accounts list.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { RequestsBanner } from "@/components/accounts/requests-banner";
 import { AccessRequestCard } from "@/components/chat/access-request-card";
 import type { TranscriptEvent } from "@/lib/api/conversations";
 import { json } from "./support/api";
+import { wrapBare as wrap } from "./support/render";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ org: "acme", ws: "main" }),
@@ -40,8 +40,6 @@ function stub(role: "owner" | "member", calls: string[] = [], items: unknown[] =
     }),
   );
 }
-
-const wrap = (ui: React.ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
 
 describe("the access request card", () => {
   it("says what the agent needs, marks the reason as its words, and opens the journey for that agent and app", async () => {

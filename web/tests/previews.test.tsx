@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PreviewsTab, ShareDialog } from "@/components/agents/previews-tab";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
 
 // P4-PRV-1 dashboard tests (docs/18 §Port previews): the tab renders the shares table, the add
 // dialog maps server errors to field messages, and a paused share offers Resume. The tab itself
@@ -11,18 +11,6 @@ import { json } from "./support/api";
 // is hosted, so the "absent" cases are covered by that condition.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
-
-function mockFetch(routes: Record<string, (req: Request, url: URL) => Response>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    // `chatApi` fetches with relative paths; resolve them so `Request` construction never throws.
-    const req = input instanceof Request ? input : new Request(new URL(String(input), "http://localhost"));
-    const url = new URL(req.url);
-    const h = routes[`${req.method} ${url.pathname}`];
-    return h ? h(req, url) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 const share = {
   id: "00000000-0000-4000-8000-000000000001",

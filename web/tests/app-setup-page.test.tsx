@@ -1,8 +1,8 @@
 // (P5-UX-9, C-932, C-933, C-946) The per-app setup page in its two views, and the links from the lists to it.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { json } from "./support/api";
+import { json, mockFetch, type Handler } from "./support/api";
+import { wrapBare as wrap } from "./support/render";
 
 const params = vi.hoisted(() => ({ value: {} as Record<string, string> }));
 vi.mock("next/navigation", () => ({
@@ -16,26 +16,6 @@ import { OrgAppSetupPage, WorkspaceAppSetupPage } from "@/components/apps/app-se
 import { AppsTab } from "@/components/apps/apps-tab";
 import { AppLink } from "@/components/apps/app-link";
 
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  const calls: { method: string; path: string; body?: unknown }[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL) => {
-      const req = input as Request;
-      const url = new URL(req.url, "http://localhost");
-      const body = req.method === "POST" || req.method === "PUT" ? await req.clone().json().catch(() => undefined) : undefined;
-      calls.push({ method: req.method, path: url.pathname, body });
-      const h = routes[`${req.method} ${url.pathname}`];
-      return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
-  return calls;
-}
-const wrap = (ui: React.ReactElement) => {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
-};
 afterEach(() => {
   params.value = {};
 });

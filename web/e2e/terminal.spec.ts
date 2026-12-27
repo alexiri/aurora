@@ -334,7 +334,7 @@ test.describe("agent Terminal tab", () => {
     });
 
     test("right-click with a selection offers Copy, which copies exactly the selected text", async ({ page }) => {
-      const { pane } = await ready(page, "$ echo copyme\r\n");
+      await ready(page, "$ echo copyme\r\n");
       await seed(page, "untouched");
       await selectWord(page, "copyme");
       // Right-click on the selected word (a right-click elsewhere clears the selection, as in any page).

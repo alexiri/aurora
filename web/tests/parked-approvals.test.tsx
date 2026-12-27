@@ -1,5 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { PushLine } from "@/components/admin/push-line";
@@ -13,6 +12,7 @@ import { effectiveMax, fmtSecs, limitsHint, type ApprovalLimits } from "@/lib/ap
 import { buildRows } from "@/lib/chat/layout";
 import { applyEvents, emptyTranscript } from "@/lib/chat/transcript";
 import { json } from "./support/api";
+import { wrapBare } from "./support/render";
 
 const LIMITS: ApprovalLimits = {
   timeout_secs: 300,
@@ -33,10 +33,6 @@ function stub(routes: Record<string, unknown> = {}) {
   );
 }
 
-function wrap(ui: React.ReactNode) {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
-}
-
 const approval = (over: Record<string, unknown> = {}) =>
   ({
     id: "ap1", org_id: "o1", workspace_id: "w1", agent: { id: "a1", name: "Bot", handle: "bot" },
@@ -51,14 +47,14 @@ const approval = (over: Record<string, unknown> = {}) =>
 describe("Approvals page: parked approvals", () => {
   it("a parked approval shows the chip and the stopped-waiting sentence with the live window", async () => {
     stub();
-    wrap(<ul><ApprovalCard approval={approval({ parked: true })} now={Date.now()} onDecide={() => {}} pending={false} /></ul>);
+    wrapBare(<ul><ApprovalCard approval={approval({ parked: true })} now={Date.now()} onDecide={() => {}} pending={false} /></ul>);
     expect(screen.getByText("Parked")).toBeInTheDocument();
     expect(await screen.findByText(/The agent has stopped waiting\. If you approve, it will be told and can repeat this exact request once within 30 minutes\./)).toBeInTheDocument();
   });
 
   it("a held approval shows neither", () => {
     stub();
-    wrap(<ul><ApprovalCard approval={approval()} now={Date.now()} onDecide={() => {}} pending={false} /></ul>);
+    wrapBare(<ul><ApprovalCard approval={approval()} now={Date.now()} onDecide={() => {}} pending={false} /></ul>);
     expect(screen.queryByText("Parked")).toBeNull();
     expect(screen.queryByTestId("parked-note")).toBeNull();
   });
@@ -66,7 +62,7 @@ describe("Approvals page: parked approvals", () => {
   it("allowing a parked approval asks first, with the sentence; a held one decides at once", async () => {
     stub();
     const onDecide = vi.fn();
-    wrap(<ul><ApprovalCard approval={approval({ parked: true })} now={Date.now()} onDecide={onDecide} pending={false} /></ul>);
+    wrapBare(<ul><ApprovalCard approval={approval({ parked: true })} now={Date.now()} onDecide={onDecide} pending={false} /></ul>);
     fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/can repeat this exact request once within/)).toBeInTheDocument();
@@ -76,14 +72,14 @@ describe("Approvals page: parked approvals", () => {
 
     cleanup();
     const held = vi.fn();
-    wrap(<ul><ApprovalCard approval={approval()} now={Date.now()} onDecide={held} pending={false} /></ul>);
+    wrapBare(<ul><ApprovalCard approval={approval()} now={Date.now()} onDecide={held} pending={false} /></ul>);
     fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
     expect(held).toHaveBeenCalledWith("approve");
   });
 
   it("the focused approval is marked for a notification link", () => {
     stub();
-    wrap(<ul><ApprovalCard approval={approval()} now={Date.now()} onDecide={() => {}} pending={false} focused /></ul>);
+    wrapBare(<ul><ApprovalCard approval={approval()} now={Date.now()} onDecide={() => {}} pending={false} focused /></ul>);
     expect(document.getElementById("approval-ap1")).toHaveAttribute("aria-current", "true");
   });
 });
@@ -112,7 +108,7 @@ describe("chat: the inline approval and the follow-up", () => {
     stub();
     const pending = ev(1, "approval.pending", { approval_id: "ap1", summary: "Post to example", parked: true, expires_at: "2026-01-01T01:00:00Z" });
     const state = applyEvents(emptyTranscript, [pending]);
-    wrap(<ChatApprovalCard ev={pending} state={state} wsId="w1" />);
+    wrapBare(<ChatApprovalCard ev={pending} state={state} wsId="w1" />);
     expect(screen.getByText("Parked")).toBeInTheDocument();
     expect(screen.queryByText("Held")).toBeNull();
     expect(await screen.findByText(/once within 30 minutes/)).toBeInTheDocument();
@@ -123,12 +119,12 @@ describe("chat: the inline approval and the follow-up", () => {
     const pending = ev(1, "approval.pending", { approval_id: "ap1", summary: "s", parked: true });
     const decided = ev(2, "approval.decided", { approval_id: "ap1", decision: "approve", decided_by_label: "Ann", resume_expires_at: "2026-01-01T00:30:00Z" });
     const s1 = applyEvents(emptyTranscript, [pending, decided]);
-    wrap(<ChatApprovalCard ev={pending} state={s1} wsId="w1" />);
+    wrapBare(<ChatApprovalCard ev={pending} state={s1} wsId="w1" />);
     expect(screen.getByText(/Approved by Ann/)).toBeInTheDocument();
     expect(screen.getByTestId("parked-after").textContent).toMatch(/The agent will be told and can repeat the request until/);
     cleanup();
     const ended = ev(3, "approval.expired", { approval_id: "ap1", reason: "resume_window" });
-    wrap(<ChatApprovalCard ev={pending} state={applyEvents(emptyTranscript, [pending, decided, ended])} wsId="w1" />);
+    wrapBare(<ChatApprovalCard ev={pending} state={applyEvents(emptyTranscript, [pending, decided, ended])} wsId="w1" />);
     expect(screen.getByTestId("parked-after").textContent).toBe("Not used (window ended)");
   });
 
@@ -158,7 +154,7 @@ describe("approval limits", () => {
 
   it("the rule editor takes its bound and hint from the limits route", async () => {
     stub();
-    wrap(
+    wrapBare(
       <RuleEditorDialog
         open
         initial={{ name: "r", enabled: true, action: "allow", require_approval: true, identities: [], targets: [], conditions: [] } as never}
@@ -173,7 +169,7 @@ describe("approval limits", () => {
 
   it("simulate says when an approval parks or its timeout was clamped", () => {
     const sim = { verdict: "needs_approval", approval_parks: true, approval_timeout_clamped: true, approval_timeout_secs: 86400, candidates: [], trace: { organization: { considered: [] }, workspace: { considered: [] } } };
-    wrap(<SimulationResult sim={sim as never} />);
+    wrapBare(<SimulationResult sim={sim as never} />);
     const line = screen.getByTestId("approval-timing").textContent;
     expect(line).toContain("Parks");
     expect(line).toContain("Timeout clamped to 24 h");
@@ -186,7 +182,7 @@ describe("Admin: Web Push line", () => {
     [false, "Off"],
   ])("push %s reads %s", async (push, word) => {
     stub({ "/v1/instance": { features: { push } } });
-    wrap(<PushLine />);
+    wrapBare(<PushLine />);
     const line = await screen.findByTestId("push-line");
     expect(within(line).getByText(word)).toBeInTheDocument();
   });
@@ -194,7 +190,7 @@ describe("Admin: Web Push line", () => {
   it("keeps the setting name and the command under Technical details, never in the sentence (setup-4)", async () => {
     // The Admin overview's viewer is an instance administrator, who sees the fold.
     stub({ "/v1/instance": { features: { push: false } }, "/v1/me": { user: { id: "u1", display_name: "Root", email: "root@x.io", is_instance_admin: true } } });
-    wrap(<PushLine />);
+    wrapBare(<PushLine />);
     const line = await screen.findByTestId("push-line");
     expect(line).toHaveTextContent("Ask whoever installed Aurora to turn it on.");
     const fold = await waitFor(() => line.querySelector("details") ?? Promise.reject(new Error("no fold yet")));

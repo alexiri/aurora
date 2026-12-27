@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { DEFAULT, MINE, openChat, type Ev, type Fixture } from "./support/chat-mock";
 import { id, ws } from "./support/mock-api";
 import { overflow } from "./support/open";
@@ -62,11 +62,6 @@ async function open(page: Page, scheme: "light" | "dark", events: Ev[], role: "o
     return route.fallback();
   });
   return posts;
-}
-
-async function serious(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id);
 }
 
 for (const scheme of ["light", "dark"] as const) {

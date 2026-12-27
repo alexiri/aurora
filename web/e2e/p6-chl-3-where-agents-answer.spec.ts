@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { serious } from "./support/axe";
+import { expectClean } from "./support/axe";
 import { agent, id, mattermostConnector, mattermostType, mockApi, org, user, ws } from "./support/mock-api";
-import { overflow, titled, type Scheme } from "./support/open";
+import { titled, type Scheme } from "./support/open";
 
 // (P6-CHL-3, D-534, C-1223..C-1227) "Where agents answer" on the mock API: an organization blocks ~town-square, the
 // workspace sets its member limit to 50, and the agent's chats say why a bound channel is silent. Both themes, 390 px
@@ -123,8 +123,7 @@ async function open(page: Page, path: string, scheme: Scheme, who: Who = {}) {
 async function clean(page: Page, shot: string, scheme: Scheme, width: number) {
   const dir = process.env.CHL3_SHOTS;
   if (dir) await page.screenshot({ path: `${dir}/${shot}-${scheme}-${width}.png`, fullPage: true, animations: "disabled" });
-  expect(await overflow(page)).toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
+  await expectClean(page);
 }
 
 for (const scheme of ["light", "dark"] as const) {

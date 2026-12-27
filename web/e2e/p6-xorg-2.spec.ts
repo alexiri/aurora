@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { serious } from "./support/axe";
+import { expectClean } from "./support/axe";
 import { DEFAULT, MINE, openChat, type Ev } from "./support/chat-mock";
 import { id, mockApi, org, ws } from "./support/mock-api";
-import { openThemed, overflow, type Scheme } from "./support/open";
+import { openThemed, type Scheme } from "./support/open";
 import { mockWithTerminal } from "./support/terminal";
 
 // (P6-XORG-2, D-543) Agent links across organizations: the organization's rules and list, linking an agent of another
@@ -19,11 +19,6 @@ const reply = (body: unknown, status = 200) => ({ status, contentType: "applicat
 async function shot(page: Page, name: string, scheme: Scheme, width: number) {
   const dir = process.env.XORG_SHOTS;
   if (dir) await page.screenshot({ path: `${dir}/${name}-${scheme}-${width}.png`, fullPage: true });
-}
-
-async function sound(page: Page) {
-  expect(await overflow(page)).toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
 }
 
 async function mockOrg(page: Page, patches: unknown[]) {
@@ -105,13 +100,13 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         const table = page.getByRole("table", { name: "Links with other organizations" });
         await expect(table).toContainText("Daneel hands tasks to NightManager");
         await expect(table).toContainText("Paused: Initech no longer allows links with other organizations");
-        await sound(page);
+        await expectClean(page);
         await shot(page, "org-off", scheme, width);
         await allow.click();
         const dialog = page.getByRole("dialog", { name: "Allow agent links with other organizations?" });
         await expect(dialog).toContainText("any organization that also allows it");
         expect(patches).toEqual([]);
-        await sound(page);
+        await expectClean(page);
         await shot(page, "org-allow-confirm", scheme, width);
         await dialog.getByRole("button", { name: "Allow links" }).click();
         await expect(dialog).toBeHidden();
@@ -127,12 +122,12 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await search.fill("umbrella");
         await page.getByRole("checkbox", { name: UNSEEN.name }).check();
         await expect(page.getByRole("checkbox", { name: PEER_ORG.name })).toBeHidden();
-        await sound(page);
+        await expectClean(page);
         await shot(page, "org-partner-search", scheme, width);
         await search.fill("");
         await expect(page.getByRole("checkbox", { name: UNSEEN.name })).toBeChecked();
         await expect(page.getByRole("checkbox", { name: PEER_ORG.name })).toBeChecked();
-        await sound(page);
+        await expectClean(page);
         await shot(page, "org-partners", scheme, width);
         expect(patches).toHaveLength(1);
         await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -150,12 +145,12 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await expect(dialog).toContainText(`NightManager belongs to ${PEER_ORG.name}, another organization.`);
         await dialog.getByRole("button", { name: "Link agents" }).click();
         await expect(dialog.getByRole("alert")).toContainText("A rule for links between organizations isn't met");
-        await sound(page);
+        await expectClean(page);
         await shot(page, "link-refused", scheme, width);
         await dialog.getByRole("button", { name: "Link agents" }).click();
         await expect(page.getByText("The first task waits for an approver on each side")).toBeVisible();
         await expect(page.getByText(`${PEER_ORG.name}, another organization`)).toBeVisible();
-        await sound(page);
+        await expectClean(page);
         await shot(page, "link-asking", scheme, width);
       });
 
@@ -165,7 +160,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await openThemed(page, "/o/acme/w/main/agents/daneel?tab=peers", scheme);
         await expect(page.getByText(PAUSED)).toBeVisible();
         await expect(page.getByText("Paused", { exact: true })).toBeVisible();
-        await sound(page);
+        await expectClean(page);
         await shot(page, "link-paused", scheme, width);
       });
 
@@ -174,7 +169,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await page.route(`**/v1/workspaces/${id(50)}`, (route) => route.fulfill(reply({ ...ws, id: id(50), my_role: "member", contacts: {} })));
         const card = page.getByTestId("peer-approval-card");
         await expect(card.getByTestId("peer-organization")).toContainText(`This approval belongs to ${PEER_ORG.name}, another organization.`);
-        await sound(page);
+        await expectClean(page);
         await shot(page, "approval-card", scheme, width);
       });
     });

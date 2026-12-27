@@ -11,8 +11,8 @@ import type { TranscriptEvent } from "@/lib/api/conversations";
 import type { components } from "@/lib/api/schema";
 import type { Agent } from "@/lib/api/queries";
 import { emptyTranscript, type TranscriptState } from "@/lib/chat/transcript";
-import { json } from "./support/api";
-import { wrap as wrapWith } from "./support/render";
+import { json, mockFetchRecording, type Call } from "./support/api";
+import { wrap } from "./support/render";
 
 // P6-MIX-3 (D-468, D-528, C-1207, C-1209, C-1210): each of Large, Medium and Small is a key and a model. A person only
 // ever sees sizes, keys and models: nothing names the component that carries the requests, and no prefixed id shows.
@@ -24,8 +24,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/o/acme/w/ops/agents/scout",
   useSearchParams: () => new URLSearchParams(),
 }));
-
-const wrap = (ui: React.ReactNode) => wrapWith(ui, { moreControls: true });
 
 const agent = (over: Partial<Agent> = {}): Agent =>
   ({
@@ -88,20 +86,9 @@ const models = {
   ],
 };
 
-const calls: { method: string; path: string; body?: unknown }[] = [];
+let calls: Call[] = [];
 function mockFetch(routes: Record<string, () => Response>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL, init?: RequestInit) => {
-      const req = input instanceof Request ? input : null;
-      const url = new URL(req ? req.url : String(input), "http://localhost");
-      const method = req?.method ?? init?.method ?? "GET";
-      const body = req && method !== "GET" ? await req.clone().json().catch(() => undefined) : undefined;
-      calls.push({ method, path: url.pathname, body });
-      const h = routes[`${method} ${url.pathname}`];
-      return h ? h() : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
+  calls = mockFetchRecording(routes);
 }
 const routes = (over: Record<string, () => Response> = {}) => ({
   "GET /v1/agents/a1/models": () => json(200, models),

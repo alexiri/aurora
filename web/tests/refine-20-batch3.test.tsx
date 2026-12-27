@@ -5,7 +5,7 @@ import { personalWorkspaceSentence } from "@/components/org/invite-dialog";
 import { OrgSkills } from "@/components/skills/org-skills";
 import { lastWorkspace } from "@/lib/nav/manage-return";
 import { lastScope, writeRecent } from "@/lib/nav/recent-scopes";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
 import { wrap } from "./support/render";
 
 vi.mock("next/navigation", () => ({
@@ -14,18 +14,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/o/acme/agents",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
-
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input as Request;
-    const url = new URL(req.url, "http://localhost");
-    const h = routes[`${req.method} ${decodeURIComponent(url.pathname)}`];
-    return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 describe("P5-REFINE-20 batch 3 (workspace-7: one personal-workspace name)", () => {
   const memberships = [{ org: { slug: "acme", name: "Acme" }, status: "active", workspaces: [{ slug: "team", name: "Team" }, { slug: "alice", name: "Alice's workspace", personal: true }] }];

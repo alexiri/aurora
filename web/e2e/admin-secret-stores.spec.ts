@@ -1,17 +1,10 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { openRoute, overflow } from "./support/open";
 
 // FIX-124: Admin › Secret stores in both themes at 1280 and 390 px: no serious or critical axe
 // violation, no horizontal scroll, a Helm store read-only, a dashboard store editable.
-
-async function axeClean(page: import("@playwright/test").Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations
-    .filter((v) => v.impact === "serious" || v.impact === "critical")
-    .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).slice(0, 5).join(" | ")}`);
-}
 
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [1280, 390]) {
@@ -41,14 +34,14 @@ for (const scheme of ["light", "dark"] as const) {
           expect(buttonBox.x).toBeGreaterThan(textBox.x + textBox.width - 1);
         }
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       test("the add dialog fits and passes axe", async ({ page }) => {
         await openRoute(page, "/admin/secret-stores", scheme);
         await page.getByRole("button", { name: "Add a Vault store" }).click();
         await expect(page.getByRole("dialog")).toBeVisible();
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
       });
     });

@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { DEFAULT, MINE, openChat, type Ev, type Fixture } from "./support/chat-mock";
 import { id, mockApi, ws } from "./support/mock-api";
 import { overflow } from "./support/open";
@@ -22,11 +22,6 @@ const said: Ev = { seq: 1, type: "turn.queued", ts: at(6), payload: { turn_id: "
 const given: Ev = { seq: 3, type: "notice", ts: at(1), payload: { code: "app_access_given", request_id: id(901), app_id: "linear", app_name: "Linear", level: "ask", text: "Daneel can now read Linear, and asks you before each change." } };
 
 const fx = (events: Ev[]): Fixture => ({ ...DEFAULT, events: { [MINE.id]: events } });
-
-async function serious(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id);
-}
 
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [1280, 390]) {

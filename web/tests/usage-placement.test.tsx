@@ -1,7 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { json } from "./support/api";
+import { wrapBare } from "./support/render";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/x",
@@ -50,11 +50,6 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-function wrap(ui: React.ReactElement) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
-}
-
 describe("route helpers and tab ids", () => {
   it("Activity, Data (organization) and Data (Administration) gain their tabs", () => {
     expect(TABS.wsActivity).toEqual(["requests", "usage"]);
@@ -71,7 +66,7 @@ describe("Activity tabs", () => {
   it("opens on Requests, and an old link without ?tab= (even with ?agent=) still does", async () => {
     window.history.replaceState(null, "", "/o/acme/w/main/activity?agent=a1");
     const seen = mock();
-    wrap(<ActivityPage />);
+    wrapBare(<ActivityPage />);
     expect(await screen.findByRole("tab", { name: "Requests" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "false");
     expect(await screen.findByText(/What your agents did on the internet and through your apps/)).toBeInTheDocument();
@@ -81,7 +76,7 @@ describe("Activity tabs", () => {
   it("?tab=usage opens the usage view", async () => {
     window.history.replaceState(null, "", "/o/acme/w/main/activity?tab=usage");
     const seen = mock();
-    wrap(<ActivityPage />);
+    wrapBare(<ActivityPage />);
     expect(await screen.findByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText(/How much your agents used/)).toBeInTheDocument();
     expect(seen).toContain("/v1/workspaces/w1/usage");
@@ -92,7 +87,7 @@ describe("Data tabs", () => {
   it("Administration › Data has four tabs for an instance admin; the usage tab shows the instance view", async () => {
     window.history.replaceState(null, "", "/admin/data?tab=usage");
     const seen = mock({ admin: true });
-    wrap(<AdminDataPage />);
+    wrapBare(<AdminDataPage />);
     for (const name of ["Retention", "Storage", "Audit log", "Usage"]) expect(await screen.findByRole("tab", { name })).toBeInTheDocument();
     expect(await screen.findByLabelText("Organization")).toBeInTheDocument();
     expect(seen).toContain("/v1/admin/usage");
@@ -100,7 +95,7 @@ describe("Data tabs", () => {
 
   it("Administration stays hidden from people who are not instance admins", async () => {
     mock({ admin: false });
-    wrap(<AdminDataPage />);
+    wrapBare(<AdminDataPage />);
     await screen.findByText("This page could not be found.");
     expect(screen.queryByRole("tab", { name: "Usage" })).toBeNull();
   });
@@ -108,7 +103,7 @@ describe("Data tabs", () => {
   it("the organization's Data has four tabs for an owner; its usage tab has the workspace filter", async () => {
     window.history.replaceState(null, "", "/o/acme/data?tab=usage");
     const seen = mock({ role: "owner" });
-    wrap(<OrgDataPage />);
+    wrapBare(<OrgDataPage />);
     for (const name of ["Retention", "Storage", "Audit log", "Usage"]) expect(await screen.findByRole("tab", { name })).toBeInTheDocument();
     expect(await screen.findByLabelText("Workspace")).toBeInTheDocument();
     expect(seen).toContain("/v1/orgs/o1/usage");
@@ -116,7 +111,7 @@ describe("Data tabs", () => {
 
   it("a plain member of the organization gets no Data page, so no Usage", async () => {
     const seen = mock({ role: "member" });
-    wrap(<OrgDataPage />);
+    wrapBare(<OrgDataPage />);
     await screen.findByRole("alert");
     expect(screen.queryByRole("tab", { name: "Usage" })).toBeNull();
     expect(seen).not.toContain("/v1/orgs/o1/usage");

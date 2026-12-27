@@ -1,9 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { wrap as wrapWith } from "./support/render";
-
 // These tests watch the onboarding GET itself (Dismiss waits for it), so the switch is not seeded into the cache.
-const wrap = (ui: React.ReactNode) => wrapWith(ui, { moreControls: undefined });
+import { wrapBare } from "./support/render";
 import { json } from "./support/api";
 
 vi.mock("next/navigation", () => ({
@@ -120,7 +118,7 @@ function world(w: World = {}) {
 }
 
 const guide = (props: Partial<React.ComponentProps<typeof GettingStarted>> = {}) =>
-  wrap(<GettingStarted org="acme" ws="ops" wsId="w1" orgId="o1" isOwner variant="welcome" {...props} />);
+  wrapBare(<GettingStarted org="acme" ws="ops" wsId="w1" orgId="o1" isOwner variant="welcome" {...props} />);
 
 describe("getting-started guide: every state", () => {
   it("key provided by the org: collapsed with what provides it, no form, hello is next", async () => {
@@ -344,7 +342,7 @@ describe("tour (D-141)", () => {
     stubLayout(false);
     routes["PATCH /v1/me/onboarding"] = () => json(200, { welcome_seen: true, guide_dismissed: [], tour_completed_at: "2026-11-10T10:00:00Z" });
     const setNavOpen = vi.fn();
-    wrap(
+    wrapBare(
       <>
         {nav()}
         <button type="button">Show me around</button>
@@ -386,7 +384,7 @@ describe("tour (D-141)", () => {
   it("Skip tour records the tour as completed", async () => {
     stubLayout(false);
     routes["PATCH /v1/me/onboarding"] = () => json(200, { welcome_seen: true, guide_dismissed: [], tour_completed_at: "2026-11-10T10:00:00Z" });
-    wrap(
+    wrapBare(
       <>
         {nav()}
         <Tour setNavOpen={vi.fn()} />
@@ -400,7 +398,7 @@ describe("tour (D-141)", () => {
 
   it("leaves the arrow keys alone in a field and inside another dialog (FIX-067)", async () => {
     stubLayout(false);
-    wrap(
+    wrapBare(
       <>
         {nav()}
         <input aria-label="Name" />
@@ -427,7 +425,7 @@ describe("tour (D-141)", () => {
   it("skips stops whose link is not there (a member has no Approvals, People or Settings) and ends on Done", async () => {
     stubLayout(false);
     routes["PATCH /v1/me/onboarding"] = () => json(200, { welcome_seen: true, guide_dismissed: [], tour_completed_at: "2026-11-10T10:00:00Z" });
-    wrap(
+    wrapBare(
       <>
         <nav>
           {NAV.filter((t) => t !== "approvals" && t !== "people" && t !== "settings").map((t) => (
@@ -456,7 +454,7 @@ describe("tour (D-141)", () => {
     stubLayout(true);
     routes["PATCH /v1/me/onboarding"] = () => json(200, { welcome_seen: true, guide_dismissed: [], tour_completed_at: "2026-11-10T10:00:00Z" });
     const setNavOpen = vi.fn();
-    wrap(
+    wrapBare(
       <>
         {nav()}
         <Tour setNavOpen={setNavOpen} />
@@ -473,7 +471,7 @@ describe("tour (D-141)", () => {
   it("?tour=1 starts it and is removed from the address", async () => {
     stubLayout(false);
     window.history.replaceState(null, "", "/o/acme/w/ops?tour=1");
-    wrap(
+    wrapBare(
       <>
         {nav()}
         <Tour setNavOpen={vi.fn()} />

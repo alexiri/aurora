@@ -1,8 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { id, mockApi, now, ws } from "./support/mock-api";
-import { serious } from "./support/axe";
-import { overflow } from "./support/open";
+import { expectClean } from "./support/axe";
 
 // P5-REFINE-16: the workspace pages, first day and account, mocked, both themes at 1280 and 390 px, axe, no console errors, no
 // horizontal scroll. One test per page of the brief's Playwright list. (Written by reading: the lane has no browser; the CI Watcher runs them.)
@@ -27,8 +26,7 @@ async function open(page: Page, path: string, scheme: "light" | "dark", routes: 
 }
 
 async function check(page: Page, errors: string[]) {
-  expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
+  await expectClean(page);
   expect(errors, "page threw").toEqual([]);
 }
 

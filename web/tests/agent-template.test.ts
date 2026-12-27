@@ -4,7 +4,6 @@ import type { AgentExport } from "@/lib/export/agent-export";
 import {
   appAccessRows,
   placeholderProblem,
-  TemplateError,
   templateFiles,
   templateYaml,
   type TemplateAccountRow,
@@ -20,8 +19,6 @@ import { parseYaml } from "@/lib/export/yaml";
 // for", schedules without `time_zone`, no pending one-time schedules, library skills as references
 // and helpers with their executable bit. Never a connection id, account label, secret, webhook
 // address, library token or model name in any written byte.
-
-const enc = new TextEncoder();
 
 const exp: AgentExport = {
   format: 1,

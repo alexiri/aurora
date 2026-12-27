@@ -1,10 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InstructionsTab } from "@/components/agents/instructions-tab";
 import { ErrorBlock } from "@/components/chat/status-rows";
 import type { Agent } from "@/lib/api/queries";
+import { json } from "./support/api";
+import { wrapBare as wrap } from "./support/render";
 
 // (FIX-170, D-372, C-1026) The chat's `no_default_model` links open the failing agent's model field, and the
 // Default model field says what the next turn uses while no model is chosen.
@@ -15,9 +16,6 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ org: "acme", ws: "lab" }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
-
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 afterEach(() => {
   cleanup();
@@ -66,9 +64,6 @@ function mock(readiness: unknown) {
     }),
   );
 }
-const wrap = (ui: React.ReactNode) =>
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
-
 describe("Default model field", () => {
   it("shows what the next turn uses when the key's listing picked it, and each warning in one line", async () => {
     mock({

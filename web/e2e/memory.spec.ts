@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { mockApi } from "./support/mock-api";
 import { mockMemories } from "./support/memory";
 import { openThemed, overflow, type Scheme } from "./support/open";
@@ -17,9 +17,7 @@ async function shot(page: Page, name: string) {
 }
 
 async function clean(page: Page, what: string) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  const bad = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), `axe: ${what}`).toEqual([]);
+  expect(await serious(page), `axe: ${what}`).toEqual([]);
   expect(await overflow(page), `${what}: the page scrolls sideways`).toBeLessThanOrEqual(0);
 }
 

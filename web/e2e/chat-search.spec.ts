@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { DEFAULT, MINE, TEAM, openChat, type Ev, type Fixture } from "./support/chat-mock";
 import { overflow } from "./support/open";
 
@@ -45,11 +45,6 @@ const fx = (over: Partial<Fixture> = {}): Fixture => ({
   },
   ...over,
 });
-
-async function serious(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(" | ")}`);
-}
 
 const searchBox = (page: Page) => page.getByRole("combobox", { name: "Search conversations and messages" });
 const list = (page: Page) => page.locator('nav[aria-label="Conversations"]');

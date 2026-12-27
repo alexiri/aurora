@@ -3,11 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InstructionsTab } from "@/components/agents/instructions-tab";
 import type { Agent } from "@/lib/api/queries";
-import { wrap as wrapWith } from "./support/render";
-
 // The model roles, effort and agent program are Expert (D-406): these tests run with "Show more controls" on.
-const wrap = (ui: React.ReactNode) => wrapWith(ui, { moreControls: true });
-import { json } from "./support/api";
+import { wrap } from "./support/render";
+import { json, mockFetchRecording, type Call } from "./support/api";
 
 vi.mock("next/link", () => ({ default: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }));
 
@@ -59,20 +57,9 @@ const readiness = (over: Record<string, unknown> = {}) => ({
   },
 });
 
-const calls: { method: string; path: string; body?: unknown }[] = [];
+let calls: Call[] = [];
 function mockFetch(routes: Record<string, () => Response>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL, init?: RequestInit) => {
-      const req = input instanceof Request ? input : null;
-      const url = new URL(req ? req.url : String(input), "http://localhost");
-      const method = req?.method ?? init?.method ?? "GET";
-      const body = req && method !== "GET" ? await req.clone().json().catch(() => undefined) : undefined;
-      calls.push({ method, path: url.pathname, body });
-      const h = routes[`${method} ${url.pathname}`];
-      return h ? h() : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
+  calls = mockFetchRecording(routes);
 }
 const base = (roles: string[] = ["large", "medium", "small"]) => ({
   "GET /v1/agents/a1/models": () => json(200, models),
@@ -244,7 +231,7 @@ describe("Instructions: model roles (P5-MODELS-3)", () => {
 describe("Instructions at Use (D-406)", () => {
   it("shows Name, Instructions and Model and one collapsed line in place of the Expert group; Show opens it in place", async () => {
     mockFetch(base());
-    wrapWith(<InstructionsTab agent={agent()} wsId="w1" />, { moreControls: false });
+    wrap(<InstructionsTab agent={agent()} wsId="w1" />, { moreControls: false });
     expect(screen.getByLabelText("Name")).toBeInTheDocument();
     expect(screen.getByLabelText("Instructions")).toBeInTheDocument();
     expect(screen.getByLabelText("Model")).toBeInTheDocument();

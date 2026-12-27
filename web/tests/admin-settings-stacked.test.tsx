@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { json } from "./support/api";
+import { json, mockFetch as stubFetch, type Handler } from "./support/api";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/internet-access",
@@ -15,20 +15,9 @@ import { withFields } from "./support/settings-fields";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- request bodies are inspected loosely
 type Json = Record<string, any>;
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL) => {
-      const req = typeof input === "string" ? new Request(new URL(input, "http://localhost")) : (input as Request);
-      const url = new URL(req.url, "http://localhost");
-      // The viewer of Administration is an instance administrator, who sees the Technical details folds.
-      const admin = url.pathname === "/v1/me" ? () => json(200, { user: { id: "u1", display_name: "Root", email: "root@x.io", is_instance_admin: true } }) : undefined;
-      const h = routes[`${req.method} ${url.pathname}`] ?? admin;
-      return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
-}
+// The viewer of Administration is an instance administrator, who sees the Technical details folds.
+const mockFetch = (routes: Record<string, Handler>) =>
+  stubFetch({ "GET /v1/me": () => json(200, { user: { id: "u1", display_name: "Root", email: "root@x.io", is_instance_admin: true } }), ...routes });
 
 const schema = (kind: string, o: Json = {}) => ({ kind, min: null, max: null, max_len: null, options: null, item_kind: null, ...o });
 const base = { locked: false, helm_key: "config.x", list: null, id_field: null, entries: null, default: null, secret: null };

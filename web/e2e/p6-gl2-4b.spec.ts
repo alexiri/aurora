@@ -3,8 +3,7 @@ import { mkdirSync } from "node:fs";
 
 import { mockAccess } from "./support/access";
 import { agent, id, mockApi, org, ws } from "./support/mock-api";
-import { serious } from "./support/axe";
-import { overflow } from "./support/open";
+import { expectClean } from "./support/axe";
 
 // P6-GL2-4B (14 §17, D-574): roles, one line per tool, the raw and push cards and the conversion review at 390 px in both
 // themes: no horizontal scroll, axe clean (serious and critical), and the rule that no control is per route. The API is
@@ -62,8 +61,7 @@ async function mockGitLab(page: Page) {
 }
 
 async function check(page: Page, name: string, scheme: string) {
-  expect(await overflow(page), `${name}: horizontal scroll`).toBeLessThanOrEqual(0);
-  expect(await serious(page), `${name}: axe`).toEqual([]);
+  await expectClean(page, name);
   await page.screenshot({ path: `${SHOTS}/${name}-${scheme}.png`, fullPage: true });
 }
 

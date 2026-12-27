@@ -1,18 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { id, mockApi, org, ws } from "./support/mock-api";
-import { overflow } from "./support/open";
-import { serious } from "./support/axe";
+import { expectClean } from "./support/axe";
 
 // P5-UX-5 (C-919, C-920; docs/14 §Agents, accounts and access §10): a workspace owner's People page has Add people (an
 // e-mail and a role; one sentence; the link to send; who to ask for an invitation), the list "Waiting for first sign-in"
 // with Remove, and Welcome's Add people link opens the dialog. Both themes at 1280 px and 390 px, no horizontal scroll,
 // axe with no rule disabled. The real-stack journey is add-people-journey.spec.ts.
-
-async function check(page: Page) {
-  expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
-}
 
 const inDays = (n: number) => new Date(Date.now() + n * 86_400_000 - 3_600_000).toISOString();
 
@@ -60,7 +54,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(dialog.getByRole("radio", { name: "Member" })).toBeChecked();
         // Approver is always offered (batch 6, workspace-4).
         await expect(dialog.getByRole("radio", { name: "Approver" })).toHaveCount(1);
-        await check(page);
+        await expectClean(page);
         await dialog.getByLabel("Who").fill("Carol@Example.org");
         await dialog.getByRole("button", { name: "Add", exact: true }).click();
         // The mock records the POST when it arrives, a moment after the click (CI read [] once): poll.
@@ -69,11 +63,11 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(dialog.getByText("Aurora does not e-mail them. Send them this link:")).toBeVisible();
         await expect(dialog.getByText(/\/o\/acme\/w\/main$/)).toBeVisible();
         await expect(dialog.getByText(/They also need to be invited to Acme Labs\. Ask an organization admin\./)).toBeVisible();
-        await check(page);
+        await expectClean(page);
         await dialog.getByRole("button", { name: "Done" }).click();
         const list = page.getByRole("list", { name: "Waiting for first sign-in" });
         await expect(list).toContainText("carol@example.org · Member · expires in 30 days");
-        await check(page);
+        await expectClean(page);
         await list.getByRole("button", { name: "Remove carol@example.org" }).click();
         await expect(page.getByRole("list", { name: "Waiting for first sign-in" })).toHaveCount(0);
       });
@@ -97,7 +91,7 @@ for (const scheme of ["light", "dark"] as const) {
         // other specs that warm it may not have run yet), which can take longer than the default 5 s.
         await expect(page).toHaveURL(/\/o\/acme\/w\/main\/people\?add=1$/, { timeout: 30_000 });
         await expect(page.getByRole("dialog", { name: "Add people" })).toBeVisible();
-        await check(page);
+        await expectClean(page);
       });
     });
   }

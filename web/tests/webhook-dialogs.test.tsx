@@ -1,5 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // P5-WEBHOOK-4 (C-913): the connect steps, Edit and Send test against a mocked API (P5-WEBHOOK-2 is not merged). CodeMirror is
@@ -26,6 +25,7 @@ import { WebhookSignInStep } from "@/components/webhook/webhook-connect-step";
 import type { AppDetail } from "@/lib/api/apps";
 import type { WebhookConfig, WebhookPreset, WebhookView } from "@/lib/api/webhook";
 import { emptyConfig } from "@/lib/webhook/logic";
+import { wrapBare } from "./support/render";
 
 const URL_CANARY = "https://hooks.slack.com/services/T0CANARY/B0CANARY/xyzCANARYxyz";
 const SECRET_CANARY = "secret-canary-value-7731";
@@ -65,11 +65,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function wrap(ui: React.ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
-}
-
 const slackConfig: WebhookConfig = {
   ...emptyConfig(),
   template: '{"text": {{text}}}',
@@ -92,7 +87,7 @@ const app = {
 function connectStep(onResult = vi.fn()) {
   routes["GET /v1/apps/webhook/webhook-presets"] = () => json(200, presets);
   // (P5-REFINE-13) Back and Next are the journey's footer: the steps are rendered in the frame that carries it.
-  wrap(
+  wrapBare(
     <JourneyFrame title="Outgoing webhook for Daneel" testId="wh-journey" stepper={null} footer onClose={() => undefined}>
       <WebhookSignInStep app={app} workspaceId="ws1" orgId="org1" level="read" agentIds={["a1"]} hasWriteTools onResult={onResult} />
     </JourneyFrame>,
@@ -301,7 +296,7 @@ describe("Edit", () => {
     routes["GET /v1/apps/webhook/webhook-presets"] = () => json(200, presets);
     routes["PUT /v1/connections/c1/webhook"] = () => json(200, view());
     const onOpenChange = vi.fn();
-    wrap(<WebhookEditDialog connectionId="c1" name="alerts" open onOpenChange={onOpenChange} />);
+    wrapBare(<WebhookEditDialog connectionId="c1" name="alerts" open onOpenChange={onOpenChange} />);
     await screen.findByLabelText("Template");
     expect(screen.getByText("Sends to", { exact: false }).textContent).toContain("hooks.slack.com");
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -325,7 +320,7 @@ describe("Edit", () => {
     routes["GET /v1/apps/webhook/webhook-presets"] = () => json(200, presets);
     routes["PUT /v1/connections/c1/webhook"] = () => json(200, view());
     const onOpenChange = vi.fn();
-    wrap(<WebhookEditDialog connectionId="c1" name="alerts" open onOpenChange={onOpenChange} />);
+    wrapBare(<WebhookEditDialog connectionId="c1" name="alerts" open onOpenChange={onOpenChange} />);
     await screen.findByLabelText("Template");
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await screen.findByText("Limits");
@@ -348,7 +343,7 @@ describe("Edit", () => {
     routes["GET /v1/apps/webhook/webhook-presets"] = () => json(200, presets);
     routes["PUT /v1/connections/c1/webhook"] = () => json(200, { ...view({ secret_value_names: [] }), signing_secret: SIGNING });
     const onOpenChange = vi.fn();
-    wrap(<WebhookEditDialog connectionId="c1" name="alerts" open onOpenChange={onOpenChange} />);
+    wrapBare(<WebhookEditDialog connectionId="c1" name="alerts" open onOpenChange={onOpenChange} />);
     await screen.findByLabelText("Template");
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await screen.findByText("Limits");
@@ -367,7 +362,7 @@ describe("Edit", () => {
     routes["GET /v1/connections/c1/webhook"] = () => json(200, view({ secret_value_names: [] }));
     routes["GET /v1/apps/webhook/webhook-presets"] = () => json(200, presets);
     routes["PUT /v1/connections/c1/webhook"] = () => err(422, "webhook_config_invalid", { fields: [{ path: "/rate/per_day", code: "rate_above_ceiling" }] });
-    wrap(<WebhookEditDialog connectionId="c1" name="alerts" open onOpenChange={vi.fn()} />);
+    wrapBare(<WebhookEditDialog connectionId="c1" name="alerts" open onOpenChange={vi.fn()} />);
     await screen.findByLabelText("Template");
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await screen.findByText("Limits");
@@ -388,7 +383,7 @@ describe("Send test", () => {
     routes["GET /v1/connections/c1/webhook"] = () => json(200, view());
     routes["POST /v1/connections/c1/webhook/test"] = (b) =>
       b && b.dry_run ? json(200, { method: "POST", content_type: "application/json", headers: ["X-Key"], body: '{"text":"Deploy 42 failed"}' }) : json(200, sent);
-    wrap(<SendTestDialog connectionId="c1" name="alerts" open onOpenChange={vi.fn()} />);
+    wrapBare(<SendTestDialog connectionId="c1" name="alerts" open onOpenChange={vi.fn()} />);
     await screen.findByLabelText("text");
     // The values form starts from the examples.
     expect(screen.getByLabelText("text")).toHaveValue("Deploy 42 failed");
@@ -411,7 +406,7 @@ describe("Send test", () => {
     const page = { ...sent, status: 405, body: `<script>window.hacked = 1</script>${"x".repeat(400)}` };
     routes["GET /v1/connections/c1/webhook"] = () => json(200, view());
     routes["POST /v1/connections/c1/webhook/test"] = () => json(200, page);
-    wrap(<SendTestDialog connectionId="c1" name="alerts" open onOpenChange={vi.fn()} />);
+    wrapBare(<SendTestDialog connectionId="c1" name="alerts" open onOpenChange={vi.fn()} />);
     await screen.findByLabelText("text");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const confirm = await screen.findByRole("dialog", { name: /Send a test to alerts/ });
@@ -434,7 +429,7 @@ describe("Send test", () => {
     routes["GET /v1/connections/c1/webhook"] = () => json(200, view());
     let n = 0;
     routes["POST /v1/connections/c1/webhook/test"] = () => (n++ === 0 ? err(502, "link_unreachable") : err(504, "webhook_timeout"));
-    wrap(<SendTestDialog connectionId="c1" name="alerts" open onOpenChange={vi.fn()} />);
+    wrapBare(<SendTestDialog connectionId="c1" name="alerts" open onOpenChange={vi.fn()} />);
     await screen.findByLabelText("text");
     fireEvent.click(screen.getByRole("button", { name: "Dry run" }));
     expect(await screen.findByText("Couldn't reach the address.")).toBeInTheDocument();
@@ -446,7 +441,7 @@ describe("Send test", () => {
     routes["GET /v1/connections/c1/webhook"] = () => json(200, view());
     let n = 0;
     routes["POST /v1/connections/c1/webhook/test"] = () => (n++ === 0 ? err(429, "webhook_rate_limited", { retry_after_secs: 12 }) : err(422, "invalid_slot", { slot: "text", rule: "max_length" }));
-    wrap(<SendTestDialog connectionId="c1" name="alerts" open onOpenChange={vi.fn()} />);
+    wrapBare(<SendTestDialog connectionId="c1" name="alerts" open onOpenChange={vi.fn()} />);
     await screen.findByLabelText("text");
     fireEvent.click(screen.getByRole("button", { name: "Dry run" }));
     expect(await screen.findByText("This webhook's limit was reached. Try again in 12 seconds.")).toBeInTheDocument();

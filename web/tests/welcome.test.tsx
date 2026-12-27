@@ -1,7 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { json } from "./support/api";
+import { wrapBare } from "./support/render";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ org: "acme", ws: "ops" }),
@@ -31,8 +31,6 @@ beforeEach(() => {
     }),
   );
 });
-const wrap = (ui: React.ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
-
 const AGENT = { id: "a1", handle: "daneel", name: "Daneel", kind: "hosted", is_default: true, frozen: null };
 const account = (over: Record<string, unknown> = {}) => ({
   ref: { type: "connection", id: "c1" },
@@ -71,7 +69,7 @@ function world(o: { role?: string; personal?: boolean; name?: string; accounts?:
 describe("Welcome (C-927)", () => {
   it("a shared workspace: 'Welcome to <workspace>', and the three cards with real names from the five sentences", async () => {
     world({ accounts: [account()] });
-    wrap(<WelcomeView />);
+    wrapBare(<WelcomeView />);
     expect(await screen.findByRole("heading", { name: "Welcome to Ops" })).toBeInTheDocument();
     const where = screen.getByRole("region", { name: "Where you are" });
     expect(where.textContent).toContain("This is Ops in Acme. Daneel works here, on its own computer.");
@@ -86,7 +84,7 @@ describe("Welcome (C-927)", () => {
 
   it("promises nothing the summary does not show: a fresh agent asks nothing, and the page says it can't use any app", async () => {
     world();
-    wrap(<WelcomeView />);
+    wrapBare(<WelcomeView />);
     const agent = await screen.findByRole("region", { name: "Daneel is your agent" });
     await waitFor(() => expect(agent.textContent).toContain("Daneel can't use any app yet. It can reach websites; you can limit that."));
     expect(document.body.textContent).not.toMatch(/asks you before risky actions/);
@@ -100,14 +98,14 @@ describe("Welcome (C-927)", () => {
       const body = await r.json();
       return json(200, { ...body, user: { ...body.user, display_name: "erin@example.test", email: "erin@example.test" } });
     };
-    wrap(<WelcomeView />);
+    wrapBare(<WelcomeView />);
     expect(await screen.findByRole("heading", { name: "Welcome, Erin" })).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("erin@example.test");
   });
 
   it("a person's own personal workspace: 'Welcome, <name>'", async () => {
     world({ personal: true, name: "Bob's workspace" });
-    wrap(<WelcomeView />);
+    wrapBare(<WelcomeView />);
     // The person's display name, not the workspace's name (firstday-1).
     expect(await screen.findByRole("heading", { name: "Welcome, Bob Builder" })).toBeInTheDocument();
     // D-389: the sentence reads from the person's side, not with their own name.
@@ -119,12 +117,12 @@ describe("Welcome (C-927)", () => {
     routes["GET /v1/me"] = () =>
       json(200, { user: { id: "u-bob", display_name: "Bob Builder", email: "bob@x" }, memberships: [{ org: { id: "o1", slug: "acme", name: "Acme" }, status: "active", workspaces: [{ id: "w1", slug: "ops", name: "Bob's workspace", personal: false }] }] });
     routes["GET /v1/workspaces/w1"] = () => json(200, { id: "w1", org_id: "o1", slug: "ops", name: "Bob's workspace", my_role: "owner", personal_of: { id: "u-bob", name: "Bob Builder" } });
-    const mine = wrap(<WelcomeView />);
+    const mine = wrapBare(<WelcomeView />);
     expect(await screen.findByRole("heading", { name: "Welcome, Bob Builder" })).toBeInTheDocument();
     mine.unmount();
     // An administrator opening Alice's workspace reads "Alice's workspace", the name every list gives it.
     routes["GET /v1/workspaces/w1"] = () => json(200, { id: "w1", org_id: "o1", slug: "ops", name: "Alice Admin", my_role: "owner", personal_of: { id: "u-alice", name: "Alice Admin" } });
-    wrap(<WelcomeView />);
+    wrapBare(<WelcomeView />);
     expect(await screen.findByRole("heading", { name: "Welcome to Alice's workspace" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Where you are" }).textContent).toContain("This is Alice's workspace in Acme.");
   });
@@ -136,7 +134,7 @@ describe("Welcome (C-927)", () => {
       policyRead = true;
       return json(403, { error: { code: "forbidden", message: "no" } });
     };
-    wrap(<WelcomeView />);
+    wrapBare(<WelcomeView />);
     expect(await screen.findByText(/You are a member here: you can chat with Daneel/)).toBeInTheDocument();
     const agent = screen.getByRole("region", { name: "Daneel is your agent" });
     await waitFor(() => expect(agent.textContent).toContain("Daneel can read Linear. It can reach websites."));
@@ -148,7 +146,7 @@ describe("Welcome (C-927)", () => {
   it("when the Internet access cannot be read the summary says nothing about websites rather than guess", async () => {
     world({ role: "member", accounts: [account({ levels: ["read"], agents: [{ agent: { id: "a1", name: "Daneel", handle: "daneel" }, workspace: { id: "w1", name: "Ops" }, level: "use" }] })] });
     routes["GET /v1/workspaces/w1/internet-access"] = () => json(403, { error: { code: "forbidden", message: "no" } });
-    wrap(<WelcomeView />);
+    wrapBare(<WelcomeView />);
     const agent = await screen.findByRole("region", { name: "Daneel is your agent" });
     await waitFor(() => expect(agent.textContent).toContain("Daneel can read Linear."));
     expect(agent.textContent).not.toContain("website");
@@ -167,7 +165,7 @@ describe("the same summary on the agent's Access tab", () => {
       accounts: [account()],
       rules: [{ id: "r1", enabled: true, action: "allow", require_approval: true, targets: [{ type: "network", host: "x.example" }] }],
     });
-    wrap(<AccessTab agentId="a1" agentName="Daneel" wsId="w1" orgId="o1" canOwn base="/o/acme/w/ops" />);
+    wrapBare(<AccessTab agentId="a1" agentName="Daneel" wsId="w1" orgId="o1" canOwn base="/o/acme/w/ops" />);
     const box = await screen.findByRole("region", { name: "What Daneel can do" });
     await waitFor(() =>
       expect(box.textContent).toContain(

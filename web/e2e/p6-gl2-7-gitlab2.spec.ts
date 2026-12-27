@@ -1,9 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 
-import { serious } from "./support/axe";
+import { expectClean } from "./support/axe";
 import { signIn, PLACEMENT_ADMIN, stack } from "./support/instance-stack";
-import { overflow } from "./support/open";
 
 // P6-GL2-7: the screens of GitLab 2.0 on a REAL stack (a throwaway kind cluster, a real GitLab CE), at 390 px in both
 // themes, axe clean (serious and critical), no horizontal scroll. The cluster, the seeded state and the journeys that
@@ -21,8 +20,7 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 test.describe.configure({ mode: "serial" });
 
 async function check(page: Page, name: string, scheme: string) {
-  expect(await overflow(page), `${name}: horizontal scroll`).toBeLessThanOrEqual(0);
-  expect(await serious(page), `${name}: axe`).toEqual([]);
+  await expectClean(page, name);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${scheme}.png`, fullPage: true });
 }
 

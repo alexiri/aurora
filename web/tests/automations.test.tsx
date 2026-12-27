@@ -1,28 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { OwnerLabel, ReassignPanel } from "@/components/automations/owner-controls";
 import { MembersView } from "@/components/org/members-view";
 import { AutomationsTab } from "@/components/automations/automations-tab";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
-
-type Call = { method: string; path: string; search: string; body: unknown };
-
-function mockFetch(routes: Record<string, () => Response>) {
-  const calls: Call[] = [];
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input instanceof Request ? input : null;
-    const url = new URL(req ? req.url : String(input), "http://localhost");
-    const method = req?.method ?? "GET";
-    const text = req && method !== "GET" && method !== "DELETE" ? await req.clone().text() : "";
-    calls.push({ method, path: url.pathname, search: url.search, body: text ? JSON.parse(text) : null });
-    const h = routes[`${method} ${url.pathname}`];
-    return h ? h() : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return calls;
-}
+import { json, mockFetch, mockFetchRecording } from "./support/api";
 
 const sched = (over: Record<string, unknown> = {}) => ({
   id: "s1",
@@ -87,7 +70,7 @@ describe("schedules in Automations", () => {
   });
 
   it("owners reassign with re-enable and can keep it running without them", async () => {
-    const calls = mockFetch({
+    const calls = mockFetchRecording({
       "GET /v1/agents/a1/schedules": list,
       "GET /v1/agents/a1/webhooks": none,
       "GET /v1/workspaces/w1/access": () =>
@@ -166,7 +149,7 @@ describe("members offboarding", () => {
     json(200, { schedules: [item("s1", "Daily digest")], webhooks: [item("h1", "Deploy hook")], peer_tasks: [], api_keys: 2 });
 
   it("lists what removal disables and sends reassign_to with the removal", async () => {
-    const calls = mockFetch({
+    const calls = mockFetchRecording({
       "GET /v1/orgs/o1/members": () => json(200, members),
       "GET /v1/orgs/o1/members/u1/offboarding": offboarding,
       "DELETE /v1/orgs/o1/members/u1": () => json(204, null),
@@ -184,7 +167,7 @@ describe("members offboarding", () => {
   });
 
   it("suspending asks first and sends reassign_to: workspace in the PATCH", async () => {
-    const calls = mockFetch({
+    const calls = mockFetchRecording({
       "GET /v1/orgs/o1/members": () => json(200, members),
       "GET /v1/orgs/o1/members/u1/offboarding": offboarding,
       "PATCH /v1/orgs/o1/members/u1": () => json(200, members.items[0]),

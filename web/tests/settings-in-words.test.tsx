@@ -1,7 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
+import { wrapBare } from "./support/render";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/internet-access",
@@ -15,19 +15,6 @@ import { SettingsSectionFields } from "@/components/admin/settings/settings-sect
 import { SettingsSectionForm } from "@/components/admin/settings/settings-section-form";
 import type { SettingsSection } from "@/lib/api/settings";
 import { durationWords, valueWords } from "@/lib/settings-words";
-
-function mockFetch(routes: Record<string, () => Response>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request) => {
-      const url = new URL(input.url, "http://localhost");
-      const h = routes[`${input.method} ${url.pathname}`];
-      return h ? h() : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
-}
-const wrap = (ui: React.ReactNode) =>
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
 
 const schema = (kind: string, extra: Record<string, unknown> = {}) => ({ kind, min: null, max: null, max_len: null, options: null, item_kind: null, ...extra });
 const setting = (over: Record<string, unknown>) => ({
@@ -73,7 +60,7 @@ function agents(over: Record<string, unknown> = {}): SettingsSection {
 describe("Settings in words (C-972, D-341)", () => {
   it("renders labels, help, choice cards, a duration in its unit and a list editor — no key, no raw value", async () => {
     mockFetch({ "GET /v1/admin/settings/agents": () => json(200, agents()) });
-    wrap(<SettingsSectionFields section="agents" />);
+    wrapBare(<SettingsSectionFields section="agents" />);
     expect(await screen.findByText("How long a question waits")).toBeTruthy();
     expect(screen.getByText("How long a question waits: what it does.")).toBeTruthy();
     // 900 seconds is edited as 15 minutes, with the Default badge saying what the default is.
@@ -101,7 +88,7 @@ describe("Settings in words (C-972, D-341)", () => {
       "PUT /v1/admin/settings/agents": () => json(200, agents()),
     });
     const fetchSpy = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
-    wrap(<SettingsSectionFields section="agents" />);
+    wrapBare(<SettingsSectionFields section="agents" />);
     await screen.findByText("How long a question waits");
     fireEvent.change(document.getElementById("approvals.timeout_secs-c")!, { target: { value: "20" } });
     fireEvent.click(screen.getByRole("radio", { name: /Nobody/ }));
@@ -122,7 +109,7 @@ describe("Settings in words (C-972, D-341)", () => {
       ],
       fields: [fld("approvals.timeout_secs", "How long a question waits", "duration", { doc: { title: "Rate limits, approvals and e-mail", path: "docs/operator/limits-and-approvals.md" } })],
     });
-    wrap(<SettingsSectionForm section={readOnly} onReload={() => undefined} />);
+    wrapBare(<SettingsSectionForm section={readOnly} onReload={() => undefined} />);
     expect(screen.getByTestId("approvals.timeout_secs-current").textContent).toBe("15 minutes");
     expect(screen.getByTestId("email.smtp_password-current").textContent).toBe("Set");
     expect(screen.getByText("Set by the installation")).toBeTruthy();
@@ -163,7 +150,7 @@ describe("All settings search (C-972)", () => {
 
   it("lists the matching fields under their section, linking to the setting", async () => {
     mockFetch({ "GET /v1/admin/settings": () => json(200, { sections, locked: [] }) });
-    wrap(<SettingsIndexView />);
+    wrapBare(<SettingsIndexView />);
     await screen.findByRole("heading", { name: "All settings" });
     fireEvent.change(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: "picks another" } });
     const link = await screen.findByRole("link", { name: "Name of a new person's agent" });

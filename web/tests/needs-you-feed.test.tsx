@@ -1,10 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NeedsYou } from "@/components/overview/needs-you";
 import { whenInSentence } from "@/lib/format-date";
 import { json } from "./support/api";
+import { wrapBare } from "./support/render";
 
 // P5-REFINE-16 item 11 (D-417, C-1080/C-1082): the Overview's Needs you card reads the workspace attention feed, and its
 // heading number is the number on the rail's Overview entry (the shared count hook).
@@ -58,12 +58,7 @@ function mockApi(items: unknown[], count: number) {
     }),
   );
 }
-const wrap = () =>
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <NeedsYou wsId="ws1" base="/o/acme/w/main" />
-    </QueryClientProvider>,
-  );
+const wrap = () => wrapBare(<NeedsYou wsId="ws1" base="/o/acme/w/main" />);
 
 describe("Needs you reads the workspace feed", () => {
   it("shows one row per item with its sentence, detail, how long it waited and its one action; the heading says the rail's number", async () => {

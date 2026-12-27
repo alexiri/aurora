@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { LlmKeyForm } from "@/components/credentials/llm-form";
 import {
@@ -15,19 +15,8 @@ import {
 import { ApiError } from "@/lib/api/client";
 import { adminRoutes } from "@/lib/routes";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
+import { json, mockFetch, type Handler } from "./support/api";
 import { chooseService } from "./support/llm";
-
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input instanceof Request ? input : new Request(new URL(String(input), "http://localhost"));
-    const h = routes[`${req.method} ${new URL(req.url).pathname}`];
-    return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 const EXTERNAL_ID = "ext-7f3a9c1d";
 const org = { id: "o1", slug: "acme", name: "Acme", external_id: EXTERNAL_ID };

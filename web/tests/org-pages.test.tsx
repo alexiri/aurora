@@ -6,20 +6,9 @@ import { MemberRow } from "@/components/org/members-view";
 import { OrgDangerZone } from "@/components/org/settings-view";
 import { canManageMember, roleOptions, validateInvite } from "@/lib/api/org";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
-
-function mockFetch(routes: Record<string, () => Response>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input instanceof Request ? input : null;
-    const url = new URL(req ? req.url : String(input), "http://localhost");
-    const h = routes[`${req?.method ?? "GET"} ${url.pathname}`];
-    return h ? h() : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 describe("role-change options", () => {
   it("owner viewer may assign any role", () => {

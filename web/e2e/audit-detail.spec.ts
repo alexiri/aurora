@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { mockApi, now } from "./support/mock-api";
 import { overflow, titled, type Scheme } from "./support/open";
 
@@ -61,8 +61,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(detail).toContainText("(secret changed)");
         await expect(detail).toContainText("10.1.2.3");
         expect(await overflow(page), "horizontal page scroll with a long value open").toBeLessThanOrEqual(0);
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         expect(errors).toEqual([]);
       });
     });

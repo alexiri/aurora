@@ -1,24 +1,12 @@
 import { fireEvent, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { SizeMeter } from "@/components/memory/size-meter";
 import { SkillsTab } from "@/components/skills/skills-tab";
 import { canRedact, meter, type MemoryRevision } from "@/lib/api/memory";
 import { buildTree, validateSkillName, validateSkillPath } from "@/lib/api/skills";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
-
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input as Request;
-    const url = new URL(req.url, "http://localhost");
-    const h = routes[`${req.method} ${decodeURIComponent(url.pathname)}`];
-    return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
+import { json, mockFetch } from "./support/api";
 
 const rev = (n: number, over: Partial<MemoryRevision> = {}): MemoryRevision => ({
   revision: n, author_kind: "user", author_label: "Ann", provenance: "dashboard",

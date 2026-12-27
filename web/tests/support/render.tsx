@@ -22,5 +22,8 @@ export function seedMoreControls(qc: QueryClient, more = true) {
 export function wrap(ui: ReactNode, opts: { moreControls?: boolean | undefined } = { moreControls: true }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   if (opts.moreControls !== undefined) seedMoreControls(qc, opts.moreControls);
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+  return { ...render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>), qc };
 }
+
+/** `wrap` that leaves "Show more controls" unanswered. */
+export const wrapBare = (ui: ReactNode) => wrap(ui, {});

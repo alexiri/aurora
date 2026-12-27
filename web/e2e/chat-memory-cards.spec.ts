@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { DEFAULT, MINE, openChat, type Ev, type Fixture } from "./support/chat-mock";
 import { agent } from "./support/mock-api";
 import { overflow } from "./support/open";
@@ -75,11 +75,6 @@ async function open(page: Page, scheme: "light" | "dark") {
   await page.reload();
   await expect(page.getByTestId("memory-card")).toHaveCount(2);
   return { deleted };
-}
-
-async function serious(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id);
 }
 
 const SHOTS = process.env.AURORA_E2E_SHOTS;

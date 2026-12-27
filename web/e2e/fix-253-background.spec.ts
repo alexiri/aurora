@@ -1,5 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { DEFAULT, MINE, openChat, type Ev, type Fixture } from "./support/chat-mock";
 
 // (FIX-253, D-490) The **Background activity** notice: what the harness child keeps doing after
@@ -69,11 +70,7 @@ test("once the reminder is set the button is out and the durable line says the t
 /** Accessibility of the running-entry row, in both schemes. */
 for (const scheme of ["light", "dark"] as const) {
   test(`background activity row has no serious axe violations (${scheme})`, async ({ page }) => {
-    const { AxeBuilder } = (await import("@axe-core/playwright")) as typeof import("@axe-core/playwright");
     await openChat(page, scheme, fx([said, done, activity]), `?c=${MINE.id}`);
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    expect(
-      violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id),
-    ).toEqual([]);
+    expect(await serious(page)).toEqual([]);
   });
 }

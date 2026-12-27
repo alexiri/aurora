@@ -1,22 +1,11 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { InstructionsTab } from "@/components/agents/instructions-tab";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
 
 // P4-HAR (D-122, docs/14 §Instructions): the harness picker.
-
-function mockFetch(routes: Record<string, (req: Request) => Response | Promise<Response>>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input instanceof Request ? input : new Request(new URL(String(input), "http://localhost"));
-    const url = new URL(req.url, "http://localhost");
-    const h = routes[`${req.method} ${url.pathname}`];
-    return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 const agent = (kind: "byo" | "hosted", harness: string | null = "claude-code") => ({
   id: "a1", org_id: "o1", workspace_id: "w1", handle: "bot", name: "Bot", kind,

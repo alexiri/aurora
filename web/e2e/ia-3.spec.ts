@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect as baseExpect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { mockApi } from "./support/mock-api";
 import { overflow, titled } from "./support/open";
 
@@ -9,13 +9,6 @@ const expect = baseExpect.configure({ timeout: 30_000 });
 
 // P5-IA-3 (C-966, C-967): AI models and Agents at Administration and organization level. Old addresses landing on the
 // right tabs are checked by ia-navigation.spec.ts.
-
-async function axeClean(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations
-    .filter((v) => v.impact === "serious" || v.impact === "critical")
-    .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).slice(0, 5).join(" | ")}`);
-}
 
 const json = (body: unknown, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
 const set = <T>(value: T, source: "instance" | "org" | "default" = "default") => ({ value, source });
@@ -107,7 +100,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(above).toContainText("Only keys an administrator approved");
         await expect(page.getByRole("tab")).toHaveCount(0);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       test("the organization's Agents page: the list, then Bring your own under Administration's limits (with Previews) and Templates", async ({ page }) => {
@@ -120,9 +113,9 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(above).toContainText("Up to 90 days");
         await expect(page.getByLabel("Maximum token age (days)")).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         await expect(page.getByRole("region", { name: "Port previews" })).toBeVisible();
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       // (P5-REFINE-18 #1) The old Agents topic is now What agents may do (Internet access, AI keys and rules, Bring your
@@ -133,12 +126,12 @@ for (const scheme of ["light", "dark"] as const) {
         // One heading for the page: the tabs' sections do not repeat it as another title.
         await expect(page.getByRole("heading", { name: "What agents may do", level: 1 })).toHaveCount(1);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         for (const tab of ["AI keys and rules", "Bring your own", "Defaults", "Agent templates"]) {
           await page.getByRole("tab", { name: tab }).click();
           await expect(page.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
           expect(await overflow(page)).toBeLessThanOrEqual(0);
-          expect(await axeClean(page)).toEqual([]);
+          expect(await serious(page)).toEqual([]);
         }
         // The loop ends on the last tab (P6-TPL-4), so go back to Defaults for its headings.
         await page.getByRole("tab", { name: "Defaults" }).click();
@@ -154,19 +147,19 @@ for (const scheme of ["light", "dark"] as const) {
         await page.getByRole("tab", { name: "Computers" }).click();
         await expect(page.getByRole("tab", { name: "Computers" })).toHaveAttribute("aria-selected", "true");
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       test("Administration › AI endpoints is the endpoints alone; the AI key rules are under What agents may do", async ({ page }) => {
         await open(page, "/admin/ai-models", scheme);
         await expect(page.getByRole("tab")).toHaveCount(0);
         await expect(page.getByRole("heading", { name: "AI endpoints", level: 1 })).toHaveCount(1);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         await open(page, "/admin/internet-access?tab=ai-keys", scheme);
         await expect(page.getByRole("heading", { name: "AI keys" })).toBeVisible();
         await expect(page.getByRole("region", { name: "Where organizations stand" })).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
     });
   }

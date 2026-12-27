@@ -3,18 +3,13 @@ import { expect, test, type Page } from "@playwright/test";
 import { DEFAULT, MINE, openChat } from "./support/chat-mock";
 import { openJourney } from "./support/journey";
 import { id, now, probed } from "./support/mock-api";
-import { overflow, openRoute } from "./support/open";
-import { serious } from "./support/axe";
+import { openRoute } from "./support/open";
+import { expectClean } from "./support/axe";
 
 // P5-UX-14 (D-335, D-350, C-943, C-945; docs/14 §Agents, accounts and access §7), where an account's health shows besides its
 // row: the warning on the connect journey's Done step (a method with no probe is tested once after connecting, a method
 // with a probe is not), the banner above the message box of the agent's conversations, and the workspace Overview's block.
 // Both themes at 1280 px and 390 px, no horizontal scroll, axe (serious and critical) clean.
-
-async function check(page: Page) {
-  expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
-}
 
 const AGENT_ACCESS = "/o/acme/w/main/agents/daneel?tab=access";
 const NEW_ACCOUNT_TEST = `/v1/accounts/connection/${id(500)}/test`;
@@ -51,7 +46,7 @@ for (const scheme of ["light", "dark"] as const) {
         expect(tests).toBe(1);
         // The account is kept: the success sentence and the next steps stay.
         await expect(dialog.getByRole("link", { name: "Try it in chat" })).toBeVisible();
-        await check(page);
+        await expectClean(page);
       });
 
       test("a method with a probe was checked while connecting: no second test, no warning", async ({ page }) => {
@@ -83,7 +78,7 @@ for (const scheme of ["light", "dark"] as const) {
           return !!b && !!i && !!(b.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING);
         });
         expect(above).toBe(true);
-        await check(page);
+        await expectClean(page);
       });
 
       test("the workspace Overview's Needs you card lists the accounts that need attention with the row's line and fix", async ({ page }) => {
@@ -93,7 +88,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(block).toContainText("Product team");
         await expect(block).toContainText("Sign-in expired");
         await expect(block.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", /\/apps\?tab=accounts&reconnect=/);
-        await check(page);
+        await expectClean(page);
       });
     });
   }

@@ -6,21 +6,10 @@ import { CreateAgentDialog } from "@/components/agents/create-agent-dialog";
 import { WorkspaceNav } from "@/components/app-shell";
 import { UndoToastHost } from "@/components/ui/undo-toast";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push }), useParams: () => ({ org: "acme", ws: "ops" }) }));
-
-function mockFetch(routes: Record<string, () => Response>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input instanceof Request ? input : null;
-    const url = new URL(req ? req.url : String(input), "http://localhost");
-    const h = routes[`${req?.method ?? "GET"} ${url.pathname}`];
-    return h ? h() : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 const agent = (kind: "byo" | "hosted") => ({
   id: "a1", org_id: "o1", workspace_id: "w1", handle: "bot", name: "Bot", kind,

@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { serious } from "./support/axe";
+import { expectClean, serious } from "./support/axe";
 import { id, mockApi, now, org, user, ws } from "./support/mock-api";
-import { overflow, titled, type Scheme } from "./support/open";
+import { titled, type Scheme } from "./support/open";
 
 // P5-NAV-2 (D-508, C-1178; docs/design/navigation nav-3b, nav-4): the rail shows one place, with its place card and back
 // line; Manage <org> replaces the rail; Workspaces has its own page. Both themes at 1256 and 390 px, axe, no sideways
@@ -54,8 +54,7 @@ async function shot(page: Page, name: string) {
 }
 
 async function clean(page: Page, errors: string[]) {
-  expect(await overflow(page)).toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
+  await expectClean(page);
   expect(errors).toEqual([]);
 }
 

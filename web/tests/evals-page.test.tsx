@@ -13,26 +13,7 @@ import { emptyDraft, parseNumber, toPatchBody, validateQuestion } from "@/compon
 import { isPageAvailable } from "@/components/agents/sections";
 import type { EvalQuestion, EvalRun } from "@/lib/api/evals";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
-
-type Call = { method: string; path: string; body: unknown };
-
-function mockFetch(routes: Record<string, () => Response>) {
-  const calls: Call[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL) => {
-      const req = input instanceof Request ? input : null;
-      const url = new URL(req ? req.url : String(input), "http://localhost");
-      const method = req?.method ?? "GET";
-      const text = req && method !== "GET" && method !== "DELETE" ? await req.clone().text() : "";
-      calls.push({ method, path: url.pathname, body: text ? JSON.parse(text) : null });
-      const h = routes[`${method} ${url.pathname}`];
-      return h ? h() : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
-  return calls;
-}
+import { json, mockFetch, mockFetchRecording } from "./support/api";
 
 const A = "a1";
 
@@ -95,7 +76,7 @@ describe("question validation", () => {
   });
 
   it("shows the dialog's refusal and sends nothing while the form is invalid", async () => {
-    const calls = mockFetch({ "GET /v1/agents/a1/eval-questions": () => json(200, { questions: [] }) });
+    const calls = mockFetchRecording({ "GET /v1/agents/a1/eval-questions": () => json(200, { questions: [] }) });
     wrap(<QuestionsSection agentId={A} />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Add a question" }))[0]!);
     const dialog = await screen.findByRole("dialog");
@@ -144,7 +125,7 @@ describe("judge control", () => {
   });
 
   it("lets an owner choose a granted key and shows a refusal inline", async () => {
-    const calls = mockFetch({
+    const calls = mockFetchRecording({
       "GET /v1/agents/a1/eval-settings": () => json(200, { judge: null, regression_notify: true }),
       "GET /v1/agents/a1/model-readiness": () =>
         json(200, { harness: "h", override_dropped: false, default: null, keys: [{ secret_id: "s9", name: "Org key", scope: "organization", provider: "p", endpoint_id: "e", usable: true, reason: null }] }),
@@ -237,7 +218,7 @@ describe("fingerprint diff", () => {
 
 describe("runs", () => {
   it("starts a run and shows the one-active-run refusal inline, not only as a toast", async () => {
-    const calls = mockFetch({
+    const calls = mockFetchRecording({
       "GET /v1/agents/a1/eval-runs": () => json(200, { items: [], next_cursor: null }),
       "GET /v1/agents/a1/eval-questions": () => json(200, { questions: [question(1)] }),
       "POST /v1/agents/a1/eval-runs": () => json(409, { error: { code: "eval_run_active", message: "busy" } }),
@@ -251,7 +232,7 @@ describe("runs", () => {
   });
 
   it("cancels an active run after a confirmation", async () => {
-    const calls = mockFetch({
+    const calls = mockFetchRecording({
       "GET /v1/agents/a1/eval-runs": () => json(200, { items: [run("r1", { status: "running", pass_rate: null, counts: { total: 4, passed: 1, failed: 0, errored: 0, not_scored: 3, refused_writes: 0 } })], next_cursor: null }),
       "GET /v1/agents/a1/eval-questions": () => json(200, { questions: [question(1)] }),
       "POST /v1/eval-runs/r1/cancel": () => json(202, run("r1", { status: "running" })),
@@ -410,7 +391,7 @@ describe("Tests wording, live run and Re-run (P5-REFINE-12)", () => {
 
   it("Re-run starts a run of just that question and opens it", async () => {
     const opened: string[] = [];
-    const calls = mockFetch({
+    const calls = mockFetchRecording({
       "GET /v1/eval-runs/r1": () => json(200, detail({}, [result(1), result(2, { question: { id: "q2", text: "Question 2" } })])),
       "GET /v1/agents/a1/eval-runs": () => json(200, { items: [run("r1")], next_cursor: null }),
       "POST /v1/agents/a1/eval-runs": () => json(202, run("r9", { status: "queued" })),

@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { DEFAULT, MINE, openChat, type Ev, type Fixture } from "./support/chat-mock";
 import { overflow } from "./support/open";
 
@@ -21,11 +21,6 @@ const many: Ev[] = [
   { seq: 28, type: "turn.queued", ts: at(4), payload: { turn_id: "t28", speaker_label: "Ada Lovelace", door: "dashboard", text: "And this one.", attachments: [], reply_to: { seq: 1, redacted: true } } },
 ];
 const fx: Fixture = { ...DEFAULT, events: { [MINE.id]: many } };
-
-async function serious(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(" | ")}`);
-}
 
 for (const scheme of ["light", "dark"] as const) {
   test.describe(`${scheme}, 1280 px`, () => {

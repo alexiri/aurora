@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
+import { json, mockFetch, type Handler } from "./support/api";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/settings/sign-in",
@@ -14,18 +14,6 @@ import { SettingsSectionView } from "@/components/admin/settings/settings-sectio
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- request bodies are inspected loosely
 type Json = Record<string, any>;
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = typeof input === "string" ? new Request(new URL(input, "http://localhost")) : (input as Request);
-    const url = new URL(req.url, "http://localhost");
-    const h = routes[`${req.method} ${url.pathname}`];
-    return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
-
 const schema = (kind: string, extra: Record<string, unknown> = {}) => ({ kind, min: null, max: null, max_len: null, options: null, item_kind: null, ...extra });
 const base = { locked: false, helm_key: "config.x", list: null, id_field: null, entries: null, secret: null, default: null };
 

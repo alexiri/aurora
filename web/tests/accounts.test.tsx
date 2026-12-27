@@ -47,7 +47,6 @@ beforeEach(() => {
 });
 
 const DANEEL = { id: "a1", name: "Daneel", handle: "daneel" };
-const GISKARD = { id: "a2", name: "Giskard", handle: "giskard" };
 const OPS = { id: "w1", name: "Ops" };
 const entry = (over: Partial<AgentAccess> = {}): AgentAccess => ({ agent: DANEEL, workspace: OPS, level: "read", ...over }) as AgentAccess;
 const OWNER = { give_access: true, change_access: true, manage: true };

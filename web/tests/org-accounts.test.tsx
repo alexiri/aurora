@@ -1,5 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LimitControl } from "@/components/accounts/limit-control";
@@ -9,6 +8,7 @@ import { loweringSentences, splitWorkspaces } from "@/lib/accounts";
 import type { Account } from "@/lib/api/accounts";
 import type { ConnectMethod } from "@/lib/api/apps";
 import { json } from "./support/api";
+import { wrapBare } from "./support/render";
 
 // (P5-UX-11, C-936, C-937, C-947, C-990) The organization's journey, its limit, the lowering confirmation and the
 // chooser's order.
@@ -36,8 +36,6 @@ beforeEach(() => {
     }),
   );
 });
-const wrap = (ui: React.ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
-
 describe("the words and steps of the organization's journey", () => {
   it("has no Agent step and sets the limit in the Access step", () => {
     expect(orgStepsOf({ appGiven: true, hasExisting: false, useExisting: false, hasChoice: true })).toEqual(["access", "signin", "done"]);
@@ -96,7 +94,7 @@ describe("the limit control", () => {
     routes["GET /v1/connections/c1/limit-preview"] = () =>
       json(200, { lowered: [{ agent: { id: "a1", name: "Daneel", handle: "daneel" }, workspace: { id: "w1", name: "Bob" }, from: "act", to: "read" }] });
     routes["PATCH /v1/connections/c1"] = () => json(200, { id: "c1" });
-    wrap(<LimitControl account={account("act")} orgId="o1" />);
+    wrapBare(<LimitControl account={account("act")} orgId="o1" />);
     expect(screen.getByText("Change without asking")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Change the limit of AWS" }));
     const dlg = await screen.findByRole("dialog");
@@ -109,7 +107,7 @@ describe("the limit control", () => {
   });
   it("raising asks for no preview and changes no agent", async () => {
     routes["PATCH /v1/connections/c1"] = () => json(200, { id: "c1" });
-    wrap(<LimitControl account={account("read")} orgId="o1" />);
+    wrapBare(<LimitControl account={account("read")} orgId="o1" />);
     fireEvent.click(screen.getByRole("button", { name: "Change the limit of AWS" }));
     const dlg = await screen.findByRole("dialog");
     fireEvent.click(within(dlg).getByLabelText(/Ask before changes/));
@@ -136,7 +134,7 @@ describe("the limit by role (P6-GL2-4B, C-1261)", () => {
         ],
       });
     routes["PATCH /v1/connections/c1"] = () => json(200, { id: "c1" });
-    wrap(<LimitControl account={roleAccount()} orgId="o1" />);
+    wrapBare(<LimitControl account={roleAccount()} orgId="o1" />);
     expect(screen.getByText("Maintainer")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Change the limit of AWS" }));
     const dlg = await screen.findByRole("dialog");
@@ -154,7 +152,7 @@ describe("the limit by role (P6-GL2-4B, C-1261)", () => {
     routes["GET /v1/apps/gitlab"] = () => json(200, { app_id: "gitlab", roles: ROLES, tools: [] });
     routes["PATCH /v1/connections/c1"] = () => json(200, { id: "c1" });
     const cut = roleAccount({ max_role_id: "contributor", roles: ROLES.slice(0, 2), app: { app_id: "gitlab", name: "GitLab", custom_only: false } });
-    wrap(<LimitControl account={cut} orgId="o1" />);
+    wrapBare(<LimitControl account={cut} orgId="o1" />);
     fireEvent.click(screen.getByRole("button", { name: "Change the limit of AWS" }));
     const dlg = await screen.findByRole("dialog");
     fireEvent.click(await within(dlg).findByRole("radio", { name: /Maintainer/ }));
@@ -165,14 +163,14 @@ describe("the limit by role (P6-GL2-4B, C-1261)", () => {
 
   it("(P6-GL2-4C) an app answer without roles leaves the roles the account lists", async () => {
     routes["GET /v1/apps/gitlab"] = () => json(200, { app_id: "gitlab", tools: [] });
-    wrap(<LimitControl account={roleAccount({ app: { app_id: "gitlab", name: "GitLab", custom_only: false } })} orgId="o1" />);
+    wrapBare(<LimitControl account={roleAccount({ app: { app_id: "gitlab", name: "GitLab", custom_only: false } })} orgId="o1" />);
     fireEvent.click(screen.getByRole("button", { name: "Change the limit of AWS" }));
     const dlg = await screen.findByRole("dialog");
     expect(within(dlg).getByRole("radio", { name: /Contributor/ })).toBeTruthy();
   });
 
   it("an account with no roles, or none in the answer, keeps the level limit", () => {
-    wrap(<LimitControl account={{ ...account("ask"), roles: undefined } as unknown as Account} orgId="o1" />);
+    wrapBare(<LimitControl account={{ ...account("ask"), roles: undefined } as unknown as Account} orgId="o1" />);
     expect(screen.getByText("Ask before changes")).toBeTruthy();
   });
 
@@ -181,7 +179,7 @@ describe("the limit by role (P6-GL2-4B, C-1261)", () => {
       json(200, {
         lowered: [{ agent: { id: "a1", name: "Daneel", handle: "daneel" }, workspace: { id: "w1", name: "Bob" }, from: "Maintainer", to: "Contributor" }],
       });
-    wrap(<LimitControl account={roleAccount()} orgId="o1" />);
+    wrapBare(<LimitControl account={roleAccount()} orgId="o1" />);
     fireEvent.click(screen.getByRole("button", { name: "Change the limit of AWS" }));
     const dlg = await screen.findByRole("dialog");
     fireEvent.click(within(dlg).getByRole("radio", { name: /Contributor/ }));
@@ -215,7 +213,7 @@ describe("where to connect", () => {
     routes["GET /v1/me"] = () => json(200, { user: { id: "u1", display_name: "Me", email: "me@x.io" } });
     routes["GET /v1/apps"] = () => json(200, { items: [{ app_id: "aws", name: "AWS", available: true }], next_cursor: null });
     const onOrg = vi.fn();
-    wrap(<ConnectInWorkspaceDialog orgId="o1" orgSlug="acme" app={{ app_id: "aws", name: "AWS", family: null }} canOrg onOrg={onOrg} onClose={vi.fn()} />);
+    wrapBare(<ConnectInWorkspaceDialog orgId="o1" orgSlug="acme" app={{ app_id: "aws", name: "AWS", family: null }} canOrg onOrg={onOrg} onClose={vi.fn()} />);
     const where = await screen.findByLabelText("Where to connect");
     const rows = within(where).getAllByRole("listitem");
     expect(rows[0]!.textContent).toContain("For the whole organization");
@@ -230,7 +228,7 @@ describe("where to connect", () => {
     routes["GET /v1/orgs/o1/workspaces"] = () => json(200, { items: [ws("w1", "Shared")], next_cursor: null });
     routes["GET /v1/me"] = () => json(200, { user: { id: "u1", display_name: "Me", email: "me@x.io" } });
     routes["GET /v1/apps"] = () => json(200, { items: [], next_cursor: null });
-    wrap(<ConnectInWorkspaceDialog orgId="o1" orgSlug="acme" app={{ app_id: "aws", name: "AWS", family: null }} onClose={vi.fn()} />);
+    wrapBare(<ConnectInWorkspaceDialog orgId="o1" orgSlug="acme" app={{ app_id: "aws", name: "AWS", family: null }} onClose={vi.fn()} />);
     await screen.findByText("Shared");
     expect(screen.queryByText("For the whole organization")).toBeNull();
   });
@@ -248,7 +246,7 @@ describe("Give access on an organization's account", () => {
     routes["PUT /v1/agents/a2/grants/connections/c1"] = () => json(200, {});
     const { OrgGiveAccessDialog } = await import("@/components/accounts/org-give-access");
     const subject = { target: { kind: "connection", id: "c1" }, scope: { kind: "organization", id: "o1" }, orgId: "o1" } as const;
-    wrap(<OrgGiveAccessDialog account={account("ask")} orgId="o1" orgName="Acme" subject={subject} onOpenChange={vi.fn()} />);
+    wrapBare(<OrgGiveAccessDialog account={account("ask")} orgId="o1" orgName="Acme" subject={subject} onOpenChange={vi.fn()} />);
     const first = await screen.findByLabelText("Give Daneel access");
     const second = await screen.findByLabelText("Give Giskard access");
     expect(screen.getByText("Shared · Daneel")).toBeTruthy();

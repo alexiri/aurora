@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { OrgRetentionForm } from "@/components/org/retention-form";
 import { json } from "./support/api";
+import { wrapBare } from "./support/render";
 
 interface Call {
   method: string;
@@ -27,14 +27,7 @@ function mock(routes: Record<string, () => Response>) {
   return calls;
 }
 
-function wrap() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={qc}>
-      <OrgRetentionForm orgId="o1" />
-    </QueryClientProvider>,
-  );
-}
+const wrap = () => wrapBare(<OrgRetentionForm orgId="o1" />);
 
 const RETENTION = {
   conversations_days: 180,

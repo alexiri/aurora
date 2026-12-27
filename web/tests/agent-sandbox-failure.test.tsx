@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { json } from "./support/api";
+import { json, mockFetch, type Handler } from "./support/api";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ org: "acme", ws: "ops", handle: "scout" }),
@@ -24,20 +24,6 @@ const client = () => {
   seedMoreControls(qc, true);
   return qc;
 };
-
-type Handler = (req?: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  // `openapi-fetch` passes a Request; `chatApi` (sandbox/restart) passes a string + init.
-  const fn = vi.fn(async (input: Request | string | URL, init?: RequestInit) => {
-    const req = input instanceof Request ? input : null;
-    const url = new URL(req ? req.url : String(input), "http://localhost");
-    const method = req?.method ?? init?.method ?? "GET";
-    const h = routes[`${method} ${url.pathname}`];
-    return h ? h(req ?? undefined) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 const agent = {
   id: "a1", handle: "scout", name: "Scout", kind: "hosted", is_default: false, avatar_url: null, brief: null,

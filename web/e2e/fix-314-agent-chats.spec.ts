@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { serious } from "./support/axe";
+import { expectClean } from "./support/axe";
 import { agent, id, mockApi, org, user, ws } from "./support/mock-api";
-import { overflow, titled, type Scheme } from "./support/open";
+import { titled, type Scheme } from "./support/open";
 
 // (FIX-314, D-537, C-1229..C-1231) Where an agent is in chat, on the mock API: a member sees it on the agent's header,
 // the Automations page and the workspace's agent cards; an organization admin sees the agent under the connection. Both
@@ -73,8 +73,7 @@ async function open(page: Page, path: string, scheme: Scheme, who: "member" | "a
 async function clean(page: Page, shot: string, scheme: Scheme, width: number) {
   const dir = process.env.FIX314_SHOTS;
   if (dir) await page.screenshot({ path: `${dir}/${shot}-${scheme}-${width}.png`, fullPage: true, animations: "disabled" });
-  expect(await overflow(page)).toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
+  await expectClean(page);
 }
 
 /**

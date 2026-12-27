@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/settings/email",
@@ -15,18 +15,6 @@ import { withFields } from "./support/settings-fields";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- request bodies are inspected loosely
 type Json = Record<string, any>;
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL) => {
-      const req = typeof input === "string" ? new Request(new URL(input, "http://localhost")) : (input as Request);
-      const url = new URL(req.url, "http://localhost");
-      const h = routes[`${req.method} ${url.pathname}`];
-      return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
-}
 
 const schema = (kind: string) => ({ kind, min: null, max: null, max_len: null, options: null, item_kind: null });
 const base = { locked: false, helm_key: "config.email.x", list: null, id_field: null, entries: null, default: null };

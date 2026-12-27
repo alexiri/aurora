@@ -1,5 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { PeerApprovalCard } from "@/components/chat/peer-approval-card";
@@ -8,6 +7,7 @@ import { PeersTab } from "@/components/peers/peers-tab";
 import type { Org } from "@/lib/api/queries";
 import type { TranscriptEvent } from "@/lib/api/conversations";
 import { err, json, type Handler } from "./support/api";
+import { wrapBare as wrap } from "./support/render";
 
 // (P6-XORG-2, D-543) The screens of agent links across organizations: the organization's rules and list, the picker,
 // the paused and asking states, and the approval card that names the other organization.
@@ -21,11 +21,6 @@ function mockFetch(routes: Record<string, Handler>) {
   });
   vi.stubGlobal("fetch", fn);
   return fn;
-}
-
-function wrap(ui: React.ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
 const org = (cross?: Record<string, unknown>) =>

@@ -1,27 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import { PeersTab } from "@/components/peers/peers-tab";
-import { json } from "./support/api";
-
-const err = (status: number, code: string, message = code, details?: unknown) => json(status, { error: { code, message, details } });
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input as Request;
-    const url = new URL(req.url, "http://localhost");
-    const h = routes[`${req.method} ${decodeURIComponent(url.pathname)}`];
-    return h ? h(req) : err(404, "not_found", "nf");
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
-let qcRef: QueryClient;
-function wrap(ui: React.ReactNode) {
-  qcRef = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qcRef}>{ui}</QueryClientProvider>);
-}
+import { err, json, mockFetch } from "./support/api";
+import { wrapBare } from "./support/render";
 
 const link = {
   id: "l1", revision: 3, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
@@ -55,7 +37,7 @@ describe("PeersTab", () => {
         return err(409, "stale_revision", "stale");
       },
     });
-    wrap(<PeersTab {...peersProps} />);
+    wrapBare(<PeersTab {...peersProps} />);
     expect(await screen.findByText("Bob")).toBeTruthy();
     expect(await screen.findByText("All done")).toBeTruthy();
     expect(screen.getByText("Daneel and Bob can each give the other tasks.")).toBeTruthy();
@@ -74,7 +56,7 @@ describe("PeersTab", () => {
       "GET /v1/agents/a1/peer-tasks": () => json(200, { items: [], next_cursor: null }),
       "GET /v1/workspaces/w1": () => json(200, { id: "w1", my_role: "member" }),
     });
-    wrap(<PeersTab {...peersProps} />);
+    wrapBare(<PeersTab {...peersProps} />);
     const select = (await screen.findByLabelText("My policy for Bob")) as HTMLSelectElement;
     const allow = Array.from(select.options).find((o) => o.value === "allow")!;
     await waitFor(() => expect(allow.disabled).toBe(true));
@@ -101,7 +83,7 @@ describe("PeersTab", () => {
         return json(201, { ...link, id: "l9", peer: { ...link.peer, agent_id: "a2", name: "Rex" } });
       },
     });
-    wrap(<PeersTab {...peersProps} />);
+    wrapBare(<PeersTab {...peersProps} />);
     expect(await screen.findByText("Daneel isn't linked to another agent")).toBeTruthy();
     expect(screen.getByText("Linked agents can hand each other tasks. The tasks they exchange appear here.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Link another agent" }));
@@ -128,7 +110,7 @@ describe("PeersTab", () => {
       "GET /v1/agents/a1/peer-tasks": () => json(200, { items: [], next_cursor: null }),
       "GET /v1/agents/a1/linkable": () => json(200, { items: [] }),
     });
-    wrap(<PeersTab {...peersProps} />);
+    wrapBare(<PeersTab {...peersProps} />);
     fireEvent.click(await screen.findByRole("button", { name: "Link another agent" }));
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText(/There is no other agent you can link\./)).toBeTruthy();
@@ -150,7 +132,7 @@ describe("PeersTab", () => {
         return new Response(null, { status: 204 });
       },
     });
-    wrap(<PeersTab {...peersProps} />);
+    wrapBare(<PeersTab {...peersProps} />);
     const open = async (name: string) => {
       fireEvent.keyDown(await screen.findByRole("button", { name: "Manage the link with Bob" }), { key: "Enter" });
       fireEvent.click(await screen.findByRole("menuitem", { name }));

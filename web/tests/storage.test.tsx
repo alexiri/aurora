@@ -6,18 +6,11 @@ import { OrgStorageView } from "@/components/org/storage-view";
 import { uploadErrorMessage } from "@/lib/api/attachments";
 import { ApiError } from "@/lib/api/client";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
+import { json, mockFetch as mockRoutes } from "./support/api";
 
-function mockFetch(routes: Record<string, unknown>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL) => {
-      const req = input instanceof Request ? input : null;
-      const url = new URL(req ? req.url : String(input), "http://localhost");
-      const body = routes[`${req?.method ?? "GET"} ${url.pathname}`];
-      return body === undefined ? json(404, { error: { code: "not_found", message: "nf" } }) : json(200, body);
-    }),
-  );
+/** Each route answers 200 with its value. */
+function mockFetch(bodies: Record<string, unknown>) {
+  mockRoutes(Object.fromEntries(Object.entries(bodies).map(([route, body]) => [route, () => json(200, body)])));
 }
 
 const MIB = 1024 * 1024;

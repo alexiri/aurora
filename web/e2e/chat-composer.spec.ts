@@ -1,25 +1,12 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { DEFAULT, MINE, openChat } from "./support/chat-mock";
 import { overflow } from "./support/open";
 
 // P5-CHAT-3 (D-228(b)-(d); docs/14 §Agent chat "Composer (phase 5)"): formatting row, shortcuts, Write/Preview,
 // fence-aware Enter, emoji, files (drop, paste, files-only send), drafts. 1280 px and 390 px, both themes, axe with
 // no rule disabled.
-
-async function serious(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations
-    .filter((v) => v.impact === "serious" || v.impact === "critical")
-    .map(
-      (v) =>
-        `${v.id}: ${v.nodes
-          .map((n) => n.target.join(" "))
-          .slice(0, 3)
-          .join(" | ")}`,
-    );
-}
 
 /** The mocked upload route: every POST makes the next attachment. */
 async function mockUploads(page: Page) {

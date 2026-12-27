@@ -111,7 +111,6 @@ export function AccountRow({
   orgId,
   workspaceId,
   agent,
-  reconnectHref,
   onReconnect,
   select,
 }: {
@@ -124,7 +123,6 @@ export function AccountRow({
   workspaceId?: string;
   /** The agent whose Access tab this is. */
   agent?: { id: string; name: string };
-  reconnectHref?: string;
   onReconnect?: () => void;
 }) {
   const bulkOn = useBulkOn();

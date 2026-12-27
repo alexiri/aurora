@@ -1,17 +1,12 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { conv, DEFAULT, MINE, openChat, type Ev, type Fixture } from "./support/chat-mock";
 import { overflow } from "./support/open";
 
 // P5-REFINE-11 after P5-REFINE-7 (D-409, C-1073..C-1075; UX review 5 chat-3, chat-4): several chats per person (New chat, the
 // list, Rename), run threads folded under their automation, and the mark Stop leaves. Both themes at 1280 px and 390 px;
 // axe (serious and critical) clean. The API is mocked.
-
-async function serious(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id);
-}
 
 const MORNING = { kind: "schedule", id: "11111111-1111-4111-8111-111111111111", name: "Morning summary", deleted: false };
 const run = (n: number, daysAgo: number) =>

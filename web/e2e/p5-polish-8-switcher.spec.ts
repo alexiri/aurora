@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { id, mockApi, org, user, ws } from "./support/mock-api";
 import { overflow, type Scheme } from "./support/open";
 
@@ -73,8 +73,7 @@ for (const scheme of ["light", "dark"] as const) {
       const picker = page.getByRole("dialog", { name: "Switch workspace or organization" });
       await expect(picker.getByRole("link", { name: "All 8 workspaces…" })).toHaveAttribute("href", "/o/acme/workspaces");
       await expect(picker.getByRole("link", { name: /Northwind .*opens your last workspace there/ })).toBeVisible();
-      const { violations } = await new AxeBuilder({ page }).analyze();
-      expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+      expect(await serious(page)).toEqual([]);
       // Switch to another workspace.
       await picker.getByRole("link", { name: /Team 3/ }).click();
       await expect(page).toHaveURL(/\/o\/acme\/w\/team-3$/);

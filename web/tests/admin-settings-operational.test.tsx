@@ -1,7 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
+import { wrapBare } from "./support/render";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/settings/agents",
@@ -26,26 +26,9 @@ import { withFields } from "./support/settings-fields";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- request bodies are inspected loosely
 type Json = Record<string, any>;
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL) => {
-      const req = typeof input === "string" ? new Request(new URL(input, "http://localhost")) : (input as Request);
-      const url = new URL(req.url, "http://localhost");
-      const h = routes[`${req.method} ${url.pathname}`];
-      return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
-}
 
 const schema = (kind: string, o: Json = {}) => ({ kind, min: null, max: null, max_len: null, options: null, item_kind: null, ...o });
 const base = { locked: false, helm_key: "config.x", list: null, id_field: null, entries: null, default: null, secret: null };
-const wrap = (slug: string) => (
-  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <SettingsSectionView slug={slug} />
-  </QueryClientProvider>
-);
 const bodyOf = async (req: Request) => (await req.clone().json()) as Json;
 
 function section(id: string, title: string, settings: Json[], extra: unknown = null): Json {
@@ -109,7 +92,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
           ),
         ),
     });
-    render(wrap("agents"));
+    wrapBare(<SettingsSectionView slug="agents" />);
     expect(await screen.findByRole("heading", { name: "Agents & sandboxes", level: 1 })).toBeTruthy();
     expect(screen.getByTestId("hosted.idle_stop_secs-locked-value").textContent).toBe("1800");
     expect(screen.getByText("config.hosted.idle_stop_secs")).toBeTruthy();
@@ -129,13 +112,13 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
     const warm = { ...base, key: "hosted.warm_on_intent", value: true, source: "default", default: true, schema: schema("bool") };
     let served = [...settings, warm];
     mockFetch({ "GET /v1/admin/settings/agents": () => json(200, section("agents", "Agents & sandboxes", served, { runners: [] })) });
-    const first = render(wrap("agents"));
+    const first = wrapBare(<SettingsSectionView slug="agents" />);
     // The words are the server's (C-972); the fixture's are "Words of <key>".
     expect(await screen.findByRole("switch", { name: "Words of hosted.warm_on_intent" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Hosted agents" })).toBeTruthy();
     first.unmount();
     served = settings;
-    render(wrap("agents"));
+    wrapBare(<SettingsSectionView slug="agents" />);
     expect(await screen.findByRole("switch", { name: "Words of hosted.enabled" })).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Words of hosted.warm_on_intent" })).toBeNull();
   });
@@ -152,7 +135,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
           ]),
         ),
     });
-    render(wrap("skills"));
+    wrapBare(<SettingsSectionView slug="skills" />);
     const card = (await screen.findByRole("heading", { name: "Library settings", level: 3 })).closest("section") as HTMLElement;
     expect(within(card).getByText("Whether skill libraries are on, how often Aurora reads them and how much a library skill may hold.")).toBeTruthy();
     expect(card.querySelector("#skill-libraries")).toBeNull();
@@ -182,7 +165,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
         return json(200, terminal(false));
       },
     });
-    const first = render(wrap("terminal"));
+    const first = wrapBare(<SettingsSectionView slug="terminal" />);
     expect(await screen.findByText(/does not provide the terminal/)).toBeTruthy();
     expect(screen.getByRole("region", { name: "The web terminal isn't available on this Aurora" })).toBeTruthy();
     expect(screen.getByText("terminal.enabled: true")).toBeTruthy();
@@ -198,7 +181,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
         return json(200, terminal(true));
       },
     });
-    render(wrap("terminal"));
+    wrapBare(<SettingsSectionView slug="terminal" />);
     await waitFor(() => expect(document.getElementById("terminal.wake_wait_secs-c")).not.toBeNull());
     fireEvent.change(document.getElementById("terminal.wake_wait_secs-c")!, { target: { value: "90" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -219,7 +202,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
           ),
         ),
     });
-    render(wrap("scim"));
+    wrapBare(<SettingsSectionView slug="scim" />);
     expect(await screen.findByRole("heading", { name: "Directory sync", level: 1 })).toBeTruthy();
     expect(screen.queryByText(/does not route/)).toBeNull();
     expect((document.getElementById("scim.enabled-c") as HTMLInputElement).checked).toBe(true);
@@ -251,7 +234,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
         return json(200, limits());
       },
     });
-    render(wrap("limits"));
+    wrapBare(<SettingsSectionView slug="limits" />);
     expect(await screen.findByRole("heading", { name: "Limits", level: 1 })).toBeTruthy();
     // The danger notice names what the allowed-private list does.
     expect(screen.getByText(/Entries in the allowed-private list open an address range/)).toBeTruthy();
@@ -297,7 +280,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
           next_cursor: null,
         }),
     });
-    render(wrap("limits"));
+    wrapBare(<SettingsSectionView slug="limits" />);
     const card = (await screen.findByRole("heading", { name: "Private hosts opened by self-hosted apps", level: 3 })).closest("section") as HTMLElement;
     expect(await within(card).findByText("wiki.corp.example")).toBeTruthy();
     expect(within(card).getByText("Allowed for Label a only")).toBeTruthy();
@@ -332,7 +315,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
         return json(200, retention());
       },
     });
-    render(wrap("retention"));
+    wrapBare(<SettingsSectionView slug="retention" />);
     await screen.findByRole("heading", { name: "Retention", level: 1 });
     fireEvent.change(document.getElementById("retention.conversation_days_max-c")!, { target: { value: "90" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

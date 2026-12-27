@@ -13,6 +13,7 @@ import { AskAdmin, AskAdminForm } from "@/components/ask-admin";
 import { NoChatYet } from "@/components/channels/agent-channels-tab";
 import { OrgChatPlatformsPage } from "@/components/org/org-topics";
 import { SetupRequestItem } from "@/components/overview/setup-request-row";
+import { wrapBare as wrap } from "./support/render";
 
 const ana = { user_id: "u-ana", name: "Ana Admin" };
 const contacts = { owners: [ana], admins: [ana] };
@@ -66,8 +67,6 @@ function mockApi(opts: { role?: string; mine?: unknown[]; conflict?: boolean } =
   );
   return calls;
 }
-
-const wrap = (ui: React.ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
 
 afterEach(() => vi.unstubAllGlobals());
 

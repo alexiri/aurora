@@ -1,22 +1,12 @@
 import { fireEvent, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { LlmKeyForm } from "@/components/credentials/llm-form";
 import { ERROR_MESSAGES } from "@/lib/api/errors";
 import { buildGenericCreate, buildRecipe, EMPTY_RECIPE_FIELDS, type GenericFormState } from "@/lib/api/secrets";
 import { wrap } from "./support/render";
 import { chooseService } from "./support/llm";
-import { json } from "./support/api";
-
-function mockFetch(routes: Record<string, (req: Request) => Response | Promise<Response>>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input instanceof Request ? input : new Request(new URL(String(input), "http://localhost"));
-    const h = routes[`${req.method} ${new URL(req.url).pathname}`];
-    return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
+import { json, mockFetch } from "./support/api";
 
 const F = EMPTY_RECIPE_FIELDS;
 

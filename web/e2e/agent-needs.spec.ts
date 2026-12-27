@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { agent, id, mockApi, ws } from "./support/mock-api";
 import { overflow } from "./support/open";
 
@@ -35,8 +35,7 @@ for (const [name, viewport] of [["1280 px", { width: 1280, height: 900 }], ["390
       await expect(chip).toHaveText("2");
       await expect(chip).toHaveAttribute("aria-label", "2 approvals waiting for you");
       expect(await overflow(page), "horizontal scroll").toBeFalsy();
-      const axe = await new AxeBuilder({ page }).analyze();
-      expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+      expect(await serious(page)).toEqual([]);
       waiting = 0;
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await expect(chip).toHaveCount(0, { timeout: 35_000 });

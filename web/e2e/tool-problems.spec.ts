@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
-import { serious } from "./support/axe";
+import { expectClean, serious } from "./support/axe";
 import { id, mockApi, now } from "./support/mock-api";
 import { overflow, titled, type Scheme } from "./support/open";
 import { withWords } from "./support/settings-words";
@@ -167,8 +167,7 @@ async function open(page: Page, path: string, scheme: Scheme) {
 }
 
 async function clean(page: Page, errors: string[]) {
-  expect(await overflow(page)).toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
+  await expectClean(page);
   expect(errors).toEqual([]);
 }
 

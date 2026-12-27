@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { UsersTable } from "@/components/account/admin-users-view";
 import { KeysTab } from "@/components/settings/keys-tab";
@@ -7,19 +7,7 @@ import { AccessTab } from "@/components/settings/access-tab";
 import { SecretOnce } from "@/components/ui/secret-once";
 import type { AdminUser } from "@/lib/api/account";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
-
-function mockFetch(routes: Record<string, () => Response>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL) => {
-      const req = input instanceof Request ? input : null;
-      const url = new URL(req ? req.url : String(input), "http://localhost");
-      const h = routes[`${req?.method ?? "GET"} ${url.pathname}`];
-      return h ? h() : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
-}
+import { json, mockFetch } from "./support/api";
 
 describe("SecretOnce", () => {
   it("shows the key, asks before closing without a copy, and does not retain it after close", () => {

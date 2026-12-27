@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { openLibraryScreen, LIBRARY_SCREENS } from "./support/skill-libraries";
 import { id } from "./support/mock-api";
 import { CANVAS, overflow } from "./support/open";
@@ -27,11 +28,7 @@ for (const width of [1256, 768, 390]) {
             const dlg = page.getByRole("dialog");
             expect(await dlg.evaluate((el) => el.scrollWidth - el.clientWidth), `${s} dialog overflows`).toBeLessThanOrEqual(0);
           }
-          const { violations } = await new AxeBuilder({ page }).analyze();
-          const bad = violations
-            .filter((v) => v.impact === "serious" || v.impact === "critical")
-            .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).slice(0, 5).join(" | ")}`);
-          expect(bad).toEqual([]);
+          expect(await serious(page)).toEqual([]);
         });
       }
     }

@@ -1,11 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AddPeople, WaitingList, addError, daysLeft, resultSentence } from "@/components/settings/add-people";
 import { optionalNextLinks } from "@/components/onboarding/getting-started";
 import { ApiError } from "@/lib/api/client";
 import { json } from "./support/api";
+import { wrapBare as wrap } from "./support/render";
 
 // (P5-UX-5, C-919, C-920, `14 §10`) Add people: an e-mail and a role, the one-sentence result, the link to send, the
 // organization's admins to ask when an invitation is needed, the roles offered, and the waiting list.
@@ -33,7 +33,6 @@ beforeEach(() => {
     }),
   );
 });
-const wrap = (ui: React.ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
 
 const dialog = (props: Partial<React.ComponentProps<typeof AddPeople>> = {}) =>
   wrap(<AddPeople wsId="w1" orgId="o1" workspacePath="/o/acme/w/bob" initiallyOpen {...props} />);

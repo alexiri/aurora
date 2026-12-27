@@ -1,7 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { json } from "./support/api";
+import { wrapBare as wrap } from "./support/render";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/x",
@@ -30,11 +30,6 @@ function mock() {
 afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
-
-function wrap(ui: React.ReactElement) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
-}
 
 describe("route helpers and tab ids", () => {
   it("the merged pages' tabs and addresses", () => {

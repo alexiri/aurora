@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProfileView } from "@/components/account/profile-view";
 import { useTimezoneAutofill } from "@/lib/timezone";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
 import { wrap } from "./support/render";
 
 // P5-PERSON (D-402(d), C-1054): the personal time zone in Account › Profile, and the app shell's
@@ -18,18 +18,6 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }));
-
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input instanceof Request ? input : new Request(new URL(String(input), "http://localhost"));
-    const url = new URL(req.url);
-    const h = routes[`${req.method} ${url.pathname}`];
-    return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 const me = (timezone: string | null) => ({
   approval_email: true,

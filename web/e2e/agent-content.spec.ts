@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { mockApi } from "./support/mock-api";
 import { mockWithTerminal } from "./support/terminal";
 import { CANVAS, overflow, titled, type Scheme } from "./support/open";
@@ -146,11 +146,7 @@ for (const width of [1280, 390]) {
         expect(await big.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
         expect(await overflow(page), "page overflows horizontally").toBeLessThanOrEqual(0);
 
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        const bad = violations
-          .filter((v) => v.impact === "serious" || v.impact === "critical")
-          .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).slice(0, 5).join(" | ")}`);
-        expect(bad).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
     }
   });
@@ -225,11 +221,7 @@ for (const width of [390, 768, 1280]) {
         expect(await panel.getByRole("textbox").count()).toBe(0);
         expect(await panel.getByRole("button", { name: "Edit" }).count()).toBe(0);
         expect(await overflow(page), "page overflows horizontally").toBeLessThanOrEqual(0);
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        const bad = violations
-          .filter((v) => v.impact === "serious" || v.impact === "critical")
-          .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).slice(0, 5).join(" | ")}`);
-        expect(bad).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         expect(errors).toEqual([]);
       });
     }

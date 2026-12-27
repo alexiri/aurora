@@ -7,23 +7,11 @@ import { ActionApprovalCard, ApprovalsView } from "@/components/approvals/approv
 import type { TranscriptEvent } from "@/lib/api/conversations";
 import { applyEvents, emptyTranscript } from "@/lib/chat/transcript";
 import { wrap } from "./support/render";
-import { err, json } from "./support/api";
+import { err, json, mockFetch } from "./support/api";
 
 vi.mock("@/lib/chat/use-transcript", () => ({
   useTranscript: () => ({ state: { events: [], deltas: {}, activity: {}, lastSeq: 0 }, loading: false, error: null, live: true }),
 }));
-
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  const fn = vi.fn(async (input: Request | string | URL, init?: RequestInit) => {
-    const req = input instanceof Request ? input : new Request(new URL(String(input), "http://localhost"), init);
-    const url = new URL(req.url, "http://localhost");
-    const h = routes[`${req.method} ${decodeURIComponent(url.pathname)}`];
-    return h ? h(req) : err(404, "not_found", "nf");
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 const ev = (seq: number, type: string, payload: Record<string, unknown>): TranscriptEvent => ({
   seq, type, ts: "2026-01-01T00:00:00Z", payload,

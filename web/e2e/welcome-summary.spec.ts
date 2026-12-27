@@ -2,8 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { openJourney } from "./support/journey";
 import { aiKeyAccount, id, mockApi, readinessEmpty, readinessReady, ws } from "./support/mock-api";
-import { overflow } from "./support/open";
-import { serious } from "./support/axe";
+import { expectClean } from "./support/axe";
 import { chooseService } from "./support/llm";
 
 // P5-UX-7 (C-927, C-986; docs/14 §Agents, accounts and access §8 and §9): Welcome's two-step guide and the agent's one
@@ -11,11 +10,6 @@ import { chooseService } from "./support/llm";
 // use any app yet; a person with no key adds one and goes straight to Say hello; after giving the agent an app with Ask
 // before changes, Welcome and the Access tab both say that it asks before changing anything there. Both themes at 1280 px
 // and 390 px, no horizontal scroll, axe with no rule disabled.
-
-async function check(page: Page) {
-  expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
-}
 
 /** Welcome with the mock; `noAccounts` serves an empty accounts list (a new agent) and `noKey` a workspace without an AI key. */
 async function openWelcome(page: Page, scheme: "light" | "dark", o: { noAccounts?: boolean; noKey?: boolean } = {}) {
@@ -69,7 +63,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(summary).toContainText("Daneel can't use any app yet. It can reach websites; you can limit that.");
         await expect(page.getByRole("region", { name: "How it stays safe" })).toContainText("puts anything that needs your say in Approvals.");
         await expect(page.getByRole("link", { name: "Say hello to Daneel" })).toBeVisible();
-        await check(page);
+        await expectClean(page);
       });
 
       test("no AI key: adding one goes straight to Say hello", async ({ page }) => {
@@ -78,7 +72,7 @@ for (const scheme of ["light", "dark"] as const) {
         const form = page.getByRole("form", { name: "New AI key" });
         await chooseService(form, "AIGW");
         await expect(form.getByRole("checkbox", { name: "Daneel can use this key" })).toBeChecked();
-        await check(page);
+        await expectClean(page);
         await form.getByLabel("Name").fill("Mock LLM");
         await form.getByLabel("API key", { exact: true }).fill("not-a-real-key");
         await form.getByRole("button", { name: "Add AI key" }).click();
@@ -108,7 +102,7 @@ for (const scheme of ["light", "dark"] as const) {
         // The Access tab (where the journey ran), above the accounts list.
         const box = page.getByRole("region", { name: "What Daneel can do" });
         await expect(box).toContainText("It asks you before changing anything in GitHub (acme-prod).");
-        await check(page);
+        await expectClean(page);
 
         // Welcome says the same sentence.
         await page.goto("/o/acme/w/main/welcome");

@@ -1,7 +1,7 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 import { openAccess } from "./support/access";
+import { serious } from "./support/axe";
 import { overflow } from "./support/open";
 
 // P5-UX-10 (C-934): "What exactly?" on an agent's Access tab. An agent on the organization's AWS account, limited to
@@ -41,8 +41,7 @@ for (const scheme of ["light", "dark"] as const) {
         await merge.getByLabel("Merge a pull request: what happens").selectOption("allow");
         await expect(merge.getByLabel("Merge a pull request: what happens")).toHaveValue("allow");
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       test("an organization's Read only limit shows the changes as Blocked, Limited by Acme", async ({ page }) => {
@@ -59,8 +58,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(region.getByRole("combobox")).toHaveCount(0);
         await expect(region.getByText(/rule id|[0-9a-f]{8}-[0-9a-f]{4}-/i)).toHaveCount(0);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
     });
   }

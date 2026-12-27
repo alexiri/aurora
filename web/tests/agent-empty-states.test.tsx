@@ -6,7 +6,7 @@ import { NoChatYet } from "@/components/channels/agent-channels-tab";
 import { MemoryTab } from "@/components/memory/memory-tab";
 import { SkillsTab } from "@/components/skills/skills-tab";
 import { AutomationsTab } from "@/components/automations/automations-tab";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
 import { wrap } from "./support/render";
 
 // (P5-POLISH-6, C6) The empty states of the agent's pages: one title, one sentence, one action (or who can, with the
@@ -19,17 +19,6 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input as Request;
-    const url = new URL(req.url, "http://localhost");
-    const h = routes[`${req.method} ${decodeURIComponent(url.pathname)}`];
-    return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 const page = (items: unknown[] = []) => () => json(200, { items, next_cursor: null });
 
 describe("empty states on the agent's pages", () => {

@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { EVAL_SCREENS, openEvals } from "./support/evals";
 import { overflow } from "./support/open";
 
@@ -31,8 +31,7 @@ for (const scheme of ["light", "dark"] as const) {
         const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
         expect(stored).not.toMatch(/release\/2026|ANSWER/);
         expect(page.url()).not.toMatch(/release|answer/i);
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       test("a run's page shows what changed since the run it dropped from", async ({ page }) => {
@@ -43,8 +42,7 @@ for (const scheme of ["light", "dark"] as const) {
         // A reason in words, never a code.
         await expect(page.locator("text=Daneel's reply had no ANSWER line, so Aurora could not compare it. The reply is shown below. >> visible=true").first()).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       for (const screen of ["question-dialog", "schedule-dialog"] as const) {
@@ -54,8 +52,7 @@ for (const scheme of ["light", "dark"] as const) {
           await expect(dialog).toBeVisible();
           if (screen === "schedule-dialog") await expect(dialog.getByTestId("cron-preview")).toContainText("Every day at 06:00");
           expect(await overflow(page)).toBeLessThanOrEqual(0);
-          const { violations } = await new AxeBuilder({ page }).analyze();
-          expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+          expect(await serious(page)).toEqual([]);
         });
       }
     });

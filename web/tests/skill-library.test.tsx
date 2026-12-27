@@ -6,7 +6,7 @@ import { SkillsList } from "@/components/skills/skills-list";
 import { SkillsTab } from "@/components/skills/skills-tab";
 import type { Skill } from "@/lib/api/skills";
 import { wrap } from "./support/render";
-import { json } from "./support/api";
+import { json, mockFetch, type Handler } from "./support/api";
 import { menuItems, openMenu } from "./support/skills";
 
 const OrgList = () => <SkillsList page={{ kind: "organization", orgId: "o1", label: "Acme" }} />;
@@ -23,18 +23,6 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ org: "acme" }),
   useSearchParams: () => new URLSearchParams(),
 }));
-
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  const fn = vi.fn(async (input: Request | string | URL) => {
-    const req = input as Request;
-    const url = new URL(req.url, "http://localhost");
-    const h = routes[`${req.method} ${decodeURIComponent(url.pathname)}`];
-    return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
 
 const T = "2026-01-01T00:00:00Z";
 const SHA_A = "0123456789abcdef0123456789abcdef01234567";

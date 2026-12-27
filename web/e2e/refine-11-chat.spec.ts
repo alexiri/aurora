@@ -1,17 +1,12 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { DEFAULT, MINE, openChat } from "./support/chat-mock";
 import { overflow } from "./support/open";
 
 // P5-REFINE-11 (D-507, D-415; UX review 5 chat-1, chat-5, chat-6, chat-8, chat-11): the agent's tabs, the rail's visible
 // words, an archived conversation (read-only, Restore, no composer), one composer row until Aa, the phone opening the
 // conversation. Both themes at 1280 px and 390 px; axe (serious and critical) clean. The API is mocked.
-
-async function serious(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id);
-}
 
 for (const scheme of ["light", "dark"] as const) {
   test.describe(`${scheme}, 1280 px`, () => {

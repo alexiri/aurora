@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { MINE, openChat } from "./support/chat-mock";
 import { MARKDOWN_FIXTURE } from "./support/markdown-fixture";
 import { overflow } from "./support/open";
@@ -35,12 +35,7 @@ for (const scheme of ["light", "dark"] as const) {
         const { scroll, client } = await box.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
         if (width === 390) expect(scroll, "the table needs its own scrolling at 390 px").toBeGreaterThan(client);
         expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-        const { violations } = await new AxeBuilder({ page }).analyze();
-        expect(
-          violations
-            .filter((v) => v.impact === "serious" || v.impact === "critical")
-            .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 4).join(" | ")}`),
-        ).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         await page.screenshot({ path: `/tmp/aurora-screens/fix-137-${scheme}-${width}.png`, fullPage: false });
       });
     });

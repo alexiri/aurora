@@ -1,8 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { id, mockApi, org } from "./support/mock-api";
-import { overflow } from "./support/open";
-import { serious } from "./support/axe";
+import { expectClean } from "./support/axe";
 import { chooseService } from "./support/llm";
 
 // P4-LLM-6 (C-811, docs/14 §Credentials › LLM keys, §Settings › LLM endpoints): the key form per auth mode
@@ -76,11 +75,6 @@ async function openKeyForm(page: Page) {
   await page.getByRole("menuitem", { name: "Add an AI key" }).click();
 }
 
-async function clean(page: Page) {
-  expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
-}
-
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [1280, 390]) {
     test.describe(`${scheme} theme, ${width} px`, () => {
@@ -97,13 +91,13 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByLabel("Role ARN")).toBeVisible();
         await expect(page.getByText("ext-7f3a9c1d").first()).toBeVisible();
         await expect(page.getByRole("button", { name: "Copy the trust policy" })).toBeVisible();
-        await clean(page);
+        await expectClean(page);
         // The radios are visually hidden inside their cards: the card is what a person clicks.
         await group.getByText("Access keys", { exact: true }).click();
         await expect(group.getByRole("radio", { name: /Access keys/ })).toBeChecked();
         await expect(page.getByLabel("Role ARN")).toHaveCount(0);
         await expect(page.getByLabel("Access key id")).toBeVisible();
-        await clean(page);
+        await expectClean(page);
       });
 
       test("Azure: Entra fields and the no-harness notice; Vertex: the key file", async ({ page }) => {
@@ -113,13 +107,13 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByText("No enabled harness can use this endpoint's API.", { exact: false })).toBeVisible();
         await expect(page.getByLabel("Tenant id")).toBeVisible();
         await expect(page.getByLabel("Client secret", { exact: true })).toBeVisible();
-        await clean(page);
+        await expectClean(page);
         // Another service: back to the cards, then the key file.
         await page.getByRole("button", { name: "Change service" }).click();
         await chooseService(page, "Vertex");
         await expect(page.getByLabel("Service account key (JSON)")).toBeVisible();
         await expect(page.getByText("Models are configured by your administrator.")).toBeVisible();
-        await clean(page);
+        await expectClean(page);
       });
     });
   }

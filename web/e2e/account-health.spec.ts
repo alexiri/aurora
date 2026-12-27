@@ -1,8 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { agent, id, mockApi, now, ws } from "./support/mock-api";
-import { overflow } from "./support/open";
-import { serious } from "./support/axe";
+import { expectClean } from "./support/axe";
 
 // P5-UX-14 (D-335, D-350, C-943..C-945, C-985; docs/14 §Agents, accounts and access §7): the health line on an account's
 // row with its fix, Test in the row's menu replacing the line, and the agent's header counting the accounts that need
@@ -91,11 +90,6 @@ const sticksOut = (page: Page) =>
     }),
   );
 
-async function check(page: Page) {
-  expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
-}
-
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [1280, 390]) {
     test.describe(`${scheme} theme, ${width} px`, () => {
@@ -111,7 +105,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(aws.getByText("Sign-in expired")).toBeVisible();
         await expect(aws.getByRole("button", { name: "Sign in again" })).toBeVisible();
         expect.soft(await sticksOut(page), "nothing sticks out of its box").toEqual([]);
-        await check(page);
+        await expectClean(page);
       });
 
       test("Test in the menu runs the check and an account that cannot be tested says so", async ({ page }) => {
@@ -127,7 +121,7 @@ for (const scheme of ["light", "dark"] as const) {
         await aws.getByRole("button", { name: "More for platform-prod" }).click();
         await expect(page.getByRole("menuitem", { name: "Test the connection" })).toHaveCount(0);
         await page.keyboard.press("Escape");
-        await check(page);
+        await expectClean(page);
       });
 
       test("the agent's header counts the accounts that need attention and links to the Access tab", async ({ page }) => {
@@ -136,7 +130,7 @@ for (const scheme of ["light", "dark"] as const) {
         const link = page.getByRole("link", { name: "2 accounts need attention" });
         await expect(link).toBeVisible();
         await expect(link).toHaveAttribute("href", /tab=access/);
-        await check(page);
+        await expectClean(page);
       });
     });
   }

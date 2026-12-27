@@ -3,24 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AccessTab, SUSPEND_KEEPS, SUSPEND_STOPS } from "@/components/settings/access-tab";
 import { formatExact, formatWhen } from "@/lib/format-date";
-import { json } from "./support/api";
+import { json, mockFetch } from "./support/api";
 import { wrap } from "./support/render";
 
 // (P5-POLISH-7, D6) One People table: your own row has no menu and no role change, the last owner's role cannot be lowered,
 // people who have access through the organization or a group are rows with their reason and no menu, the role legend is a
 // disclosure under the table, and a personal workspace has no Groups.
-
-function mockFetch(routes: Record<string, () => Response>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL) => {
-      const req = input instanceof Request ? input : null;
-      const url = new URL(req ? req.url : String(input), "http://localhost");
-      const h = routes[`${req?.method ?? "GET"} ${url.pathname}`];
-      return h ? h() : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
-}
 
 const access = {
   items: [

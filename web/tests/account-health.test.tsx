@@ -1,6 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+
+import { wrapBare as wrap } from "./support/render";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/o/acme/w/main/agents/ada",
@@ -126,7 +127,6 @@ function mockAccounts(items: unknown[]) {
     }),
   );
 }
-const wrap = (ui: React.ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
 
 describe("where a broken account shows up", () => {
   it("counts the agent's broken accounts on its header and links to the Access tab", async () => {

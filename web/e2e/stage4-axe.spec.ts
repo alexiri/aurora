@@ -1,25 +1,16 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { ACCESS_SCREENS, openAccess } from "./support/access";
+import { serious } from "./support/axe";
 import { EVAL_SCREENS, openEvals } from "./support/evals";
 import { ROUTES } from "./support/mock-api";
 import { CONNECTOR_SCREENS, openConnectorScreen } from "./support/connectors";
-import { openRoute, titled } from "./support/open";
+import { openRoute } from "./support/open";
 
 // P2-UI stage 4 (docs/18 §Dashboard visual design): zero serious/critical axe violations,
 // including color-contrast, in BOTH themes. Every route at 1280 px, and the five pages named in
 // docs/18 (Overview, Approvals, the agent Chat tab, an org page, sign-in) also at 390 px.
 // No rule is disabled and nothing is excluded.
-
-async function serious(page: Page) {
-  // A soft navigation (the root's redirect) leaves the page untitled for a few ms: check the settled page.
-  await titled(page);
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations
-    .filter((v) => v.impact === "serious" || v.impact === "critical")
-    .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).slice(0, 5).join(" | ")}`);
-}
 
 // (FIX-123, FIX-149) the Connect dialog's "How do you want to connect?" chooser is checked at 390 px too.
 // P5-IA-1: and the topic pages' frames (header, level badge, tab bar) of each level.

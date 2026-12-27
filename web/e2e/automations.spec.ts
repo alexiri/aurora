@@ -1,7 +1,7 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { openThemed, overflow, type Scheme } from "./support/open";
+import { expectClean } from "./support/axe";
+import { openThemed, type Scheme } from "./support/open";
 import { mockWithTerminal } from "./support/terminal";
 
 // (P5-REFINE-14, D-405) The Automations page against the mocked API: create a schedule by preset, Run now and open the run's own
@@ -78,15 +78,6 @@ async function mockAutomations(page: Page, state: State) {
   );
 }
 
-async function serious(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 4).join(" | ")}`);
-}
-async function check(page: Page) {
-  expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
-}
-
 for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
   for (const width of [1280, 390]) {
     test.describe(`Automations (${width} px, ${scheme})`, () => {
@@ -100,7 +91,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await mockAutomations(page, state);
         await openThemed(page, PAGE, scheme);
         await expect(page.getByRole("heading", { name: "No automations yet" })).toBeVisible();
-        await check(page);
+        await expectClean(page);
         await page.screenshot({ path: `${SHOTS}/empty-${scheme}-${width}.png` });
         await page.getByRole("button", { name: "New automation" }).first().click();
         await page.getByRole("button", { name: /On a schedule/ }).click();
@@ -111,7 +102,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await form.getByLabel("Prompt").fill("Summarise what changed overnight.");
         await expect(form.getByTestId("schedule-summary")).toContainText("Every day at 09:00");
         await expect(form.getByTestId("schedule-summary")).toContainText("Schedules run at most every 5 minutes.");
-        await check(page);
+        await expectClean(page);
         await page.screenshot({ path: `${SHOTS}/schedule-form-${scheme}-${width}.png` });
         await form.getByRole("button", { name: "Create schedule" }).click();
         await expect(page.getByText("Morning summary")).toBeVisible();
@@ -143,7 +134,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await form.getByRole("combobox", { name: "Time of day" }).selectOption("10:00");
         // A new schedule starts in the workspace's zone (the shared mock's workspace is UTC; the Zurich rows are saved ones).
         await expect(form.getByTestId("schedule-summary")).toContainText("Every year on 27 November at 10:00 · next: 27 Nov 2027 (UTC time)");
-        await check(page);
+        await expectClean(page);
         await when.getByText("Once", { exact: true }).click();
         await expect(form.getByRole("radio", { name: "Once" })).toBeChecked();
         // A DateField (the app's date text), exact: the calendar button is named "Pick date".
@@ -165,7 +156,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await form.getByLabel("Date", { exact: true }).fill("2020-01-01");
         await expect(form.getByText("Pick a time in the future")).toBeVisible();
         await expect(form.getByRole("button", { name: "Create schedule" })).toBeDisabled();
-        await check(page);
+        await expectClean(page);
         if (width === 1280) {
           // FIX-205: Custom's cron field is w-64 (256 px, not the row's 918 px), so the zone sits beside it.
           await when.getByText("Custom", { exact: true }).click();
@@ -189,11 +180,11 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await expect(page.getByText("Ran on Sat 21 Nov at 09:00 · removed on 21 Dec")).toBeVisible();
         await expect(page.getByText("Done", { exact: true })).toBeVisible();
         await expect(page.getByRole("button", { name: "Run again" })).toBeVisible();
-        await check(page);
+        await expectClean(page);
         await page.screenshot({ path: `${SHOTS}/once-rows-${scheme}-${width}.png` });
         await page.getByRole("button", { name: "Run again" }).click();
         await expect(page.getByRole("form", { name: "Edit schedule" }).getByRole("radio", { name: "Once" })).toBeChecked();
-        await check(page);
+        await expectClean(page);
       });
 
       test("Run now opens the run's own thread; Pause has an Undo", async ({ page }) => {
@@ -201,7 +192,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await mockAutomations(page, state);
         await openThemed(page, PAGE, scheme);
         await expect(page.getByText("Every day at 09:00 · Zurich")).toBeVisible();
-        await check(page);
+        await expectClean(page);
         await page.getByRole("button", { name: "Run now" }).click();
         const started = page.getByTestId("run-started");
         await expect(started).toContainText("Started · Open the conversation");
@@ -234,7 +225,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await expect(table).toContainText("Skipped by the gate · nothing to report");
         // (schedules-3) The link reads like the thread's own name: "<Schedule name> · <time>".
         await expect(table.getByRole("link", { name: /^Morning summary · \d{1,2} \w{3}( \d{4})? \d{2}:\d{2}$/ }).first()).toHaveAttribute("href", /c=conv-r1/);
-        await check(page);
+        await expectClean(page);
         await page.screenshot({ path: `${SHOTS}/runs-${scheme}-${width}.png` });
       });
 
@@ -252,7 +243,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await form.getByLabel("Instructions").fill("Say what was deployed.");
         await form.getByRole("button", { name: "Generate" }).click();
         await expect(form.getByLabel("Signing secret")).toHaveValue(/^[A-Za-z0-9]{32}$/);
-        await check(page);
+        await expectClean(page);
         await page.screenshot({ path: `${SHOTS}/webhook-form-${scheme}-${width}.png` });
         await form.getByRole("button", { name: "Create webhook" }).click();
         const dialog = page.getByRole("dialog");
@@ -261,7 +252,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         const snippet = dialog.getByTestId("howto-snippet");
         await expect(snippet).toContainText("X-Signature: sha256=");
         await expect(snippet).not.toContainText("gen3rated5ecret");
-        await check(page);
+        await expectClean(page);
         await page.screenshot({ path: `${SHOTS}/webhook-created-${scheme}-${width}.png` });
         await dialog.getByRole("button", { name: "Copy the curl example" }).click();
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()).catch(() => "")).toContain("openssl dgst -sha256");
@@ -287,7 +278,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await expect(table).toContainText("Accepted");
         await expect(table).toContainText("Refused: wrong signature");
         await expect(table).not.toContainText("rejected_signature");
-        await check(page);
+        await expectClean(page);
         await page.screenshot({ path: `${SHOTS}/deliveries-${scheme}-${width}.png` });
       });
 

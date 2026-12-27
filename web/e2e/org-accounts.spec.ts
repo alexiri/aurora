@@ -26,8 +26,6 @@ async function check(page: Page, name: string, scheme: string, width: number) {
 
 const LEVELS = ["read", "ask", "act"] as const;
 type Level = (typeof LEVELS)[number];
-const LABEL: Record<Level, string> = { read: "Read only", ask: "Ask before changes", act: "Change without asking" };
-
 const C_ORG = id(70);
 const WS2 = { ...ws, id: id(3), slug: "platform", name: "Platform" };
 const giskard = { id: id(12), name: "Giskard", handle: "giskard", workspace_id: WS2.id };

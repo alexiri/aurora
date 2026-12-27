@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { serious } from "./support/axe";
+import { expectClean, serious } from "./support/axe";
 import { id, mockApi, org, user, ws } from "./support/mock-api";
 import { overflow, titled, type Scheme } from "./support/open";
 
@@ -80,8 +80,7 @@ async function shot(page: Page, name: string) {
 }
 
 async function clean(page: Page, errors: string[]) {
-  expect(await overflow(page)).toBeLessThanOrEqual(0);
-  expect(await serious(page)).toEqual([]);
+  await expectClean(page);
   expect(errors).toEqual([]);
 }
 

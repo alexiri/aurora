@@ -1,4 +1,3 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +7,7 @@ import { ConfirmDialog, FormDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import RedirectPage from "../src/app/o/[org]/w/[ws]/apps/[app]/connect/page";
 import { json } from "./support/api";
+import { wrapBare as wrap } from "./support/render";
 
 // FIX-149 (D-272, C-842): Connect and Reconnect are real dialogs on the page; every dialog has a close icon; the OAuth
 // sign-in is the one separate window, and its result comes back over a BroadcastChannel.
@@ -48,11 +48,6 @@ class FakeChannel {
   }
 }
 const emit = (data: unknown) => act(() => new FakeChannel("aurora-connect").postMessage(data));
-
-function wrap(ui: React.ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return { qc, ...render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>) };
-}
 
 const openSpy = vi.fn();
 beforeEach(() => {

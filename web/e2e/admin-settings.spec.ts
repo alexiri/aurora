@@ -1,17 +1,10 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
+import { serious } from "./support/axe";
 import { openRoute, overflow } from "./support/open";
 
 // SET-1 (D-236): Admin › Settings and the generic section form in both themes at 1280 and 390 px:
 // no serious or critical axe violation, no horizontal scroll, locked settings read-only.
-
-async function axeClean(page: import("@playwright/test").Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations
-    .filter((v) => v.impact === "serious" || v.impact === "critical")
-    .map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(" ")).slice(0, 5).join(" | ")}`);
-}
 
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [1280, 390]) {
@@ -29,7 +22,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByText(/1 setting is set in Helm\./)).toBeVisible();
         await expect(page.getByRole("link", { name: "See them on Set in Helm" })).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       test("a section shows a locked setting read-only and the editable ones", async ({ page }) => {
@@ -41,7 +34,7 @@ for (const scheme of ["light", "dark"] as const) {
         // The egress and BYO keys of the same section are not on this page (C-971: three topics).
         await expect(page.locator("[id='governance.egress.minimum_posture-c']")).toHaveCount(0);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         // What agents may do › Internet access holds the egress keys: the Helm-locked one reads as text.
         await openRoute(page, "/admin/internet-access", scheme);
         await expect(page.getByRole("heading", { name: "What agents may do", level: 1 })).toBeVisible();
@@ -53,13 +46,13 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByText("config.governance.egress.minimum_posture").first()).toBeVisible();
         await expect(page.locator("[id='governance.egress.minimum_posture-c']")).toHaveCount(0);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         // What agents may do › Bring your own holds the BYO agents and agent tokens groups (the old Agents address redirects).
         await openRoute(page, "/admin/agents?tab=byo", scheme);
         await expect(page).toHaveURL(/\/admin\/internet-access\?tab=byo$/);
         await expect(page.getByRole("heading", { name: "Agent tokens" })).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       // P5-IA-5 (C-972): the BYO choice reads in words, as choice cards with a sentence each, never `owners_only`.
@@ -72,7 +65,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByText("Default: Workspace owners only")).toBeVisible();
         await expect(page.getByText("owners_only")).toHaveCount(0);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       // P5-IA-5 (C-973): a section that is not editable yet shows its current values read-only, never an empty form.
@@ -82,7 +75,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByText("Change them in your Helm values")).toBeVisible();
         await expect(page.getByText("No settings in this section yet")).toHaveCount(0);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       // SET-3: providers, the preference order locked by Helm, a Helm endpoint beside a dashboard endpoint.
@@ -110,7 +103,7 @@ for (const scheme of ["light", "dark"] as const) {
         await dialog.getByRole("button", { name: "Add model details" }).click();
         await expect(dialog.getByLabel("Model id 1")).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       // SET-4: the Helm provider beside a dashboard provider, the provider dialog and the Email page.
@@ -122,13 +115,13 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByRole("button", { name: "Edit corp" })).toBeVisible();
         await expect(page.getByRole("button", { name: "Edit helm" })).toHaveCount(0);
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         await page.getByRole("button", { name: "Edit corp" }).click();
         const dialog = page.getByRole("dialog");
         await expect(dialog.getByRole("button", { name: "Test discovery" })).toBeVisible();
         await expect(dialog.getByLabel("Issuer")).toHaveValue("https://corp.example.test/realms/main");
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       // SET-5: the operational pages — the runners' sizes read-only, a terminal the deployment lacks, rate classes.
@@ -139,7 +132,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByTestId("hosted.idle_stop_secs-locked-value")).toHaveText("30 minutes");
         await expect(page.getByRole("region", { name: "Runners and sandbox sizes" })).toContainText("4096");
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       // FIX-172 (D-374): the programs are ticked by name, limited to what runners offer; the default is picked from them.
@@ -167,7 +160,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(pick.locator("option")).toHaveText(["Claude Code", "goose"]);
         await pick.selectOption("goose");
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => put).not.toBeNull();
         expect(put).toMatchObject({ values: { "hosted.enabled_harnesses": ["claude-code", "goose"], "hosted.default_harness": "goose" } });
@@ -180,7 +173,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByText(/does not provide the terminal/)).toBeVisible();
         await expect(page.getByRole("region", { name: "The web terminal isn't available on this Aurora" })).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       test("the limits page lists a Helm rate class and warns about private destinations", async ({ page }) => {
@@ -203,7 +196,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByRole("heading", { name: "Private hosts opened by self-hosted apps" })).toBeVisible();
         await expect(page.getByText("team-wiki.engineering.intranet.corp.example")).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
 
       test("the email page offers a test e-mail", async ({ page }) => {
@@ -212,7 +205,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByRole("heading", { name: "Health & runners", level: 1 })).toBeVisible();
         await expect(page.getByRole("button", { name: "Send test e-mail" })).toBeVisible();
         expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await axeClean(page)).toEqual([]);
+        expect(await serious(page)).toEqual([]);
       });
     });
   }

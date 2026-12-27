@@ -1,11 +1,11 @@
 // (FIX-153, C-891, C-894) The gateway's dashboard links are real routes; the agent page accepts an id; the org Apps
 // page's Connect… dialog; the org Connections empty state points at it.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { json } from "./support/api";
+import { json, mockFetch, type Handler } from "./support/api";
+import { wrapBare as wrap } from "./support/render";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 const params = vi.hoisted(() => ({ value: { org: "acme", ws: "ops", handle: "a1" } as Record<string, string> }));
@@ -27,22 +27,6 @@ import { AccountsList } from "@/components/accounts/accounts-list";
 import { AGENT_PAGE_IDS } from "@/components/agents/sections";
 import { legacyTarget } from "@/lib/legacy-routes";
 
-type Handler = (req: Request) => Response | Promise<Response>;
-function mockFetch(routes: Record<string, Handler>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: Request | string | URL) => {
-      const req = input as Request;
-      const url = new URL(req.url, "http://localhost");
-      const h = routes[`${req.method} ${url.pathname}`];
-      return h ? h(req) : json(404, { error: { code: "not_found", message: "nf" } });
-    }),
-  );
-}
-const wrap = (ui: React.ReactElement) => {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
-};
 afterEach(() => {
   window.history.replaceState(null, "", "/");
   router.replace.mockClear();
