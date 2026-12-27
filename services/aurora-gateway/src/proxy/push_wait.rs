@@ -17,7 +17,7 @@ use http::{HeaderValue, Response, StatusCode, header};
 use http_body_util::{BodyExt, StreamBody};
 use hyper::body::Frame;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -119,10 +119,14 @@ impl Proxy {
         let (tx, mut rx) = mpsc::channel::<Bytes>(8);
         let this = self.clone();
         let live = self.track();
+        // Set when the answer breaks off: the client's stream must not end as if it were whole.
+        let cut = Arc::new(AtomicBool::new(false));
+        let broken = cut.clone();
         tokio::spawn(tracing::Instrument::in_current_span(async move {
             let _live = live;
             this.run_held_push(
                 tx,
+                broken,
                 t,
                 held,
                 job,
@@ -137,8 +141,12 @@ impl Proxy {
         // The body ends when the task drops its sender; a client that goes away drops the body,
         // which the task sees as a closed channel.
         let stream = futures::stream::poll_fn(move |cx| {
-            rx.poll_recv(cx)
-                .map(|o| o.map(|b| Ok::<_, BoxError>(Frame::data(b))))
+            rx.poll_recv(cx).map(|o| match o {
+                Some(b) => Some(Ok::<_, BoxError>(Frame::data(b))),
+                None => cut
+                    .swap(false, Ordering::SeqCst)
+                    .then(|| Err("the connection was closed".into())),
+            })
         });
         result_response(StreamBody::new(stream).boxed_unsync())
     }
@@ -147,6 +155,7 @@ impl Proxy {
     async fn run_held_push(
         self: Arc<Self>,
         tx: mpsc::Sender<Bytes>,
+        cut: Arc<AtomicBool>,
         t: Target,
         held: PushHeld,
         mut job: AbortOnDrop<Outcome>,
@@ -176,16 +185,19 @@ impl Proxy {
         let every = Duration::from_millis(self.push_keepalive_ms.load(Ordering::Relaxed));
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut closed_by = t.closed_by.clone();
+        // A tunnel closed with an answer says it on the sideband; otherwise the stream breaks.
+        let end_killed = async || match t.held.closed_by().and_then(|c| c.borrow().clone()) {
+            Some(c) => {
+                let r = self.answer_closed(&t, &c, &method_name, http1);
+                end_with(&tx, &wire, r).await;
+            }
+            None => cut.store(true, Ordering::SeqCst),
+        };
         let outcome = loop {
             tokio::select! {
                 biased;
                 () = tx.closed() => return,
-                c = crate::byo::closed_by(&mut closed_by) => {
-                    let r = self.answer_closed(&t, &c, &method_name, http1);
-                    end_with(&tx, &wire, r).await;
-                    return;
-                }
+                () = t.held.killed() => return end_killed().await,
                 () = stall.tripped() => {
                     let r = self.answer_stalled(&t, None, &method_name, http1);
                     end_with(&tx, &wire, r).await;
@@ -219,6 +231,10 @@ impl Proxy {
             let r = self.answer_stalled(&t, None, &method_name, http1);
             end_with(&tx, &wire, r).await;
             return;
+        }
+        // Closed just as the decision came: nothing is sent upstream.
+        if t.held.is_killed() {
+            return end_killed().await;
         }
         let mut prepared = match outcome {
             Outcome::Respond(r) => {
@@ -275,7 +291,11 @@ impl Proxy {
                             return;
                         }
                     }
-                    Some(Err(_)) | None => return,
+                    Some(Err(_)) => {
+                        cut.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    None => return,
                 },
             }
         }

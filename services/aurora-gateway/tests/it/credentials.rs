@@ -4,7 +4,7 @@
 use aurora_db::PgPool;
 use aurora_db::bus::{Channel, notify};
 use aurora_gateway::auth::{CredentialResolver, RequestIdentity};
-use aurora_gateway::invalidation::Hub;
+use aurora_gateway::invalidation::{Hub, Invalidatable, Invalidate, Scope};
 use aurora_gateway::resolver::DbCredentialResolver;
 use aurora_testkit::TestDb;
 use serde_json::json;
@@ -335,6 +335,51 @@ async fn cache_honours_expires_at_before_the_ttl_boundary() {
         Err(aurora_gateway::auth::ResolveError::Expired)
     ));
     assert!(r.cache().is_empty(), "the cached identity is gone");
+}
+
+/// An invalidation that arrives while the token is being read keeps the identity out of the
+/// cache; the expiry still comes with the admitted identity.
+#[tokio::test]
+async fn an_agent_tokens_expiry_survives_an_invalidation_during_the_read() {
+    let db = TestDb::new().await;
+    let p = db.pool();
+    let w = world(p).await;
+    cred(
+        p,
+        w.agent,
+        "aug_raced",
+        "agent",
+        "now() + interval '1 hour'",
+    )
+    .await;
+    let r = Arc::new(DbCredentialResolver::new(p.clone()));
+    // Holds the read back until the invalidation has arrived.
+    let mut lock = p.begin().await.unwrap();
+    sqlx::query("LOCK TABLE gateway_credentials IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let read = tokio::spawn({
+        let r = r.clone();
+        async move { r.resolve_admitted("aug_raced").await }
+    });
+    let waiting = "SELECT count(*) FROM pg_locks \
+                   WHERE NOT granted AND relation = 'gateway_credentials'::regclass";
+    while sqlx::query_scalar::<_, i64>(waiting)
+        .fetch_one(p)
+        .await
+        .unwrap()
+        == 0
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    r.cache().invalidate(&Invalidate {
+        scope: Scope::User(Uuid::now_v7()),
+    });
+    lock.commit().await.unwrap();
+    let (_, deadline) = read.await.unwrap().unwrap().expect("admitted");
+    assert!(r.cache().is_empty(), "the raced read is not cached");
+    assert!(deadline.is_some(), "no deadline for the admitted token");
 }
 
 // The outage rules for expiry (503, never `agent_token_expired`, no `last_used_at` write) are

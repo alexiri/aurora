@@ -11,6 +11,7 @@ mod tunnel;
 use push_wait::{AbortOnDrop, sideband_refusal};
 
 use crate::auth::{CredentialResolver, Lane, RequestIdentity, parse_proxy_authorization};
+use crate::byo::Stamp;
 use crate::ca::Ca;
 use crate::guard::{DialError, Guard};
 use crate::hygiene::{self, PathError};
@@ -111,11 +112,9 @@ struct Target {
     scheme: Scheme,
     host: String,
     port: u16,
-    /// Closes the tunnel (and its WebSockets) when its BYO admission changes (RFE-025).
-    kill: Option<watch::Receiver<bool>>,
-    /// The answer owed to in-flight requests when the tunnel is closed by a freeze or a BYO
-    /// tightening (P2-FU-2); set before `kill` fires.
-    closed_by: Option<crate::byo::ClosedByRx>,
+    /// The connection's place in the tunnel registry, whose kill signal closes it (and its
+    /// WebSockets) when its BYO admission changes (RFE-025), and its tunnel slot.
+    held: Arc<tunnel::Held>,
 }
 
 impl Proxy {
@@ -274,16 +273,63 @@ impl Proxy {
         res
     }
 
+    /// The answer when the tunnel was closed under a request: [`Self::answer_closed`] after a
+    /// freeze, a BYO tightening or the token's expiry; otherwise the 407 of a credential that is
+    /// not accepted, which names no reason.
+    fn answer_killed(&self, t: &Target, method: &str, http1: bool) -> Response<Body> {
+        let closed = t.held.closed_by().and_then(|c| c.borrow().clone());
+        match closed {
+            Some(c) => self.answer_closed(t, &c, method, http1),
+            None => {
+                let mut res = guidance::response(&guidance::proxy_auth_required());
+                closing(&mut res, http1);
+                res
+            }
+        }
+    }
+
     fn track(&self) -> LiveGuard {
         self.live.count.fetch_add(1, Ordering::SeqCst);
         LiveGuard(self.live.clone())
+    }
+
+    /// (FIX-106) Concurrent-tunnel caps, per credential and in total: one authenticated agent
+    /// cannot hold the shared gateway's tasks and sockets.
+    fn take_slot(&self, credential: uuid::Uuid) -> Result<tunnel::TunnelSlot, ApiError> {
+        self.tunnel_caps
+            .acquire(credential, &self.byo.tunnel_limits)
+            .map_err(|scope| {
+                metrics::counter!("aurora_gateway_tunnel_refused_total", "scope" => scope)
+                    .increment(1);
+                guidance::tunnel_limit(scope)
+            })
+    }
+
+    /// Registers the connection and keeps `slot` with it.
+    async fn hold(
+        &self,
+        identity: &RequestIdentity,
+        client: std::net::IpAddr,
+        stamp: Stamp,
+        slot: Option<tunnel::TunnelSlot>,
+    ) -> Arc<tunnel::Held> {
+        let guard = match self.byo.tunnels.as_ref() {
+            Some(r) => r.register(identity, client, stamp).await,
+            None => None,
+        };
+        Arc::new(tunnel::Held { guard, _slot: slot })
+    }
+
+    /// Read before a credential is resolved ([`Stamp::seen`]).
+    fn registry_generation(&self) -> u64 {
+        self.byo.tunnels.as_ref().map_or(0, |r| r.generation())
     }
 
     async fn authenticate(
         &self,
         headers: &HeaderMap,
         client: std::net::IpAddr,
-    ) -> Result<(Arc<RequestIdentity>, Lane), ApiError> {
+    ) -> Result<(Arc<RequestIdentity>, Lane, Stamp), ApiError> {
         // (RFE-014, `down`) No snapshot loaded or draining: new connections are refused first,
         // whatever the credential.
         if let Some(r) = self.byo.health.as_ref().and_then(|h| h.down_reason()) {
@@ -296,8 +342,9 @@ impl Proxy {
             self.connect_refused(client, "unknown", None);
             return Err(guidance::proxy_auth_required());
         };
-        match self.resolver.resolve(&token).await {
-            Ok(Some(id)) => Ok((Arc::new(id), lane)),
+        let seen = self.registry_generation();
+        match self.resolver.resolve_admitted(&token).await {
+            Ok(Some((id, deadline))) => Ok((Arc::new(id), lane, Stamp { seen, deadline })),
             // (FIX-050, C-630) A credential that is present but unusable (revoked, expired
             // non-agent kind, organization without an active owner) is answered exactly like an
             // unknown one, and classified in the log and the metric. `Ok(None)` stays the
@@ -426,6 +473,13 @@ impl Proxy {
             stall.clone(),
         )
         .boxed_unsync();
+        // A plain `http://` upload may go on after its request is over, on a connection nothing
+        // else closes (a TLS tunnel is closed as a whole).
+        let body = if t.scheme == Scheme::Http && !hyper::body::Body::is_end_stream(&body) {
+            tunnel::CutBody::new(body, t.held.clone()).boxed_unsync()
+        } else {
+            body
+        };
         if let Some(h) = &wire_headers {
             *wire = Wire::received(
                 if t.lane == Lane::Mitm { "mitm" } else { "open" },
@@ -441,7 +495,6 @@ impl Proxy {
         }
         let method_name = parts.method.as_str().to_owned();
         let http1 = parts.version <= http::Version::HTTP_11;
-        let mut closed_by = t.closed_by.clone();
         // (FIX-384, C-1284) A git push (a receive-pack `POST`) is decided on its own task, so
         // that the answer can start (on the sideband) while the decision is still held.
         let is_push = parts.method == http::Method::POST && path.ends_with("/git-receive-pack");
@@ -464,9 +517,9 @@ impl Proxy {
             body,
             push: signal.clone(),
         };
-        // (P2-FU-2) A freeze or BYO tightening that arrives while the request is in the pipeline
-        // (held for approval, among others) refuses it with the admission answer. Dropping the
-        // pipeline future abandons its approval and never releases it upstream.
+        // (P2-FU-2) A tunnel closed while the request is in the pipeline (held for approval,
+        // among others) refuses it. Dropping the pipeline future abandons its approval and never
+        // releases it upstream.
         let outcome = if let Some(mut held_rx) = held_rx {
             let handler = self.handler.clone();
             let mut job = AbortOnDrop(tokio::spawn(tracing::Instrument::in_current_span(
@@ -474,9 +527,7 @@ impl Proxy {
             )));
             tokio::select! {
                 biased;
-                c = crate::byo::closed_by(&mut closed_by) => {
-                    return self.answer_closed(t, &c, &method_name, http1);
-                }
+                () = t.held.killed() => return self.answer_killed(t, &method_name, http1),
                 () = stall.tripped() => {
                     return self.answer_stalled(t, None, &method_name, http1);
                 }
@@ -504,9 +555,7 @@ impl Proxy {
         } else {
             tokio::select! {
                 biased;
-                c = crate::byo::closed_by(&mut closed_by) => {
-                    return self.answer_closed(t, &c, &method_name, http1);
-                }
+                () = t.held.killed() => return self.answer_killed(t, &method_name, http1),
                 () = stall.tripped() => {
                     return self.answer_stalled(t, None, &method_name, http1);
                 }
@@ -515,6 +564,10 @@ impl Proxy {
         };
         if stall.is_set() {
             return self.answer_stalled(t, None, &method_name, http1);
+        }
+        // Closed just as the decision came: nothing is sent upstream.
+        if t.held.is_killed() {
+            return self.answer_killed(t, &method_name, http1);
         }
         let prepared = match outcome {
             // (FIX-384) A refusal decided before any hold, to a client that asked for a
@@ -568,7 +621,6 @@ impl Proxy {
             return resp;
         }
         // 13. forward
-        let kill = t.kill.clone();
         let decided = hook.as_ref().map(|h| h.wire_context()).unwrap_or_default();
         wire.forwarded(
             prepared.scheme.as_str(),
@@ -644,7 +696,7 @@ impl Proxy {
                                 hook,
                                 response_headers,
                                 upgrade_fut,
-                                kill,
+                                t,
                                 wire,
                             )
                             .await;
@@ -664,7 +716,7 @@ impl Proxy {
                     hook,
                     response_headers,
                     upgrade_fut,
-                    kill,
+                    t,
                     wire,
                 )
                 .await;
@@ -674,7 +726,7 @@ impl Proxy {
             hook,
             response_headers,
             upgrade_fut,
-            kill,
+            t,
             wire,
         )
         .await
@@ -722,7 +774,7 @@ impl Proxy {
         hook: Option<Box<dyn crate::pipeline::PostHook>>,
         response_headers: http::HeaderMap,
         upgrade_fut: Option<hyper::upgrade::OnUpgrade>,
-        kill: Option<watch::Receiver<bool>>,
+        t: &Target,
         wire: &mut Wire,
     ) -> Response<Body> {
         // (FIX-086) A `101` to a request that asked for no (honoured) upgrade is a protocol error:
@@ -814,34 +866,39 @@ impl Proxy {
             let upstream_up = hyper::upgrade::on(&mut resp);
             let stop = self.stop.subscribe();
             let live = self.track();
+            // The task serving this connection ends as it hands the stream over, so the
+            // WebSocket holds the registration and the slot itself.
+            let held = t.held.clone();
             tokio::spawn(async move {
                 let _live = live;
-                if let (Ok(c), Ok(u)) = (client_up.await, upstream_up.await) {
+                // Either side may take long to hand over (an upload still under way).
+                let upgraded = tokio::select! {
+                    () = held.killed() => return,
+                    u = async { (client_up.await, upstream_up.await) } => u,
+                };
+                if let (Ok(c), Ok(u)) = upgraded {
                     let idle = aurora_core::limits::WEBSOCKET_IDLE_TIMEOUT;
-                    let pipe = bridge(
+                    // (RFE-025) A WebSocket dies with its BYO tunnel.
+                    bridge(
                         hyper_util::rt::TokioIo::new(c),
                         hyper_util::rt::TokioIo::new(u),
                         Some(idle),
                         stop,
-                    );
-                    // (RFE-025) A WebSocket dies with its BYO tunnel.
-                    match kill {
-                        Some(mut k) => {
-                            tokio::select! {
-                                _ = pipe => {}
-                                () = crate::byo::killed(&mut k) => {}
-                            }
-                        }
-                        None => {
-                            pipe.await;
-                        }
-                    }
+                        held.kill(),
+                    )
+                    .await;
                 }
             });
             let (p, _) = resp.into_parts();
             return Response::from_parts(p, empty_body());
         }
         hygiene::strip_hop_by_hop(resp.headers_mut());
+        // A plain `http://` answer may stream long after this returns, on a connection nothing
+        // else closes (a TLS tunnel is closed as a whole).
+        if t.scheme == Scheme::Http {
+            let held = t.held.clone();
+            return resp.map(|b| tunnel::CutBody::new(b, held).boxed_unsync());
+        }
         resp
     }
 }

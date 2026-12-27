@@ -308,11 +308,15 @@ Everything inside a `CONNECT` is attacker-paced, so every phase has a bound (all
 | `TUNNEL_HEADER_TIMEOUT` | 30 s | the head of each request inside a MITM tunnel (hyper's header-read bound, which needs a timer: the inner HTTP builder has one). It also bounds the wait for the next request on a keep-alive HTTP/1 tunnel |
 | `GATEWAY_BODY_IDLE_TIMEOUT` | 60 s (FIX-180, D-395, C-1040) | the body of every proxied request (absolute-form `http://` and inside a MITM tunnel): no body byte for the limit answers `408 request_body_timeout`, closes the HTTP/1 connection and writes the request-log row. An idle limit, not a total one: a slow body that keeps moving continues. Not a setting |
 | `TUNNEL_IDLE_TIMEOUT` | 600 s (the WebSocket idle value) | **every** tunnel kind: open-lane tunnels, MITM tunnels (no bytes in either direction and no request in flight; a request held for approval is in flight, not idle) and upgraded WebSockets |
-| `TUNNEL_PER_CREDENTIAL_MAX` | 64 | concurrent tunnels of one credential; the next `CONNECT` is answered 429 `rate_limited` (`details.limit = "concurrent_tunnels"`, `retry-after: 5`) |
+| `TUNNEL_PER_CREDENTIAL_MAX` | 64 | concurrent tunnels of one credential (a plain `http://` WebSocket counts as one); the next `CONNECT` or plain WebSocket is answered 429 `rate_limited` (`details.limit = "concurrent_tunnels"`, `retry-after: 5`) |
 | `TUNNEL_TOTAL_MAX` | 4096 | concurrent tunnels of the gateway (same answer, `details.scope = "total"`) |
 
 A refusal by a cap increments `aurora_gateway_tunnel_refused_total{scope="credential"|"total"}`.
-The slot is held for the tunnel's whole life and released when it ends, for any reason.
+The slot is held for the tunnel's whole life, an upgraded WebSocket included, and released when it ends, for any reason. The tunnel's place in the live-tunnel registry lasts as long, so a freeze, a revoked credential, a BYO tightening or the end of an agent token closes it.
+
+A plain `http://` request is closed the same way at every stage. An upload and a streamed answer are dropped whether or not the other side is reading, and the client sees a connection that breaks off, never a message that looks whole. A request still waiting for its decision (held for approval, among others) is dropped, its approval abandoned and nothing sent upstream: after a freeze, a BYO tightening or the token's end it gets that refusal, otherwise 407 `proxy_auth_required`. A held push that has already started its answer says the refusal on the sideband, or breaks off where there is none.
+
+The expiry of an agent token comes with the identity the connection was admitted with. An invalidation that arrives between resolving the credential and registering the tunnel is noticed at registration and the credential is read again before anything is done with it; without one, registration reads nothing.
 
 ## Database lane (phase 2, P2-DBL-1, D-80)
 

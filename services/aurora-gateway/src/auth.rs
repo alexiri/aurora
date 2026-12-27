@@ -148,6 +148,18 @@ pub trait CredentialResolver: Send + Sync + 'static {
     /// `Ok(None)` = unknown, revoked or expired credential.
     async fn resolve(&self, token: &str) -> Result<Option<RequestIdentity>, ResolveError>;
 
+    /// [`Self::resolve`] together with when the admitted agent token expires (`None` = never,
+    /// or not an agent token), for tunnels to close at that moment. Both come from one read.
+    async fn resolve_admitted(
+        &self,
+        token: &str,
+    ) -> Result<Option<(RequestIdentity, Option<std::time::Instant>)>, ResolveError> {
+        Ok(self.resolve(token).await?.map(|id| {
+            let deadline = self.token_deadline(id.credential_id);
+            (id, deadline)
+        }))
+    }
+
     /// Fresh identity of a credential by id, bypassing caches (RFE-025: re-evaluating live BYO
     /// tunnels after an invalidation). `Ok(None)` = revoked, expired or gone. The default is
     /// `None`, i.e. a live tunnel is closed.
@@ -156,7 +168,7 @@ pub trait CredentialResolver: Send + Sync + 'static {
     }
 
     /// (phase 3, RFE-013) When the agent token behind a just-resolved credential expires, for
-    /// tunnels to close at that moment. `None` = no expiry (or not an agent token).
+    /// the default [`Self::resolve_admitted`]. `None` = no expiry (or not an agent token).
     fn token_deadline(&self, _credential: Uuid) -> Option<std::time::Instant> {
         None
     }

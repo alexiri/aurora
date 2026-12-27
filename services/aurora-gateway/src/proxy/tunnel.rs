@@ -1,22 +1,29 @@
-//! Byte pipes: open-lane tunnels and upgraded (WebSocket) connections.
+//! Byte pipes: open-lane tunnels and upgraded (WebSocket) connections, and what keeps their
+//! traffic registered and counted.
 
+use crate::byo::{CLOSE_GRACE, ClosedByRx, TunnelGuard};
+use crate::{Body, BoxError};
+use bytes::Bytes;
+use hyper::body::{Frame, SizeHint};
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Context, Poll};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::watch;
+use tokio::task::AbortHandle;
 use uuid::Uuid;
 
-/// Copies both ways until EOF, error, idle timeout or shutdown. Returns
+/// Copies both ways until EOF, error, idle timeout, shutdown or the kill signal. Returns
 /// `(client->upstream, upstream->client)` byte counts.
 pub async fn bridge<A, B>(
     client: A,
     upstream: B,
     idle: Option<Duration>,
     mut stop: watch::Receiver<bool>,
+    kill: Option<watch::Receiver<bool>>,
 ) -> (u64, u64)
 where
     A: AsyncRead + AsyncWrite + Unpin,
@@ -43,8 +50,133 @@ where
         _ = tokio::io::copy_bidirectional(&mut a, &mut b) => {}
         () = idle_watch => {}
         () = stopped(&mut stop) => {}
+        () = async {
+            match kill {
+                Some(mut k) => crate::byo::killed(&mut k).await,
+                None => std::future::pending().await,
+            }
+        } => {}
     }
     (a.read, b.read)
+}
+
+/// What keeps a connection's traffic in the tunnel registry and under the tunnel caps. Whatever
+/// carries the traffic holds it (a task, or a streamed answer), so both last as long as that.
+pub(super) struct Held {
+    pub(super) guard: Option<TunnelGuard>,
+    pub(super) _slot: Option<TunnelSlot>,
+}
+
+impl Held {
+    pub(super) fn kill(&self) -> Option<watch::Receiver<bool>> {
+        self.guard.as_ref().map(TunnelGuard::killed)
+    }
+
+    pub(super) fn closed_by(&self) -> Option<ClosedByRx> {
+        self.guard.as_ref().map(TunnelGuard::closed_by)
+    }
+
+    pub(super) fn is_killed(&self) -> bool {
+        self.kill().is_some_and(|k| *k.borrow())
+    }
+
+    /// Resolves on the kill signal. Never without a registry.
+    pub(super) async fn killed(&self) {
+        match self.kill() {
+            Some(mut k) => crate::byo::killed(&mut k).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// Resolves when the traffic has to be dropped: on the kill signal, [`CLOSE_GRACE`] later if
+    /// an answer goes out first. Never without a registry.
+    pub(super) async fn hard_stop(&self) {
+        self.killed().await;
+        if self.closed_by().is_some_and(|c| c.borrow().is_some()) {
+            tokio::time::sleep(CLOSE_GRACE).await;
+        }
+    }
+}
+
+/// A body of a plain connection (the request's or the answer's) that holds the connection's
+/// [`Held`]. When the traffic has to be dropped its source is dropped, whether or not anyone is
+/// reading, and the next read fails: a stream cut short never looks whole.
+pub(super) struct CutBody {
+    state: Arc<Mutex<CutState>>,
+    watcher: AbortHandle,
+}
+
+struct CutState {
+    /// `None` once cut.
+    inner: Option<Body>,
+    reader: Option<Waker>,
+}
+
+impl CutBody {
+    pub(super) fn new(inner: Body, held: Arc<Held>) -> Self {
+        let state = Arc::new(Mutex::new(CutState {
+            inner: Some(inner),
+            reader: None,
+        }));
+        let cut = state.clone();
+        let watcher = tokio::spawn(async move {
+            held.hard_stop().await;
+            let (inner, reader) = {
+                let mut s = cut.lock().unwrap_or_else(PoisonError::into_inner);
+                (s.inner.take(), s.reader.take())
+            };
+            drop(inner);
+            if let Some(r) = reader {
+                r.wake();
+            }
+        })
+        .abort_handle();
+        Self { state, watcher }
+    }
+
+    fn state(&self) -> MutexGuard<'_, CutState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for CutBody {
+    fn drop(&mut self) {
+        self.watcher.abort();
+    }
+}
+
+impl hyper::body::Body for CutBody {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+        let mut state = self.state();
+        let Some(inner) = state.inner.as_mut() else {
+            return Poll::Ready(Some(Err("the connection was closed".into())));
+        };
+        let polled = Pin::new(inner).poll_frame(cx);
+        if polled.is_pending() {
+            state.reader = Some(cx.waker().clone());
+        }
+        polled
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.state()
+            .inner
+            .as_ref()
+            .is_some_and(hyper::body::Body::is_end_stream)
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.state()
+            .inner
+            .as_ref()
+            .map_or_else(SizeHint::default, hyper::body::Body::size_hint)
+    }
 }
 
 /// (FIX-106, `06` §Tunnel limits) Inbound bounds of a `CONNECT` tunnel.
@@ -249,7 +381,7 @@ mod tests {
         let (mut client, near) = tokio::io::duplex(64);
         let (mut server, far) = tokio::io::duplex(64);
         let (_stop, stopped) = watch::channel(false);
-        let pipe = tokio::spawn(bridge(near, far, None, stopped));
+        let pipe = tokio::spawn(bridge(near, far, None, stopped, None));
         let mut buf = [0u8; 7];
         client.write_all(b"hello").await.unwrap();
         server.read_exact(&mut buf[..5]).await.unwrap();

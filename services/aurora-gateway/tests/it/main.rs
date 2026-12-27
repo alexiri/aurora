@@ -40,3 +40,4 @@ mod refresh_proxy;
 mod settings;
 mod tool_conditions;
 mod tunnel_limits;
+mod websocket_tunnels;

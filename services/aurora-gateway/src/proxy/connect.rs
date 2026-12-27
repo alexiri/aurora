@@ -30,7 +30,7 @@ impl Proxy {
         let limits = self.byo.tunnel_limits;
         let host = normalize_host(auth.host());
         let port = auth.port_u16().unwrap_or(443);
-        let (identity, lane) = match self.authenticate(req.headers(), client).await {
+        let (identity, lane, stamp) = match self.authenticate(req.headers(), client).await {
             Ok(x) => x,
             Err(e) => return guidance::response(&e),
         };
@@ -38,33 +38,23 @@ impl Proxy {
         if let Err(e) = self.byo_gate(&identity, client, "CONNECT", &host) {
             return guidance::response(&e);
         }
-        // (FIX-106) Concurrent-tunnel caps, per credential and in total: one authenticated
-        // agent cannot hold the shared gateway's tasks and sockets.
-        let slot = match self
-            .tunnel_caps
-            .acquire(identity.credential_id, &self.byo.tunnel_limits)
-        {
+        let slot = match self.take_slot(identity.credential_id) {
             Ok(s) => s,
-            Err(scope) => {
-                metrics::counter!("aurora_gateway_tunnel_refused_total", "scope" => scope)
-                    .increment(1);
-                return guidance::response(&guidance::tunnel_limit(scope));
-            }
+            Err(e) => return guidance::response(&e),
         };
-        let guard = self
-            .byo
-            .tunnels
-            .as_ref()
-            .and_then(|r| r.register(&identity, client));
+        let held = self.hold(&identity, client, stamp, Some(slot)).await;
         let t = Target {
             identity,
             lane,
             scheme: Scheme::Https,
             host,
             port,
-            kill: guard.as_ref().map(crate::byo::TunnelGuard::killed),
-            closed_by: guard.as_ref().map(crate::byo::TunnelGuard::closed_by),
+            held: held.clone(),
         };
+        // Closed while the connection was being admitted: no tunnel is opened.
+        if held.is_killed() {
+            return self.answer_killed(&t, "CONNECT", true);
+        }
         let on_upgrade = hyper::upgrade::on(&mut req);
         match lane {
             Lane::Open => {
@@ -96,30 +86,19 @@ impl Proxy {
                 let live = self.track();
                 tokio::spawn(async move {
                     let _live = live;
-                    let _slot = slot;
-                    // (RFE-006) The open-lane tunnel dies when its agent is frozen (or its BYO
-                    // admission tightens): the registry guard is held for the tunnel's life.
-                    let guard = guard;
-                    let mut kill = guard.as_ref().map(crate::byo::TunnelGuard::killed);
                     let Ok(up) = on_upgrade.await else { return };
                     let started = Instant::now();
-                    // (FIX-106) An open-lane tunnel ends at the idle limit like every other kind.
-                    let pipe = bridge(
+                    // (FIX-106) An open-lane tunnel ends at the idle limit like every other kind,
+                    // and (RFE-006) dies when its agent is frozen or its BYO admission tightens.
+                    let (bytes_up, bytes_down) = bridge(
                         TokioIo::new(up),
                         upstream,
                         Some(limits.idle),
                         this.stop.subscribe(),
-                    );
-                    let (bytes_up, bytes_down) = match kill.as_mut() {
-                        Some(k) => {
-                            tokio::select! {
-                                r = pipe => r,
-                                () = crate::byo::killed(k) => (0, 0),
-                            }
-                        }
-                        None => pipe.await,
-                    };
-                    drop(guard);
+                        held.kill(),
+                    )
+                    .await;
+                    drop(held);
                     this.handler.tunnel_closed(TunnelReport {
                         identity: t.identity,
                         host: t.host,
@@ -142,9 +121,6 @@ impl Proxy {
                 let live = self.track();
                 tokio::spawn(async move {
                     let _live = live;
-                    let _slot = slot;
-                    let mut kill = guard.as_ref().map(crate::byo::TunnelGuard::killed);
-                    let closed_by = guard.as_ref().map(crate::byo::TunnelGuard::closed_by);
                     let work = async {
                         let Ok(up) = on_upgrade.await else { return };
                         // (FIX-106) A tunnel that never sends its ClientHello is closed.
@@ -163,21 +139,10 @@ impl Proxy {
                     // answers what is in flight (a request held for approval is refused 403 with
                     // its approval abandoned, P2-FU-2): `serve_tunneled` shuts the connection
                     // down gracefully after the answer; this is the hard stop, CLOSE_GRACE later.
-                    match kill.as_mut() {
-                        Some(k) => {
-                            tokio::select! {
-                                () = async {
-                                    crate::byo::killed(k).await;
-                                    if closed_by.as_ref().is_some_and(|c| c.borrow().is_some()) {
-                                        tokio::time::sleep(crate::byo::CLOSE_GRACE).await;
-                                    }
-                                } => {}
-                                () = work => {}
-                            }
-                        }
-                        None => work.await,
+                    tokio::select! {
+                        () = held.hard_stop() => {}
+                        () = work => {}
                     }
-                    drop(guard);
                 });
             }
         }
@@ -189,8 +154,8 @@ impl Proxy {
         IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
         let this = self.clone();
-        let mut kill = t.kill.clone();
-        let closed_by = t.closed_by.clone();
+        let mut kill = t.held.kill();
+        let closed_by = t.held.closed_by();
         let limits = self.byo.tunnel_limits;
         let act = Activity::new();
         let in_flight = act.clone();

@@ -16,6 +16,7 @@ use aurora_llm::governance::{ByoLevel, ByoPosture};
 use http::StatusCode;
 use serde_json::json;
 use std::collections::HashMap;
+use std::future::Future;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -150,16 +151,13 @@ pub struct ClosedBy {
 /// Carries the [`ClosedBy`] answer; always set before the kill signal fires.
 pub type ClosedByRx = watch::Receiver<Option<Arc<ClosedBy>>>;
 
-/// Resolves with the answer once the tunnel is closed by a freeze or a BYO tightening; never
-/// resolves without a receiver or for other closes.
-pub async fn closed_by(rx: &mut Option<ClosedByRx>) -> Arc<ClosedBy> {
-    if let Some(r) = rx
-        && let Ok(v) = r.wait_for(Option::is_some).await
-        && let Some(c) = v.as_ref()
-    {
-        return c.clone();
-    }
-    std::future::pending().await
+/// What [`TunnelRegistry::register`] needs from the admission of the connection.
+#[derive(Debug, Clone, Copy)]
+pub struct Stamp {
+    /// [`TunnelRegistry::generation`] as read before the credential was resolved.
+    pub seen: u64,
+    /// When the admitted agent token expires (`None` = never, or not an agent token).
+    pub deadline: Option<std::time::Instant>,
 }
 
 /// After an answered close, how long in-flight work may take to deliver the answer before the
@@ -184,6 +182,7 @@ struct Entry {
 /// permitted, or context credentials became required. Loosening never closes anything.
 pub struct TunnelRegistry {
     next: AtomicU64,
+    generation: AtomicU64,
     live: Mutex<HashMap<u64, Entry>>,
     resolver: Arc<dyn CredentialResolver>,
     external_url: String,
@@ -225,6 +224,7 @@ impl TunnelRegistry {
     pub fn new(resolver: Arc<dyn CredentialResolver>, external_url: &str) -> Arc<Self> {
         Arc::new(Self {
             next: AtomicU64::new(1),
+            generation: AtomicU64::new(0),
             live: Mutex::new(HashMap::new()),
             resolver,
             external_url: external_url.trim_end_matches('/').to_owned(),
@@ -242,14 +242,23 @@ impl TunnelRegistry {
     /// Registers a live tunnel. Every credential's tunnel is registered (phase 2, RFE-006): BYO
     /// admission changes (RFE-025) and freezes of the agent, its workspace or its organization
     /// (RFE-006) both close it on the next invalidation. Always `Some`.
-    pub fn register(self: &Arc<Self>, id: &RequestIdentity, source: IpAddr) -> Option<TunnelGuard> {
+    ///
+    /// An invalidation that arrived between the resolution of the credential and this call did
+    /// not see the tunnel: it is checked again before this returns. With none in between, nothing
+    /// is read from the database.
+    pub async fn register(
+        self: &Arc<Self>,
+        id: &RequestIdentity,
+        source: IpAddr,
+        stamp: Stamp,
+    ) -> Option<TunnelGuard> {
         let require_context = id.byo.as_ref().is_some_and(|b| b.effective.require_context);
         let (tx, rx) = watch::channel(false);
         let (closed_tx, closed_rx) = watch::channel(None);
         let n = self.next.fetch_add(1, Ordering::Relaxed);
         // (RFE-013, C-312) A tunnel opened with an agent token ends when the token expires: the
         // credential is only authenticated at CONNECT, so the deadline closes what it admitted.
-        if let Some(deadline) = self.resolver.token_deadline(id.credential_id)
+        if let Some(deadline) = stamp.deadline
             && let Ok(h) = tokio::runtime::Handle::try_current()
         {
             let (kill, closed_by) = (tx.clone(), closed_tx.clone());
@@ -269,105 +278,106 @@ impl TunnelRegistry {
                 }
             });
         }
+        let entry = Entry {
+            credential: id.credential_id,
+            agent: id.agent_id,
+            workspace: id.workspace_id,
+            org: id.org_id,
+            source,
+            require_context,
+            kill: tx,
+            closed_by: closed_tx,
+        };
+        let recheck = self.recheck(&entry);
+        let mut missed = false;
         if let Ok(mut l) = self.live.lock() {
-            l.insert(
-                n,
-                Entry {
-                    credential: id.credential_id,
-                    agent: id.agent_id,
-                    workspace: id.workspace_id,
-                    org: id.org_id,
-                    source,
-                    require_context,
-                    kill: tx,
-                    closed_by: closed_tx,
-                },
-            );
+            l.insert(n, entry);
+            missed = self.generation() != stamp.seen;
         }
-        Some(TunnelGuard {
+        // The guard exists before the await, so a caller that goes away deregisters.
+        let guard = TunnelGuard {
             registry: self.clone(),
             id: n,
             kill: rx,
             closed_by: closed_rx,
-        })
+        };
+        if missed {
+            recheck.await;
+        }
+        Some(guard)
     }
 
-    fn recheck_all(&self, matches: impl Fn(&Entry) -> bool) {
-        type Affected = (
-            Uuid,
-            IpAddr,
-            bool,
-            watch::Sender<bool>,
-            watch::Sender<Option<Arc<ClosedBy>>>,
-        );
-        let affected: Vec<Affected> = match self.live.lock() {
-            Ok(l) => l
-                .values()
-                .filter(|e| matches(e))
-                .map(|e| {
-                    (
-                        e.credential,
-                        e.source,
-                        e.require_context,
-                        e.kill.clone(),
-                        e.closed_by.clone(),
-                    )
-                })
-                .collect(),
-            Err(_) => return,
-        };
-        for (credential, source, was_required, kill, closed_by) in affected {
-            let resolver = self.resolver.clone();
-            let external = self.external_url.clone();
-            let task = async move {
-                let mut answer: Option<ClosedBy> = None;
-                let keep = match resolver.resolve_credential(credential).await {
-                    // `admit` is a no-op for credentials without BYO control.
-                    Ok(Some(id)) => match admit(&id, source, &external) {
-                        Ok(()) => was_required || !needs_context_credential(&id),
-                        // (P2-FU-2) A posture tightening answers what is still in flight.
-                        Err((Refusal::Posture, error)) => {
-                            answer = Some(ClosedBy {
-                                error,
-                                reason: Some(Refusal::Posture),
-                            });
-                            false
-                        }
-                        Err(_) => false,
-                    },
-                    // (RFE-006) The agent, its workspace or its org is frozen: close.
-                    Err(crate::auth::ResolveError::Frozen { level }) => {
-                        metrics::counter!("aurora_gateway_frozen_tunnels_closed_total")
-                            .increment(1);
+    /// Grows with every invalidation that can close a tunnel. Read it before resolving a
+    /// credential whose tunnel will be registered ([`Stamp::seen`]).
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    /// Re-resolves the tunnel's credential and closes the tunnel if it may no longer live.
+    fn recheck(&self, e: &Entry) -> impl Future<Output = ()> + Send + 'static {
+        let (credential, source, was_required) = (e.credential, e.source, e.require_context);
+        let (kill, closed_by) = (e.kill.clone(), e.closed_by.clone());
+        let resolver = self.resolver.clone();
+        let external = self.external_url.clone();
+        async move {
+            let mut answer: Option<ClosedBy> = None;
+            let keep = match resolver.resolve_credential(credential).await {
+                // `admit` is a no-op for credentials without BYO control.
+                Ok(Some(id)) => match admit(&id, source, &external) {
+                    Ok(()) => was_required || !needs_context_credential(&id),
+                    // (P2-FU-2) A posture tightening answers what is still in flight.
+                    Err((Refusal::Posture, error)) => {
                         answer = Some(ClosedBy {
-                            error: crate::guidance::frozen(level),
-                            reason: None,
+                            error,
+                            reason: Some(Refusal::Posture),
                         });
                         false
                     }
-                    // Revoked, expired, gone, or the database is unreachable: fail closed.
-                    _ => false,
-                };
-                if !keep {
-                    metrics::counter!("aurora_gateway_byo_tunnels_closed_total").increment(1);
-                    // The answer first, then the close: in-flight requests are refused before
-                    // the connection goes (P2-FU-2).
-                    if let Some(a) = answer {
-                        let _ = closed_by.send(Some(Arc::new(a)));
-                    }
-                    let _ = kill.send(true);
+                    Err(_) => false,
+                },
+                // (RFE-006) The agent, its workspace or its org is frozen: close.
+                Err(crate::auth::ResolveError::Frozen { level }) => {
+                    metrics::counter!("aurora_gateway_frozen_tunnels_closed_total").increment(1);
+                    answer = Some(ClosedBy {
+                        error: crate::guidance::frozen(level),
+                        reason: None,
+                    });
+                    false
                 }
+                // Revoked, expired, gone, or the database is unreachable: fail closed.
+                _ => false,
             };
+            if !keep {
+                metrics::counter!("aurora_gateway_byo_tunnels_closed_total").increment(1);
+                // The answer first, then the close: in-flight requests are refused before the
+                // connection goes (P2-FU-2).
+                if let Some(a) = answer {
+                    let _ = closed_by.send(Some(Arc::new(a)));
+                }
+                let _ = kill.send(true);
+            }
+        }
+    }
+
+    fn recheck_all(&self, matches: impl Fn(&Entry) -> bool) {
+        let affected: Vec<_> = match self.live.lock() {
+            Ok(l) => {
+                // Under the lock: a tunnel is either in this list or sees the new number.
+                self.generation.fetch_add(1, Ordering::SeqCst);
+                l.values()
+                    .filter(|e| matches(e))
+                    .map(|e| (e.kill.clone(), self.recheck(e)))
+                    .collect()
+            }
+            Err(_) => return,
+        };
+        for (kill, task) in affected {
             match tokio::runtime::Handle::try_current() {
                 Ok(h) => {
                     h.spawn(task);
                 }
                 Err(_) => {
-                    let _ = self.live.lock().map(|l| {
-                        for e in l.values().filter(|e| e.credential == credential) {
-                            let _ = e.kill.send(true);
-                        }
-                    });
+                    let _ = kill.send(true);
                 }
             }
         }

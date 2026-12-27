@@ -6,6 +6,7 @@
 
 use super::Proxy;
 use crate::auth::ResolveError;
+use crate::byo::Stamp;
 use crate::db::pg::relay::Relay;
 use crate::db::pg::server::{self, BoxIo, ConnectError};
 use crate::db::pg::wire::{self, Initial};
@@ -197,8 +198,9 @@ impl Proxy {
             .await;
             return;
         };
-        let identity = match self.resolver.resolve(&token).await {
-            Ok(Some(id)) => Arc::new(id),
+        let seen = self.registry_generation();
+        let (identity, stamp) = match self.resolver.resolve_admitted(&token).await {
+            Ok(Some((id, deadline))) => (Arc::new(id), Stamp { seen, deadline }),
             // (FIX-050, C-630) Unknown, or present but refused (revoked, expired non-agent kind,
             // its organization has no active owner), and (RFE-013, C-312) an expired agent
             // token: all answered alike.
@@ -239,12 +241,22 @@ impl Proxy {
             fatal(&mut io, "28000", e.message()).await;
             return;
         }
-        let tunnel = self
-            .byo
-            .tunnels
-            .as_ref()
-            .and_then(|r| r.register(&identity, client));
+        let tunnel = match self.byo.tunnels.as_ref() {
+            Some(r) => r.register(&identity, client, stamp).await,
+            None => None,
+        };
         let kill = tunnel.as_ref().map(crate::byo::TunnelGuard::killed);
+        // Closed while the connection was being admitted: the database is not dialled.
+        if kill.as_ref().is_some_and(|k| *k.borrow()) {
+            let closed = tunnel.as_ref().and_then(|g| g.closed_by().borrow().clone());
+            count("byo_refused");
+            let message = closed.as_ref().map_or(
+                "password authentication failed: the gateway credential is unknown, revoked or expired",
+                |c| c.error.message(),
+            );
+            fatal(&mut io, "28000", message).await;
+            return;
+        }
         let opened = match self.handler.clone().db_open(&identity, conn_id).await {
             Ok(o) => o,
             Err(DbOpenError::Refused(e)) => {

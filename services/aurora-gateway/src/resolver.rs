@@ -160,6 +160,14 @@ impl Inner {
     }
 }
 
+/// (RFE-013) The moment an agent token expires; `None` for any other credential.
+fn token_deadline(identity: &RequestIdentity, expires_in: Option<f64>) -> Option<Instant> {
+    (identity.kind == CredentialKind::Agent)
+        .then_some(expires_in)
+        .flatten()
+        .map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0)))
+}
+
 /// Identity cache keyed by token hash, with reverse indexes for precise drops.
 pub struct IdentityCache {
     inner: Mutex<Inner>,
@@ -168,7 +176,8 @@ pub struct IdentityCache {
 }
 
 enum Lookup {
-    Hit(Arc<RequestIdentity>),
+    /// With the expiry of an agent token.
+    Hit(Arc<RequestIdentity>, Option<Instant>),
     /// A cached negative answer: `Some` = a classified refusal (FIX-050), `None` = a plain
     /// unknown token.
     Denied(Option<Refusal>),
@@ -203,9 +212,9 @@ impl IdentityCache {
             // `expires` is already capped at the credential's own `expires_at` (see `store`), so
             // a cached agent token stops being honoured at its expiry, not at the TTL boundary.
             if e.expires > now {
-                let identity = e.identity.clone();
+                let (identity, deadline) = (e.identity.clone(), e.deadline);
                 g.note_use(h, now);
-                return Lookup::Hit(identity);
+                return Lookup::Hit(identity, deadline);
             }
             g.remove(h);
         }
@@ -253,15 +262,6 @@ impl IdentityCache {
         g.expired.insert(h, Instant::now() + self.negative_ttl);
     }
 
-    /// The expiry of the cached agent token with this credential id, if it has one.
-    fn deadline_of(&self, credential: Uuid) -> Option<Instant> {
-        let g = self.inner.lock().ok()?;
-        g.by_credential
-            .get(&credential)?
-            .iter()
-            .find_map(|h| g.entries.get(h).and_then(|e| e.deadline))
-    }
-
     /// Takes the credentials whose use awaits a `last_used_at` write.
     fn take_touched(&self) -> Vec<Uuid> {
         self.inner
@@ -289,10 +289,7 @@ impl IdentityCache {
                     Some(s) => self.ttl.min(Duration::from_secs_f64(s.max(0.0))),
                     None => self.ttl,
                 };
-                let deadline = (i.kind == CredentialKind::Agent)
-                    .then_some(expires_in)
-                    .flatten()
-                    .map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0)));
+                let deadline = token_deadline(&i, expires_in);
                 g.insert(h, i, ttl, deadline);
             }
             None => {
@@ -662,16 +659,23 @@ fn has_aurora_prefix(token: &str) -> bool {
 #[async_trait::async_trait]
 impl CredentialResolver for DbCredentialResolver {
     async fn resolve(&self, token: &str) -> Result<Option<RequestIdentity>, ResolveError> {
+        Ok(self.resolve_admitted(token).await?.map(|(id, _)| id))
+    }
+
+    async fn resolve_admitted(
+        &self,
+        token: &str,
+    ) -> Result<Option<(RequestIdentity, Option<Instant>)>, ResolveError> {
         if !has_aurora_prefix(token) {
             return Ok(None);
         }
         let hash = aurora_core::token::hash(token);
         match self.cache.lookup(&hash) {
-            Lookup::Hit(i) => {
+            Lookup::Hit(i, deadline) => {
                 if self.health.as_ref().is_some_and(|h| h.is_degraded_fast()) {
                     health::count_served("identity_cache");
                 }
-                return Ok(Some((*i).clone()));
+                return Ok(Some(((*i).clone(), deadline)));
             }
             Lookup::Denied(Some(r)) => {
                 return Err(ResolveError::Refused {
@@ -693,7 +697,7 @@ impl CredentialResolver for DbCredentialResolver {
         // result (a flush right after a reconnect turns every entry into a miss).
         let _flight = self.flights.enter(&hash).await;
         let gen_seen = match self.cache.lookup(&hash) {
-            Lookup::Hit(i) => return Ok(Some((*i).clone())),
+            Lookup::Hit(i, deadline) => return Ok(Some(((*i).clone(), deadline))),
             Lookup::Denied(Some(r)) => {
                 return Err(ResolveError::Refused {
                     reason: r.reason,
@@ -731,17 +735,15 @@ impl CredentialResolver for DbCredentialResolver {
             self.cache.store(hash, None, gen_seen);
             return Ok(None);
         };
+        // From what was just read, whether or not the cache keeps it.
+        let deadline = token_deadline(&identity, expires_in);
         self.cache.store(
             hash,
             Some((Arc::new(identity.clone()), expires_in)),
             gen_seen,
         );
         self.cache.note_loaded(&hash);
-        Ok(Some(identity))
-    }
-
-    fn token_deadline(&self, credential: Uuid) -> Option<Instant> {
-        self.cache.deadline_of(credential)
+        Ok(Some((identity, deadline)))
     }
 
     async fn resolve_credential(&self, id: Uuid) -> Result<Option<RequestIdentity>, ResolveError> {
