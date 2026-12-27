@@ -160,23 +160,12 @@ impl Rig {
     }
 
     pub(crate) async fn agent(&self, handle: &str, grant: bool) -> Uuid {
-        let id = Uuid::now_v7();
-        sqlx::query("INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) VALUES ($1,$2,$3,$4,$4,'hosted','fake')")
-            .bind(id).bind(self.org).bind(self.ws).bind(handle).execute(self.h.pool()).await.unwrap();
+        let id = self.h.hosted_agent(self.org, self.ws, handle).await;
         if grant {
             let sec = Uuid::now_v7();
             sqlx::query("INSERT INTO secrets (id, org_id, name, kind, llm_provider, llm_auth_mode, llm_endpoint_id, host_pattern, injection, value_source, value_ref) VALUES ($1,$2,$3,'llm','anthropic','api_key','anthropic','api.anthropic.com','{}','managed','x')")
                 .bind(sec).bind(self.org).bind(format!("k-{handle}")).execute(self.h.pool()).await.unwrap();
-            sqlx::query(
-                "INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)",
-            )
-            .bind(Uuid::now_v7())
-            .bind(self.ws)
-            .bind(id)
-            .bind(sec)
-            .execute(self.h.pool())
-            .await
-            .unwrap();
+            self.h.grant_secret(self.ws, id, sec).await;
         }
         id
     }
@@ -1986,27 +1975,8 @@ async fn keyless_agent_behind_many_queued_turns_still_fails_before_any_start() {
     let first = v["turn"]["id"].as_str().unwrap().to_owned();
     // Sixteen more queued turns of the same agent, each in its own conversation.
     for _ in 0..16 {
-        let c = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'api',$1::text, now())",
-        )
-        .bind(c)
-        .bind(keyed)
-        .bind(r.ws)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text)
-             VALUES ($1,$2,$3,'turn','queued','{}','system','s','hi')",
-        )
-        .bind(Uuid::now_v7())
-        .bind(c)
-        .bind(keyed)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
+        let c = r.h.conversation(keyed, r.ws, "api").await;
+        r.h.system_turn(c, keyed, "queued").await;
     }
     let keyless = r.agent("keyless2", false).await;
     let conv = r.direct(keyless).await;

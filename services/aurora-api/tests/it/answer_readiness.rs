@@ -48,16 +48,7 @@ async fn org_key(r: &Rig, name: &str, status: &str, agent: Option<Uuid>) -> Uuid
     .await
     .unwrap();
     if let Some(a) = agent {
-        sqlx::query(
-            "INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(r.ws)
-        .bind(a)
-        .bind(sec)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
+        r.h.grant_secret(r.ws, a, sec).await;
     }
     sec
 }
@@ -335,16 +326,7 @@ async fn ws_key(r: &Rig, name: &str, agent: Option<Uuid>) -> Uuid {
     .await
     .unwrap();
     if let Some(a) = agent {
-        sqlx::query(
-            "INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(r.ws)
-        .bind(a)
-        .bind(sec)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
+        r.h.grant_secret(r.ws, a, sec).await;
     }
     sec
 }

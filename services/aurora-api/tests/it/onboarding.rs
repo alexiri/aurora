@@ -384,14 +384,7 @@ async fn refine5_health_reads_real_calls_and_try_it_completes_by_itself() {
         .execute(h.pool())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)")
-        .bind(Uuid::now_v7())
-        .bind(ws)
-        .bind(agent)
-        .bind(key)
-        .execute(h.pool())
-        .await
-        .unwrap();
+    h.grant_secret(ws, agent, key).await;
     let v = setup().await;
     let c = check(step(&v, "llm"), "endpoint:company").unwrap().clone();
     assert_eq!(

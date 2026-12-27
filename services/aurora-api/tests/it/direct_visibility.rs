@@ -67,9 +67,7 @@ async fn fx() -> Fx {
     let org = h.org().await;
     let ws = h.workspace(org).await;
     let agent = h.byo_agent(org, ws, "bot", "Bot").await;
-    let gw = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gw).execute(h.pool()).await.unwrap();
+    let gw = h.gateway_instance().await;
     let u = who(&h, org, ws, "u@x.io", "member", Some("approver")).await;
     let m = who(&h, org, ws, "m@x.io", "member", Some("approver")).await;
     let o = who(&h, org, ws, "o@x.io", "member", Some("owner")).await;

@@ -14,7 +14,6 @@ use http::Method;
 use serde_json::{Value, json};
 use ssh_key::PrivateKey;
 use ssh_key::private::Ed25519Keypair;
-use uuid::Uuid;
 
 #[derive(Clone, Default)]
 struct LogBuf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
@@ -74,17 +73,7 @@ async fn ssh_ca_seed_is_in_no_log_line_and_no_response_body() {
     h.member(org, user, "member", "active").await;
     h.bind_ws(ws, user, "member").await;
     let (_, sess) = h.good_session(user).await;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,'a','a','hosted','fake')",
-    )
-    .bind(agent)
-    .bind(org)
-    .bind(ws)
-    .execute(h.pool())
-    .await
-    .unwrap();
+    let agent = h.hosted_agent(org, ws, "a").await;
 
     let c = cookie(&sess);
     let hd = [("cookie", c.as_str()), ("origin", ORIGIN)];

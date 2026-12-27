@@ -98,29 +98,12 @@ impl Rig {
     }
 
     pub(crate) async fn agent(&self, handle: &str) -> Uuid {
-        let agent = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness)
-             VALUES ($1,$2,$3,$4,$4,'hosted','fake')",
-        )
-        .bind(agent)
-        .bind(self.org)
-        .bind(self.ws)
-        .bind(handle)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        agent
+        self.h.hosted_agent(self.org, self.ws, handle).await
     }
 
     pub(crate) async fn booted(&self, handle: &str) -> Booted {
         let agent = self.agent(handle).await;
-        let (sandbox, boot, conv, turn) = (
-            Uuid::now_v7(),
-            Uuid::now_v7(),
-            Uuid::now_v7(),
-            Uuid::now_v7(),
-        );
+        let (sandbox, boot) = (Uuid::now_v7(), Uuid::now_v7());
         sqlx::query(
             "INSERT INTO sandboxes (id, agent_id, runner_id, state, boot_id)
              VALUES ($1,$2,$3,'running',$4)",
@@ -132,26 +115,8 @@ impl Rig {
         .execute(self.h.pool())
         .await
         .unwrap();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'api',$1::text, now())",
-        )
-        .bind(conv)
-        .bind(agent)
-        .bind(self.ws)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text)
-             VALUES ($1,$2,$3,'turn','running','{}','system','s','hi')",
-        )
-        .bind(turn)
-        .bind(conv)
-        .bind(agent)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
+        let conv = self.h.conversation(agent, self.ws, "api").await;
+        let turn = self.h.system_turn(conv, agent, "running").await;
         Booted {
             agent,
             sandbox,

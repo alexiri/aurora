@@ -74,9 +74,7 @@ impl E {
         let (_, tok) = self.h.good_session(owner).await;
         let ws = self.h.workspace(org).await;
         for h in ["a1", "a2"] {
-            sqlx::query("INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) VALUES ($1,$2,$3,$4,$4,'hosted','fake')")
-                .bind(Uuid::now_v7()).bind(org).bind(ws).bind(h)
-                .execute(self.h.pool()).await.unwrap();
+            self.h.hosted_agent(org, ws, h).await;
         }
         for (ws_scope, purpose) in [
             (None, Purpose::SecretValue),

@@ -93,19 +93,8 @@ impl Rig {
 
     /// An `api` conversation of `agent`.
     pub async fn conversation(&self, agent: Uuid) -> Uuid {
-        let id = Uuid::now_v7();
         let ws = self.agent_ws(agent).await;
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'api',$1::text, now())",
-        )
-        .bind(id)
-        .bind(agent)
-        .bind(ws)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        id
+        self.h.conversation(agent, ws, "api").await
     }
 
     /// A running turn spoken by `speaker_kind` (`person` needs `user`).

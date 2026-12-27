@@ -137,16 +137,7 @@ impl W {
         let sec = Uuid::now_v7();
         sqlx::query("INSERT INTO secrets (id, org_id, name, kind, llm_provider, llm_auth_mode, llm_endpoint_id, host_pattern, injection, value_source, value_ref) VALUES ($1,$2,$3,'llm','anthropic','api_key','anthropic','api.anthropic.com','{}','managed','x')")
             .bind(sec).bind(self.org).bind(format!("k-{handle}")).execute(self.h.pool()).await.unwrap();
-        sqlx::query(
-            "INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(self.ws)
-        .bind(id)
-        .bind(sec)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
+        self.h.grant_secret(self.ws, id, sec).await;
         id
     }
 

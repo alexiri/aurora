@@ -162,17 +162,7 @@ impl W {
 
     /// Daneel calls `name` in a fresh conversation where the user speaks.
     async fn tool(&self, name: &str, args: Value) -> ToolResult {
-        let conv = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'api',$1::text, now())",
-        )
-        .bind(conv)
-        .bind(self.daneel)
-        .bind(self.ws_a)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
+        let conv = self.h.conversation(self.daneel, self.ws_a, "api").await;
         let turn = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind,

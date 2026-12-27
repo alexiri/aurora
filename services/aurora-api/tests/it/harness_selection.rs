@@ -102,14 +102,7 @@ async fn grant_llm(r: &Rig, agent: Uuid, endpoint: &str, name: &str) {
     .execute(r.h.pool())
     .await
     .unwrap();
-    sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)")
-        .bind(Uuid::now_v7())
-        .bind(r.ws)
-        .bind(agent)
-        .bind(sec)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
+    r.h.grant_secret(r.ws, agent, sec).await;
 }
 
 fn code(v: &Value) -> Option<&str> {

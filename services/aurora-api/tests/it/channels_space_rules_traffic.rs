@@ -693,9 +693,7 @@ async fn outbound(proactive: &str) -> (W, Uuid, Where) {
         .execute(w.h.pool())
         .await
         .unwrap();
-    let conversation = Uuid::now_v7();
-    sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,'api',$1::text, now())")
-        .bind(conversation).bind(a).bind(w.ws).execute(w.h.pool()).await.unwrap();
+    let conversation = w.h.conversation(a, w.ws, "api").await;
     (
         w,
         a,
@@ -1034,9 +1032,7 @@ async fn a_turn_with_no_door_posts_nothing_into_a_space_closed_since() {
 
 /// A held request of the agent's, for the gateway or an action, raised by `turn`.
 async fn held_requests(w: &W, agent: Uuid, conversation: Uuid, turn: Uuid) {
-    let gateway = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gateway).execute(w.h.pool()).await.unwrap();
+    let gateway = w.h.gateway_instance().await;
     sqlx::query(
         "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, turn_id,
             gateway_instance_id, method, host, path, summary, status, deadline)

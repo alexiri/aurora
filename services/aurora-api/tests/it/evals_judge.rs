@@ -130,16 +130,7 @@ impl W {
             .await;
         assert_eq!(s, 201, "{v}");
         let id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-        sqlx::query(
-            "INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(self.r.ws)
-        .bind(self.agent)
-        .bind(id)
-        .execute(self.r.h.pool())
-        .await
-        .unwrap();
+        self.r.h.grant_secret(self.r.ws, self.agent, id).await;
         let (s, v) = self
             .call(
                 &self.owner,
@@ -491,14 +482,7 @@ async fn a_judge_that_cannot_be_used_is_an_error_and_no_request_is_sent() {
     w.tick().await;
     w.scored(&id, 2).await;
     // 3: granted again but the key is no longer active.
-    sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)")
-        .bind(Uuid::now_v7())
-        .bind(w.r.ws)
-        .bind(w.agent)
-        .bind(key)
-        .execute(w.r.h.pool())
-        .await
-        .unwrap();
+    w.r.h.grant_secret(w.r.ws, w.agent, key).await;
     sqlx::query("UPDATE secrets SET status = 'rejected' WHERE id = $1")
         .bind(key)
         .execute(w.r.h.pool())
@@ -576,14 +560,7 @@ async fn a_failing_judge_is_judge_unavailable_with_no_fallback_and_the_run_conti
         .await;
     assert_eq!(s, 201, "{v}");
     let other: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-    sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)")
-        .bind(Uuid::now_v7())
-        .bind(w.r.ws)
-        .bind(w.agent)
-        .bind(other)
-        .execute(w.r.h.pool())
-        .await
-        .unwrap();
+    w.r.h.grant_secret(w.r.ws, w.agent, other).await;
     w.judged("Question 1?", "c").await;
     w.judged("Question 2?", "c").await;
     let id = w.start().await;

@@ -146,16 +146,6 @@ async fn pend(w: &W<'_>, gw: Uuid, agent: Uuid, ws: Uuid, conn: Option<Uuid>) ->
     id
 }
 
-async fn gateway_instance(h: &Harness) -> Uuid {
-    let gw = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gw)
-        .execute(h.pool())
-        .await
-        .unwrap();
-    gw
-}
-
 async fn status_of(h: &Harness, approval: Uuid) -> String {
     sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
         .bind(approval)
@@ -361,7 +351,7 @@ async fn writers_that_remove_access_abandon_exactly_the_dependent_pending_approv
     let a = setup(&h).await;
     install(&a, "1.0.0", "", HOST).await;
     let w = world(&h).await;
-    let gw = gateway_instance(w.h).await;
+    let gw = w.h.gateway_instance().await;
     let conn = w.conn().await;
     let other_conn = w.conn().await;
     let wide = json!({"mode": "custom", "allow_tools": ["get_item", "list_items"], "ask_tools": ["create_item"]});
@@ -567,7 +557,7 @@ async fn activation_introducing_custom_only_converts_full_grants_atomically_and_
 
     // (FIX-084) Requests held under the full grants; the custom grant's hold and an unrelated
     // hold of the same agent must survive the conversion.
-    let gw = gateway_instance(w.h).await;
+    let gw = w.h.gateway_instance().await;
     let held_full = pend(&w, gw, w.agent, w.ws, Some(conn)).await;
     let held_full_ws2 = pend(&w, gw, w.agent_ws2, w.ws2, Some(conn)).await;
     let held_custom = pend(&w, gw, w.agent2, w.ws, Some(conn)).await;

@@ -66,9 +66,7 @@ impl W {
         let agent = Uuid::now_v7();
         sqlx::query("INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, effort, brief, proactive_messaging) VALUES ($1,$2,$3,'bot','Bot','byo','medium','',$4)")
             .bind(agent).bind(org).bind(ws).bind(proactive).execute(p).await.unwrap();
-        let conv = Uuid::now_v7();
-        sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,'api',$1::text, now())")
-            .bind(conv).bind(agent).bind(ws).execute(p).await.unwrap();
+        let conv = h.conversation(agent, ws, "api").await;
         for (u, r) in [(member, "U_MEMBER"), (stranger, "U_STR")] {
             sqlx::query("INSERT INTO user_links (id, integration_id, platform_user_ref, user_id, method) VALUES ($1,$2,$3,$4,'admin')")
                 .bind(Uuid::now_v7()).bind(integ).bind(r).bind(u).execute(p).await.unwrap();

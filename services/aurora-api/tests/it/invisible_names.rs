@@ -29,17 +29,7 @@ async fn rig() -> Rig {
     h.member(org, owner, "owner", "active").await;
     // (FIX-234) The workspace-scoped names are managed with an own `owner` binding.
     h.bind_ws(ws, owner, "owner").await;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, effort, brief) \
-         VALUES ($1,$2,$3,'bot','Bot','byo','medium','')",
-    )
-    .bind(agent)
-    .bind(org)
-    .bind(ws)
-    .execute(h.pool())
-    .await
-    .unwrap();
+    let agent = h.byo_agent(org, ws, "bot", "Bot").await;
     let (_, tok) = h.good_session(owner).await;
     Rig {
         cookie: cookie(&tok),

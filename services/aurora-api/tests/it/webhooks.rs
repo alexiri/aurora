@@ -460,17 +460,7 @@ async fn creator_losing_access_disables_with_authorization_and_notice() {
     let r = rig().await;
     let agent = r.agent("hooky").await;
     // An origin conversation receives the notice.
-    let origin = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-         VALUES ($1,$2,$3,'api',$1::text, now())",
-    )
-    .bind(origin)
-    .bind(agent)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let origin = r.h.conversation(agent, r.ws, "api").await;
     let (_, v) = r.create_open(agent, "a", "x").await;
     let url = v["url"].as_str().unwrap();
     let id = v["webhook"]["id"].as_str().unwrap();

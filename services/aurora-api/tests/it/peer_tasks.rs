@@ -1038,15 +1038,7 @@ impl Duo {
     /// approval, the one the person must decide. Returns the approval id.
     async fn approval(&self, task: Uuid) -> Uuid {
         let p = self.rig.h.pool();
-        let gw = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at)
-             VALUES ($1,'h','0',now(),now())",
-        )
-        .bind(gw)
-        .execute(p)
-        .await
-        .unwrap();
+        let gw = self.rig.h.gateway_instance().await;
         let id = Uuid::now_v7();
         let pc = self.rig.peer_conversation(task).await;
         // The task's own receiving agent (agent `b` for a task of the pair).

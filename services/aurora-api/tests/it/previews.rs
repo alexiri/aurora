@@ -101,33 +101,12 @@ impl Rig {
 /// member's session for management calls (`self.cookie`).
 #[allow(dead_code)]
 async fn hosted_agent(r: &Rig) -> Uuid {
-    let id = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-    )
-    .bind(id)
-    .bind(r.org)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
-    id
+    r.h.any_agent(r.org, r.ws).await
 }
 
 /// `hosted_agent` with the rig's real runner id (a real FK).
 async fn hosted_agent_on(r: &Rig, rep: Uuid) -> Uuid {
-    let id = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-    )
-    .bind(id)
-    .bind(r.org)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let id = r.h.any_agent(r.org, r.ws).await;
     let runner: Uuid = sqlx::query_scalar("SELECT id FROM runners LIMIT 1")
         .fetch_one(r.h.pool())
         .await

@@ -587,12 +587,8 @@ async fn the_effective_view_has_one_decision_per_tool_and_agrees_with_the_access
 
 /// A held request of the agent's for `tool`, as the gateway leaves it.
 async fn held(w: &W, conn: Uuid, tool: &str) -> Uuid {
-    let conv = Uuid::now_v7();
-    sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,'api',$1::text, now())")
-        .bind(conv).bind(w.agent).bind(w.ws).execute(w.h.pool()).await.unwrap();
-    let gw = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gw).execute(w.h.pool()).await.unwrap();
+    let conv = w.h.conversation(w.agent, w.ws, "api").await;
+    let gw = w.h.gateway_instance().await;
     let id = Uuid::now_v7();
     let rule: Uuid = sqlx::query_scalar(
         "SELECT d.logical_id FROM derived_rules d JOIN grants g ON g.id = d.source_id \

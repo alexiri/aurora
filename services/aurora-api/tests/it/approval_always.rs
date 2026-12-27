@@ -70,12 +70,8 @@ async fn world() -> World {
     .fetch_one(w.h.pool())
     .await
     .unwrap();
-    let conv = Uuid::now_v7();
-    sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,'api',$1::text, now())")
-        .bind(conv).bind(w.agent).bind(w.ws).execute(w.h.pool()).await.unwrap();
-    let gw = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gw).execute(w.h.pool()).await.unwrap();
+    let conv = w.h.conversation(w.agent, w.ws, "api").await;
+    let gw = w.h.gateway_instance().await;
     // A person who may approve but does not own the workspace.
     let ap = w.h.user("approver@x.io", false).await;
     w.h.member(w.org, ap, "member", "active").await;

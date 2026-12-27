@@ -97,9 +97,7 @@ impl W {
         let integ = Self::integration(&h, org, "chat", "T1").await;
         let agent = Self::agent(&h, org, ws, "bot").await;
         let agent2 = Self::agent(&h, org, ws, "bot2").await;
-        let conv = Uuid::now_v7();
-        sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,'api',$1::text, now())")
-            .bind(conv).bind(agent).bind(ws).execute(p).await.unwrap();
+        let conv = h.conversation(agent, ws, "api").await;
         sqlx::query("INSERT INTO thread_links (id, integration_id, agent_id, conversation_id, kind, space_ref, thread_ref, sender) VALUES ($1,$2,$3,$4,'group','C1','T1','\"shared\"')")
             .bind(Uuid::now_v7()).bind(integ).bind(agent).bind(conv).execute(p).await.unwrap();
         for (u, r) in [
@@ -111,9 +109,7 @@ impl W {
             sqlx::query("INSERT INTO user_links (id, integration_id, platform_user_ref, user_id, method) VALUES ($1,$2,$3,$4,'admin')")
                 .bind(Uuid::now_v7()).bind(integ).bind(r).bind(u).execute(p).await.unwrap();
         }
-        let gw = Uuid::now_v7();
-        sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-            .bind(gw).execute(p).await.unwrap();
+        let gw = h.gateway_instance().await;
         // (P6-CHL-2) The platform knows how big its spaces are: every one a channel of three.
         answer_space_info(p.clone());
         W {
@@ -1491,9 +1487,7 @@ async fn learned_dm_menu_still_belongs_to_its_addressee() {
 #[tokio::test]
 async fn turn_stop_and_send_now() {
     let w = W::new(&FULL).await;
-    let turn = Uuid::now_v7();
-    sqlx::query("INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text) VALUES ($1,$2,$3,'turn','running','{}','system','s','hi')")
-        .bind(turn).bind(w.conv).bind(w.agent).execute(w.pool()).await.unwrap();
+    let turn = w.h.system_turn(w.conv, w.agent, "running").await;
     let m = w.minter(w.integ);
     let stop = m
         .mint(turn, ActionKind::TurnStop { turn_id: turn })
@@ -1587,12 +1581,8 @@ async fn the_steer_button_steers_the_waiting_messages_and_says_so_and_says_when_
     let w = W::new(&FULL).await;
     // A hosted agent on the harness that steers, a running turn and two waiting follow-ups.
     let agent = w.h.hosted_agent(w.org, w.ws, "steerer").await;
-    let conv = Uuid::now_v7();
-    sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,'api',$1::text, now())")
-        .bind(conv).bind(agent).bind(w.ws).execute(w.pool()).await.unwrap();
-    let turn = Uuid::now_v7();
-    sqlx::query("INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text) VALUES ($1,$2,$3,'turn','running','{}','system','s','hi')")
-        .bind(turn).bind(conv).bind(agent).execute(w.pool()).await.unwrap();
+    let conv = w.h.conversation(agent, w.ws, "api").await;
+    let turn = w.h.system_turn(conv, agent, "running").await;
     let mut followups = Vec::new();
     for t in ["one", "two"] {
         let id = Uuid::now_v7();
@@ -1687,9 +1677,7 @@ async fn a_failed_control_is_posted_to_the_chat_thread_as_a_platform_note_once()
 async fn the_steer_button_on_an_agent_that_cannot_steer_says_so() {
     let w = W::new(&FULL).await;
     // The fixture's agent is bring-your-own: its harness is not ours and takes nothing mid-turn.
-    let turn = Uuid::now_v7();
-    sqlx::query("INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text) VALUES ($1,$2,$3,'turn','running','{}','system','s','hi')")
-        .bind(turn).bind(w.conv).bind(w.agent).execute(w.pool()).await.unwrap();
+    let turn = w.h.system_turn(w.conv, w.agent, "running").await;
     let tok = w
         .minter(w.integ)
         .mint(turn, ActionKind::FollowupSteer { turn_id: turn })
@@ -1913,17 +1901,10 @@ impl W {
     /// person who asked. Returns `(approval id, task conversation, origin conversation)`.
     async fn peer_approval(&self, origin_kind: &str, requester: Uuid) -> (Uuid, Uuid, Uuid) {
         let p = self.pool();
-        let origin = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'api',$1::text, now())",
-        )
-        .bind(origin)
-        .bind(self.agent2)
-        .bind(self.ws)
-        .execute(p)
-        .await
-        .unwrap();
+        let (origin, task) = self
+            .h
+            .open_peer_task(self.ws, self.agent2, self.agent, requester)
+            .await;
         sqlx::query(
             "INSERT INTO thread_links (id, integration_id, agent_id, conversation_id, kind, space_ref, thread_ref, sender)
              VALUES ($1,$2,$3,$4,$5,'C9','T9','\"shared\"')",
@@ -1933,48 +1914,6 @@ impl W {
         .bind(self.agent2)
         .bind(origin)
         .bind(origin_kind)
-        .execute(p)
-        .await
-        .unwrap();
-        let task = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'peer',$1::text, now())",
-        )
-        .bind(task)
-        .bind(self.agent)
-        .bind(self.ws)
-        .execute(p)
-        .await
-        .unwrap();
-        let (a, b) = if self.agent < self.agent2 {
-            (self.agent, self.agent2)
-        } else {
-            (self.agent2, self.agent)
-        };
-        let link = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO agent_links (id, agent_a_id, agent_b_id, policy_a, policy_b)
-             VALUES ($1,$2,$3,'allow','allow')",
-        )
-        .bind(link)
-        .bind(a)
-        .bind(b)
-        .execute(p)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO peer_tasks (id, link_id, from_agent_id, to_agent_id, requester_user_id,
-                origin_conversation_id, task_conversation_id, status, message_budget, expires_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,'open',20, now() + interval '1 day')",
-        )
-        .bind(Uuid::now_v7())
-        .bind(link)
-        .bind(self.agent2)
-        .bind(self.agent)
-        .bind(requester)
-        .bind(origin)
-        .bind(task)
         .execute(p)
         .await
         .unwrap();
@@ -2005,17 +1944,7 @@ impl W {
     /// first conversation, which is returned.
     async fn add_hop_above(&self, origin: Uuid, requester: Uuid) -> Uuid {
         let p = self.pool();
-        let root = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'api',$1::text, now())",
-        )
-        .bind(root)
-        .bind(self.agent)
-        .bind(self.ws)
-        .execute(p)
-        .await
-        .unwrap();
+        let root = self.h.conversation(self.agent, self.ws, "api").await;
         sqlx::query("UPDATE conversations SET kind = 'peer' WHERE id = $1")
             .bind(origin)
             .execute(p)

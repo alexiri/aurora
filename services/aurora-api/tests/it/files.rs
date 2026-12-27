@@ -755,17 +755,7 @@ async fn auth_matrix_refuses_everyone_but_a_session_with_can_use() {
     // another workspace's agent is invisible (404)
     let other_org = t.r.h.org().await;
     let other_ws = t.r.h.workspace(other_org).await;
-    let foreign = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-    )
-    .bind(foreign)
-    .bind(other_org)
-    .bind(other_ws)
-    .execute(t.r.h.pool())
-    .await
-    .unwrap();
+    let foreign = t.r.h.any_agent(other_org, other_ws).await;
     let res = t
         .http
         .get(format!("{}/v1/agents/{foreign}/files", t.api))

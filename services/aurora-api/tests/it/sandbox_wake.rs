@@ -123,17 +123,7 @@ async fn wake_failed_frozen_byo_and_foreign_are_refused() {
     // An agent of another workspace is invisible: 404.
     let other_org = r.h.org().await;
     let other_ws = r.h.workspace(other_org).await;
-    let foreign = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-    )
-    .bind(foreign)
-    .bind(other_org)
-    .bind(other_ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let foreign = r.h.any_agent(other_org, other_ws).await;
     let (s, _) = wake(&r, foreign).await;
     assert_eq!(s, 404);
 }

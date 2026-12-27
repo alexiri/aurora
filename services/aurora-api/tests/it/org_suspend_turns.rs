@@ -9,17 +9,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 async fn add_turn(h: &Harness, ws: Uuid, agent: Uuid, speaker: Uuid, status: &str) -> (Uuid, Uuid) {
-    let conv = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) \
-         VALUES ($1, $2, $3, 'api', $1::text, now())",
-    )
-    .bind(conv)
-    .bind(agent)
-    .bind(ws)
-    .execute(h.pool())
-    .await
-    .unwrap();
+    let conv = h.conversation(agent, ws, "api").await;
     let turn = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, \

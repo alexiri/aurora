@@ -102,16 +102,7 @@ impl W {
         .await
         .unwrap();
         if grant {
-            sqlx::query(
-                "INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)",
-            )
-            .bind(Uuid::now_v7())
-            .bind(self.r.ws)
-            .bind(self.agent)
-            .bind(sec)
-            .execute(self.r.h.pool())
-            .await
-            .unwrap();
+            self.r.h.grant_secret(self.r.ws, self.agent, sec).await;
         }
         sec
     }

@@ -20,9 +20,7 @@ pub async fn fixture(h: &Harness) -> Fx {
     let org = h.org().await;
     let ws = h.workspace(org).await;
     let agent = agent(h, org, ws, "bot").await;
-    let gw = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gw).execute(h.pool()).await.unwrap();
+    let gw = h.gateway_instance().await;
     Fx { org, ws, agent, gw }
 }
 

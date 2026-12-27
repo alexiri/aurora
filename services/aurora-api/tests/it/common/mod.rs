@@ -506,6 +506,87 @@ impl Harness {
         id
     }
 
+    /// A hosted agent on the fake harness whose handle and name are its own id.
+    pub async fn any_agent(&self, org: Uuid, ws: Uuid) -> Uuid {
+        let id = Uuid::now_v7();
+        sqlx::query("INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')")
+            .bind(id).bind(org).bind(ws).execute(self.pool()).await.unwrap();
+        id
+    }
+
+    /// A conversation of `agent` whose external ref is its own id, active now.
+    pub async fn conversation(&self, agent: Uuid, ws: Uuid, kind: &str) -> Uuid {
+        let id = Uuid::now_v7();
+        sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,$4,$1::text, now())")
+            .bind(id).bind(agent).bind(ws).bind(kind).execute(self.pool()).await.unwrap();
+        id
+    }
+
+    /// A turn spoken by the system, in `status`.
+    pub async fn system_turn(&self, conv: Uuid, agent: Uuid, status: &str) -> Uuid {
+        let id = Uuid::now_v7();
+        sqlx::query("INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text) VALUES ($1,$2,$3,'turn',$4,'{}','system','s','hi')")
+            .bind(id).bind(conv).bind(agent).bind(status).execute(self.pool()).await.unwrap();
+        id
+    }
+
+    /// A grant of `secret` to `agent`.
+    pub async fn grant_secret(&self, ws: Uuid, agent: Uuid, secret: Uuid) -> Uuid {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)",
+        )
+        .bind(id)
+        .bind(ws)
+        .bind(agent)
+        .bind(secret)
+        .execute(self.pool())
+        .await
+        .unwrap();
+        id
+    }
+
+    /// A gateway instance seen now.
+    pub async fn gateway_instance(&self) -> Uuid {
+        let id = Uuid::now_v7();
+        sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
+            .bind(id).execute(self.pool()).await.unwrap();
+        id
+    }
+
+    /// An allowed link between `from` and `to`, and an open peer task `requester` asked `from`
+    /// to give `to`. Returns `(origin conversation, task conversation)`.
+    pub async fn open_peer_task(
+        &self,
+        ws: Uuid,
+        from: Uuid,
+        to: Uuid,
+        requester: Uuid,
+    ) -> (Uuid, Uuid) {
+        let (a, b) = if from < to { (from, to) } else { (to, from) };
+        let link = Uuid::now_v7();
+        sqlx::query("INSERT INTO agent_links (id, agent_a_id, agent_b_id, policy_a, policy_b) VALUES ($1,$2,$3,'allow','allow')")
+            .bind(link).bind(a).bind(b).execute(self.pool()).await.unwrap();
+        let origin = self.conversation(from, ws, "api").await;
+        let task = self.conversation(to, ws, "peer").await;
+        sqlx::query(
+            "INSERT INTO peer_tasks (id, link_id, from_agent_id, to_agent_id, requester_user_id,
+                origin_conversation_id, task_conversation_id, status, message_budget, expires_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'open',20, now() + interval '1 day')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(link)
+        .bind(from)
+        .bind(to)
+        .bind(requester)
+        .bind(origin)
+        .bind(task)
+        .execute(self.pool())
+        .await
+        .unwrap();
+        (origin, task)
+    }
+
     /// How many audit rows `action` has; only those on `target` (`target_id`) when one is given.
     pub async fn audit_rows(&self, action: &str, target: Option<Uuid>) -> i64 {
         sqlx::query_scalar(

@@ -157,23 +157,12 @@ impl X {
     }
 
     async fn conversation(&self, agent: Uuid) -> Uuid {
-        let id = Uuid::now_v7();
         let ws: Uuid = sqlx::query_scalar("SELECT workspace_id FROM agents WHERE id = $1")
             .bind(agent)
             .fetch_one(self.h.pool())
             .await
             .unwrap();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'api',$1::text, now())",
-        )
-        .bind(id)
-        .bind(agent)
-        .bind(ws)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        id
+        self.h.conversation(agent, ws, "api").await
     }
 
     /// A conversation of `agent` with a running person turn by `user`: `(conv, turn)`.
@@ -936,15 +925,7 @@ impl X {
     /// transcripts as the bus listener does. Returns its id.
     async fn raise_approval(&self, org: Uuid, ws: Uuid, agent: Uuid, conv: Uuid) -> Uuid {
         let p = self.h.pool();
-        let gw = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at)
-             VALUES ($1,'h','0',now(),now())",
-        )
-        .bind(gw)
-        .execute(p)
-        .await
-        .unwrap();
+        let gw = self.h.gateway_instance().await;
         let turn: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM turns WHERE conversation_id = $1 AND role = 'turn'
                AND status IN ('queued','dispatched','running') LIMIT 1",

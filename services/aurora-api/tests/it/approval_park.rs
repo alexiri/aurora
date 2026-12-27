@@ -26,9 +26,7 @@ pub(crate) async fn world() -> World {
     h.member(f.org, approver, "member", "active").await;
     h.bind_ws(f.ws, approver, "approver").await;
     let (_, t) = h.good_session(approver).await;
-    let conv = Uuid::now_v7();
-    sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,'api',$1::text, now())")
-        .bind(conv).bind(f.agent).bind(f.ws).execute(h.pool()).await.unwrap();
+    let conv = h.conversation(f.agent, f.ws, "api").await;
     World {
         cookie: cookie(&t),
         h,

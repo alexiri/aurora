@@ -78,17 +78,7 @@ pub(crate) async fn world_with(
     let member = mk("member@x.io", "member", Some("member")).await;
     let unbound = mk("unbound@x.io", "member", None).await;
     let nonmember = mk("non@x.io", "", None).await;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness)
-         VALUES ($1,$2,$3,'a1','a1','hosted','fake')",
-    )
-    .bind(agent)
-    .bind(org)
-    .bind(ws)
-    .execute(h.pool())
-    .await
-    .unwrap();
+    let agent = h.hosted_agent(org, ws, "a1").await;
     W {
         h,
         git,

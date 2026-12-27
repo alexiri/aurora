@@ -859,17 +859,7 @@ async fn peer_task_conv(
     requester: Option<Uuid>,
     status: &str,
 ) -> (Uuid, Uuid) {
-    let conv = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-         VALUES ($1,$2,$3,'peer',$1::text, now())",
-    )
-    .bind(conv)
-    .bind(agent)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let conv = r.h.conversation(agent, r.ws, "peer").await;
     let turn = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text)

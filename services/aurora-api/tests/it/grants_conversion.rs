@@ -160,12 +160,8 @@ async fn waiting_row(
     tool: &str,
     parked: bool,
 ) -> Uuid {
-    let conv = Uuid::now_v7();
-    sqlx::query("INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) VALUES ($1,$2,$3,'api',$1::text, now())")
-        .bind(conv).bind(agent).bind(w.ws).execute(w.h.pool()).await.unwrap();
-    let gw = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gw).execute(w.h.pool()).await.unwrap();
+    let conv = w.h.conversation(agent, w.ws, "api").await;
+    let gw = w.h.gateway_instance().await;
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, gateway_instance_id, \

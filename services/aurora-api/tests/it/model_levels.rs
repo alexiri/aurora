@@ -136,20 +136,9 @@ async fn secret_in(r: &Rig, ws: Option<Uuid>, name: &str, endpoint: &str, status
     id
 }
 
-async fn grant(r: &Rig, agent: Uuid, secret: Uuid) {
-    sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)")
-        .bind(Uuid::now_v7())
-        .bind(r.ws)
-        .bind(agent)
-        .bind(secret)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
-}
-
 async fn key(r: &Rig, agent: Uuid, name: &str, endpoint: &str) -> Uuid {
     let s = secret_in(r, None, name, endpoint, "active").await;
-    grant(r, agent, s).await;
+    r.h.grant_secret(r.ws, agent, s).await;
     s
 }
 
@@ -252,7 +241,7 @@ async fn a_level_can_name_only_a_granted_usable_key() {
     let ungranted = secret_in(&r, None, "Ungranted", "team", "active").await;
     let other_ws = r.h.workspace(r.org).await;
     let foreign = secret_in(&r, Some(other_ws), "Foreign", "team", "active").await;
-    grant(&r, a, foreign).await;
+    r.h.grant_secret(r.ws, a, foreign).await;
     let revoked = key(&r, a, "Revoked", "team").await;
     sqlx::query("DELETE FROM grants WHERE secret_id = $1")
         .bind(revoked)
@@ -260,7 +249,7 @@ async fn a_level_can_name_only_a_granted_usable_key() {
         .await
         .unwrap();
     let disabled = secret_in(&r, None, "Disabled", "team", "rejected").await;
-    grant(&r, a, disabled).await;
+    r.h.grant_secret(r.ws, a, disabled).await;
     let unverified = key(&r, a, "Unverified", "teamorigin").await;
     let chat_only = key(&r, a, "Chat only", "oai").await;
 
@@ -688,13 +677,13 @@ async fn unusable_sizes_are_dropped_with_their_reason_and_never_repointed() {
             "revoked" => secret_in(&r, None, &name, "team", "active").await,
             "disabled" => {
                 let s = secret_in(&r, None, &name, "team", "rejected").await;
-                grant(&r, a, s).await;
+                r.h.grant_secret(r.ws, a, s).await;
                 s
             }
             "elsewhere" => {
                 let ws = r.h.workspace(r.org).await;
                 let s = secret_in(&r, Some(ws), &name, "team", "active").await;
-                grant(&r, a, s).await;
+                r.h.grant_secret(r.ws, a, s).await;
                 s
             }
             "unverified" => key(&r, a, &name, "teamorigin").await,
@@ -929,7 +918,7 @@ async fn an_llm_key_granted_removed_or_changing_status_renders_the_home_again() 
     .execute(r.h.pool())
     .await
     .unwrap();
-    grant(&r, a, other).await;
+    r.h.grant_secret(r.ws, a, other).await;
     sqlx::query("DELETE FROM grants WHERE secret_id = $1")
         .bind(other)
         .execute(r.h.pool())
@@ -1515,7 +1504,7 @@ async fn two_team_turn(r: &Rig) -> (Uuid, Uuid, Live, String) {
     let a = agent(r, "lines", "claude-code").await;
     let org_key = key(r, a, "Team A", "team").await;
     let ws_key = secret_in(r, Some(r.ws), "Team B", "team", "active").await;
-    grant(r, a, ws_key).await;
+    r.h.grant_secret(r.ws, a, ws_key).await;
     store(
         r,
         a,
@@ -1693,7 +1682,7 @@ async fn real_key(r: &Rig, ck: &str, a: Uuid, name: &str, value: &str) -> Uuid {
     .await;
     assert_eq!(s, 201, "{v}");
     let id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-    grant(r, a, id).await;
+    r.h.grant_secret(r.ws, a, id).await;
     id
 }
 

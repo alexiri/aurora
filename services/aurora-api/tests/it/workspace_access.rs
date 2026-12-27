@@ -30,17 +30,7 @@ async fn world() -> World {
     let h = Harness::new().await;
     let org = h.org().await;
     let ws = h.workspace(org).await;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, effort, brief) \
-         VALUES ($1,$2,$3,'bot','Bot','byo','medium','')",
-    )
-    .bind(agent)
-    .bind(org)
-    .bind(ws)
-    .execute(h.pool())
-    .await
-    .unwrap();
+    let agent = h.byo_agent(org, ws, "bot", "Bot").await;
     let mut cookies = Vec::new();
     for (email, org_status, bind) in [
         ("member@x.io", Some("active"), Some("member")),

@@ -1353,17 +1353,7 @@ async fn furnished(w: &W) -> (Uuid, Uuid, Uuid, String) {
     binding(w, a2, integ, "SP1").await;
     dm_default(w, a2, integ, "U1").await;
     link(w, integ, w.users.plain, "U1").await;
-    let conv = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-         VALUES ($1,$2,$3,'api',$1::text, now())",
-    )
-    .bind(conv)
-    .bind(a2)
-    .bind(w.ws)
-    .execute(w.h.pool())
-    .await
-    .unwrap();
+    let conv = w.h.conversation(a2, w.ws, "api").await;
     sqlx::query(
         "INSERT INTO thread_links (id, integration_id, agent_id, conversation_id, kind, space_ref,
              thread_ref, sender) VALUES ($1,$2,$3,$4,'group','SP1','m1','\"shared\"')",

@@ -107,17 +107,6 @@ async fn post_key(r: &Rig, ck: &str, uri: &str, name: &str, value: &str) -> Uuid
     v["id"].as_str().unwrap().parse().unwrap()
 }
 
-async fn grant(r: &Rig, agent: Uuid, secret: Uuid) {
-    sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)")
-        .bind(Uuid::now_v7())
-        .bind(r.ws)
-        .bind(agent)
-        .bind(secret)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
-}
-
 async fn readiness(r: &Rig, ck: &str, agent: Uuid) -> Value {
     let (s, _, v) =
         r.h.send(
@@ -167,8 +156,8 @@ async fn the_gateways_key_decides_the_model_and_the_start_config_carries_it() {
     )
     .await;
     let a = claude_agent(&r, "twokeys").await;
-    grant(&r, a, org_key).await;
-    grant(&r, a, ws_key).await;
+    r.h.grant_secret(r.ws, a, org_key).await;
+    r.h.grant_secret(r.ws, a, ws_key).await;
 
     let v = readiness(&r, &ws_owner, a).await;
     assert_eq!(
@@ -200,7 +189,7 @@ async fn an_endpoint_default_the_key_does_not_serve_is_skipped_with_a_warning() 
     )
     .await;
     let a = claude_agent(&r, "notserved").await;
-    grant(&r, a, key).await;
+    r.h.grant_secret(r.ws, a, key).await;
     let v = readiness(&r, &ck, a).await;
     assert_eq!(v["default"]["model_id"], "m-a", "{v}");
     assert_eq!(v["default"]["source"], "key_listing", "{v}");
@@ -234,7 +223,7 @@ async fn a_team_key_gets_its_modes_from_the_model_groups() {
     )
     .await;
     let a = claude_agent(&r, "teamkey").await;
-    grant(&r, a, key).await;
+    r.h.grant_secret(r.ws, a, key).await;
     let v = readiness(&r, &ck, a).await;
     assert_eq!(v["default"]["model_id"], "m-c", "{v}");
     assert_eq!(v["default"]["source"], "key_listing", "{v}");
@@ -256,7 +245,7 @@ async fn a_queued_turn_on_a_base_url_only_endpoint_is_dispatched() {
     )
     .await;
     let a = claude_agent(&r, "firstmessage").await;
-    grant(&r, a, key).await;
+    r.h.grant_secret(r.ws, a, key).await;
     let conv = r.direct(a).await;
     let v = r.say(conv, "hello").await;
     let turn = v["turn"]["id"].as_str().unwrap().to_owned();
@@ -284,7 +273,7 @@ async fn an_unreadable_listing_fails_the_turn_with_a_message_that_says_so() {
     )
     .await;
     let a = claude_agent(&r, "unreadable").await;
-    grant(&r, a, key).await;
+    r.h.grant_secret(r.ws, a, key).await;
     // The endpoint stops answering after the key was admitted.
     lite.reset().await;
     let conv = r.direct(a).await;
@@ -502,7 +491,7 @@ async fn the_attention_poll_never_reads_a_key_listing_from_the_provider() {
     .execute(r.h.pool())
     .await
     .unwrap();
-    grant(&r, a, sec).await;
+    r.h.grant_secret(r.ws, a, sec).await;
 
     for uri in [
         format!("/v1/workspaces/{}/attention", r.ws),

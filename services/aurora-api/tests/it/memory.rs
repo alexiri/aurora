@@ -1420,17 +1420,7 @@ async fn last_use_is_written_by_the_agent_only_and_at_most_hourly() {
 
     // Another conversation writes once; back in the first one, still within its hour, nothing.
     r.booted("used-elsewhere").await;
-    let conv2 = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-         VALUES ($1,$2,$3,'api',$1::text, now())",
-    )
-    .bind(conv2)
-    .bind(a)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let conv2 = r.h.conversation(a, r.ws, "api").await;
     let id: Uuid = sqlx::query_scalar("SELECT id FROM memories WHERE agent_id = $1")
         .bind(a)
         .fetch_one(r.h.pool())

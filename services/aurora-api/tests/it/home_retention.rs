@@ -1856,12 +1856,7 @@ async fn a_requested_order_does_not_hold_a_start_when_no_connected_runner_can_ca
 async fn parked_approvals_end_with_a_notice_when_the_files_are_removed() {
     let w = world().await;
     let lv = w.asleep("parked").await;
-    let gw = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gw)
-        .execute(w.r.h.pool())
-        .await
-        .unwrap();
+    let gw = w.r.h.gateway_instance().await;
     let approval = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id,

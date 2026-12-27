@@ -27,17 +27,7 @@ async fn second_org(w: &W) -> B {
     let member_u = w.h.user("b-member@x.io", false).await;
     w.h.member(org, member_u, "member", "active").await;
     w.h.bind_ws(ws, member_u, "member").await;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness)
-         VALUES ($1,$2,$3,'b1','b1','hosted','fake')",
-    )
-    .bind(agent)
-    .bind(org)
-    .bind(ws)
-    .execute(w.h.pool())
-    .await
-    .unwrap();
+    let agent = w.h.hosted_agent(org, ws, "b1").await;
     B {
         org,
         ws,

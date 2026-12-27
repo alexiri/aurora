@@ -62,27 +62,8 @@ async fn world() -> W {
     .execute(h.pool())
     .await
     .unwrap();
-    let (conv, turn) = (Uuid::now_v7(), Uuid::now_v7());
-    sqlx::query(
-        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-         VALUES ($1,$2,$3,'api',$1::text, now())",
-    )
-    .bind(conv)
-    .bind(agent)
-    .bind(ws)
-    .execute(h.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text)
-         VALUES ($1,$2,$3,'turn','running','{}','system','s','hi')",
-    )
-    .bind(turn)
-    .bind(conv)
-    .bind(agent)
-    .execute(h.pool())
-    .await
-    .unwrap();
+    let conv = h.conversation(agent, ws, "api").await;
+    let turn = h.system_turn(conv, agent, "running").await;
     // A workspace owner (`can_own`): the instance admin above is not a member of the workspace.
     let owner = h.user("wsowner@x.io", false).await;
     h.member(org, owner, "member", "active").await;

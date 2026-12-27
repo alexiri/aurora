@@ -87,18 +87,8 @@ impl W {
         speaker: Option<Uuid>,
         door: Value,
     ) -> ToolCallContext {
-        let (conv, turn) = (Uuid::now_v7(), Uuid::now_v7());
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,$4,$1::text, now())",
-        )
-        .bind(conv)
-        .bind(agent)
-        .bind(self.ws)
-        .bind(kind)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
+        let conv = self.h.conversation(agent, self.ws, kind).await;
+        let turn = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_user_id, speaker_label, text)
              VALUES ($1,$2,$3,'turn','running',$4,$5,$6,'s','hi')",

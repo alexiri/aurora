@@ -446,17 +446,7 @@ async fn their_speaker_turns_in_this_workspace_end_and_others_do_not() {
     let w = world().await;
     let mut turns = Vec::new();
     for (ws, agent) in [(w.ws, w.agent), (w.other, w.other_agent)] {
-        let conv = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at) \
-             VALUES ($1, $2, $3, 'api', $1::text, now())",
-        )
-        .bind(conv)
-        .bind(agent)
-        .bind(ws)
-        .execute(w.h.pool())
-        .await
-        .unwrap();
+        let conv = w.h.conversation(agent, ws, "api").await;
         let turn = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, \

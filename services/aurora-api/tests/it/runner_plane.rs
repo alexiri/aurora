@@ -142,29 +142,8 @@ impl Rig {
     }
 
     pub(crate) async fn turn(&self, agent: Uuid) -> Uuid {
-        let conv = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,'api',$1::text, now())",
-        )
-        .bind(conv)
-        .bind(agent)
-        .bind(self.ws)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        let t = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text)
-             VALUES ($1,$2,$3,'turn','queued','{}','system','s','hi')",
-        )
-        .bind(t)
-        .bind(conv)
-        .bind(agent)
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        t
+        let conv = self.h.conversation(agent, self.ws, "api").await;
+        self.h.system_turn(conv, agent, "queued").await
     }
 
     async fn report(&self, replica: Uuid, rid: Uuid, sb: &str, boot: &str, state: &str) -> Value {
@@ -1669,12 +1648,7 @@ async fn a_parked_approval_does_not_keep_the_sandbox_awake_and_the_resume_turn_b
         .unwrap();
     r.finish_turns(agent).await;
     // The agent was refused `approval_parked` and ended its turn: a pending parked approval.
-    let gw = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gw)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
+    let gw = r.h.gateway_instance().await;
     let approval = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, \

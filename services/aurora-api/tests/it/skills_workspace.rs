@@ -575,17 +575,7 @@ async fn projection_reaches_workspace_agents_only_read_only_and_pruned() {
     let b1 = r.booted("p1").await;
     let b2 = r.booted("p2").await;
     let ws2 = r.h.workspace(r.org).await;
-    let other = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness)
-         VALUES ($1,$2,$3,'other','other','hosted','fake')",
-    )
-    .bind(other)
-    .bind(r.org)
-    .bind(ws2)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let other = r.h.hosted_agent(r.org, ws2, "other").await;
     let before = (
         desired(&r, b1.agent).await,
         desired(&r, b2.agent).await,

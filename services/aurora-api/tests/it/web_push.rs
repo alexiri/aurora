@@ -1186,41 +1186,7 @@ async fn an_unreadable_operator_key_refuses_start_naming_the_variable() {
 pub(crate) async fn peer_approval(w: &W, requester: Uuid) -> Uuid {
     let p = w.h.pool();
     let from = crate::approvals::agent(&w.h, w.f.org, w.f.ws, "delegator").await;
-    let (a, b) = if from < w.f.agent {
-        (from, w.f.agent)
-    } else {
-        (w.f.agent, from)
-    };
-    let link = Uuid::now_v7();
-    sqlx::query("INSERT INTO agent_links (id, agent_a_id, agent_b_id, policy_a, policy_b) VALUES ($1,$2,$3,'allow','allow')")
-        .bind(link).bind(a).bind(b).execute(p).await.unwrap();
-    let origin = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-         VALUES ($1,$2,$3,'api',$1::text, now())",
-    )
-    .bind(origin).bind(from).bind(w.f.ws).execute(p).await.unwrap();
-    let task = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-         VALUES ($1,$2,$3,'peer',$1::text, now())",
-    )
-    .bind(task).bind(w.f.agent).bind(w.f.ws).execute(p).await.unwrap();
-    sqlx::query(
-        "INSERT INTO peer_tasks (id, link_id, from_agent_id, to_agent_id, requester_user_id,
-            origin_conversation_id, task_conversation_id, status, message_budget, expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'open',20, now() + interval '1 day')",
-    )
-    .bind(Uuid::now_v7())
-    .bind(link)
-    .bind(from)
-    .bind(w.f.agent)
-    .bind(requester)
-    .bind(origin)
-    .bind(task)
-    .execute(p)
-    .await
-    .unwrap();
+    let (_, task) = w.h.open_peer_task(w.f.ws, from, w.f.agent, requester).await;
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO approvals (id, org_id, workspace_id, agent_id, gateway_instance_id, conversation_id,

@@ -55,15 +55,7 @@ async fn delegate(rig: &Rig, (agent, conv, turn): (Uuid, Uuid, Uuid), to: &str) 
 /// A pending gateway approval of `agent`, raised in `conversation`.
 async fn pending_approval(rig: &Rig, agent: Uuid, conversation: Uuid, batch: Option<&str>) -> Uuid {
     let pool = rig.h.pool();
-    let gateway = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at)
-         VALUES ($1,'h','0',now(),now())",
-    )
-    .bind(gateway)
-    .execute(pool)
-    .await
-    .unwrap();
+    let gateway = rig.h.gateway_instance().await;
     let approval = Uuid::now_v7();
     let ws = rig.agent_ws(agent).await;
     let turn = rig.running_turn(conversation).await;

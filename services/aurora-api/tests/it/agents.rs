@@ -415,27 +415,8 @@ async fn an_organizations_agents_for_its_owners_and_admins() {
     // (D-425) One with a running turn (working, last used now), one idle (ready).
     let a3 = h.byo_agent(org, ws2, "charlie", "Charlie").await;
     let a4 = h.byo_agent(org, ws2, "delta", "Delta").await;
-    let conv = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-         VALUES ($1,$2,$3,'api',$1::text, now())",
-    )
-    .bind(conv)
-    .bind(a3)
-    .bind(ws2)
-    .execute(h.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind, speaker_label, text)
-         VALUES ($1,$2,$3,'turn','running','{}','system','s','hi')",
-    )
-    .bind(Uuid::now_v7())
-    .bind(conv)
-    .bind(a3)
-    .execute(h.pool())
-    .await
-    .unwrap();
+    let conv = h.conversation(a3, ws2, "api").await;
+    h.system_turn(conv, a3, "running").await;
     let other = h.org().await;
     let ows = h.workspace(other).await;
     h.hosted_agent(other, ows, "elsewhere").await;

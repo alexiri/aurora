@@ -1406,10 +1406,7 @@ async fn providers_listing_with_effective_governance() {
 #[tokio::test]
 async fn proposal_accept_creates_grant_and_derived_rule_reject_and_delete_cleanup() {
     let w = world().await;
-    let agent = Uuid::now_v7();
-    sqlx::query("INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, effort, brief) VALUES ($1,$2,$3,'bot','Bot','byo','medium','')")
-        .bind(agent).bind(w.org).bind(w.ws)
-        .execute(w.h.pool()).await.unwrap();
+    let agent = w.h.byo_agent(w.org, w.ws, "bot", "Bot").await;
     let mk = |name: &str| {
         let id = Uuid::now_v7();
         (id, name.to_owned())

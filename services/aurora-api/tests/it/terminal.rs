@@ -240,17 +240,7 @@ async fn foreign_workspace_agent_is_invisible_404() {
     // The other org/workspace/agent (outside the rig's authority).
     let other_org = r.h.org().await;
     let other_ws = r.h.workspace(other_org).await;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-    )
-    .bind(agent)
-    .bind(other_org)
-    .bind(other_ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let agent = r.h.any_agent(other_org, other_ws).await;
     let s = served::status(
         &url,
         &r.cookie,

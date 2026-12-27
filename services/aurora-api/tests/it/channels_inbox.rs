@@ -554,14 +554,7 @@ async fn a_dispatched_platform_turn_is_told_that_all_it_writes_is_posted() {
     let secret = Uuid::now_v7();
     sqlx::query("INSERT INTO secrets (id, org_id, name, kind, llm_provider, llm_auth_mode, llm_endpoint_id, host_pattern, injection, value_source, value_ref) VALUES ($1,$2,'k','llm','anthropic','api_key','anthropic','api.anthropic.com','{}','managed','x')")
         .bind(secret).bind(w.org).execute(w.h.pool()).await.unwrap();
-    sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)")
-        .bind(Uuid::now_v7())
-        .bind(w.ws)
-        .bind(a)
-        .bind(secret)
-        .execute(w.h.pool())
-        .await
-        .unwrap();
+    w.h.grant_secret(w.ws, a, secret).await;
     w.presence(w.integ, a, "shared", None).await;
     w.bind_space(w.integ, "C1", a, "mentions", false).await;
     w.link(w.integ, "U1", w.member).await;

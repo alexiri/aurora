@@ -1552,9 +1552,7 @@ async fn workspace_and_integration_delete_enqueue_deprovision() {
     let ws2 = w.h.workspace(w.org).await;
     // (FIX-234, D-477) The org owner reaches ws2's agents through an own-right owner binding.
     w.h.bind_ws(ws2, w.users.owner, "owner").await;
-    let a2 = Uuid::now_v7();
-    sqlx::query("INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) VALUES ($1,$2,$3,'b1','b1','hosted','fake')")
-        .bind(a2).bind(w.org).bind(ws2).execute(w.h.pool()).await.unwrap();
+    let a2 = w.h.hosted_agent(w.org, ws2, "b1").await;
     w.dedicated(a2, integ, "BOT-2").await;
     let (s, _) = w
         .call(

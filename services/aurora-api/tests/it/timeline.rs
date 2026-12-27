@@ -42,9 +42,7 @@ async fn fx() -> Fx {
         .execute(h.pool())
         .await
         .unwrap();
-    let gw = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gw).execute(h.pool()).await.unwrap();
+    let gw = h.gateway_instance().await;
     let mut people = Vec::new();
     for (email, role) in [
         ("bob@x.io", "member"),

@@ -110,17 +110,7 @@ impl Prv {
     /// the real authorize → redeem flow (a sealed grant produced in-process).
     async fn share_with_session(&self, port: i32) -> (Value, String, Uuid) {
         let r = &self.r;
-        let agent = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-             VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-        )
-        .bind(agent)
-        .bind(r.org)
-        .bind(r.ws)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
+        let agent = r.h.any_agent(r.org, r.ws).await;
         let (s, v) = r
             .call(
                 Method::POST,
@@ -218,17 +208,7 @@ impl Prv {
 async fn authorize_flow_redirects_and_redeem_mints_the_session() {
     let p = prv_rig().await;
     let r = &p.r;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-    )
-    .bind(agent)
-    .bind(r.org)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let agent = r.h.any_agent(r.org, r.ws).await;
     let (_, v) = r
         .call(
             Method::POST,
@@ -318,17 +298,7 @@ async fn authorize_flow_redirects_and_redeem_mints_the_session() {
 async fn authorize_hostile_inputs_never_shape_the_redirect() {
     let p = prv_rig().await;
     let r = &p.r;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-    )
-    .bind(agent)
-    .bind(r.org)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let agent = r.h.any_agent(r.org, r.ws).await;
     let (_, v) = r
         .call(
             Method::POST,
@@ -475,17 +445,7 @@ async fn resolve_matrix_is_uniform_for_every_denial_cause() {
 async fn grant_replay_wrong_label_nonce_and_tamper() {
     let p = prv_rig().await;
     let r = &p.r;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-    )
-    .bind(agent)
-    .bind(r.org)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let agent = r.h.any_agent(r.org, r.ws).await;
     let (_, v) = r
         .call(
             Method::POST,
@@ -606,17 +566,7 @@ async fn grant_replay_wrong_label_nonce_and_tamper() {
 async fn expired_grant_is_refused() {
     let p = prv_rig().await;
     let r = &p.r;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-    )
-    .bind(agent)
-    .bind(r.org)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let agent = r.h.any_agent(r.org, r.ws).await;
     let (_, v) = r
         .call(
             Method::POST,
@@ -658,17 +608,7 @@ async fn expired_grant_is_refused() {
 async fn dead_dashboard_session_cannot_redeem() {
     let p = prv_rig().await;
     let r = &p.r;
-    let agent = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-         VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-    )
-    .bind(agent)
-    .bind(r.org)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let agent = r.h.any_agent(r.org, r.ws).await;
     let (_, v) = r
         .call(
             Method::POST,
@@ -1174,17 +1114,7 @@ impl Prv {
     /// [`Self::share_with_session`] with a start command (`None` = none).
     async fn share_with_session_cmd(&self, port: i32, cmd: Option<&str>) -> (Value, String, Uuid) {
         let r = &self.r;
-        let agent = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) \
-             VALUES ($1,$2,$3,$1::text,$1::text,'hosted','fake')",
-        )
-        .bind(agent)
-        .bind(r.org)
-        .bind(r.ws)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
+        let agent = r.h.any_agent(r.org, r.ws).await;
         let mut body = json!({"port": port});
         if let Some(c) = cmd {
             body["start_command"] = json!(c);

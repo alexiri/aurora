@@ -244,9 +244,7 @@ impl T {
         .fetch_one(pool)
         .await
         .unwrap();
-        let gw = Uuid::now_v7();
-        sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-            .bind(gw).execute(pool).await.unwrap();
+        let gw = self.w.h.gateway_instance().await;
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, gateway_instance_id,
@@ -1632,51 +1630,8 @@ async fn peer_approval_of_b(t: &T) -> Uuid {
     link(&t.w, t.id, t.b.owner_id, "UBO").await;
     let b2 = t.w.h.hosted_agent(t.b.org, t.b.ws, "b2").await;
     let pool = t.w.h.pool();
-    let task = Uuid::now_v7();
-    let origin = Uuid::now_v7();
-    for (id, agent, kind) in [(origin, b2, "api"), (task, t.b1, "peer")] {
-        sqlx::query(
-            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-             VALUES ($1,$2,$3,$4,$1::text, now())",
-        )
-        .bind(id)
-        .bind(agent)
-        .bind(t.b.ws)
-        .bind(kind)
-        .execute(pool)
-        .await
-        .unwrap();
-    }
-    let (a, b) = if t.b1 < b2 { (t.b1, b2) } else { (b2, t.b1) };
-    let peer_link = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO agent_links (id, agent_a_id, agent_b_id, policy_a, policy_b)
-         VALUES ($1,$2,$3,'allow','allow')",
-    )
-    .bind(peer_link)
-    .bind(a)
-    .bind(b)
-    .execute(pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO peer_tasks (id, link_id, from_agent_id, to_agent_id, requester_user_id,
-            origin_conversation_id, task_conversation_id, status, message_budget, expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'open',20, now() + interval '1 day')",
-    )
-    .bind(Uuid::now_v7())
-    .bind(peer_link)
-    .bind(b2)
-    .bind(t.b1)
-    .bind(t.b.owner_id)
-    .bind(origin)
-    .bind(task)
-    .execute(pool)
-    .await
-    .unwrap();
-    let gw = Uuid::now_v7();
-    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
-        .bind(gw).execute(pool).await.unwrap();
+    let (_, task) = t.w.h.open_peer_task(t.b.ws, b2, t.b1, t.b.owner_id).await;
+    let gw = t.w.h.gateway_instance().await;
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, gateway_instance_id,

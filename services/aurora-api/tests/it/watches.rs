@@ -210,17 +210,7 @@ async fn arming_is_refused_outside_a_live_turn_of_this_boot() {
     assert_eq!((s, code(&v).as_str()), (409, "fenced"), "{v}");
 
     // The conversation is the turn's: another conversation of the same agent is refused.
-    let other = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
-         VALUES ($1,$2,$3,'api',$1::text, now())",
-    )
-    .bind(other)
-    .bind(lv.agent)
-    .bind(r.ws)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    let other = r.h.conversation(lv.agent, r.ws, "api").await;
     let mut b = good();
     b["conversation_id"] = json!(other);
     let (s, v) = arm(&r, b).await;
