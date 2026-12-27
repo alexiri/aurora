@@ -612,7 +612,7 @@ pub struct AgentTemplatesSection {
     pub enabled: bool,
     /// The schedule a newly added template source starts with (an admin can change it per
     /// source): `6h|12h|1d|1w|2w|1mo|never` (`never` = manual checks only). Validated in
-    /// `validate_for`.
+    /// `api_config`.
     pub update_interval: String,
 }
 impl Default for AgentTemplatesSection {
@@ -1260,7 +1260,7 @@ impl Default for PluginsSection {
 pub struct AddonSourcesSection {
     /// The schedule a newly registered addon source starts with (an admin can change it per
     /// source): `6h|12h|1d|1w|2w|1mo|never` (`never` = manual checks only). Validated in
-    /// `validate_for`.
+    /// `api_config`.
     pub update_interval: String,
 }
 impl Default for AddonSourcesSection {
