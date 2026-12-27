@@ -190,13 +190,7 @@ impl Egress {
         if !self.policy.insecure_local && addrs.iter().any(|a| !is_public(a.ip())) {
             return Err(FetchFail::Denied("destination not allowed".into()));
         }
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .timeout(timeout)
-            .resolve_to_addrs(&host, &addrs)
-            .build()
-            .map_err(|e| FetchFail::Network(e.to_string()))?;
+        let (client, url) = pinned(url, &host, &addrs, timeout)?;
         let mut rb = client.request(method, url);
         for (k, v) in headers {
             let lk = k.to_ascii_lowercase();
@@ -238,6 +232,27 @@ impl Egress {
             body,
         })
     }
+}
+
+/// The client that connects only to `addrs`, the checked addresses of `host`, and the URL to
+/// ask it for. The URL carries `host` as checked: written another way (`name.`) it would not
+/// match the pin and would be resolved again.
+fn pinned(
+    mut url: reqwest::Url,
+    host: &str,
+    addrs: &[SocketAddr],
+    timeout: Duration,
+) -> Result<(reqwest::Client, reqwest::Url), FetchFail> {
+    url.set_host(Some(host))
+        .map_err(|_| FetchFail::Denied("invalid url".into()))?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .timeout(timeout)
+        .resolve_to_addrs(host, addrs)
+        .build()
+        .map_err(|e| FetchFail::Network(e.to_string()))?;
+    Ok((client, url))
 }
 
 fn map_err(e: reqwest::Error) -> FetchFail {
@@ -306,6 +321,22 @@ mod tests {
             cassette.unused(),
             vec!["GET https://auth.example.test/never"]
         );
+    }
+
+    /// `pinned.invalid` resolves nowhere, so an answer can only have come over the pin.
+    #[tokio::test]
+    async fn a_host_with_a_trailing_dot_is_reached_over_the_pin() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/x"))
+            .respond_with(wiremock::ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let addr = *server.address();
+        let url =
+            reqwest::Url::parse(&format!("http://pinned.invalid.:{}/x", addr.port())).unwrap();
+        let (client, url) = pinned(url, "pinned.invalid", &[addr], Duration::from_secs(5)).unwrap();
+        assert_eq!(url.host_str(), Some("pinned.invalid"));
+        assert_eq!(client.get(url).send().await.unwrap().status(), 200);
     }
 
     #[test]

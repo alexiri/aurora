@@ -141,7 +141,8 @@ pub fn server_label(server: &str) -> String {
 }
 
 /// Holds `builder` to `policy` for `url`: unless private networks are allowed, a host written
-/// as a non-public address is refused and names resolve to public addresses only.
+/// as a non-public address is refused, names resolve to public addresses only, and no proxy is
+/// used (a proxy would resolve the name itself).
 pub fn guard(
     builder: reqwest::ClientBuilder,
     url: &reqwest::Url,
@@ -151,7 +152,7 @@ pub fn guard(
         return Ok(builder);
     }
     check_host(url)?;
-    Ok(builder.dns_resolver(Arc::new(PublicOnly)))
+    Ok(builder.no_proxy().dns_resolver(Arc::new(PublicOnly)))
 }
 
 /// The HTTP client of one tenant-supplied server and its normalized address: no redirects, the
@@ -322,6 +323,26 @@ mod tests {
         for p in ["93.184.216.34", "64:ff9b::5db8:d822"] {
             assert!(is_public(p.parse().unwrap()), "{p}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_guarded_client_uses_no_proxy() {
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+        let builder = reqwest::Client::builder()
+            .timeout(Duration::from_secs(1))
+            .proxy(reqwest::Proxy::all(proxy_url).unwrap());
+        let url = reqwest::Url::parse("http://chat.example.invalid/").unwrap();
+        let client = guard(builder, &url, &NetPolicy::default())
+            .unwrap()
+            .build()
+            .unwrap();
+        assert!(client.get(url).send().await.is_err());
+        assert_eq!(
+            proxy.accept().map(|_| ()).map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::WouldBlock)
+        );
     }
 
     #[tokio::test]

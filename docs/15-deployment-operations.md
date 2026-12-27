@@ -719,6 +719,18 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
   address needs `gateway.allowed_private`, unless it is on the host of an
   instance-wide self-hosted registration (port 443) that the account is bound
   to. The chart's notes repeat this on `helm upgrade`.
+- (FIX-447, FIX-449) **The chat and tracker connectors check addresses more
+  strictly.** Unless private networks are allowed for a connector, Mattermost,
+  GitLab and Jira no longer follow `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`
+  (the proxy resolved the server's name itself), and a server on a range the
+  check now also covers is refused: `198.18.0.0/15`, `240.0.0.0/4`,
+  `192.0.0.0/24`, the documentation ranges, the IPv6 forms that embed a private
+  IPv4 address, and the other special IPv6 ranges of `06` §Destination guard.
+  **If a connector reaches its server only through one of those variables, or the
+  server is on one of those ranges, set `AURORA_MM_ALLOW_PRIVATE_NETWORKS=true`,
+  `AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS=true` or
+  `AURORA_JIRA_ALLOW_PRIVATE_NETWORKS=true` for it before upgrading.** The
+  chart's notes repeat this on `helm upgrade`.
 - (FIX-234, C-1163) **Run the access report before upgrading to a release with
   C-1160.** `aurora-api access-report` (JSON, or `--text`) lists, per
   organization, the workspaces with no active own-right owner, the schedules
