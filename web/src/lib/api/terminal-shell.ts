@@ -7,10 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./client";
 import { retryUnlessClientError } from "./errors";
-import type { components } from "./schema";
 import { unwrap } from "./unwrap";
-
-export type TerminalShellPreference = components["schemas"]["TerminalShellPreference"];
 
 export const terminalShellKey = (agentId: string) => ["agents", agentId, "terminal-shell"] as const;
 

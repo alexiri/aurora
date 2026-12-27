@@ -10,8 +10,6 @@ import { unwrap } from "./unwrap";
 type S = components["schemas"];
 /** (phase 3, RFE-013, C-313) One live BYO agent token in the stale / expiring lists. */
 export type AgentTokenEntry = S["AgentTokenEntry"];
-/** (C-314) `Agent.byo.token`. */
-export type TokenView = S["TokenView"];
 
 export type TokenState = "expired" | "expiring" | "stale";
 

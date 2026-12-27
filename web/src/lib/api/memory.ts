@@ -16,9 +16,8 @@ export const MEMORY_TITLE_MAX = 120;
 export const MEMORY_DESCRIPTION_MAX = 240;
 export type PutMemoryRequest = components["schemas"]["PutMemoryRequest"];
 
-/** Limits from docs/02 (`MEMORY_CONTENT_MAX`, `MEMORY_MAX_PER_AGENT`); the API stays authoritative. */
+/** Limits from docs/02 (`MEMORY_CONTENT_MAX`, `MEMORY_KEY_MAX`); the API stays authoritative. */
 export const MEMORY_CONTENT_MAX = 100_000;
-export const MEMORY_MAX_PER_AGENT = 100;
 export const MEMORY_KEY_MAX = 64;
 export const MEMORY_KEY_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 

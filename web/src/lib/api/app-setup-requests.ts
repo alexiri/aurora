@@ -30,21 +30,6 @@ export function useOrgSetupRequests(orgId: string | undefined, enabled = true) {
   });
 }
 
-/**
- * (P5-REFINE-8, C-1081) An organization's requests closed in the last 30 days (`status=history`), newest first, every
- * level. Owners and admins only.
- */
-export function useOrgSetupHistory(orgId: string | undefined, enabled = true) {
-  return useQuery({
-    queryKey: [...setupRequestKeys.org(orgId ?? ""), "history"] as const,
-    enabled: enabled && !!orgId,
-    retry: false,
-    queryFn: async () =>
-      (await unwrap(api.GET("/v1/orgs/{org}/app-setup-requests", { params: { path: { org: orgId! }, query: { status: "history" } } })))
-        .items,
-  });
-}
-
 /** An app ask: the app id alone, or (C-1081) with the person's optional reason (at most 300 characters). */
 export type AskSetupArgs = string | { app: string; reason?: string };
 
@@ -161,20 +146,6 @@ export function useDeclineSetup(orgId: string) {
     ["apps"],
     attentionKeys.all,
   );
-}
-
-export const adminRequestKeys = {
-  list: (status: MyRequestsStatus) => ["admin", "requests", status] as const,
-};
-
-/** (P5-REFINE-8, C-1081) The requests only an instance admin can resolve (`open`) or that closed in 30 days (`history`). */
-export function useAdminRequests(status: MyRequestsStatus = "open", enabled = true) {
-  return useQuery({
-    queryKey: adminRequestKeys.list(status),
-    enabled,
-    retry: false,
-    queryFn: async () => (await unwrap(api.GET("/v1/admin/requests", { params: { query: { status } } }))).items,
-  });
 }
 
 /** (C-1081) An instance admin declines a request of the Administration level, with an optional message. */

@@ -9,7 +9,6 @@ import { unwrap } from "./unwrap";
 type S = components["schemas"];
 export type AgentLink = S["AgentLink"];
 export type LinkPolicy = S["LinkPolicy"];
-export type PeerTask = components["schemas"]["Page_PeerTask"]["items"][number];
 /** Who may hand tasks to whom, read from the asked agent's side (C-1085). */
 export type LinkDirection = S["LinkDirection"];
 /** The direction a person picks, read from the agent whose settings are open (C-1085). */

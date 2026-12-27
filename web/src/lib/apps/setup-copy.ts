@@ -135,8 +135,3 @@ export function setupActions(view: SetupView, setup: Pick<AppSetup, "can" | "ava
     setAvailability: view === "organization" && can.set_availability,
   };
 }
-
-/** The sentence of the "Available in <org>" row and the header chip. */
-export function availabilityWords(available: boolean, orgName?: string): string {
-  return available ? `Available${orgName ? ` in ${orgName}` : ""}` : `Not available${orgName ? ` in ${orgName}` : ""}`;
-}

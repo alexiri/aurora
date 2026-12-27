@@ -23,15 +23,6 @@ const s = (v: unknown): string => (typeof v === "string" ? v : "");
 /** The element id of an approval's inline card: the status rail's "Show in conversation" scrolls to and focuses it. */
 export const approvalAnchorId = (approvalId: string) => `approval-${approvalId}`;
 
-/** `m:ss` until `deadline`, or `null` when there is none. Never negative. */
-export function countdown(deadline: string | undefined, now: number): string | null {
-  if (!deadline) return null;
-  const t = Date.parse(deadline);
-  if (Number.isNaN(t)) return null;
-  const left = Math.max(0, Math.floor((t - now) / 1000));
-  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
-}
-
 function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

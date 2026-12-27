@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdateReviewDialog } from "@/components/skills/library";
 import { SkillsList } from "@/components/skills/skills-list";
 import { SkillsTab } from "@/components/skills/skills-tab";
-import { diffLines } from "@/lib/api/skill-libraries";
 import type { Skill } from "@/lib/api/skills";
 import { wrap } from "./support/render";
 import { json } from "./support/api";
@@ -375,23 +374,5 @@ describe("Add from library", () => {
     const button = await screen.findByRole("button", { name: "Add to Daneel" });
     await waitFor(() => expect(button).toHaveAccessibleDescription("It would exceed Daneel’s 2 KB of library skills."));
     expect((button as HTMLButtonElement).disabled).toBe(true);
-  });
-});
-
-// ---- the line diff ----------------------------------------------------------------------------
-
-describe("diffLines", () => {
-  it("keeps every line and marks additions and removals", () => {
-    expect(diffLines("a\nb\nc", "a\nB\nc\nd")).toEqual([
-      { kind: "same", text: "a" },
-      { kind: "del", text: "b" },
-      { kind: "add", text: "B" },
-      { kind: "same", text: "c" },
-      { kind: "add", text: "d" },
-    ]);
-    expect(diffLines("", "x")).toEqual([{ kind: "add", text: "x" }]);
-    expect(diffLines("x", "")).toEqual([{ kind: "del", text: "x" }]);
-    const big = Array.from({ length: 5000 }, (_, i) => `line ${i}`).join("\n");
-    expect(diffLines(big, big).length).toBe(5000);
   });
 });

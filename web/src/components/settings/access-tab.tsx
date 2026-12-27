@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { ROLE_CAN } from "@/lib/roles-explain";
-import { formatWhen } from "@/lib/format-date";
 import { When } from "@/components/ui/when";
 import { InlineSaved, useSaveBar } from "@/components/ui/save-bar";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
@@ -118,11 +117,6 @@ function AddBinding({
       </form>
     </Section>
   );
-}
-
-/** "Joined 18 Nov" (C-1050); the exact time is the cell's tooltip. */
-export function joinedText(at: string): string {
-  return `Joined ${formatWhen(at)}`;
 }
 
 /** What a suspension stops and what it keeps (C-1051), in the words of the confirmation. */

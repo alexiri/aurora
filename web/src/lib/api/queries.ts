@@ -11,7 +11,6 @@ import { unwrap } from "./unwrap";
 
 export type Org = components["schemas"]["Org"];
 export type Workspace = components["schemas"]["Workspace"];
-export type InstanceInfo = components["schemas"]["InstanceInfo"];
 export type Me = components["schemas"]["Me"];
 export type Agent = components["schemas"]["Agent"];
 export type CreateOrgRequest = components["schemas"]["CreateOrgRequest"];

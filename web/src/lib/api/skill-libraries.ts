@@ -8,8 +8,6 @@ import { unwrap } from "./unwrap";
 
 type Schemas = components["schemas"];
 
-/** Why a library skill is invalid, or couldn't be judged; the words are in `lib/labels.ts`. */
-export type SkillInvalidReason = Schemas["SkillInvalidReason"];
 /** `default_branch` is the branch a library with no `ref` follows; null when the server doesn't know it yet. */
 export type SkillLibrary = Schemas["SkillLibrary"];
 export type CreateSkillLibraryRequest = Schemas["CreateSkillLibraryRequest"];
@@ -226,51 +224,4 @@ export function useDetachLibrarySkill(skill: string) {
 /** `owner/name` of a repository and the first 7 characters of a commit, for badges. */
 export function shortSha(sha: string | null | undefined): string {
   return (sha ?? "").slice(0, 7);
-}
-
-// ---- line diff -------------------------------------------------------------------------------
-
-export type DiffLine = { kind: "same" | "add" | "del"; text: string };
-
-/**
- * Whole-text line diff (longest common subsequence). Used for the update review: the reviewer reads
- * every line, nothing is summarized or truncated. Falls back to "all removed, then all added" past a
- * size where the quadratic table would be unreasonable (skills are at most 32 000 characters).
- */
-export function diffLines(oldText: string, newText: string): DiffLine[] {
-  const full = (t: string) => (t === "" ? [] : t.split("\n"));
-  const a0 = full(oldText);
-  const b0 = full(newText);
-  // Lines both versions share at the start and the end are identical context: only the middle needs the table.
-  let head = 0;
-  while (head < a0.length && head < b0.length && a0[head] === b0[head]) head++;
-  let tail = 0;
-  while (tail < a0.length - head && tail < b0.length - head && a0[a0.length - 1 - tail] === b0[b0.length - 1 - tail]) tail++;
-  const a = a0.slice(head, a0.length - tail);
-  const b = b0.slice(head, b0.length - tail);
-  const same = (xs: string[]): DiffLine[] => xs.map((text) => ({ kind: "same" as const, text }));
-  return [...same(a0.slice(0, head)), ...middle(a, b), ...same(a0.slice(a0.length - tail))];
-}
-
-function middle(a: string[], b: string[]): DiffLine[] {
-  if (a.length * b.length > 4_000_000) {
-    return [...a.map((t) => ({ kind: "del" as const, text: t })), ...b.map((t) => ({ kind: "add" as const, text: t }))];
-  }
-  const dp: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--)
-    for (let j = b.length - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  const out: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
-      out.push({ kind: "same", text: a[i] });
-      i++;
-      j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) out.push({ kind: "del", text: a[i++] });
-    else out.push({ kind: "add", text: b[j++] });
-  }
-  while (i < a.length) out.push({ kind: "del", text: a[i++] });
-  while (j < b.length) out.push({ kind: "add", text: b[j++] });
-  return out;
 }

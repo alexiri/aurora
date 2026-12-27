@@ -10,14 +10,12 @@ import { fetchAllPages, PAGE_LIMIT } from "./paging";
 import { unwrap } from "./unwrap";
 
 export type Group = components["schemas"]["Group"];
-export type GroupMember = components["schemas"]["GroupMember"];
 export type GroupBinding = components["schemas"]["GroupBinding"];
 export type GroupImpact = components["schemas"]["GroupImpact"];
 export type GroupSource = components["schemas"]["GroupSource"];
 export type CreateGroupRequest = components["schemas"]["CreateGroupRequest"];
 export type PatchGroupRequest = components["schemas"]["PatchGroupRequest"];
 export type GroupAccessBinding = components["schemas"]["GroupAccessBinding"];
-export type DerivedMember = components["schemas"]["Page_DerivedMemberView"]["items"][number];
 export type AccessSource = components["schemas"]["AccessSourceView"];
 export type WorkspaceRole = "owner" | "approver" | "member";
 
@@ -37,7 +35,6 @@ export function sourceLabel(s: GroupSource): string {
 
 /** Members of the group are edited by the IdP, not by hand. */
 export const isManaged = (g: Pick<Group, "source">) => g.source !== "manual";
-
 
 /** Groups of an org (names and counts; org owners/admins, or workspace owners for the picker). Every page. */
 export function useGroups(orgId: string | undefined, q = "") {

@@ -33,10 +33,6 @@ export const api = createClient<paths>({
   fetch: (req) => retryingFetch(req).then(withRequestId),
 });
 
-export interface ApiErrorEnvelope {
-  error: { code: string; message: string; details?: unknown; request_id?: string };
-}
-
 export class ApiError extends Error {
   readonly code: string;
   readonly details: unknown;

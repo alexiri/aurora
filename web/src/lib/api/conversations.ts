@@ -16,30 +16,9 @@ import { unwrap } from "./unwrap";
 export type Turn = components["schemas"]["Turn"];
 export type TurnDetail = components["schemas"]["TurnDetail"];
 export type Followup = components["schemas"]["Followup"];
-/** (FIX-225, C-1154) What the caller may do with a waiting follow-up now: a button shows only when its flag is true. */
-export type FollowupControls = components["schemas"]["FollowupControls"];
 export type Conversation = components["schemas"]["Conversation"];
-/** (P5-REFINE-7, C-1074) The schedule or webhook a run thread belongs to. */
-export type ConversationAutomation = components["schemas"]["ConversationAutomation"];
 /** (P5-REFINE-7, C-1074) One automation folder of the conversation list. */
 export type ConversationFolder = components["schemas"]["ConversationFolder"];
-/** (P5-REFINE-7, C-1077) What a run or delivery came to. */
-export type RunResult = "running" | "answered" | "skipped_by_gate" | "failed" | "skipped";
-/**
- * (P5-REFINE-7, C-1079) `turn.queued.payload.display`: what people read for a schedule or webhook
- * turn (the turn's `text` is what the agent receives; old events have no `display`).
- */
-export type TurnQueuedDisplay =
-  | { kind: "schedule"; name: string; schedule_id: string; run_id: string }
-  | {
-      kind: "webhook";
-      name: string;
-      delivery_id: string;
-      content_type: string;
-      size: number;
-      truncated: boolean;
-      body: string;
-    };
 /** (P5-REFINE-7, C-1074) Which run threads a conversation list includes. */
 export type AutomationFilter = "all" | "none" | "only";
 // The schema types `payload` as `Record<string, never>`; transcript code reads arbitrary keys.
@@ -48,7 +27,6 @@ export type TranscriptEvent = Omit<components["schemas"]["TranscriptEvent"], "pa
 };
 export type SendResult = components["schemas"]["MessageAccepted"];
 export type StartLogEntry = components["schemas"]["StartLogEntry"];
-export type AgentStartFailure = components["schemas"]["AgentStartFailure"];
 
 // Not in the generated schema yet (wrapper routes below).
 export interface SandboxStartAttempt {
@@ -288,27 +266,6 @@ export function useConversations(agentId: string, archived = false, opts: { auto
       ),
     enabled,
     retry: false,
-  });
-}
-
-/** (D-409) A fresh direct chat. */
-export function useNewDirectChat(agentId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => chatApi.newDirect(agentId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["agents", agentId, "conversations"] }),
-  });
-}
-
-/** (D-409, C-1073) Rename a conversation; `null` goes back to the automatic title. */
-export function useRenameConversation(agentId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, title }: { id: string; title: string | null }) => chatApi.rename(id, title),
-    onSuccess: (_c, v) => {
-      void qc.invalidateQueries({ queryKey: ["agents", agentId, "conversations"] });
-      void qc.invalidateQueries({ queryKey: ["conversations", v.id, "one"] });
-    },
   });
 }
 

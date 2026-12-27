@@ -160,7 +160,6 @@ function setupQuery(scope: SetupScope): { workspace_id: string } | { org_id: str
 }
 
 export type AppSetup = components["schemas"]["AppSetupStatus"];
-export type SetupClientRef = components["schemas"]["ClientRef"];
 
 /** (C-931) The setup status of one app for a workspace or an organization: methods, clients, instances, values, `can`. */
 export function useAppSetup(app: string | undefined, scope: SetupScope) {
@@ -222,8 +221,6 @@ export function usePatchConnection(scope: CredScope & { kind: "workspace" | "org
     },
   });
 }
-
-export type LimitPreview = components["schemas"]["LimitPreview"];
 
 /** (C-990) Who a lower limit would change: the confirmation before lowering shows it. Asked only when `limit` is given. */
 export function useLimitPreview(connectionId: string, limit: "read" | "ask" | "act" | null, maxRoleId: string | null = null) {
@@ -309,9 +306,6 @@ export function useDeleteOAuthClient(scope: CredScope) {
     onSuccess: () => refreshClients(qc, scope),
   });
 }
-
-export type OAuthClientTestResult = components["schemas"]["OAuthClientTestResult"];
-export type OAuthClientState = components["schemas"]["OAuthClientState"];
 
 /** (P5-REFINE-6, C-1070) Test a sign-in app against its provider; the client's `state` follows. */
 export function useTestOauthClient(scope: CredScope) {

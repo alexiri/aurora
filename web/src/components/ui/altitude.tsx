@@ -2,7 +2,7 @@
 
 import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { ALTITUDE_REGISTRY, isAltitudeId, type AltitudeId } from "@/lib/altitude-registry";
+import { isAltitudeId, type AltitudeId } from "@/lib/altitude-registry";
 import {
   AltitudeScope,
   dismissHint,
@@ -81,11 +81,6 @@ export function Altitude({
       </button>
     </div>
   );
-}
-
-/** The registry's level of an id (for code that classifies without wrapping, like the agent page list). */
-export function altitudeOf(id: AltitudeId): "use" | "setup" | "expert" {
-  return ALTITUDE_REGISTRY[id].altitude;
 }
 
 /**

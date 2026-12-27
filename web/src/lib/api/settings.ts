@@ -2,21 +2,18 @@
 
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, ApiError } from "./client";
+import { api } from "./client";
 import type { components } from "./schema";
 import { unwrap } from "./unwrap";
 
-export type SettingsIndex = components["schemas"]["SettingsIndex"];
 export type SettingsSection = components["schemas"]["SettingsSection"];
 export type Setting = components["schemas"]["Setting"];
-export type SettingEntry = components["schemas"]["SettingEntry"];
 /** A settings field in words (C-972) and a read-only current value (C-973). */
 export type FieldInfo = components["schemas"]["FieldInfo"];
 export type CurrentValue = components["schemas"]["CurrentValue"];
 export type SettingsPreview = components["schemas"]["SettingsPreview"];
 export type ImportResult = components["schemas"]["ImportResult"];
 export type ImportRequest = components["schemas"]["ImportRequest"];
-export type DiffItem = components["schemas"]["DiffItem"];
 
 /** The values sent by a PUT: dotted key → value, secrets as `{ $secret: … }` (C-773). */
 export type SettingValues = Record<string, unknown>;
@@ -90,22 +87,6 @@ export function useSettingsSections(sections: string[]) {
 
 export type LlmEndpointTestResult = components["schemas"]["EndpointTestResult"];
 
-/** One endpoint a refused save names (C-1066): `source` says where its key-origin rule is set. */
-export interface KeyOriginEndpoint {
-  id: string;
-  display_name: string;
-  source: "helm" | "dashboard";
-}
-
-/** `details.endpoints` of a 422 `key_origin_required` (C-1066), else `null` for any other error. */
-export function keyOriginEndpoints(err: unknown): KeyOriginEndpoint[] | null {
-  if (!(err instanceof ApiError) || err.code !== "key_origin_required") return null;
-  const d = err.details;
-  if (typeof d !== "object" || d === null || !("endpoints" in d)) return [];
-  const e = (d as { endpoints: unknown }).endpoints;
-  return Array.isArray(e) ? (e as KeyOriginEndpoint[]) : [];
-}
-
 /** One unauthenticated request to an endpoint's models path from the API (C-779): nothing is saved. */
 export function useTestLlmEndpoint() {
   return useMutation({
@@ -115,7 +96,6 @@ export function useTestLlmEndpoint() {
 }
 
 export type ProviderTestResult = components["schemas"]["ProviderTestResult"];
-export type EmailTestResult = components["schemas"]["EmailTestResult"];
 
 /** Discovery against a provider's issuer, from the API (C-780): nothing is saved, no secret is needed. */
 export function useTestProvider() {

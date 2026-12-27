@@ -16,7 +16,6 @@ export type AdminChannelIntegration = S["AdminChannelIntegration"];
 export type ServesMode = S["ServesMode"];
 /** `served` is false while the agent's organization doesn't use the integration (`13 §5.14`). */
 export type Presence = S["Presence"];
-export type DmDefaultOption = S["DmDefaultOption"];
 /** The admin 409 `tenant_already_bound`, and the organization's own (C-1216). */
 export interface AlreadyBound {
   bound_scope?: S["ChannelScope"];
@@ -36,12 +35,9 @@ export type NewIntegration = S["CreateIntegrationRequest"] & { serves?: ServesMo
 export type PresenceOption = S["PresenceOption"];
 /** (C-1230) One chat of an agent as the workspace's list gives it, and (C-1231) one of an organization's agents on a connection. */
 export type PresenceSummary = S["PresenceSummary"];
-export type IntegrationAgent = S["IntegrationAgent"];
 export type PresenceMode = S["PresenceMode"];
 export type SpaceBinding = S["SpaceBinding"];
 export type UserLink = S["UserLink"];
-export type DmDefault = S["DmDefault"];
-export type ReachGrant = S["ReachGrant"];
 export type Listen = S["Listen"];
 export type MySpace = S["MySpace"];
 

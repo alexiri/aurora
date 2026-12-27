@@ -8,7 +8,6 @@ import { unwrap } from "./unwrap";
 
 type S = components["schemas"];
 export type Offboarding = S["Offboarding"];
-export type OffboardingItem = S["OffboardingItem"];
 
 /** Who an automation's authority goes to: a user id, or the workspace itself. */
 export type ReassignTarget = string | "workspace";

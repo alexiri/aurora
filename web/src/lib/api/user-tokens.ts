@@ -13,7 +13,6 @@ import { unwrap } from "./unwrap";
 
 type S = components["schemas"];
 export type UserToken = S["UserToken"];
-export type OwnSendApproval = S["OwnSendApproval"];
 
 export const userTokenKeys = {
   list: ["me", "user-tokens"] as const,

@@ -9,7 +9,6 @@ import type { components } from "./schema";
 import { unwrap } from "./unwrap";
 
 export type Frozen = components["schemas"]["Frozen"];
-export type FreezeResult = components["schemas"]["FreezeResult"];
 export type AdminOrg = components["schemas"]["AdminOrg"];
 
 /** Rank of a freeze authority: `workspace_owner` < `org_admin` < `instance_admin`. */

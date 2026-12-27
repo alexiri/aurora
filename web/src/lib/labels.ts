@@ -121,20 +121,6 @@ export const TEMPLATE_SOURCE_STATUS = {
   check_failed: { label: "Can't be read" },
 } satisfies LabelTable;
 
-/** (C-1114) The repository's newest version of a template (`AdminTemplateView.head_state`). */
-export const TEMPLATE_HEAD_STATE = {
-  ok: { label: "Up to date" },
-  needs_newer_aurora: { label: "Needs a newer Aurora" },
-  invalid: { label: "Has problems" },
-} satisfies LabelTable;
-
-/** (C-1114) What a check of one source did (`TemplateSourceCheckResult.status`): a failed read is a result, not an error. */
-export const TEMPLATE_CHECK_STATUS = {
-  updated: { label: "Updated" },
-  up_to_date: { label: "Up to date" },
-  failed: { label: "Couldn't be read" },
-} satisfies LabelTable;
-
 /** (C-1107, C-1108) A template found in a repository (`SourceTemplateView.state`, `PreviewTemplateView.state`). */
 export const TEMPLATE_FOUND_STATE = {
   new: { label: "New" },
@@ -176,16 +162,6 @@ export const GATEWAY_DECISION = {
   push_too_many_refs: { label: "Refused: too many branches or tags" },
   read_only_connection: { label: "Refused: read-only connection" },
   error: { label: "Error" },
-} satisfies LabelTable;
-
-/** The computer's phase (`SandboxView.state`); the raw phase stays visible for Expert (brief 15). */
-export const SANDBOX_PHASE = {
-  unprovisioned: { label: "Off" },
-  stopped: { label: "Off" },
-  starting: { label: "Starting" },
-  running: { label: "On" },
-  stopping: { label: "Stopping" },
-  failed: { label: "Failed" },
 } satisfies LabelTable;
 
 /** (P5-REFINE-15, C-1059, D-412) `SandboxView.computer.word`: the five words a person reads for the computer. */
@@ -324,15 +300,6 @@ export const HARNESS = {
 /** Whether a harness is shown at all: `fake` only in development. */
 export const harnessVisible = (id: string): boolean => id !== "fake" || process.env.NODE_ENV === "development";
 
-/** Webhook and schedule outcomes (brief 1's words). */
-export const RUN_OUTCOME = {
-  started: { label: "Started a conversation" },
-  skipped: { label: "Skipped" },
-  failed: { label: "Failed" },
-  rejected: { label: "Refused" },
-  duplicate: { label: "Already handled" },
-} satisfies LabelTable;
-
 /** (P5-REFINE-14, C-1077) A schedule run's `result`, in words. "Running" is the in-flight state; the others are outcomes. */
 export const RUN_RESULT = {
   running: { label: "Running" },
@@ -368,26 +335,6 @@ export const DELIVERY_RESULT = {
   refused_frozen: { label: "Refused: the agent is paused" },
   refused_unauthorized: { label: "Refused: not allowed" },
   duplicate: { label: "Duplicate, ignored" },
-} satisfies LabelTable;
-
-/** Why a webhook or schedule is turned off (`disabled_reason`), after "Disabled". */
-export const DISABLED_REASON = {
-  user: { label: "turned off by you" },
-  authorization: { label: "its owner lost access" },
-  failures: { label: "too many failures" },
-} satisfies LabelTable;
-
-/** "Enabled", or "Disabled (<why>)" in words. */
-export function enabledText(enabled: boolean, reason?: string | null): string {
-  if (enabled) return "Enabled";
-  return reason ? `Disabled (${label(DISABLED_REASON, reason)})` : "Disabled";
-}
-
-/** Webhook verification kinds (how the sender proves who it is). */
-export const VERIFICATION_KIND = {
-  hmac: { label: "Signed with a secret" },
-  bearer: { label: "Bearer token" },
-  none: { label: "None" },
 } satisfies LabelTable;
 
 /** Audit actions (`api_key.revoke` → "Revoked an API key"): the ones the audit pages show by name. */
@@ -1019,14 +966,6 @@ export function auditArea(action: string): string | null {
     ["admin.workspace", "People"],
   ];
   return prefix.find(([p]) => action.startsWith(p))?.[1] ?? null;
-}
-
-/** Install and sync events the system itself writes: hidden from the Administration audit log until asked for. */
-export function isSystemAudit(e: { actor_kind: string; action: string }): boolean {
-  return (
-    e.actor_kind === "system" ||
-    ["instance_settings.helm_sync", "plugin.ingest", "plugin.supersede", "plugin.auto_approved", "runner.image"].includes(e.action)
-  );
 }
 
 /** Two actions whose sentences read alike get their own words in the filter (the list never repeats a line). */

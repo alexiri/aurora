@@ -11,12 +11,8 @@ import { unwrap } from "./unwrap";
 
 type S = components["schemas"];
 export type EffectiveGovernance = S["EffectiveGovernance"];
-export type EffectiveEndpoint = S["EffectiveEndpoint"];
 export type InstanceGovernance = S["InstanceGovernance"];
 export type AllowlistEntry = S["AllowlistEntry"];
-
-export type KeyScope = "organization" | "workspace";
-export const KEY_SCOPES: KeyScope[] = ["organization", "workspace"];
 
 /** The `08 §11.2` organization governance document (generated schema, D-32). */
 export type GovDocument = S["OrgGovernance"];
@@ -25,9 +21,7 @@ export type GovEndpointDoc = S["OrgEndpoint"];
 export const govKeys = {
   doc: (org: string) => ["governance", org, "doc"] as const,
   effective: (org: string) => ["governance", org, "effective"] as const,
-  instance: ["governance", "instance"] as const,
-  blocked: (org: string) => ["governance", org, "blocked"] as const,
-};
+  instance: ["governance", "instance"] as const,};
 
 export function useGovernanceDoc(orgId: string, enabled: boolean) {
   return useQuery({

@@ -106,14 +106,6 @@ export function setGroup(decisions: Record<string, Decision>, tools: Tool[], g: 
   return next;
 }
 
-/** `Allow` count, `Ask` count and whether the group is uniformly one decision (for the group setter's state). */
-export function groupState(decisions: Record<string, Decision>, tools: Tool[], g: Group): Decision | "mixed" | null {
-  const own = tools.filter((t) => groupOf(t) === g);
-  if (own.length === 0) return null;
-  const first = decisions[own[0].id] ?? "block";
-  return own.every((t) => (decisions[t.id] ?? "block") === first) ? first : "mixed";
-}
-
 export function counts(decisions: Record<string, Decision>): { allow: number; ask: number } {
   const v = Object.values(decisions);
   return { allow: v.filter((d) => d === "allow").length, ask: v.filter((d) => d === "ask").length };
@@ -176,21 +168,6 @@ export function timeoutProblem(text: string, max: number = ASK_TIMEOUT_MAX): str
   if (t === "invalid" || t < ASK_TIMEOUT_MIN || t > max)
     return `Enter a whole number of seconds from ${ASK_TIMEOUT_MIN} to ${max}, or leave it empty.`;
   return undefined;
-}
-
-export interface GrantState {
-  kind: "none" | "full" | "custom";
-  label: string;
-  allow: number;
-  ask: number;
-}
-
-export function grantState(grant: Pick<ConnectionGrant, "mode" | "allow_tools" | "ask_tools"> | null | undefined): GrantState {
-  if (!grant) return { kind: "none", label: "No access", allow: 0, ask: 0 };
-  if (grant.mode === "full") return { kind: "full", label: "Full access", allow: 0, ask: 0 };
-  const allow = grant.allow_tools.length;
-  const ask = grant.ask_tools.length;
-  return { kind: "custom", label: `Custom: ${allow} allowed, ${ask} ask`, allow, ask };
 }
 
 export interface GrantErrors {

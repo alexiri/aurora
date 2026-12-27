@@ -107,18 +107,8 @@ export function accountActions(
   return { test: list.some((m) => m.has_probe === true), signInAgain: list.some((m) => m.kind === "oauth2"), sendTest: false };
 }
 
-/** The label of an agent in a picker: "<workspace> · <agent>" when agents of more than one workspace are listed (C-948). */
-export function agentLabel(agent: { name: string }, workspace: { name: string }, several: boolean): string {
-  return several ? `${workspace.name} · ${agent.name}` : agent.name;
-}
-
 export function kindLabel(kind: Account["kind"]): string {
   return kind === "app" ? "App" : kind === "website" ? "Website" : "AI key";
-}
-
-/** The choices an account offers, cut to what is known (the server already cut them to the limit). */
-export function hasChoice(account: Pick<Account, "levels">): boolean {
-  return account.levels.length > 0;
 }
 
 /** The choices are cut by an organization's limit (not by a `custom_only` app, which has no "act" for another reason). */

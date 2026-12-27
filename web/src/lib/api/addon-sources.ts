@@ -9,8 +9,6 @@ import { unwrap } from "./unwrap";
 
 export type AddonSource = components["schemas"]["AddonSource"];
 export type AddonEntry = components["schemas"]["AddonEntry"];
-export type AddonVersion = components["schemas"]["AddonVersion"];
-export type AddonSourcePreview = components["schemas"]["AddonSourcePreview"];
 export type AddonSourceCheckResult = components["schemas"]["AddonSourceCheckResult"];
 
 /** The schedule values of the owner's enum, in display order (`never` = manual checks only). */

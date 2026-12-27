@@ -12,8 +12,6 @@ export type Schedule = S["Schedule"];
 export type ScheduleRun = S["ScheduleRun"];
 export type CreateScheduleRequest = S["CreateScheduleRequest"];
 export type UpdateScheduleRequest = S["UpdateScheduleRequest"];
-/** (P5-REFINE-7, C-1077) What a cadence would do: three instants, the smallest gap, too frequent. */
-export type SchedulePreview = S["SchedulePreview"];
 
 export const scheduleKeys = {
   list: (agent: string) => ["agents", agent, "schedules"] as const,

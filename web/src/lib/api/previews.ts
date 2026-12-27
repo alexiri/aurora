@@ -11,7 +11,6 @@ import { unwrap } from "./unwrap";
 
 type S = components["schemas"];
 export type PreviewShare = S["PreviewShare"];
-export type PreviewShareList = S["PreviewShareList"];
 export type CreatePreviewShareRequest = S["CreatePreviewShareRequest"];
 export type PatchPreviewShareRequest = S["PatchPreviewShareRequest"];
 

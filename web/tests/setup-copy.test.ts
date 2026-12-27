@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  availabilityWords,
   clientLabel,
   methodChip,
   methodSentence,
@@ -107,10 +106,5 @@ describe("setup copy: names and actions", () => {
     expect(setupActions("workspace", { ...base, can: can({ register_org_client: true, register_instance: true }) })).toMatchObject({ registerClient: false, registerInstance: false });
     // connecting an app the organization does not allow is not offered
     expect(setupActions("workspace", { available: false, can: can({ connect_workspace: true }) }).connect).toBe(false);
-  });
-
-  it("availability words", () => {
-    expect(availabilityWords(true, "Users")).toBe("Available in Users");
-    expect(availabilityWords(false)).toBe("Not available");
   });
 });

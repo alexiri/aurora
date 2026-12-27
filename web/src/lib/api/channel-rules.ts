@@ -13,8 +13,6 @@ type S = components["schemas"];
 export type ChannelSpaceRule = S["ChannelSpaceRule"];
 export type RuleEffect = S["ChannelRuleEffect"];
 export type RuleLevel = S["RuleLevel"];
-export type EffectiveChannelRules = S["EffectiveChannelRules"];
-export type PickerSpace = S["MySpace"];
 
 /** Why a space is closed for an agent (C-1225). A bound space that isn't a public channel comes without `member_count`. */
 export type Closed = S["Closed"];
@@ -30,7 +28,6 @@ const scopeId = (s: RuleScope): string =>
   s.level === "instance" ? s.integrationId : s.level === "org" ? s.orgId : s.level === "workspace" ? s.wsId : s.agentId;
 
 export const ruleKeys = {
-  all: ["channel-space-rules"] as const,
   list: (s: RuleScope) => ["channel-space-rules", s.level, scopeId(s)] as const,
   picker: (integration: string, query: string) => ["channel-integrations", integration, "rule-spaces", query] as const,
   workspacePlatforms: (ws: string) => ["workspaces", ws, "channel-rule-platforms"] as const,

@@ -43,10 +43,6 @@ export function MenuSeparator() {
   return <M.Separator className="my-1 h-px bg-line" />;
 }
 
-export function MenuLabel({ children }: { children: ReactNode }) {
-  return <M.Label className="px-2 py-1 text-label font-semibold uppercase tracking-label text-muted">{children}</M.Label>;
-}
-
 /**
  * (P5-REFINE-3) A menu row with a switch on its right (`menuitemcheckbox`): toggles without closing the menu. The switch
  * is drawn like `Switch` (40×24) from the row's checked state.

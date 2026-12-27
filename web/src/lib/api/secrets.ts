@@ -12,15 +12,12 @@ export type InjectionRecipe = components["schemas"]["InjectionRecipe"];
 export type CreateSecretRequest = components["schemas"]["CreateSecretRequest"];
 export type PatchSecretRequest = components["schemas"]["PatchSecretRequest"];
 export type SetValueRequest = components["schemas"]["SetValueRequest"];
-export type SecretReference = components["schemas"]["SecretReference"];
-export type LlmEndpointInfo = components["schemas"]["LlmEndpointInfo"];
 
 /** Where credentials live: a workspace (`ws`) or an organization. */
 export type SecretScope = { kind: "workspace"; id: string } | { kind: "organization"; id: string };
 
 export const secretKeys = {
   list: (scope: SecretScope) => ["secrets", scope.kind, scope.id] as const,
-  stores: ["secret-stores"] as const,
   providers: (orgId: string) => ["llm-providers", orgId] as const,
 };
 
@@ -32,14 +29,6 @@ export function useSecrets(scope: SecretScope, enabled = true) {
       scope.kind === "workspace"
         ? unwrap(api.GET("/v1/workspaces/{ws}/secrets", { params: { path: { ws: scope.id } } }))
         : unwrap(api.GET("/v1/orgs/{org}/secrets", { params: { path: { org: scope.id } } })),
-    retry: false,
-  });
-}
-
-export function useSecretStores() {
-  return useQuery({
-    queryKey: secretKeys.stores,
-    queryFn: () => unwrap(api.GET("/v1/secret-stores")),
     retry: false,
   });
 }

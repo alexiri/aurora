@@ -120,8 +120,6 @@ export function useCancelInvitation(orgId: string) {
     unwrap(api.DELETE("/v1/invitations/{id}", { params: { path: { id } } })), orgKeys.invitations(orgId));
 }
 
-export type InvitationLink = components["schemas"]["InvitationLink"];
-
 /**
  * (P5-REFINE-6, C-1069, SEC-140) Re-issue an invitation's link to copy. The previous link stops
  * working. The link is returned to the caller only: never cached, never logged.
@@ -143,8 +141,6 @@ export function useResendInvitation(orgId: string) {
 
 export type OrgAgent = components["schemas"]["OrgAgent"];
 export type OrgAgentWorkspace = components["schemas"]["OrgAgentWorkspace"];
-
-export type OrgAgentState = components["schemas"]["OrgAgentState"];
 
 /**
  * (P5-REFINE-6, C-1090, D-425) Every agent of the organization (owners and admins) in one route, with the header's
@@ -243,11 +239,6 @@ export function useRetention(orgId: string | undefined, enabled = true) {
   });
 }
 
-export type OrgStorage = components["schemas"]["OrgStorage"];
-export type AdminStorage = components["schemas"]["AdminStorage"];
-/** (P5-REFINE-6, C-1072) Conversations, files, activity; `bytes` is `null` when not computable. */
-export type StorageCategory = components["schemas"]["StorageCategory"];
-
 /** The server serves these pages from a snapshot (FIX-126); revisiting within a minute refetches nothing. */
 export const STORAGE_STALE_MS = 60_000;
 
@@ -315,9 +306,6 @@ export function useRefreshAdminStorage() {
   });
 }
 
-export type AdminOverview = components["schemas"]["AdminOverview"];
-export type OwnerlessOrg = components["schemas"]["OwnerlessOrg"];
-
 /** Instance overview (C-459); FIX-050 reads its `ownerless_orgs` (absent when there are none). */
 export function useAdminOverview() {
   return useQuery({
@@ -339,4 +327,3 @@ export function usePutRetentionLimits(orgId: string) {
     },
   });
 }
-

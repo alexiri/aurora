@@ -8,8 +8,6 @@ import { appIsCustomOnly, appRestrictions, useConnections, type Connection } fro
 import { useGrants } from "@/lib/api/policy";
 import {
   customBody,
-  grantState,
-  groupState,
   initialDecisions,
   inertToolIds,
   mapGrantError,
@@ -222,7 +220,6 @@ describe("editor", () => {
     view();
     await openEditor("Give access to acme-bot");
     fireEvent.click(await screen.findByRole("radio", { name: "Custom" }));
-    expect(groupState(initialDecisions(ghTools, null), ghTools, "read")).toBe("block");
     choose("Set all read tools", "Allow");
     for (const n of ["Get a repository", "List issues", "List pull requests"]) expect(radio(`Access for ${n}`, "Allow").checked).toBe(true);
     expect(radio("Access for Create an issue", "Block").checked).toBe(true);
@@ -353,9 +350,7 @@ describe("editor", () => {
 });
 
 describe("pure rules", () => {
-  it("builds bodies, states and timeouts", () => {
-    expect(grantState(null).label).toBe("No access");
-    expect(grantState({ mode: "full", allow_tools: [], ask_tools: [] }).kind).toBe("full");
+  it("builds bodies and timeouts", () => {
     expect(parseTimeout("")).toBeNull();
     expect(parseTimeout("90")).toBe(90);
     expect(parseTimeout("1.5")).toBe("invalid");

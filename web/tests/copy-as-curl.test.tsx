@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { KeyTable } from "@/components/account/key-table";
 import { UndoToastHost } from "@/components/ui/undo-toast";
-import { apiKeyCurl, shellQuote } from "@/lib/copy-as-curl";
+import { apiKeyCurl }from "@/lib/copy-as-curl";
 import { webhookSnippet } from "@/lib/webhook-snippets";
 import { wrap } from "./support/render";
 
@@ -20,10 +20,6 @@ afterEach(() => {
 });
 
 describe("the commands", () => {
-  it("quotes for a shell", () => {
-    expect(shellQuote("a'b")).toBe(`'a'\\''b'`);
-  });
-
   it("calls /v1/me with the key's environment variable on the page's origin", () => {
     expect(apiKeyCurl("https://aurora.example.org")).toBe('curl -H "Authorization: Bearer $AURORA_API_KEY" https://aurora.example.org/v1/me');
     expect(apiKeyCurl("https://aurora.example.org/")).toContain("org/v1/me");

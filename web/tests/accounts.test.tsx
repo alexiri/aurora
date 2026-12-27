@@ -7,7 +7,7 @@ import { startingDecisions } from "@/components/accounts/actions-table";
 import { AccountsList } from "@/components/accounts/accounts-list";
 import { SavedKeyCheck } from "@/components/accounts/key-check";
 import { GiveAccessPanel } from "@/components/credentials/give-access";
-import { agentLabel, entryText, preselectAgents, splitGiven } from "@/lib/accounts";
+import { entryText,preselectAgents, splitGiven } from "@/lib/accounts";
 import type { Account, AgentAccess } from "@/lib/api/accounts";
 import { wrap } from "./support/render";
 import { json } from "./support/api";
@@ -568,9 +568,7 @@ describe("picker preselection (C-925) and row format (C-948)", () => {
     expect(preselectAgents([], null)).toEqual([]);
   });
 
-  it("formats an agent as <workspace> · <agent> only when several workspaces are listed", () => {
-    expect(agentLabel(DANEEL, OPS, true)).toBe("Ops · Daneel");
-    expect(agentLabel(DANEEL, OPS, false)).toBe("Daneel");
+  it("says an agent's access in the row's words", () => {
     expect(entryText(entry({ level: "ask" }))).toBe("Daneel · Ask before changes");
     expect(entryText(entry({ level: "act" }))).toBe("Daneel · Change without asking");
     expect(entryText(entry({ level: "custom" }))).toBe("Daneel · Custom");

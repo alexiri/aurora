@@ -13,11 +13,9 @@ import { unwrap } from "./unwrap";
 
 type S = components["schemas"];
 export type SshKey = S["SshKey"];
-export type SshFacts = S["SshFacts"];
 export type SshCertificate = S["SshCertificate"];
 
 export type SshSession = S["SshSession"];
-export type TerminatorInfo = S["TerminatorInfo"];
 
 export const sshKeys = {
   list: ["me", "ssh-keys"] as const,

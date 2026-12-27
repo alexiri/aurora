@@ -26,8 +26,6 @@ export function usePatchAgent(wsId: string | undefined, agentId: string) {
     grantKeys.readiness(agentId));
 }
 
-export type HarnessList = components["schemas"]["HarnessList"];
-
 /** (phase 4, P4-HAR, C-420) The harnesses agents may use and whether a runner offers each. */
 export function useHarnesses(enabled = true) {
   return useQuery({

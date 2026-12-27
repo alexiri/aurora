@@ -10,19 +10,16 @@ import { webhookKeys } from "./webhooks";
 import { unwrap } from "./unwrap";
 
 export type AgentTemplateSource = components["schemas"]["AgentTemplateSource"];
-export type AgentTemplateSourceList = components["schemas"]["AgentTemplateSourceList"];
 export type PreviewTemplateSourceRequest = components["schemas"]["PreviewTemplateSourceRequest"];
 export type TemplateSourcePreview = components["schemas"]["AgentTemplateSourcePreview"];
 export type CreateTemplateSourceRequest = components["schemas"]["AddTemplateSourceRequest"];
 export type UpdateTemplateSourceRequest = components["schemas"]["UpdateTemplateSourceRequest"];
 export type TemplateSourceCheckResult = components["schemas"]["TemplateSourceCheckResult"];
 export type AdminTemplateView = components["schemas"]["AdminTemplateView"];
-export type AdminTemplateList = components["schemas"]["AdminTemplateList"];
 export type UpdateTemplateRequest = components["schemas"]["UpdateTemplateRequest"];
 export type TemplateVersionDetail = components["schemas"]["TemplateVersionDetail"];
 export type TemplateContentView = components["schemas"]["TemplateContentView"];
 export type FileView = components["schemas"]["FileView"];
-export type OrgTemplateItem = components["schemas"]["OrgTemplateItem"];
 
 // ---- The C-1104 shapes passed through as stored (`content_json`) -------------------------------
 // `TemplateContentView.inputs`, `.apps`, `.skill_refs` and `.automations` are C-1104's shapes,
@@ -86,7 +83,6 @@ export interface TemplateAutomationView {
 // ---- Workspace catalogue, plan and create (C-1110, C-1111, C-1116) -----------------------------
 
 export type TemplateCard = components["schemas"]["TemplateCard"];
-export type TemplateCardList = components["schemas"]["TemplateCardList"];
 export type TemplatePlan = components["schemas"]["TemplatePlan"];
 export type PlanEntry = components["schemas"]["PlanEntry"];
 export type PlanChoice = components["schemas"]["PlanChoice"];
@@ -282,8 +278,6 @@ export function useSetOrgTemplate(org: string) {
 
 // ---- The agent's provenance, update offer and helper files (C-1112, C-1143, C-1117) -----------
 
-export type AgentTemplateStatus = components["schemas"]["AgentTemplateStatus"];
-export type AgentTemplateRefView = components["schemas"]["AgentTemplateRefView"];
 export type TemplateUpdateOffer = components["schemas"]["TemplateUpdateOffer"];
 export type OfferPart = components["schemas"]["OfferPart"];
 export type ApplyTemplateRequest = components["schemas"]["ApplyTemplateRequest"];
@@ -387,4 +381,3 @@ export function useDeleteAgentHelpers(agentId: string) {
     onSuccess: () => void qc.invalidateQueries({ queryKey: agentTemplateKeys.helpers(agentId) }),
   });
 }
-

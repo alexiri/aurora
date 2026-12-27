@@ -42,8 +42,6 @@ export function useAccounts(scope: AccountsScope, enabled = true) {
   });
 }
 
-export type TestAnswer = S["AccountTestAnswer"];
-
 /** C-943: check one account now. The result is stored by the server (except `not_testable`), so the lists refresh. */
 export function useTestAccount() {
   const qc = useQueryClient();
@@ -54,7 +52,6 @@ export function useTestAccount() {
   });
 }
 
-export type AppAccess = S["AppAccess"];
 export type AppAccessTool = S["AppAccessTool"];
 
 /** C-934: what actually happens for each tool of an app, per account the agent has been given. */

@@ -10,7 +10,6 @@ import { ApiError } from "./client";
 
 type S = components["schemas"];
 export type AddByEmailResponse = S["AddByEmailResponse"];
-export type PendingAccess = S["PendingAccess"];
 
 export const pendingKeys = {
   list: (ws: string) => ["workspaces", ws, "access", "pending"] as const,

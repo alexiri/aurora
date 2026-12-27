@@ -9,8 +9,6 @@ import { clockTime } from "./layout";
  */
 export type FirstSuccessKey = "first-answer" | "first-app" | "first-approval" | "first-run";
 
-export const FIRST_SUCCESS_KEYS: readonly FirstSuccessKey[] = ["first-answer", "first-app", "first-approval", "first-run"];
-
 /** A success older than this is history, not news: a person who has used the product for weeks sees no card for an old chat. */
 export const FIRST_SUCCESS_WINDOW_MS = 24 * 60 * 60 * 1000;
 

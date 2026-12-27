@@ -145,12 +145,6 @@ export function UploadDialog({ open, onOpenChange, onDone }: { open: boolean; on
   );
 }
 
-/** Where a package came from: the addon source's name, or the plain source kind. */
-export function sourceLabel(p: { source: string; source_name?: string | null }): string {
-  if (p.source === "addon") return p.source_name ?? "Addon source (removed)";
-  return p.source;
-}
-
 /** (C-1032) Where a package came from, in the words the list shows. */
 export function originLabel(p: Pick<PluginPackage, "origin" | "source" | "source_name">): string {
   switch (p.origin) {

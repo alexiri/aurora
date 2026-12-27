@@ -71,8 +71,6 @@ export const adminRoutes = {
   toolProblems: () => "/admin/tool-problems",
   toolProblem: (id: string) => `/admin/tool-problems/${seg(id)}`,
   platform: (tab?: TabOf<"adminPlatform">, hash?: string) => url("/admin/platform", { tab }, hash),
-  /** All settings (the index of every section). */
-  settings: (hash?: string) => url("/admin/settings", undefined, hash),
   /** (P5-REFINE-18 #1) Every value the Helm values set; `key` jumps to one row. */
   setInHelm: (key?: string) => url("/admin/set-in-helm", undefined, key),
   /** The page of one `governance` key: AI key rules, egress and BYO/agent tokens each live in their own topic. */
@@ -167,14 +165,11 @@ export function wsRoutes(org: string, ws: string) {
   return {
     base,
     home: () => base,
-    welcome: () => `${base}/welcome`,
     agents: () => `${base}/agents`,
     /** An agent's page (an id or a handle), optionally on a tab. */
     agent: (handle: string, query?: Query) => url(`${base}/agents/${seg(handle)}`, query),
     /** (C-1116) The four-step page that creates an agent from a template. */
     newAgent: (templateId: string) => `${base}/agents/new/${seg(templateId)}`,
-    terminal: (handle: string) => `${base}/agents/${seg(handle)}/terminal`,
-    skills: () => `${base}/skills`,
     apps: (tab?: TabOf<"wsApps">, query?: Query, hash?: string) => url(`${base}/apps`, { tab, ...query }, hash),
     accounts: (query?: Query, hash?: string) => url(`${base}/apps`, { tab: "accounts", ...query }, hash),
     /** The Connect dialog (`connect=<app>`, on Apps) or the Reconnect dialog (`reconnect=<id>`, on Accounts) open (C-842). */

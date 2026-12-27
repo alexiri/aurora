@@ -13,8 +13,6 @@ export type CreateWebhookRequest = S["CreateWebhookRequest"];
 export type UpdateWebhookRequest = S["UpdateWebhookRequest"];
 /** (P5-REFINE-7, C-1078) `rotate-secret`: the webhook and its new secret (shown once). */
 export type WebhookSecret = S["WebhookSecret"];
-/** (P5-REFINE-7, C-1079) What a delivery came to, in words. */
-export type DeliveryResult = WebhookDelivery["result"];
 
 export const webhookKeys = {
   list: (agent: string) => ["agents", agent, "webhooks"] as const,

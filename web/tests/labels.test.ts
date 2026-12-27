@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { AUDIT_ACTION, AUDIT_SENTENCE, auditWords, COVERED, GATEWAY_DECISION, HARNESS, harnessVisible, label, LIBRARY_STATUS, PEER_TASK_STATUS, SANDBOX_PHASE, SKILL_INVALID_REASON, skillInvalidWords } from "@/lib/labels";
+import { AUDIT_ACTION, AUDIT_SENTENCE, auditWords, COVERED, GATEWAY_DECISION, HARNESS, harnessVisible, label, LIBRARY_STATUS, PEER_TASK_STATUS,SKILL_INVALID_REASON, skillInvalidWords } from "@/lib/labels";
 
 const SCHEMA = readFileSync(join(__dirname, "..", "src", "lib", "api", "schema.d.ts"), "utf8");
 
@@ -34,9 +34,7 @@ describe("labels (rec 13)", () => {
     expect(label(GATEWAY_DECISION, "default_denied")).toBe("Not allowed");
   });
 
-  it("names phases, decisions, harnesses and audit actions in words", () => {
-    expect(label(SANDBOX_PHASE, "running")).toBe("On");
-    expect(label(SANDBOX_PHASE, "failed")).toBe("Failed");
+  it("names decisions,harnesses and audit actions in words", () => {
     expect(label(HARNESS, "claude_code")).toBe("Claude Code");
     expect(label(AUDIT_ACTION, "api_key.revoke")).toBe("Revoked an API key");
     expect(GATEWAY_DECISION.default_denied.sentence()).toMatch(/no rule/);
@@ -97,7 +95,7 @@ describe("labels (rec 13)", () => {
   });
 
   it("has no label that is its own key or contains an underscore", () => {
-    for (const table of [GATEWAY_DECISION, SANDBOX_PHASE, AUDIT_ACTION, HARNESS, LIBRARY_STATUS, ...Object.values(COVERED)]) {
+    for (const table of [GATEWAY_DECISION, AUDIT_ACTION, HARNESS, LIBRARY_STATUS, ...Object.values(COVERED)]) {
       for (const [key, entry] of Object.entries(table)) {
         const text = (entry as { label: string }).label;
         // A brand written as its key ("goose") is fine; a key with a machine shape never is its own label.

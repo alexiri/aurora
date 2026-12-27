@@ -151,9 +151,6 @@ export function keyReasonMessage(err: unknown): string | undefined {
   return typeof reason === "string" ? KEY_REASON[reason] : undefined;
 }
 
-/** Display names of the harness ids an endpoint serves (C-802). */
-export const HARNESS_LABEL: Record<string, string> = Object.fromEntries(Object.entries(HARNESS).map(([k, v]) => [k, v.label]));
-
 /** "Claude Code, Codex": the harnesses in words, the test harness only in development builds. */
 export const harnessNames = (harnesses: string[]): string =>
   harnesses

@@ -11,7 +11,6 @@ import { unwrap } from "./unwrap";
 
 type S = components["schemas"];
 export type ModelReadiness = S["ModelReadiness"];
-export type KeyReadiness = S["KeyReadiness"];
 
 /** What a credential-side grant is about. */
 export type GrantTarget = { kind: "secret" | "connection"; id: string };

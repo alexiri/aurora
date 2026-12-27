@@ -10,9 +10,7 @@ import { unwrap } from "./unwrap";
 
 export type IssueRow = components["schemas"]["ToolProblemIssueRow"];
 export type Issue = components["schemas"]["ToolProblemIssue"];
-export type IssueList = components["schemas"]["ToolProblemList"];
 export type Report = components["schemas"]["ToolProblemReport"];
-export type ReportPage = components["schemas"]["ToolProblemReportPage"];
 export type TriageRequest = components["schemas"]["ToolProblemTriageRequest"];
 export type TriageResult = components["schemas"]["ToolProblemTriageResult"];
 export type UndoResult = components["schemas"]["ToolProblemUndoResult"];

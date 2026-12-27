@@ -8,7 +8,6 @@ import type { components } from "./schema";
 import { unwrap } from "./unwrap";
 
 type S = components["schemas"];
-export type PolicyDocument = S["PolicyDocument"];
 export type PolicyGeneration = S["PolicyGeneration"];
 export type PolicyRule = S["PolicyRule"];
 export type RuleInput = S["RuleInput"];
@@ -19,8 +18,6 @@ export type AllowlistEntry = S["AllowlistEntry"];
 export type DraftRequest = S["DraftRequest"];
 export type Simulation = S["Simulation"];
 export type SimulateRequest = S["SimulateRequest"];
-export type PolicyWarning = S["PolicyWarning"];
-export type SecretGrant = S["SecretGrant"];
 export type Effective = S["Effective"];
 
 export type PolicyScope = { kind: "workspace" | "organization"; id: string };

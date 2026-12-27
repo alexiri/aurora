@@ -15,10 +15,6 @@ import type { AgentIdent } from "./types";
 
 const s = (v: unknown): string => (typeof v === "string" ? v : "");
 
-/** The notice codes the conversation shows as the request card, and the two that settle it. */
-export const ACCESS_REQUEST_CODES = ["app_connection_requested", "secret_proposed"] as const;
-export const ACCESS_SETTLED_CODES = ["app_access_given", "app_access_request_dismissed"] as const;
-
 /** How a request ended, read from the transcript: a notice of the same request. */
 export function accessRequestOutcome(events: TranscriptEvent[], requestId: string): { kind: "given" | "dismissed"; text: string } | null {
   if (!requestId) return null;

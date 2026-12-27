@@ -48,6 +48,8 @@ describe("diffLines", () => {
 
   it("identical texts are all same lines", () => {
     expect(diffLines("a\nb", "a\nb").every((l) => l.kind === "same")).toBe(true);
+    const big = Array.from({ length: 5000 }, (_, i) => `line ${i}`).join("\n");
+    expect(diffLines(big, big)).toHaveLength(5000);
   });
 
   it("CRLF endings stay part of the line: the same CRLF text is unchanged", () => {

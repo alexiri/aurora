@@ -92,10 +92,6 @@ const asTier = (tier: string): RowTier => (tier === "agent" || tier === "workspa
 
 export const rowKey = (skill: SkillBody, app: AppRef | null) => skill.id ?? `app:${app?.app_id ?? ""}:${skill.name}`;
 
-export function rowName(row: Pick<SkillRow, "skill">): string {
-  return skillDisplayName(row.skill.name, row.skill.title);
-}
-
 /** Library content that still follows its library: read-only, pinned. */
 export function isLibrary(skill: SkillBody): boolean {
   return !!skill.source && !skill.source.detached;

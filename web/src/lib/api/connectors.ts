@@ -14,8 +14,6 @@ export type ConnectorInfo = S["ConnectorInfo"];
 export type FormField = S["FormField"];
 
 export type ConnectorType = S["ConnectorType"];
-export type ConnectorTypeList = S["ConnectorTypeList"];
-export type ConnectorSecretInfo = S["ConnectorSecretInfo"];
 export type PatchConnectorRequest = S["PatchConnectorRequest"];
 export type CreateConnectorRequest = S["CreateConnectorRequest"];
 
@@ -43,8 +41,6 @@ export function isOneClick(type: Pick<ConnectorType, "instance_setup">): boolean
 }
 
 export type ConnectorAvailability = S["ConnectorAvailability"];
-/** (C-1068) Includes `registering`: a live host announces the type, the first registration is pending. */
-export type ConnectorSetupState = S["ConnectorSetupState"];
 /** (P5-REFINE-6, C-1068) The next thing a person does about a connector. */
 export type ConnectorNextStep = S["ConnectorNextStep"];
 
@@ -142,8 +138,6 @@ export function useConnectors() {
     retry: retryUnlessClientError,
   });
 }
-
-export type HostToken = S["HostTokenInfo"];
 
 export const hostTokenKeys = ["admin", "connector-host-tokens"] as const;
 

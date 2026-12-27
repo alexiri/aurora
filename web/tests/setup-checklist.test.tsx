@@ -11,7 +11,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { chooseService } from "./support/llm";
-import { SetupView, doneCount, setupComplete } from "@/components/admin/setup-view";
+import { SetupView, setupComplete } from "@/components/admin/setup-view";
 import type { SetupStatus } from "@/lib/api/onboarding";
 
 type Handler = (req: Request, body: unknown) => Response | Promise<Response>;
@@ -231,13 +231,9 @@ describe("Administration › Overview: the five-step checklist (P5-POLISH-10, D-
     expect((await row("email")).dataset.done).toBe("true");
   });
 
-  it("counts the steps done and counts them in doneCount/setupComplete", () => {
-    const fresh = setupStatus();
-    expect(doneCount(fresh, false)).toBe(2);
-    expect(setupComplete(fresh, true)).toBe(false);
-    const ready = mailOk(keyOk());
-    expect(doneCount(ready, true)).toBe(5);
-    expect(setupComplete(ready, true)).toBe(true);
+  it("says when setup is complete", () => {
+    expect(setupComplete(setupStatus(), true)).toBe(false);
+    expect(setupComplete(mailOk(keyOk()), true)).toBe(true);
     // E-mail is optional: the required steps alone complete setup.
     expect(setupComplete(keyOk(), true)).toBe(true);
     expect(setupComplete(keyOk(), false)).toBe(false);

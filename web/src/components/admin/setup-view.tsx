@@ -106,11 +106,6 @@ export function setupComplete(setup: SetupStatus, replied: boolean): boolean {
   return setup.placement_saved && signInDone(setup) && keyDone(setup) && replied;
 }
 
-/** How many of the five steps are done. */
-export function doneCount(setup: SetupStatus, replied: boolean): number {
-  return [signInDone(setup), setup.placement_saved && stepOf(setup, "placement")?.status !== "todo", keyDone(setup), replied, emailDone(setup)].filter(Boolean).length;
-}
-
 /**
  * (P5-REFINE-18 #14, C-1063) Try it, from the server: it ticks itself on the first finished turn of any agent the admin owns
  * (`try_it.done`) and is offered only when the agent can answer (`try_it.available`, false until a starter key exists).

@@ -3,11 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./client";
-import type { components } from "./schema";
 import { unwrap } from "./unwrap";
-
-type S = components["schemas"];
-export type AccessRequest = S["AccessRequest"];
 
 export const accessRequestKeys = {
   open: (ws: string) => ["access-requests", ws, "open"] as const,
