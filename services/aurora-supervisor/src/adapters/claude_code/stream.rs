@@ -32,6 +32,7 @@ use crate::harness::HarnessEvent;
 /// Name of the MCP server the adapter configures.
 pub const MCP_SERVER: &str = "aurora";
 const MCP_TOOL_PREFIX: &str = "mcp__aurora__";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InitInfo {
     pub session_id: Option<String>,

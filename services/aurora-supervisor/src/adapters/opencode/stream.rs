@@ -202,7 +202,6 @@ impl StreamMapper {
         }
     }
 
-    /// A call still open when the turn ends is finished as failed, so every start has its finish.
     /// The usage when `opencode db` is not available: one entry, for the default model, from the
     /// `step_finish` tokens (D-304: the model is the one the turn was asked to run).
     pub fn usage_fallback(&self) -> Value {
