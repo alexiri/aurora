@@ -193,6 +193,7 @@ async fn pass(r: &Rig, lv: &Live, secs: i64) {
              running_at = running_at - make_interval(secs => $2),
              start_attempt_at = start_attempt_at - make_interval(secs => $2),
              last_active_at = last_active_at - make_interval(secs => $2),
+             last_engaged_at = last_engaged_at - make_interval(secs => $2),
              terminal_wake_at = terminal_wake_at - make_interval(secs => $2),
              terminal_active_until = terminal_active_until - make_interval(secs => $2),
              ssh_active_until = ssh_active_until - make_interval(secs => $2),
