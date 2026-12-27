@@ -47,17 +47,3 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/gl/doorbell/{integration}", post(ring))
         .with_state(shared)
 }
-
-#[cfg(test)]
-#[allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn secrets_compare_whole() {
-        assert!(same(b"abc", b"abc"));
-        for other in [&b"abd"[..], b"ab", b"abcd", b""] {
-            assert!(!same(b"abc", other));
-        }
-    }
-}

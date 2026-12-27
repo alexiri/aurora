@@ -45,25 +45,6 @@ pub struct Note {
     pub suggestions: Option<serde_json::Value>,
 }
 
-/// One `suggestions` entry of a diff note (CE 19.5.9, docs/26 §Suggestions).
-#[derive(Debug, Clone, Deserialize)]
-pub struct ApiSuggestion {
-    pub id: u64,
-    /// The lines of the new file it replaces.
-    #[serde(default)]
-    pub from_line: Option<u32>,
-    #[serde(default)]
-    pub to_line: Option<u32>,
-    /// What can be applied now.
-    #[serde(default)]
-    pub appliable: Option<bool>,
-    #[serde(default)]
-    pub applied: Option<bool>,
-    /// The replacement, with the line break GitLab ends each line with.
-    #[serde(default)]
-    pub to_content: Option<String>,
-}
-
 impl Note {
     pub fn is_internal(&self) -> bool {
         self.internal || self.confidential

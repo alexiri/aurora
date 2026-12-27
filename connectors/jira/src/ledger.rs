@@ -172,11 +172,6 @@ impl Ledger {
         })
     }
 
-    /// When the next delete is due.
-    pub fn next_due(&self, connection: Uuid) -> Option<Instant> {
-        self.with(connection, |e| e.retire.iter().map(|r| r.after).min())
-    }
-
     pub fn retired(&self, connection: Uuid, token_id: u64) {
         self.with(connection, |e| e.retire.retain(|r| r.token_id != token_id));
     }
