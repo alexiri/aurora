@@ -256,22 +256,7 @@ async fn preview_of(
         .collect();
     let mut templates = Vec::with_capacity(read.templates.len());
     for d in &read.templates {
-        let (meta, problems) = match &d.meta {
-            Some(bytes) => match aurora_template::parse_meta(bytes) {
-                Ok(meta) => (Some(meta), Vec::new()),
-                Err(ps) => (None, ps),
-            },
-            None => (
-                None,
-                vec![aurora_template::TemplateProblem::new(
-                    aurora_template::ProblemCode::TemplateYaml,
-                    format!("{}/template.yaml", d.dir),
-                    d.problem
-                        .clone()
-                        .unwrap_or_else(|| "template.yaml is missing".into()),
-                )],
-            ),
-        };
+        let (meta, problems) = git::meta_of(d);
         let (template_id, name, summary, version) = match &meta {
             Some(meta) => (
                 meta.id.clone(),
@@ -700,28 +685,37 @@ pub async fn check_now(
     if repo::get_source(&state.pool, id).await?.is_none() {
         return Err(ApiError::not_found("Template source not found."));
     }
-    let owner = lease_owner();
+    let source = claim(state, id).await?.ok_or_else(|| {
+        ApiError::conflict(
+            "template_check_in_progress",
+            "A check of this source is already running.",
+        )
+    })?;
+    Ok(result_dto(id, run_check(state, &source, actor).await?))
+}
+
+/// Takes the check lease of a source; `None` while another check holds it.
+async fn claim(state: &AppState, id: Uuid) -> Result<Option<SourceRow>, ApiError> {
     let mut c = state
         .pool
         .acquire()
         .await
         .map_err(aurora_db::DbError::from)?;
-    let source = repo::claim_one(&mut c, id, owner, limits::TEMPLATE_LEASE.as_secs_f64())
-        .await?
-        .ok_or_else(|| {
-            ApiError::conflict(
-                "template_check_in_progress",
-                "A check of this source is already running.",
-            )
-        })?;
-    drop(c);
-    let out = match check::check_source(state, &source, actor).await {
-        Ok(out) => out,
-        // The check died without writing its outcome: write the failed outcome (which
-        // releases the lease and applies the failure backoff) and answer with it.
-        Err(e) => check::fail(state, &source, e.message()).await?,
-    };
-    Ok(result_dto(id, out))
+    let owner = lease_owner();
+    Ok(repo::claim_one(&mut c, id, owner, limits::TEMPLATE_LEASE.as_secs_f64()).await?)
+}
+
+/// Checks a claimed source. A check that died without writing its outcome gets the failed
+/// outcome written (which releases the lease and applies the failure backoff).
+async fn run_check(
+    state: &AppState,
+    source: &SourceRow,
+    actor: &AuditActor,
+) -> Result<check::CheckOutcome, ApiError> {
+    match check::check_source(state, source, actor).await {
+        Ok(out) => Ok(out),
+        Err(e) => check::fail(state, source, e.message()).await,
+    }
 }
 
 /// Manual check of every source (C-1107): sequential; a failing or busy source never blocks
@@ -732,16 +726,7 @@ pub async fn check_all(
 ) -> Result<dto::TemplateSourceCheckAll, ApiError> {
     let mut items = Vec::new();
     for r in repo::list_sources(&state.pool).await? {
-        let owner = lease_owner();
-        let mut c = state
-            .pool
-            .acquire()
-            .await
-            .map_err(aurora_db::DbError::from)?;
-        let claimed =
-            repo::claim_one(&mut c, r.id, owner, limits::TEMPLATE_LEASE.as_secs_f64()).await?;
-        drop(c);
-        let Some(source) = claimed else {
+        let Some(source) = claim(state, r.id).await? else {
             items.push(dto::TemplateSourceCheckResult {
                 source_id: r.id,
                 status: "failed".to_owned(),
@@ -753,13 +738,7 @@ pub async fn check_all(
             });
             continue;
         };
-        let out = match check::check_source(state, &source, actor).await {
-            Ok(out) => out,
-            // The check died without writing its outcome: write the failed outcome (which
-            // releases the lease and applies the failure backoff) and answer with it.
-            Err(e) => check::fail(state, &source, e.message()).await?,
-        };
-        items.push(result_dto(r.id, out));
+        items.push(result_dto(r.id, run_check(state, &source, actor).await?));
     }
     Ok(dto::TemplateSourceCheckAll { items })
 }

@@ -12,7 +12,6 @@ use aurora_db::repo::skill_libraries::LibraryRow;
 use aurora_registry::snapshot::{AppEntry, Snapshot};
 use base64::Engine as _;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -33,12 +32,6 @@ use super::org::ensure_enabled;
 
 fn not_found() -> ApiError {
     ApiError::not_found("Template not found.")
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Everything the catalogue reads once per request: the workspace's organization, the active
@@ -863,7 +856,7 @@ fn file_view(f: &skill_libraries::dto::LibraryFile) -> FileView {
         path: f.path.clone(),
         size: f.size as i64,
         executable: f.executable,
-        sha256: sha256_hex(&bytes),
+        sha256: dto::sha256_hex(&bytes),
         text,
     }
 }

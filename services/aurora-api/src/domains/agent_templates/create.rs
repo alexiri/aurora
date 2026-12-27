@@ -49,6 +49,19 @@ fn bad(path: &str, msg: &str) -> ApiError {
     ApiError::invalid_field("Invalid request.", path, msg)
 }
 
+/// 422 `template_inputs_invalid`: every problem of the template's inputs, by field.
+pub(super) fn inputs_invalid(problems: Vec<aurora_template::InputProblem>) -> ApiError {
+    let fields: Vec<_> = problems
+        .iter()
+        .map(|p| json!({"path": format!("/inputs/{}", p.input), "message": p.message}))
+        .collect();
+    ApiError::unprocessable(
+        "template_inputs_invalid",
+        "The template inputs are invalid.",
+    )
+    .with_details(json!({ "fields": fields }))
+}
+
 /// A 422 whose `details.fields` carries `/…` and the entry or reference index (C-1111).
 fn at(code: &str, msg: &str, path: &str, index: usize) -> ApiError {
     ApiError::unprocessable(code, msg).with_details(json!({
@@ -333,17 +346,7 @@ pub async fn create_from_template(
 
     // The inputs (C-1104's rules, all problems at once).
     let checked =
-        aurora_template::check_inputs(&content.meta.inputs, &req.inputs).map_err(|problems| {
-            let fields: Vec<_> = problems
-                .iter()
-                .map(|p| json!({"path": format!("/inputs/{}", p.input), "message": p.message}))
-                .collect();
-            ApiError::unprocessable(
-                "template_inputs_invalid",
-                "The template inputs are invalid.",
-            )
-            .with_details(json!({ "fields": fields }))
-        })?;
+        aurora_template::check_inputs(&content.meta.inputs, &req.inputs).map_err(inputs_invalid)?;
     let inputs_json = json!(
         content
             .meta

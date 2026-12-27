@@ -199,7 +199,7 @@ pub fn content_json(c: &aurora_template::TemplateContent) -> serde_json::Value {
             "path": f.path,
             "size": f.bytes.len(),
             "executable": f.executable,
-            "sha256": hex(&f.bytes),
+            "sha256": sha256_hex(&f.bytes),
             "bytes": B64.encode(&f.bytes),
         })
     }
@@ -369,15 +369,8 @@ pub fn content_json(c: &aurora_template::TemplateContent) -> serde_json::Value {
 /// (P6-TPL-3, C-1112) Lowercase hex of the SHA-256 of `bytes`: the parts table's content hash
 /// (the create and the offer/apply diff agree on it).
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    hex(bytes)
-}
-
-fn hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(bytes);
-    let d = h.finalize();
-    d.iter().map(|b| format!("{b:02x}")).collect()
+    hex::encode(Sha256::digest(bytes))
 }
 
 /// The stored content JSON decoded back into the parsed template (P6-TPL-3): creation and the

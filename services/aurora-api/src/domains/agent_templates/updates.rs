@@ -577,6 +577,21 @@ fn compose_instructions(plans: &[UnitPlan], _: &[aurora_template::TemplateFile])
         .unwrap_or_default()
 }
 
+/// One file of a skill text: path, size, executable, content hash.
+fn skill_row(path: &str, bytes: &[u8], exec: bool) -> (String, usize, bool, String) {
+    (path.to_owned(), bytes.len(), exec, dto::sha256_hex(bytes))
+}
+
+/// One file of a helper text: a skill row plus the file's text, when it has one.
+fn helper_row(
+    path: &str,
+    bytes: &[u8],
+    exec: bool,
+) -> (String, usize, bool, String, Option<String>) {
+    let (path, size, exec, sha256) = skill_row(path, bytes, exec);
+    (path, size, exec, sha256, file_text(bytes))
+}
+
 /// The offer's display text of a merged skill part: the skill text (C-1112) of the merged
 /// description, body and files.
 fn compose_skill(plans: &[UnitPlan], own: &[aurora_template::TemplateFile]) -> String {
@@ -588,27 +603,15 @@ fn compose_skill(plans: &[UnitPlan], own: &[aurora_template::TemplateFile]) -> S
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default()
     };
-    let mut files: Vec<(String, usize, bool, String)> = own
+    let mut files: Vec<_> = own
         .iter()
-        .map(|f| {
-            (
-                f.path.clone(),
-                f.bytes.len(),
-                f.executable,
-                dto::sha256_hex(&f.bytes),
-            )
-        })
+        .map(|f| skill_row(&f.path, &f.bytes, f.executable))
         .collect();
     for u in plans {
         if let Some(path) = u.unit.strip_prefix("file:")
             && let Some(bytes) = unit_content(u)
         {
-            files.push((
-                path.to_owned(),
-                bytes.len(),
-                u.executable,
-                dto::sha256_hex(&bytes),
-            ));
+            files.push(skill_row(path, &bytes, u.executable));
         }
     }
     files.sort();
@@ -618,29 +621,15 @@ fn compose_skill(plans: &[UnitPlan], own: &[aurora_template::TemplateFile]) -> S
 /// The offer's display text of a merged helpers part: the helper text (C-1112) of the merged
 /// files.
 fn compose_helpers(plans: &[UnitPlan], own: &[aurora_template::TemplateFile]) -> String {
-    let mut files: Vec<(String, usize, bool, String, Option<String>)> = own
+    let mut files: Vec<_> = own
         .iter()
-        .map(|f| {
-            (
-                f.path.clone(),
-                f.bytes.len(),
-                f.executable,
-                dto::sha256_hex(&f.bytes),
-                file_text(&f.bytes),
-            )
-        })
+        .map(|f| helper_row(&f.path, &f.bytes, f.executable))
         .collect();
     for u in plans {
         if let Some(path) = u.unit.strip_prefix("file:")
             && let Some(bytes) = unit_content(u)
         {
-            files.push((
-                path.to_owned(),
-                bytes.len(),
-                u.executable,
-                dto::sha256_hex(&bytes),
-                file_text(&bytes),
-            ));
+            files.push(helper_row(path, &bytes, u.executable));
         }
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1266,35 +1255,21 @@ async fn build_diff_on(
         skill_hash(&row.description, &row.body, &raw)
     };
     let live_text = |row: &skills_repo::SkillRow| -> String {
-        let files: Vec<(String, usize, bool, String)> = live_files
+        let files: Vec<_> = live_files
             .get(&row.id)
             .map(|fs| {
                 fs.iter()
-                    .map(|f| {
-                        (
-                            f.path.clone(),
-                            f.content.len(),
-                            f.executable,
-                            dto::sha256_hex(&f.content),
-                        )
-                    })
+                    .map(|f| skill_row(&f.path, &f.content, f.executable))
                     .collect()
             })
             .unwrap_or_default();
         skill_text(&row.description, &row.body, &files)
     };
     let proposed_text = |s: &aurora_template::RenderedSkill| -> String {
-        let files: Vec<(String, usize, bool, String)> = s
+        let files: Vec<_> = s
             .files
             .iter()
-            .map(|f| {
-                (
-                    f.path.clone(),
-                    f.bytes.len(),
-                    f.executable,
-                    dto::sha256_hex(&f.bytes),
-                )
-            })
+            .map(|f| skill_row(&f.path, &f.bytes, f.executable))
             .collect();
         skill_text(&s.use_it_when, &s.body, &files)
     };
@@ -1404,15 +1379,7 @@ async fn build_diff_on(
         &rendered
             .helpers
             .iter()
-            .map(|f| {
-                (
-                    f.path.clone(),
-                    f.bytes.len(),
-                    f.executable,
-                    dto::sha256_hex(&f.bytes),
-                    file_text(&f.bytes),
-                )
-            })
+            .map(|f| helper_row(&f.path, &f.bytes, f.executable))
             .collect::<Vec<_>>(),
     );
     let live_helper_raw: Vec<(String, Vec<u8>, bool)> = live_helpers
@@ -2080,19 +2047,8 @@ pub async fn apply(
     // Full-input validation only when parts are taken: "skip this version" never fails on
     // inputs (C-1112).
     if !req.parts.is_empty() {
-        aurora_template::check_inputs(&ctx.new_content.meta.inputs, &merged).map_err(
-            |problems| {
-                let fields: Vec<_> = problems
-                    .iter()
-                    .map(|p| json!({"path": format!("/inputs/{}", p.input), "message": p.message}))
-                    .collect();
-                ApiError::unprocessable(
-                    "template_inputs_invalid",
-                    "The template inputs are invalid.",
-                )
-                .with_details(json!({ "fields": fields }))
-            },
-        )?;
+        aurora_template::check_inputs(&ctx.new_content.meta.inputs, &merged)
+            .map_err(super::create::inputs_invalid)?;
     }
     // The diff, rendered with the merged inputs: the proposed texts are exactly what an apply
     // writes, with the recorded-hash rendering (the creator's name, the agent's name).

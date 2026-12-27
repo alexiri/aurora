@@ -12,7 +12,6 @@ use aurora_db::repo::agent_templates::{self as repo, SourceRow};
 use aurora_registry::manifest::{SemVer, parse_semver};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent};
@@ -20,7 +19,7 @@ use crate::domains::agents::avatar;
 use crate::domains::skill_libraries::git::{GitRepo, Token};
 
 use super::dto::content_json;
-use super::{fetch, git};
+use super::{dto, fetch, git};
 
 /// The failure backoff of a check that could not run (C-1107, C-598's shape: 1 h).
 const FAILURE_BACKOFF: i64 = 3600;
@@ -271,12 +270,6 @@ fn repo_origin(url: &str) -> Option<url::Origin> {
     url::Url::parse(url).ok().map(|u| u.origin())
 }
 
-fn hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// Writes the source's own check outcome (ok) without version work: the `up_to_date`
 /// shortcut and the final transaction use the repo call directly; this is the shortcut's.
 async fn finish_ok(
@@ -517,22 +510,7 @@ pub async fn check_source(
     let mut healthy: Vec<(uuid::Uuid, String, String, aurora_template::TemplateMeta)> = Vec::new();
     for d in &read.templates {
         renew_lease(state, source).await?;
-        let (meta, mut ps) = match &d.meta {
-            Some(bytes) => match aurora_template::parse_meta(bytes) {
-                Ok(m) => (Some(m), Vec::new()),
-                Err(ps) => (None, ps),
-            },
-            None => (
-                None,
-                vec![aurora_template::TemplateProblem::new(
-                    aurora_template::ProblemCode::TemplateYaml,
-                    format!("{}/template.yaml", d.dir),
-                    d.problem
-                        .clone()
-                        .unwrap_or_else(|| "template.yaml is missing".into()),
-                )],
-            ),
-        };
+        let (meta, mut ps) = git::meta_of(d);
         // A directory that is not its id is a problem (C-1108 step 3).
         if let Some(m) = &meta
             && m.id != d.dir
@@ -1008,7 +986,7 @@ async fn process_awaiting(
         }
     }
     let content_sha = aurora_template::content_sha256(&content);
-    let archive_sha = hex(&bytes);
+    let archive_sha = dto::sha256_hex(&bytes);
     let size = bytes.len().min(i32::MAX as usize) as i32;
     Ok(StepOut::Left(
         "pending_approval",

@@ -64,6 +64,32 @@ pub struct DirRead {
     pub problem: Option<String>,
 }
 
+/// The parsed `template.yaml` of a directory, or what is wrong with it (an unreadable file is a
+/// problem of its own).
+pub fn meta_of(
+    d: &DirRead,
+) -> (
+    Option<aurora_template::TemplateMeta>,
+    Vec<aurora_template::TemplateProblem>,
+) {
+    match &d.meta {
+        Some(bytes) => match aurora_template::parse_meta(bytes) {
+            Ok(m) => (Some(m), Vec::new()),
+            Err(ps) => (None, ps),
+        },
+        None => (
+            None,
+            vec![aurora_template::TemplateProblem::new(
+                aurora_template::ProblemCode::TemplateYaml,
+                format!("{}/template.yaml", d.dir),
+                d.problem
+                    .clone()
+                    .unwrap_or_else(|| "template.yaml is missing".into()),
+            )],
+        ),
+    }
+}
+
 /// One read of a source's folder: the resolved head, the repository manifest and every
 /// template's `template.yaml` (everything else in the folder is ignored, C-1103).
 #[derive(Debug)]
