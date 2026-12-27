@@ -646,6 +646,13 @@ pub async fn view(state: &AppState, row: &LibraryRow, how: View) -> Result<Skill
     })
 }
 
+fn url_fixed() -> ApiError {
+    ApiError::conflict(
+        "library_url_fixed",
+        "The repository address cannot change; add a new library for another repository.",
+    )
+}
+
 pub async fn patch(
     state: &AppState,
     caller: &Caller,
@@ -670,12 +677,7 @@ pub async fn patch(
     }
     // (C-1122) The address is fixed once set: another repository is a new library.
     let new_src = match &req.url {
-        Some(_) if cur.url.is_some() => {
-            return Err(ApiError::conflict(
-                "library_url_fixed",
-                "The repository address cannot change; add a new library for another repository.",
-            ));
-        }
+        Some(_) if cur.url.is_some() => return Err(url_fixed()),
         Some(u) => Some(
             source::address(state, u, req.reference.as_deref(), req.path.as_deref())
                 .map_err(source_error)?,
@@ -814,6 +816,10 @@ pub async fn patch(
         let locked = repo::get_library_for_update(&mut tx, id)
             .await?
             .ok_or_else(|| ApiError::not_found("Skill library not found."))?;
+        // Another patch may have set the address since the row was first read.
+        if req.url.is_some() && locked.url.is_some() {
+            return Err(url_fixed());
+        }
         let row = repo::patch_library(&mut tx, id, &p)
             .await
             .map_err(|e| match e {

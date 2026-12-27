@@ -771,6 +771,79 @@ async fn the_address_of_a_library_is_fixed_unless_it_has_none() {
     assert_eq!((s, code(&v)), (409, "library_url_fixed"), "{v}");
 }
 
+/// Two patches that both see a library without an address: one address is stored, the other
+/// patch is refused, and the stored token is the one given with the stored address. The row's
+/// lock is held from here until both wait for it, so both passed the check made before it.
+#[tokio::test]
+async fn two_patches_at_once_set_the_address_only_once() {
+    let w = world().await;
+    w.seed();
+    let lib = w.library().await;
+    w.git.add_repo("acme/other");
+    w.git.commit(
+        "acme/other",
+        "main",
+        &[put("gamma/SKILL.md", md("Gamma skill", "Gamma body"))],
+    );
+    let one = format!("/v1/skill-libraries/{lib}");
+    sqlx::query("UPDATE skill_libraries SET url = NULL, repo = NULL, status = 'error', last_error = 'Enter the repository''s git address' WHERE id = $1")
+        .bind(lib)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    let mut held = w.h.pool().begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM skill_libraries WHERE id = $1 FOR UPDATE")
+        .bind(lib)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let release = async {
+        for _ in 0..2_000 {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap();
+            if waiting >= 2 {
+                held.commit().await.unwrap();
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("both patches never waited for the row");
+    };
+    let with_token = w.call(
+        &w.admin,
+        Method::PATCH,
+        &one,
+        Some(json!({"url": url("acme/skills"), "token": "token-for-skills"})),
+    );
+    let without_token = w.call(
+        &w.admin,
+        Method::PATCH,
+        &one,
+        Some(json!({"url": url("acme/other")})),
+    );
+    let (a, b, ()) = tokio::join!(with_token, without_token, release);
+    let (winner, loser, stored, token_set) = if a.0 == 200 {
+        (a, b, url("acme/skills"), true)
+    } else {
+        (b, a, url("acme/other"), false)
+    };
+    assert_eq!(winner.0, 200, "{}", winner.1);
+    assert_eq!(
+        (loser.0, code(&loser.1)),
+        (409, "library_url_fixed"),
+        "{}",
+        loser.1
+    );
+    let row = w.library_row(lib).await;
+    assert_eq!(row["url"], stored, "{row}");
+    assert_eq!(row["token_set"], token_set, "{row}");
+}
+
 /// The blob ids of a skill added before the switch to the reader are git's own ids: a refresh
 /// compares them equal and proposes nothing.
 #[tokio::test]
