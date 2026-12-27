@@ -411,6 +411,10 @@ mod tests {
             json!([{"model": "m1", "input_tokens": 11, "output_tokens": 4, "cache_read_tokens": 3, "cache_write_tokens": 2}]),
             "one entry for the turn's model: goose reports no model"
         );
+        assert_eq!(
+            u.to_string(),
+            r#"{"input_tokens":11,"output_tokens":4,"cache_read_tokens":3,"cache_write_tokens":2,"by_model":[{"model":"m1","input_tokens":11,"output_tokens":4,"cache_read_tokens":3,"cache_write_tokens":2}]}"#
+        );
         assert!(!u.to_string().contains("cost"));
     }
 
