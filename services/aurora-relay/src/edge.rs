@@ -336,17 +336,7 @@ fn api_unavailable(e: &crate::api::ApiError) -> hyper::Response<RelayBody> {
         ApiError::Status(s) => matches!(*s, 429 | 500 | 502 | 503 | 504),
     };
     if retryable {
-        let mut r = retry_after(
-            status_page(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Preview",
-                "The preview service is busy. Try again in a moment.",
-            ),
-            5,
-        );
-        r.headers_mut()
-            .insert("refresh", HeaderValue::from_static("5"));
-        r
+        try_later()
     } else {
         simple(
             StatusCode::BAD_GATEWAY,
@@ -354,6 +344,21 @@ fn api_unavailable(e: &crate::api::ApiError) -> hyper::Response<RelayBody> {
             &[],
         )
     }
+}
+
+/// The 503 page of a relay that cannot serve right now: the browser retries by itself.
+fn try_later() -> hyper::Response<RelayBody> {
+    let mut r = retry_after(
+        status_page(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Preview",
+            "The preview service is busy. Try again in a moment.",
+        ),
+        5,
+    );
+    r.headers_mut()
+        .insert("refresh", HeaderValue::from_static("5"));
+    r
 }
 
 /// Adds `Retry-After: <secs>` to a response.
@@ -711,7 +716,14 @@ async fn login_or_wait(
         return simple(StatusCode::UNAUTHORIZED, "preview_login_required\n", &[]);
     }
     // Top-level navigation: set the state cookie and redirect to the dashboard's authorize.
-    let nonce = crate::edge::nonce();
+    let nonce = match crate::edge::nonce() {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::error!(error = %e, "no random bytes for a sign-in nonce");
+            outcome("upstream_error");
+            return try_later();
+        }
+    };
     // The full request target is the post-login return URL (query included).
     let path = req.target().to_owned();
     // The path is stored base64url so it can never carry cookie syntax.
@@ -1035,14 +1047,15 @@ pub fn authority_of(endpoint: &str) -> Option<String> {
 }
 
 /// 16 random bytes, base64url — the `state` nonce (`docs/04` step 1).
-pub fn nonce() -> String {
+pub fn nonce() -> std::io::Result<String> {
+    nonce_from("/dev/urandom")
+}
+
+fn nonce_from(source: &str) -> std::io::Result<String> {
     use std::io::Read;
     let mut b = [0u8; 16];
-    let ok = std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .is_ok();
-    debug_assert!(ok);
-    base64url(&b)
+    std::fs::File::open(source)?.read_exact(&mut b)?;
+    Ok(base64url(&b))
 }
 
 /// Unpadded base64url (the same alphabet as the tokens).
@@ -1337,6 +1350,14 @@ mod tests {
             );
         }
         h
+    }
+
+    /// No random bytes means no nonce: sixteen zeros would be a nonce anyone can guess.
+    #[test]
+    fn a_failed_random_read_gives_no_nonce() {
+        assert!(nonce_from("/nonexistent/urandom").is_err());
+        assert!(nonce_from("/dev/null").is_err(), "a short read");
+        assert_eq!(nonce_from("/dev/urandom").unwrap().len(), 22);
     }
 
     #[test]
