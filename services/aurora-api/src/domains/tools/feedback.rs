@@ -3,7 +3,7 @@
 //! included, the server adds. The result carries nothing written by anyone else. Not in the eval
 //! write-refusal set: eval turns may report.
 
-use super::registry::{PlatformTool, ToolCallContext, ToolContext, ToolError};
+use super::registry::{PlatformTool, ToolCallContext, ToolError, json_out, parse, tool_meta};
 use crate::domains::friction::issue::{self, Added, Filed, Said};
 use crate::domains::friction::target::{self, ResolvedTarget, TargetError};
 use crate::domains::friction::{evidence, text};
@@ -11,7 +11,7 @@ use crate::http::ratelimit::Bucket;
 use aurora_config::ApiConfig;
 use aurora_core::limits;
 use aurora_db::repo::{agents, friction};
-use aurora_protocol::tools::{JsonContent, ToolContent};
+use aurora_protocol::tools::ToolContent;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -102,16 +102,10 @@ struct Report;
 
 #[async_trait::async_trait]
 impl PlatformTool for Report {
-    fn name(&self) -> &'static str {
-        "friction_report"
-    }
-    fn family(&self) -> &'static str {
-        "feedback"
-    }
-    fn description(&self, _: &ToolContext) -> String {
-        DESCRIPTION.into()
-    }
-    fn input_schema(&self) -> Value {
+    tool_meta!(
+        "friction_report",
+        "feedback",
+        DESCRIPTION,
         json!({"type": "object", "additionalProperties": false,
         "required": ["target", "category", "outcome", "tried", "happened"],
         "properties": {
@@ -126,10 +120,7 @@ impl PlatformTool for Report {
             "workaround": {"type": "string", "maxLength": limits::FRICTION_WORKAROUND_MAX,
                 "description": "How you got around it, or what finally worked. Required when the outcome is `worked_around`."}
         }})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     /// The instance setting `tool_problems.enabled`, read live.
     fn instance_enabled(&self, ops: &ApiConfig) -> bool {
         ops.tool_problems.enabled
@@ -142,8 +133,7 @@ impl PlatformTool for Report {
         ctx: &ToolCallContext,
         args: Value,
     ) -> Result<Vec<ToolContent>, ToolError> {
-        let a: Args =
-            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
+        let a: Args = parse(args)?;
         if a.target.chars().count() > limits::FRICTION_TARGET_MAX {
             return Err(invalid("target", "is too long (at most 200 characters)"));
         }
@@ -209,8 +199,6 @@ impl PlatformTool for Report {
                 ));
             }
         };
-        Ok(vec![ToolContent::Json(JsonContent {
-            value: json!({"status": status, "issue": format!("TP-{number}"), "agents": agents}),
-        })])
+        json_out(json!({"status": status, "issue": format!("TP-{number}"), "agents": agents}))
     }
 }

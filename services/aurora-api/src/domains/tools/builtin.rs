@@ -1,10 +1,10 @@
 //! M4 built-in tools: `list_agents`, `list_apps` (plus the Phase 0 families registered below).
 use super::agents::fail;
-use super::registry::{PlatformTool, ToolCallContext, ToolContext, ToolError};
+use super::registry::{PlatformTool, ToolCallContext, ToolError, json_out, no_args, tool_meta};
 use crate::domains::peer_tasks::{cross_org, service::org_label};
 use aurora_db::DbError;
 use aurora_db::repo::{agent_links, agents, connections, freeze, grants};
-use aurora_protocol::tools::{JsonContent, ToolContent};
+use aurora_protocol::tools::ToolContent;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -24,42 +24,18 @@ pub fn tools() -> Vec<Box<dyn PlatformTool>> {
     v
 }
 
-fn no_args(args: &Value) -> Result<(), ToolError> {
-    match args {
-        Value::Null => Ok(()),
-        Value::Object(m) if m.is_empty() => Ok(()),
-        _ => Err(ToolError::InvalidArguments(
-            "This tool takes no arguments.".into(),
-        )),
-    }
-}
-
-fn json_out(value: Value) -> Vec<ToolContent> {
-    vec![ToolContent::Json(JsonContent { value })]
-}
-
 struct ListAgents;
 
 #[async_trait::async_trait]
 impl PlatformTool for ListAgents {
-    fn name(&self) -> &'static str {
-        "list_agents"
-    }
-    fn family(&self) -> &'static str {
-        "agents"
-    }
-    fn description(&self, _: &ToolContext) -> String {
+    tool_meta!(
+        "list_agents",
+        "agents",
         "List the agents you can message: those in your workspace, and agents of other \
          organizations you are linked to (id, handle, name; frozen ones are paused and can't \
-         take tasks)."
-            .into()
-    }
-    fn input_schema(&self) -> Value {
+         take tasks).",
         json!({"type": "object", "properties": {}, "additionalProperties": false})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
@@ -81,7 +57,7 @@ impl PlatformTool for ListAgents {
             .map(|a| agent_entry(a, a.id == ctx.agent.agent_id, frozen.contains(&a.id)))
             .collect();
         list.extend(linked_entries(&mut conn, ctx).await?);
-        Ok(json_out(json!({ "agents": list })))
+        json_out(json!({ "agents": list }))
     }
 }
 
@@ -133,21 +109,12 @@ struct ListApps;
 
 #[async_trait::async_trait]
 impl PlatformTool for ListApps {
-    fn name(&self) -> &'static str {
-        "list_apps"
-    }
-    fn family(&self) -> &'static str {
-        "apps"
-    }
-    fn description(&self, _: &ToolContext) -> String {
-        "List the app connections granted to you (connection id, app, label, status).".into()
-    }
-    fn input_schema(&self) -> Value {
+    tool_meta!(
+        "list_apps",
+        "apps",
+        "List the app connections granted to you (connection id, app, label, status).",
         json!({"type": "object", "properties": {}, "additionalProperties": false})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
@@ -168,6 +135,6 @@ impl PlatformTool for ListApps {
                              "status": c.status, "mode": g.mode}),
             );
         }
-        Ok(json_out(json!({ "apps": apps })))
+        json_out(json!({ "apps": apps }))
     }
 }

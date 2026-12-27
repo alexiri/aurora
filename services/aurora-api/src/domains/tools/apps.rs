@@ -1,7 +1,9 @@
 //! Apps tools (docs/12 Phase 0 catalogue): `propose_custom_connection` and
 //! `request_app_connection`. `list_apps` lives in `builtin`. Both append a durable `notice` to the
 //! calling conversation so the person can act in the dashboard; neither accepts a secret value.
-use super::registry::{PlatformTool, ToolCallContext, ToolContext, ToolError};
+use super::registry::{
+    PlatformTool, ToolCallContext, ToolError, json_out as out, parse, tool_meta,
+};
 use crate::domains::apps::service as apps;
 use crate::domains::conversations::service as conv;
 use crate::domains::secrets::dto::InjectionRecipe;
@@ -9,9 +11,8 @@ use crate::domains::secrets::service::{self as secrets, Proposal};
 use aurora_core::{ApiError, dash_paths, sanitize};
 use aurora_db::repo::access_requests::{self, NewRequest};
 use aurora_db::repo::{agents, conversations as convs, gateway, workspaces};
-use aurora_protocol::tools::{JsonContent, ToolContent};
+use aurora_protocol::tools::ToolContent;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 /// Bound on the agent's own words in a notice (I-29).
@@ -22,14 +23,6 @@ pub fn tools() -> Vec<Box<dyn PlatformTool>> {
         Box::new(ProposeCustomConnection),
         Box::new(RequestAppConnection),
     ]
-}
-
-fn out(value: Value) -> Result<Vec<ToolContent>, ToolError> {
-    Ok(vec![ToolContent::Json(JsonContent { value })])
-}
-
-fn parse<T: DeserializeOwned>(args: Value) -> Result<T, ToolError> {
-    serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))
 }
 
 /// Client errors keep their message (with the first offending field); anything else is internal.
@@ -115,19 +108,12 @@ struct ProposeArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for ProposeCustomConnection {
-    fn name(&self) -> &'static str {
-        "propose_custom_connection"
-    }
-    fn family(&self) -> &'static str {
-        "apps"
-    }
-    fn description(&self, _: &ToolContext) -> String {
+    tool_meta!(
+        "propose_custom_connection",
+        "apps",
         "Ask the person to provide a secret (an API key or token) for a host you need. Never \
          send the value: the person pastes it in the dashboard. You may have at most 5 pending \
-         proposals."
-            .into()
-    }
-    fn input_schema(&self) -> Value {
+         proposals.",
         json!({"type": "object", "additionalProperties": false,
             "required": ["name", "host", "recipe", "reason"],
             "properties": {
@@ -140,10 +126,7 @@ impl PlatformTool for ProposeCustomConnection {
                     "description": "How the value is injected. kind: bearer | header (name, format) | query (name, format) | basic (username) | path_template (prefix) | path_regex (pattern, replacement)."},
                 "reason": {"type": "string", "maxLength": REASON_MAX,
                     "description": "Why you need it, in one line."}}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
@@ -212,28 +195,18 @@ struct RequestArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for RequestAppConnection {
-    fn name(&self) -> &'static str {
-        "request_app_connection"
-    }
-    fn family(&self) -> &'static str {
-        "apps"
-    }
-    fn description(&self, _: &ToolContext) -> String {
+    tool_meta!(
+        "request_app_connection",
+        "apps",
         "Ask the person to connect an app for this workspace. Give the app id from the app \
-         catalogue (see list_apps). The person sees a notice with a link to the connect window."
-            .into()
-    }
-    fn input_schema(&self) -> Value {
+         catalogue (see list_apps). The person sees a notice with a link to the connect window.",
         json!({"type": "object", "additionalProperties": false,
             "required": ["app_id", "reason"],
             "properties": {
                 "app_id": {"type": "string", "description": "App id, e.g. from list_apps."},
                 "reason": {"type": "string", "maxLength": REASON_MAX,
                     "description": "Why you need the app, in one line."}}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,

@@ -1,9 +1,11 @@
 //! Memory tools (docs/12 Phase 0 catalogue): `memory_save/get/list/search/delete`.
-use super::registry::{PlatformTool, ToolCallContext, ToolContext, ToolError};
+use super::registry::{
+    PlatformTool, ToolCallContext, ToolError, json_out as out, no_args, parse, tool_meta,
+};
 use crate::domains::memory::{self, Author, Source, Write};
 use aurora_core::{ApiError, limits};
 use aurora_db::repo::agents;
-use aurora_protocol::tools::{JsonContent, ToolContent};
+use aurora_protocol::tools::ToolContent;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -15,14 +17,6 @@ pub fn tools() -> Vec<Box<dyn PlatformTool>> {
         Box::new(Search),
         Box::new(Delete),
     ]
-}
-
-fn out(value: Value) -> Result<Vec<ToolContent>, ToolError> {
-    Ok(vec![ToolContent::Json(JsonContent { value })])
-}
-
-fn parse<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, ToolError> {
-    serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))
 }
 
 fn fail(e: ApiError) -> ToolError {
@@ -67,31 +61,22 @@ struct SaveArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for Save {
-    fn name(&self) -> &'static str {
-        "memory_save"
-    }
-    fn family(&self) -> &'static str {
-        "memory"
-    }
-    fn description(&self, _: &ToolContext) -> String {
+    tool_meta!(
+        "memory_save",
+        "memory",
         format!(
             "Create or replace one of your memories (content at most {} characters). \
              A memory marked locked was set by a person: you can read it, but you cannot change \
              or delete it. {KEY_NOTE}",
             limits::MEMORY_TOOL_CONTENT_MAX
-        )
-    }
-    fn input_schema(&self) -> Value {
+        ),
         json!({"type": "object", "additionalProperties": false, "required": ["key", "content"],
             "properties": {"key": key_schema(),
                 "title": {"type": "string", "maxLength": 120},
                 "description": {"type": "string", "maxLength": 240,
                     "description": "One line shown in your memory index."},
                 "content": {"type": "string", "description": "Markdown body."}}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
@@ -182,22 +167,13 @@ struct Get;
 
 #[async_trait::async_trait]
 impl PlatformTool for Get {
-    fn name(&self) -> &'static str {
-        "memory_get"
-    }
-    fn family(&self) -> &'static str {
-        "memory"
-    }
-    fn description(&self, _: &ToolContext) -> String {
-        "Read one of your memories by key.".into()
-    }
-    fn input_schema(&self) -> Value {
+    tool_meta!(
+        "memory_get",
+        "memory",
+        "Read one of your memories by key.",
         json!({"type": "object", "additionalProperties": false, "required": ["key"],
             "properties": {"key": key_schema()}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
@@ -220,35 +196,18 @@ struct List;
 
 #[async_trait::async_trait]
 impl PlatformTool for List {
-    fn name(&self) -> &'static str {
-        "memory_list"
-    }
-    fn family(&self) -> &'static str {
-        "memory"
-    }
-    fn description(&self, _: &ToolContext) -> String {
-        "List your memories (key, title, index line).".into()
-    }
-    fn input_schema(&self) -> Value {
+    tool_meta!(
+        "memory_list",
+        "memory",
+        "List your memories (key, title, index line).",
         json!({"type": "object", "properties": {}, "additionalProperties": false})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
         args: Value,
     ) -> Result<Vec<ToolContent>, ToolError> {
-        match &args {
-            Value::Null => {}
-            Value::Object(m) if m.is_empty() => {}
-            _ => {
-                return Err(ToolError::InvalidArguments(
-                    "This tool takes no arguments.".into(),
-                ));
-            }
-        }
+        no_args(&args)?;
         let rows = memory::service::list(&ctx.agent.pool, ctx.agent.agent_id)
             .await
             .map_err(fail)?;
@@ -280,26 +239,17 @@ struct SearchArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for Search {
-    fn name(&self) -> &'static str {
-        "memory_search"
-    }
-    fn family(&self) -> &'static str {
-        "memory"
-    }
-    fn description(&self, _: &ToolContext) -> String {
+    tool_meta!(
+        "memory_search",
+        "memory",
         format!(
             "Search your memories (best matches first, at most {}). Phrase the query in the \
              workspace memory language, the language your memories are written in.",
             limits::MEMORY_SEARCH_HITS
-        )
-    }
-    fn input_schema(&self) -> Value {
+        ),
         json!({"type": "object", "additionalProperties": false, "required": ["query"],
             "properties": {"query": {"type": "string"}}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
@@ -324,25 +274,15 @@ struct Delete;
 
 #[async_trait::async_trait]
 impl PlatformTool for Delete {
-    fn name(&self) -> &'static str {
-        "memory_delete"
-    }
-    fn family(&self) -> &'static str {
-        "memory"
-    }
-    fn description(&self, _: &ToolContext) -> String {
+    tool_meta!(
+        "memory_delete",
+        "memory",
         "Delete one of your memories and its history. Deleting its file does not delete it. \
          A memory marked locked was set by a person: you can read it, but you cannot change \
-         or delete it."
-            .into()
-    }
-    fn input_schema(&self) -> Value {
+         or delete it.",
         json!({"type": "object", "additionalProperties": false, "required": ["key"],
             "properties": {"key": key_schema()}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,

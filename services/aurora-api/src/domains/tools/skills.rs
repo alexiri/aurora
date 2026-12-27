@@ -1,6 +1,9 @@
 //! Skill tools (docs/12 Phase 0 catalogue): `skill_list/get/create/update/delete`. Agent tier
 //! only: an agent edits its own skills; organization skills are readable, never writable.
-use super::registry::{MAX_RESULT_BYTES, PlatformTool, ToolCallContext, ToolContext, ToolError};
+use super::registry::{
+    MAX_RESULT_BYTES, PlatformTool, ToolCallContext, ToolError, json_out as out, no_args, parse,
+    tool_meta,
+};
 use crate::domains::skills::app_skills::{self, AppSkill};
 use crate::domains::skills::service::Owner;
 use crate::domains::skills::{NewSkill, Patch, SkillView, service};
@@ -20,11 +23,7 @@ pub fn tools() -> Vec<Box<dyn PlatformTool>> {
     ]
 }
 
-fn out(value: Value) -> Result<Vec<ToolContent>, ToolError> {
-    Ok(vec![ToolContent::Json(JsonContent { value })])
-}
-
-/// [`out`] for a result carrying one long text, in `value[field]`: the file `path` of the skill
+/// [`json_out`](super::registry::json_out) for a result carrying one long text, in `value[field]`: the file `path` of the skill
 /// `name`. When the result would pass the tool-result limit, the text is cut here, so the
 /// result stays readable JSON that says it was cut and where the whole file is.
 /// `in_home` is false for a skill that isn't projected (the agent's own, switched off).
@@ -70,10 +69,6 @@ fn out_fitted(
     }
     value[field] = json!(&whole[..ends.get(low).copied().unwrap_or(whole.len())]);
     out(value)
-}
-
-fn parse<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, ToolError> {
-    serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))
 }
 
 fn fail(e: ApiError) -> ToolError {
@@ -195,39 +190,21 @@ struct List;
 
 #[async_trait::async_trait]
 impl PlatformTool for List {
-    fn name(&self) -> &'static str {
-        "skill_list"
-    }
-    fn family(&self) -> &'static str {
-        "skills"
-    }
-    fn description(&self, _: &ToolContext) -> String {
+    tool_meta!(
+        "skill_list",
+        "skills",
         "List the skills you receive (your own, your workspace's, the organization's and the \
          skills of your apps; all but your own are read-only for you) with their tier and the \
          tiers your own skills shadow, plus your own disabled skills. A long description may be \
-         cut here, ending in …; skill_get gives all of it."
-            .into()
-    }
-    fn input_schema(&self) -> Value {
+         cut here, ending in …; skill_get gives all of it.",
         json!({"type": "object", "properties": {}, "additionalProperties": false})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
         args: Value,
     ) -> Result<Vec<ToolContent>, ToolError> {
-        match &args {
-            Value::Null => {}
-            Value::Object(m) if m.is_empty() => {}
-            _ => {
-                return Err(ToolError::InvalidArguments(
-                    "This tool takes no arguments.".into(),
-                ));
-            }
-        }
+        no_args(&args)?;
         let agent = agent_of(ctx).await?;
         let eff = service::effective(&ctx.agent.pool, &agent)
             .await
@@ -276,26 +253,16 @@ struct GetArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for Get {
-    fn name(&self) -> &'static str {
-        "skill_get"
-    }
-    fn family(&self) -> &'static str {
-        "skills"
-    }
-    fn description(&self, _: &ToolContext) -> String {
+    tool_meta!(
+        "skill_get",
+        "skills",
         "Read a skill from the set you receive (agent > workspace > organization > app): body \
          and file list, or one text file when `path` is given. A text too long for one result \
-         is cut; the result then says so and names the whole file in your skills folder."
-            .into()
-    }
-    fn input_schema(&self) -> Value {
+         is cut; the result then says so and names the whole file in your skills folder.",
         json!({"type": "object", "additionalProperties": false, "required": ["name"],
             "properties": {"name": name_schema(),
                 "path": {"type": "string", "description": "Skill file to read."}}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
@@ -415,30 +382,21 @@ struct CreateArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for Create {
-    fn name(&self) -> &'static str {
-        "skill_create"
-    }
-    fn family(&self) -> &'static str {
-        "skills"
-    }
-    fn description(&self, _: &ToolContext) -> String {
+    tool_meta!(
+        "skill_create",
+        "skills",
         format!(
             "Create one of your own skills: a reusable instruction bundle projected into your \
              skills directory (body at most {} characters).",
             limits::SKILL_BODY_MAX
-        )
-    }
-    fn input_schema(&self) -> Value {
+        ),
         json!({"type": "object", "additionalProperties": false,
             "required": ["name", "description", "body"],
             "properties": {"name": name_schema(), "title": title_schema(),
                 "description": {"type": "string", "maxLength": limits::SKILL_DESCRIPTION_MAX,
                     "description": "One line saying when to use the skill."},
                 "body": {"type": "string", "description": "Markdown instructions."}}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
@@ -479,25 +437,15 @@ struct UpdateArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for Update {
-    fn name(&self) -> &'static str {
-        "skill_update"
-    }
-    fn family(&self) -> &'static str {
-        "skills"
-    }
-    fn description(&self, _: &ToolContext) -> String {
-        "Update the display name, description, body or enabled flag of one of your own skills."
-            .into()
-    }
-    fn input_schema(&self) -> Value {
+    tool_meta!(
+        "skill_update",
+        "skills",
+        "Update the display name, description, body or enabled flag of one of your own skills.",
         json!({"type": "object", "additionalProperties": false, "required": ["name"],
             "properties": {"name": name_schema(), "title": title_schema(),
                 "description": {"type": "string", "maxLength": limits::SKILL_DESCRIPTION_MAX},
                 "body": {"type": "string"}, "enabled": {"type": "boolean"}}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
@@ -523,22 +471,13 @@ struct Delete;
 
 #[async_trait::async_trait]
 impl PlatformTool for Delete {
-    fn name(&self) -> &'static str {
-        "skill_delete"
-    }
-    fn family(&self) -> &'static str {
-        "skills"
-    }
-    fn description(&self, _: &ToolContext) -> String {
-        "Delete one of your own skills and its files.".into()
-    }
-    fn input_schema(&self) -> Value {
+    tool_meta!(
+        "skill_delete",
+        "skills",
+        "Delete one of your own skills and its files.",
         json!({"type": "object", "additionalProperties": false, "required": ["name"],
             "properties": {"name": name_schema()}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,

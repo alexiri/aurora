@@ -3,9 +3,10 @@ use aurora_core::{ApiError, limits};
 use aurora_db::DbError;
 use aurora_protocol::runner::Code;
 use aurora_protocol::tools::{
-    Exposure, MAX_TOOL_NAME, TextContent, ToolContent, ToolDescriptor, ToolError as WireError,
-    ToolResult,
+    Exposure, JsonContent, MAX_TOOL_NAME, TextContent, ToolContent, ToolDescriptor,
+    ToolError as WireError, ToolResult,
 };
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -15,6 +16,49 @@ use uuid::Uuid;
 
 /// Result bound (serialized), docs/12 §Platform tools.
 pub(super) const MAX_RESULT_BYTES: usize = 64 * 1024;
+
+/// A tool result holding one JSON value.
+pub(super) fn json_out(value: Value) -> Result<Vec<ToolContent>, ToolError> {
+    Ok(vec![ToolContent::Json(JsonContent { value })])
+}
+
+pub(super) fn parse<T: DeserializeOwned>(args: Value) -> Result<T, ToolError> {
+    serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))
+}
+
+/// For a tool without parameters: nothing, or an empty object.
+pub(super) fn no_args(args: &Value) -> Result<(), ToolError> {
+    match args {
+        Value::Null => Ok(()),
+        Value::Object(m) if m.is_empty() => Ok(()),
+        _ => Err(ToolError::InvalidArguments(
+            "This tool takes no arguments.".into(),
+        )),
+    }
+}
+
+/// The five [`PlatformTool`] methods every tool declares the same way. `exposure`, `enabled`,
+/// `unavailable_reason` and `instance_enabled` are written beside it where a tool differs.
+macro_rules! tool_meta {
+    ($name:expr, $family:expr, $desc:expr, $schema:expr) => {
+        fn name(&self) -> &'static str {
+            $name
+        }
+        fn family(&self) -> &'static str {
+            $family
+        }
+        fn description(&self, _: &$crate::domains::tools::registry::ToolContext) -> String {
+            $desc.into()
+        }
+        fn input_schema(&self) -> serde_json::Value {
+            $schema
+        }
+        fn available(&self, _: &$crate::domains::tools::registry::ToolContext) -> bool {
+            true
+        }
+    };
+}
+pub(super) use tool_meta;
 
 /// Agent-level facts a tool may depend on (availability, descriptions).
 #[derive(Clone)]

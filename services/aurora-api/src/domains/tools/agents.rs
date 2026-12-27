@@ -1,14 +1,16 @@
 //! Agents family (docs/12 Phase 0 catalogue, BE-065): `message_agent`, `complete_task`,
 //! `list_peer_tasks`, `cancel_peer_task`. Identity comes from the authenticated call context;
 //! arguments never name the caller.
-use super::registry::{PlatformTool, ToolCallContext, ToolContext, ToolError};
+use super::registry::{
+    PlatformTool, ToolCallContext, ToolError, json_out as out, parse, tool_meta,
+};
 use crate::domains::peer_tasks::service::{self as peers, SendOutcome, SendRequest};
 use aurora_core::ApiError;
 use aurora_db::DbError;
 use aurora_db::repo::peer_tasks::{self as repo, PeerTaskRow};
 use aurora_db::repo::{agents, conversations as convs, turns};
 use aurora_protocol::tools::Exposure;
-use aurora_protocol::tools::{JsonContent, ToolContent};
+use aurora_protocol::tools::ToolContent;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -20,14 +22,6 @@ pub fn tools() -> Vec<Box<dyn PlatformTool>> {
         Box::new(ListPeerTasks),
         Box::new(CancelPeerTask),
     ]
-}
-
-fn out(value: Value) -> Result<Vec<ToolContent>, ToolError> {
-    Ok(vec![ToolContent::Json(JsonContent { value })])
-}
-
-fn parse<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, ToolError> {
-    serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))
 }
 
 pub(super) fn fail(e: ApiError) -> ToolError {
@@ -45,26 +39,6 @@ fn db(e: DbError) -> ToolError {
 
 /// (P5-GUIDE-7, C-654) The family of every tool of this file.
 const FAMILY: &str = "agents";
-
-macro_rules! common {
-    ($name:expr, $desc:expr, $schema:expr) => {
-        fn name(&self) -> &'static str {
-            $name
-        }
-        fn family(&self) -> &'static str {
-            FAMILY
-        }
-        fn description(&self, _: &ToolContext) -> String {
-            $desc.into()
-        }
-        fn input_schema(&self) -> Value {
-            $schema
-        }
-        fn available(&self, _: &ToolContext) -> bool {
-            true
-        }
-    };
-}
 
 fn task_view(t: &PeerTaskRow, me: Uuid) -> Value {
     json!({"id": t.id,
@@ -85,8 +59,9 @@ struct MessageArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for MessageAgent {
-    common!(
+    tool_meta!(
         "message_agent",
+        FAMILY,
         "Ask another agent (id or @handle, see list_agents) to do something. If a handle names \
          more than one agent, use the id. While a person is talking to you this opens a peer \
          task: the other agent works on it and its report comes back to this conversation. \
@@ -160,8 +135,9 @@ impl PlatformTool for CompleteTask {
     fn exposure(&self) -> Exposure {
         Exposure::Core
     }
-    common!(
+    tool_meta!(
         "complete_task",
+        FAMILY,
         "Finish the peer task you were asked to do and send your report to the requester. Files \
          you sent with send_file in this task can go with the report as `files` (their \
          attachment ids, at most 5); the requester gets copies, and anything else stays in this \
@@ -201,8 +177,9 @@ struct ListPeerTasks;
 
 #[async_trait::async_trait]
 impl PlatformTool for ListPeerTasks {
-    common!(
+    tool_meta!(
         "list_peer_tasks",
+        FAMILY,
         "List your peer tasks (requested and received), newest first.",
         json!({"type": "object", "properties": {}, "additionalProperties": false})
     );
@@ -226,8 +203,9 @@ struct CancelArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for CancelPeerTask {
-    common!(
+    tool_meta!(
         "cancel_peer_task",
+        FAMILY,
         "Cancel a peer task you requested (queued or open).",
         json!({"type": "object", "additionalProperties": false, "required": ["id"],
             "properties": {"id": {"type": "string"}}})

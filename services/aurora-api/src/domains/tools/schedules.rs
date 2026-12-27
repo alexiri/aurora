@@ -1,13 +1,15 @@
 //! Schedule tools (docs/12 Phase 0 catalogue): `schedule_create/list/update/delete`. An agent
 //! manages only its own schedules; the person speaking in the current turn becomes the creator.
-use super::registry::{PlatformTool, ToolCallContext, ToolContext, ToolError};
+use super::registry::{
+    PlatformTool, ToolCallContext, ToolError, json_out as out, parse, tool_meta,
+};
 use crate::domains::schedules::once;
 use crate::domains::schedules::service::{self, Create, Patch};
 use aurora_core::ApiError;
 use aurora_db::repo::peer_tasks;
 use aurora_db::repo::schedules::ScheduleRow;
 use aurora_db::repo::{agents, turns, users, workspaces};
-use aurora_protocol::tools::{JsonContent, ToolContent};
+use aurora_protocol::tools::ToolContent;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -19,14 +21,6 @@ pub fn tools() -> Vec<Box<dyn PlatformTool>> {
         Box::new(UpdateT),
         Box::new(DeleteT),
     ]
-}
-
-fn out(value: Value) -> Result<Vec<ToolContent>, ToolError> {
-    Ok(vec![ToolContent::Json(JsonContent { value })])
-}
-
-fn parse<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, ToolError> {
-    serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))
 }
 
 fn fail(e: ApiError) -> ToolError {
@@ -142,32 +136,13 @@ async fn own(ctx: &ToolCallContext, id: Uuid) -> Result<ScheduleRow, ToolError> 
 /// (P5-GUIDE-7, C-654) The family of every tool of this file.
 const FAMILY: &str = "schedules";
 
-macro_rules! common {
-    ($name:expr, $desc:expr, $schema:expr) => {
-        fn name(&self) -> &'static str {
-            $name
-        }
-        fn family(&self) -> &'static str {
-            FAMILY
-        }
-        fn description(&self, _: &ToolContext) -> String {
-            $desc.into()
-        }
-        fn input_schema(&self) -> Value {
-            $schema
-        }
-        fn available(&self, _: &ToolContext) -> bool {
-            true
-        }
-    };
-}
-
 struct ListT;
 
 #[async_trait::async_trait]
 impl PlatformTool for ListT {
-    common!(
+    tool_meta!(
         "schedule_list",
+        FAMILY,
         "List your schedules.",
         json!({"type": "object", "properties": {}, "additionalProperties": false})
     );
@@ -195,8 +170,9 @@ struct CreateArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for CreateT {
-    common!(
+    tool_meta!(
         "schedule_create",
+        FAMILY,
         "Wake yourself later with `prompt`. For a reminder or anything that happens once, set \
          `run_at` to a local date-time such as 2026-11-21T09:00 (in `timezone`, default: the \
          person's, the zone of Now above); it runs once. For repeating work set `cron` (5 fields, \
@@ -318,8 +294,9 @@ struct UpdateArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for UpdateT {
-    common!(
+    tool_meta!(
         "schedule_update",
+        FAMILY,
         "Change one of your schedules (fields omitted are kept); enabled=false pauses it. A new \
          `run_at` makes it run once (and runs a finished one again); a `cron` makes it repeat. \
          Without `timezone` they are read in the person's zone.",
@@ -396,8 +373,9 @@ struct DeleteArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for DeleteT {
-    common!(
+    tool_meta!(
         "schedule_delete",
+        FAMILY,
         "Delete one of your schedules.",
         json!({"type": "object", "additionalProperties": false, "required": ["id"],
             "properties": {"id": {"type": "string"}}})

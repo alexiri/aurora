@@ -8,7 +8,10 @@
 //! that person. The tools exist only while the mailer is configured and the org switch is on.
 
 use super::calendar_ics::{self as ics, Calendar, Freq, Method, Repeat, When};
-use super::registry::{PlatformTool, ToolCallContext, ToolContext, ToolError};
+use super::registry::{
+    PlatformTool, ToolCallContext, ToolContext, ToolError, json_out as out, no_args, parse,
+    tool_meta,
+};
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::auth::mail::{CalendarPart, Mail};
 use crate::domains::people::turn_person::{self, Scope};
@@ -17,7 +20,7 @@ use aurora_core::limits::{CALENDAR_SENDS_PER_AGENT_HOUR, CALENDAR_SENDS_PER_PERS
 use aurora_core::sanitize;
 use aurora_db::repo::agents;
 use aurora_db::repo::calendar_invitations::{self as repo, Event, InvitationRow, Owner};
-use aurora_protocol::tools::{JsonContent, ToolContent};
+use aurora_protocol::tools::ToolContent;
 use chrono::{
     DateTime, Duration, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday,
 };
@@ -725,14 +728,6 @@ fn audit_event(ctx: &ToolCallContext, s: &Sender, action: &str, row: &Invitation
     );
 }
 
-fn out(value: Value) -> Result<Vec<ToolContent>, ToolError> {
-    Ok(vec![ToolContent::Json(JsonContent { value })])
-}
-
-fn parse_args<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, ToolError> {
-    serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))
-}
-
 fn repeat_json(p: &Parsed) -> Option<Value> {
     p.repeat.as_ref().and_then(|r| serde_json::to_value(r).ok())
 }
@@ -756,21 +751,7 @@ const FAMILY: &str = "calendar";
 
 macro_rules! common {
     ($name:expr, $desc:expr, $schema:expr) => {
-        fn name(&self) -> &'static str {
-            $name
-        }
-        fn family(&self) -> &'static str {
-            FAMILY
-        }
-        fn description(&self, _: &ToolContext) -> String {
-            $desc.into()
-        }
-        fn input_schema(&self) -> Value {
-            $schema
-        }
-        fn available(&self, _: &ToolContext) -> bool {
-            true
-        }
+        tool_meta!($name, FAMILY, $desc, $schema);
         fn needs_mailer(&self) -> bool {
             true
         }
@@ -843,7 +824,7 @@ impl PlatformTool for InviteT {
         ctx: &ToolCallContext,
         args: Value,
     ) -> Result<Vec<ToolContent>, ToolError> {
-        let a: EventArgs = parse_args(args)?;
+        let a: EventArgs = parse(args)?;
         let person = person_of(ctx).await?;
         let s = sender(ctx).await?;
         let ev = validate(a, &s.default_tz, Utc::now())?;
@@ -936,7 +917,7 @@ impl PlatformTool for UpdateT {
         mut args: Value,
     ) -> Result<Vec<ToolContent>, ToolError> {
         let id = invitation_id(&mut args)?;
-        let a: EventArgs = parse_args(args)?;
+        let a: EventArgs = parse(args)?;
         let person = person_of(ctx).await?;
         let s = sender(ctx).await?;
         let ev = validate(a, &s.default_tz, Utc::now())?;
@@ -1023,15 +1004,7 @@ impl PlatformTool for ListT {
         ctx: &ToolCallContext,
         args: Value,
     ) -> Result<Vec<ToolContent>, ToolError> {
-        match &args {
-            Value::Null => {}
-            Value::Object(m) if m.is_empty() => {}
-            _ => {
-                return Err(ToolError::InvalidArguments(
-                    "This tool takes no arguments.".into(),
-                ));
-            }
-        }
+        no_args(&args)?;
         let person = person_of(ctx).await?;
         let mut conn = ctx.agent.pool.acquire().await?;
         let rows = repo::list(&mut conn, ctx.agent.agent_id, person.id, LIST_MAX).await?;

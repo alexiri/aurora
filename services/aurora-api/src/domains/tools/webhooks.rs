@@ -1,10 +1,12 @@
 //! Webhook tools (docs/12 Phase 0 catalogue): `webhook_list`, `webhook_deliveries`,
 //! `webhook_update {id, instructions?, enabled?}`. An agent sees and edits only its own
 //! webhooks; URLs, tokens and verification secrets are never exposed.
-use super::registry::{PlatformTool, ToolCallContext, ToolContext, ToolError};
+use super::registry::{
+    PlatformTool, ToolCallContext, ToolError, json_out as out, no_args, parse, tool_meta,
+};
 use crate::domains::webhooks::dto::api_status;
 use aurora_db::repo::webhooks::{self as repo, WebhookRow};
-use aurora_protocol::tools::{JsonContent, ToolContent};
+use aurora_protocol::tools::ToolContent;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -13,14 +15,6 @@ const INSTRUCTIONS_MAX: usize = 20_000;
 
 pub fn tools() -> Vec<Box<dyn PlatformTool>> {
     vec![Box::new(List), Box::new(Deliveries), Box::new(Update)]
-}
-
-fn out(value: Value) -> Result<Vec<ToolContent>, ToolError> {
-    Ok(vec![ToolContent::Json(JsonContent { value })])
-}
-
-fn parse<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, ToolError> {
-    serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))
 }
 
 fn view(w: &WebhookRow) -> Value {
@@ -47,35 +41,18 @@ struct List;
 
 #[async_trait::async_trait]
 impl PlatformTool for List {
-    fn name(&self) -> &'static str {
-        "webhook_list"
-    }
-    fn family(&self) -> &'static str {
-        "webhooks"
-    }
-    fn description(&self, _: &ToolContext) -> String {
-        "List your webhooks (inbound capability URLs that wake you with a payload).".into()
-    }
-    fn input_schema(&self) -> Value {
+    tool_meta!(
+        "webhook_list",
+        "webhooks",
+        "List your webhooks (inbound capability URLs that wake you with a payload).",
         json!({"type": "object", "properties": {}, "additionalProperties": false})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
         args: Value,
     ) -> Result<Vec<ToolContent>, ToolError> {
-        match &args {
-            Value::Null => {}
-            Value::Object(m) if m.is_empty() => {}
-            _ => {
-                return Err(ToolError::InvalidArguments(
-                    "This tool takes no arguments.".into(),
-                ));
-            }
-        }
+        no_args(&args)?;
         let items = repo::list_for_agent(&ctx.agent.pool, ctx.agent.agent_id).await?;
         out(json!({"webhooks": items.iter().map(view).collect::<Vec<_>>()}))
     }
@@ -95,22 +72,13 @@ struct Deliveries;
 
 #[async_trait::async_trait]
 impl PlatformTool for Deliveries {
-    fn name(&self) -> &'static str {
-        "webhook_deliveries"
-    }
-    fn family(&self) -> &'static str {
-        "webhooks"
-    }
-    fn description(&self, _: &ToolContext) -> String {
-        "Recent deliveries of one of your webhooks (status, size, turn), newest first.".into()
-    }
-    fn input_schema(&self) -> Value {
+    tool_meta!(
+        "webhook_deliveries",
+        "webhooks",
+        "Recent deliveries of one of your webhooks (status, size, turn), newest first.",
         json!({"type": "object", "additionalProperties": false, "required": ["id"],
             "properties": {"id": id_schema()}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
@@ -138,27 +106,17 @@ struct UpdateArgs {
 
 #[async_trait::async_trait]
 impl PlatformTool for Update {
-    fn name(&self) -> &'static str {
-        "webhook_update"
-    }
-    fn family(&self) -> &'static str {
-        "webhooks"
-    }
-    fn description(&self, _: &ToolContext) -> String {
+    tool_meta!(
+        "webhook_update",
+        "webhooks",
         "Change the instructions of one of your webhooks or pause/resume it. A webhook disabled \
-         because its creator lost access cannot be re-enabled by you."
-            .into()
-    }
-    fn input_schema(&self) -> Value {
+         because its creator lost access cannot be re-enabled by you.",
         json!({"type": "object", "additionalProperties": false, "required": ["id"],
             "properties": {"id": id_schema(),
                 "instructions": {"type": "string", "maxLength": INSTRUCTIONS_MAX,
                     "description": "What to do with each delivery."},
                 "enabled": {"type": "boolean"}}})
-    }
-    fn available(&self, _: &ToolContext) -> bool {
-        true
-    }
+    );
     async fn call(
         &self,
         ctx: &ToolCallContext,
