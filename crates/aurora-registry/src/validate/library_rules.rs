@@ -8,8 +8,8 @@ use crate::library::JsonPath;
 use crate::manifest::{App, INSTANCE_HOST, Library, LibraryPaginate};
 
 /// Strings a repository pattern must **not** accept (query/fragment, control characters,
-/// encodings, spaces, empty segments). `.` and `..` segments are refused at runtime whatever
-/// the pattern says (`library::check_repo`), so a pattern may allow `.` in names.
+/// encodings, spaces, empty segments). `.` and `..` are not listed, so a pattern may allow `.`
+/// in names; nothing runs the block.
 const HOSTILE_REPOS: [&str; 8] = [
     "a/b?c=d",
     "a/b#c",
