@@ -2,6 +2,7 @@ use super::dto::*;
 use super::{effective, service};
 use crate::app::AppState;
 use crate::domains::connections::service as conn_service;
+use crate::domains::conversations::service::load_agent_auth;
 use crate::http::auth::{Caller, require_own};
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
@@ -38,7 +39,7 @@ async fn list_grants(
     State(state): State<AppState>,
     Path(agent): Path<Uuid>,
 ) -> Result<Json<GrantsResponse>, ApiError> {
-    let (a, auth) = service::visible_agent(&caller, &state, agent).await?;
+    let (a, auth) = load_agent_auth(&state, &caller, agent).await?;
     require_own(&auth)?;
     let secrets = grants::list_secret_grants(&state.pool, a.id).await?;
     let conns = grants::list_connection_grants(&state.pool, a.id).await?;
@@ -104,7 +105,7 @@ async fn delete_secret_grant(
     State(state): State<AppState>,
     Path((agent, secret)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
-    let (a, auth) = service::visible_agent(&caller, &state, agent).await?;
+    let (a, auth) = load_agent_auth(&state, &caller, agent).await?;
     require_own(&auth)?;
     service::revoke_secret(&state, &caller, &a, secret).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -125,7 +126,7 @@ async fn agent_effective(
     Path(agent): Path<Uuid>,
     Query(q): Query<EffectiveQuery>,
 ) -> Result<Json<Effective>, ApiError> {
-    let (a, _) = service::visible_agent(&caller, &state, agent).await?;
+    let (a, _) = load_agent_auth(&state, &caller, agent).await?;
     // RFE-005: `?speaker=<user_id>|none`, default the caller. A speaker who does not hold
     // `can_use` never binds in the gateway, so naming one is a 400 field error; the default caller who
     // holds no `can_use` (e.g. an instance admin) simply sees speakerless traffic.
@@ -170,7 +171,7 @@ async fn agent_app_access(
     State(state): State<AppState>,
     Path((agent, app)): Path<(Uuid, String)>,
 ) -> Result<Json<AppAccess>, ApiError> {
-    let (a, _) = service::visible_agent(&caller, &state, agent).await?;
+    let (a, _) = load_agent_auth(&state, &caller, agent).await?;
     let speaker = gateway::can_use(&state.pool, a.workspace_id, caller.user_id)
         .await?
         .then_some(caller.user_id);

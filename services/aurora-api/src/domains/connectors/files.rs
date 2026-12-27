@@ -17,7 +17,8 @@ use super::auth::ConnectorCtx;
 use super::ops::require_active;
 use crate::app::AppState;
 use crate::domains::attachments::{
-    blob, quota, service::sanitize_content_type, service::sanitize_filename,
+    blob, quota,
+    service::{bytes_response, sanitize_content_type, sanitize_filename},
 };
 use crate::http::json::{Json, Path};
 use aurora_core::ApiError;
@@ -31,7 +32,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::response::Response;
 use axum::routing::put;
-use http::{HeaderMap, HeaderValue, header};
+use http::{HeaderMap, header};
 use sha2::{Digest, Sha256};
 use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
@@ -248,23 +249,5 @@ async fn get_file(
         .get(&row.blob_key)
         .await?
         .ok_or_else(nf)?;
-    let mut resp = Response::new(Body::from(bytes));
-    let h = resp.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    let name = sanitize_filename(&row.filename);
-    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
-        h.insert(header::CONTENT_DISPOSITION, v);
-    }
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    h.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-store"),
-    );
-    Ok(resp)
+    Ok(bytes_response(&row, bytes))
 }

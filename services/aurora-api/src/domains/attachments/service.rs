@@ -320,7 +320,7 @@ pub(super) async fn read_blob(state: &AppState, row: &AttachmentRow) -> Result<V
 }
 
 /// Bytes with the fixed safe headers: never the stored type, never inline.
-pub(super) fn bytes_response(row: &AttachmentRow, bytes: Vec<u8>) -> Response {
+pub(crate) fn bytes_response(row: &AttachmentRow, bytes: Vec<u8>) -> Response {
     let name = sanitize_filename(&row.filename);
     let mut resp = Response::new(Body::from(bytes));
     let h = resp.headers_mut();

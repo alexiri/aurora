@@ -9,6 +9,7 @@ use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::approvals::resume;
 use crate::domains::apps::service as apps;
+use crate::domains::conversations::service::load_agent_auth;
 use crate::http::auth::Caller;
 use aurora_core::ApiError;
 use aurora_db::DbError;
@@ -17,19 +18,6 @@ use aurora_db::repo::{approvals, connections, credentials, derived_rules, grants
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
-
-/// Agent visible to the caller (`can_use` on its workspace), else 404.
-pub async fn visible_agent(
-    caller: &Caller,
-    state: &AppState,
-    id: Uuid,
-) -> Result<(AgentRow, aurora_db::authz::WorkspaceAuth), ApiError> {
-    let row = agents::get(&state.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    let auth = caller.workspace(state, row.workspace_id).await?;
-    Ok((row, auth))
-}
 
 /// The agent of a connection-grant change (SEC-77). Own access keeps its old errors (404
 /// invisible, `workspace_mismatch`, 403 `workspace_access_required`) — except (FIX-234 review,
@@ -139,7 +127,7 @@ pub async fn grant_secret_in_tx(
     secret_id: Uuid,
     origin: Origin,
 ) -> Result<Written<SecretGrant>, ApiError> {
-    let (agent, auth) = visible_agent(caller, state, agent_id).await?;
+    let (agent, auth) = load_agent_auth(state, caller, agent_id).await?;
     crate::http::auth::require_own(&auth)?;
     write_secret_grant(
         tx,
@@ -458,7 +446,7 @@ pub async fn check_agents_for_new_account(
 ) -> Result<(), ApiError> {
     bulk_check(agent_ids)?;
     for &id in agent_ids {
-        let (agent, auth) = visible_agent(caller, state, id)
+        let (agent, auth) = load_agent_auth(state, caller, id)
             .await
             .map_err(|e| at_agent(e, id))?;
         crate::http::auth::require_own(&auth).map_err(|e| at_agent(e, id))?;
@@ -640,7 +628,7 @@ pub async fn grant_connection_access(
 ) -> Result<ConnectionGrant, ApiError> {
     // Authorization first: nothing about the connection is answered to a caller who may not
     // own the agent's workspace.
-    let (_, auth) = visible_agent(caller, state, agent_id).await?;
+    let (_, auth) = load_agent_auth(state, caller, agent_id).await?;
     crate::http::auth::require_own(&auth)?;
     let mut tx = state.pool.begin().await.map_err(DbError::from)?;
     let req = match (body.level, body.mode) {
@@ -751,7 +739,7 @@ pub async fn grant_app(
     app_id: &str,
     req: PutConnectionGrant,
 ) -> Result<GrantedApp, ApiError> {
-    let (agent, auth) = visible_agent(caller, state, agent_id).await?;
+    let (agent, auth) = load_agent_auth(state, caller, agent_id).await?;
     crate::http::auth::require_own(&auth)?;
     let snap = crate::domains::plugins::registry::active_typed(state)
         .await?
@@ -922,7 +910,7 @@ pub async fn always_allow_tool_in_tx(
     tool_id: &str,
     approval_id: Uuid,
 ) -> Result<Option<Written<ConnectionGrant>>, ApiError> {
-    let (agent, auth) = visible_agent(caller, state, agent_id).await?;
+    let (agent, auth) = load_agent_auth(state, caller, agent_id).await?;
     crate::http::auth::require_own(&auth)?;
     // Lock the grant: two answers to different approvals must not overwrite each other.
     let Some(old) = sqlx::query_as::<_, grants::ConnectionGrantRow>(

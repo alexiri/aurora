@@ -4,6 +4,7 @@ use super::service::{self, NewSkill, Owner, Patch};
 use super::usage;
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent};
+use crate::domains::conversations::service::{load_agent, load_agent_read_auth};
 use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
 use crate::http::auth::{Caller, require_own};
 use crate::http::error::ErrorEnvelope;
@@ -31,20 +32,6 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_skill_file, put_skill_file, delete_skill_file))
 }
 
-/// Agent skills need `can_use` on the agent's workspace.
-pub(super) async fn visible_agent(
-    c: &Caller,
-    s: &AppState,
-    id: Uuid,
-) -> Result<agents::AgentRow, ApiError> {
-    let row = agents::get(&s.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    // Membership is the check: `c.workspace` is 404 for a non-member or inactive member.
-    c.workspace(s, row.workspace_id).await?;
-    Ok(row)
-}
-
 /// Workspace skills by access in the caller's own right (`c.workspace`, so an emergency reader
 /// does not pass; their reads go through [`authorize_read`]): 404 invisible, `can_own` writes
 /// (403 for a member).
@@ -67,7 +54,7 @@ pub(super) async fn authorize(
         return workspace_auth(c, s, ws, write).await;
     }
     match sk.agent_id {
-        Some(a) => visible_agent(c, s, a).await.map(|_| ()),
+        Some(a) => load_agent(s, c, a).await.map(|_| ()),
         None => {
             let org = c.org(s, sk.org_id).await?;
             if write {
@@ -93,20 +80,12 @@ async fn authorize_read(
         return c.workspace_read(s, ws).await.map(Some);
     }
     match sk.agent_id {
-        Some(a) => visible_agent_read(c, s, a).await.map(Some),
+        Some(a) => load_agent_read_auth(s, c, a).await.map(|(_, r)| Some(r)),
         None => {
             c.org(s, sk.org_id).await?;
             Ok(None)
         }
     }
-}
-
-/// [`visible_agent`] for a *read* (C-1165).
-async fn visible_agent_read(c: &Caller, s: &AppState, id: Uuid) -> Result<ReadAuth, ApiError> {
-    let row = agents::get(&s.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    c.workspace_read(s, row.workspace_id).await
 }
 
 fn record(c: &Caller, s: &AppState, sk: &SkillRow, action: &str, ws: Option<Uuid>) {
@@ -152,7 +131,7 @@ async fn list_agent_skills(
     State(s): State<AppState>,
     Path(agent): Path<Uuid>,
 ) -> Result<Json<Page<Skill>>, ApiError> {
-    let read = visible_agent_read(&c, &s, agent).await?;
+    let (_, read) = load_agent_read_auth(&s, &c, agent).await?;
     let out = page(&s, service::list_agent(&s.pool, agent).await?).await?;
     record_read(
         &s,
@@ -178,7 +157,7 @@ async fn create_agent_skill(
     Path(agent): Path<Uuid>,
     Json(req): Json<CreateSkillRequest>,
 ) -> Result<(StatusCode, Json<Skill>), ApiError> {
-    let a = visible_agent(&c, &s, agent).await?;
+    let a = load_agent(&s, &c, agent).await?;
     req.check_exclusive()?;
     let owner = Owner {
         agent: Some(agent),
@@ -328,7 +307,7 @@ async fn effective_agent_skills(
     State(s): State<AppState>,
     Path(agent): Path<Uuid>,
 ) -> Result<Json<EffectiveSkills>, ApiError> {
-    let a = visible_agent(&c, &s, agent).await?;
+    let a = load_agent(&s, &c, agent).await?;
     let e = service::effective(&s.pool, &a).await?;
     let apps = app_skills::effective_of(&s, &a, &e).await?;
     let app_names_of = |sk: &app_skills::AppSkill| AppRef {
@@ -476,7 +455,7 @@ async fn switch(
     skill: Uuid,
     off: bool,
 ) -> Result<StatusCode, ApiError> {
-    let a = visible_agent(c, s, agent).await?;
+    let a = load_agent(s, c, agent).await?;
     let mut tx = audit::begin(s).await?;
     match service::switch_for_agent(&mut tx, &a, skill, off, c.user_id).await? {
         service::SwitchOutcome::Unchanged => {}

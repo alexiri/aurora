@@ -25,6 +25,7 @@ use super::routes::authorize;
 use super::service::{self, Owner, SkillView};
 use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
+use crate::domains::conversations::service::load_agent;
 use crate::domains::skill_libraries::content as lib_content;
 use crate::domains::skill_libraries::content::{self, LoadedFile, LoadedSkill};
 use crate::domains::skill_libraries::dto::{
@@ -1100,7 +1101,7 @@ async fn agent_updates(
     Path(agent): Path<Uuid>,
 ) -> Result<Json<PendingUpdates>, ApiError> {
     lib_service::ensure_enabled(&s)?;
-    super::routes::visible_agent(&c, &s, agent).await?;
+    load_agent(&s, &c, agent).await?;
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
     Ok(Json(PendingUpdates {
         items: pending_items(repo::pending_for_agent(&mut conn, agent).await?),

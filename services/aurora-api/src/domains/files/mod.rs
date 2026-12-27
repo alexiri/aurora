@@ -10,4 +10,4 @@ pub mod sftp;
 
 mod routes;
 
-pub use routes::{content_disposition, router};
+pub use routes::{router, sandboxed_download};

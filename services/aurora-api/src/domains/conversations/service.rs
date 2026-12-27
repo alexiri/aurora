@@ -39,11 +39,20 @@ fn conv_404() -> ApiError {
 
 /// Agent visible to the caller (`can_use` on its workspace; key confinement applies).
 pub async fn load_agent(state: &AppState, c: &Caller, id: Uuid) -> Result<AgentRow, ApiError> {
+    load_agent_auth(state, c, id).await.map(|(a, _)| a)
+}
+
+/// [`load_agent`] with the caller's own authority on the agent's workspace.
+pub async fn load_agent_auth(
+    state: &AppState,
+    c: &Caller,
+    id: Uuid,
+) -> Result<(AgentRow, WorkspaceAuth), ApiError> {
     let a = agents::get(&state.pool, id)
         .await?
         .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    c.workspace(state, a.workspace_id).await?;
-    Ok(a)
+    let auth = c.workspace(state, a.workspace_id).await?;
+    Ok((a, auth))
 }
 
 /// [`load_agent`] for a *read* (C-1165): the emergency reader of the agent's workspace sees the

@@ -11,8 +11,8 @@ use super::health;
 use crate::app::AppState;
 use crate::domains::apps::dto::{AppFamily, Tool};
 use crate::domains::apps::service as apps;
+use crate::domains::conversations::service::load_agent;
 use crate::domains::grants::levels::{self, Choice, Level};
-use crate::domains::grants::service as grants_service;
 use crate::domains::plugins::registry;
 use crate::http::auth::Caller;
 use crate::http::pagination::Page;
@@ -58,7 +58,7 @@ pub async fn list_workspace(
     check_query(q)?;
     let agent = match q.agent_id {
         Some(id) => {
-            let (a, _) = grants_service::visible_agent(caller, state, id).await?;
+            let a = load_agent(state, caller, id).await?;
             if a.workspace_id != ws {
                 return Err(ApiError::not_found("Agent not found."));
             }

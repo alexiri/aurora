@@ -96,7 +96,7 @@ const ATTR_CHAR: &AsciiSet = &NON_ALPHANUMERIC
 
 /// `Content-Disposition: attachment` with an ASCII fallback (non-ASCII, `"`, `\`, `/` and
 /// control characters become `_`) and the RFC 5987 UTF-8 name (SEC-126).
-pub fn content_disposition(name: &str) -> String {
+fn content_disposition(name: &str) -> String {
     let fallback: String = name
         .chars()
         .map(|ch| {
@@ -130,13 +130,23 @@ async fn get_content(
 ) -> Result<Response, ApiError> {
     let p = path_of(&q, false)?;
     let d = service::download(&s, &c, agent, &p).await?;
-    let mut res = Response::new(d.body);
+    Ok(sandboxed_download(
+        d.body,
+        &d.name,
+        HeaderValue::from(d.size),
+    ))
+}
+
+/// A download of bytes a sandbox or an agent wrote (SEC-126): always an attachment of
+/// `octet-stream`, never stored by a cache, and sandboxed if a browser renders it anyway.
+pub fn sandboxed_download(body: Body, name: &str, length: HeaderValue) -> Response {
+    let mut res = Response::new(body);
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
-    if let Ok(v) = HeaderValue::from_str(&content_disposition(&d.name)) {
+    if let Ok(v) = HeaderValue::from_str(&content_disposition(name)) {
         h.insert(header::CONTENT_DISPOSITION, v);
     }
     h.insert(
@@ -148,8 +158,8 @@ async fn get_content(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("sandbox; default-src 'none'"),
     );
-    h.insert(header::CONTENT_LENGTH, HeaderValue::from(d.size));
-    Ok(res)
+    h.insert(header::CONTENT_LENGTH, length);
+    res
 }
 
 fn precondition(headers: &HeaderMap) -> Result<Precondition, ApiError> {

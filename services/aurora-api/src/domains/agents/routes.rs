@@ -4,6 +4,7 @@ use super::service;
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::channels::space_rules::{self, Levels};
+use crate::domains::conversations::service::{load_agent, load_agent_auth};
 use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
 use crate::http::auth::{AgentCaller, Caller, SessionCaller, require_own};
 use crate::http::error::ErrorEnvelope;
@@ -498,26 +499,6 @@ async fn create_agent(
     ))
 }
 
-async fn visible_agent(
-    caller: &Caller,
-    state: &AppState,
-    id: Uuid,
-) -> Result<agents::AgentRow, ApiError> {
-    Ok(visible_agent_auth(caller, state, id).await?.0)
-}
-
-async fn visible_agent_auth(
-    caller: &Caller,
-    state: &AppState,
-    id: Uuid,
-) -> Result<(agents::AgentRow, aurora_db::authz::WorkspaceAuth), ApiError> {
-    let row = agents::get(&state.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    let auth = caller.workspace(state, row.workspace_id).await?;
-    Ok((row, auth))
-}
-
 /// Update an agent (`can_use`); `handle` and `kind` are immutable.
 #[utoipa::path(
     patch,
@@ -540,7 +521,7 @@ async fn patch_agent(
     Path(id): Path<Uuid>,
     Json(req): Json<PatchAgentRequest>,
 ) -> Result<Json<Agent>, ApiError> {
-    let (before, auth) = visible_agent_auth(&caller, &state, id).await?;
+    let (before, auth) = load_agent_auth(&state, &caller, id).await?;
     // (P6-CHL-1, D-536) Where the agent answers is the workspace owners' to decide.
     if req.channel_max_members.is_some() {
         require_own(&auth)?;
@@ -574,7 +555,7 @@ async fn delete_agent(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    let row = visible_agent(&caller, &state, id).await?;
+    let row = load_agent(&state, &caller, id).await?;
     service::delete(&state, id).await?;
     audit::record(
         &state,
@@ -606,7 +587,7 @@ async fn regenerate_token(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<AgentToken>, ApiError> {
-    let (row, auth) = visible_agent_auth(&caller, &state, id).await?;
+    let (row, auth) = load_agent_auth(&state, &caller, id).await?;
     refuse_hosted(&row)?;
     // (phase 2, RFE-025) same posture check as creation.
     let eff = super::byo::effective_for_agent(&state, &row).await?;
@@ -651,7 +632,7 @@ async fn agent_container_config(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ContainerConfig>, ApiError> {
-    let row = visible_agent(&caller, &state, id).await?;
+    let row = load_agent(&state, &caller, id).await?;
     refuse_hosted(&row)?;
     // Viewing the placeholder document stays `can_use` even when BYO is disabled (08 §11.9).
     let eff = super::byo::effective_for_agent(&state, &row).await?;
@@ -767,7 +748,7 @@ async fn put_agent_byo(
     Path(id): Path<Uuid>,
     Json(req): Json<PutByoRequest>,
 ) -> Result<Json<Agent>, ApiError> {
-    let (row, auth) = visible_agent_auth(&caller, &state, id).await?;
+    let (row, auth) = load_agent_auth(&state, &caller, id).await?;
     crate::http::auth::require_own(&auth)?;
     let updated = service::put_byo(&state, &caller, &row, &req).await?;
     Ok(Json(with_byo(&state, updated).await?))

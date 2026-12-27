@@ -8,7 +8,8 @@ use super::dto::{HelperFile, HelperList};
 use super::service;
 use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
-use crate::domains::files::content_disposition;
+use crate::domains::conversations::service::load_agent;
+use crate::domains::files::sandboxed_download;
 use crate::http::auth::Caller;
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
@@ -17,7 +18,7 @@ use aurora_db::DbError;
 use aurora_db::repo::agent_helpers as repo;
 use aurora_db::repo::agents;
 use axum::extract::State;
-use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::Response;
 use serde::Deserialize;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -44,14 +45,6 @@ pub struct HelperContentQuery {
     pub path: String,
 }
 
-async fn visible_agent(c: &Caller, s: &AppState, id: Uuid) -> Result<agents::AgentRow, ApiError> {
-    let row = agents::get(&s.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    c.workspace(s, row.workspace_id).await?;
-    Ok(row)
-}
-
 fn record(c: &Caller, s: &AppState, a: &agents::AgentRow, paths: Vec<String>) {
     audit::record(
         s,
@@ -74,7 +67,7 @@ async fn list_helpers(
     State(s): State<AppState>,
     Path(agent): Path<Uuid>,
 ) -> Result<Json<HelperList>, ApiError> {
-    let a = visible_agent(&c, &s, agent).await?;
+    let a = load_agent(&s, &c, agent).await?;
     let items = repo::list(&s.pool, a.id)
         .await?
         .into_iter()
@@ -97,32 +90,15 @@ async fn get_helper(
     Path(agent): Path<Uuid>,
     Query(q): Query<HelperContentQuery>,
 ) -> Result<Response, ApiError> {
-    let a = visible_agent(&c, &s, agent).await?;
+    let a = load_agent(&s, &c, agent).await?;
     let path = q.path.as_str();
     let row = repo::get(&s.pool, a.id, path)
         .await?
         .ok_or_else(|| ApiError::not_found("Helper not found."))?;
-    let mut res = Response::new(row.content.into());
-    let h = res.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    if let Ok(v) = HeaderValue::from_str(&content_disposition(&row.path)) {
-        h.insert(header::CONTENT_DISPOSITION, v);
-    }
-    h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("sandbox; default-src 'none'"),
-    );
-    h.insert(header::CONTENT_LENGTH, HeaderValue::from(row.size));
+    let mut res = sandboxed_download(row.content.into(), &row.path, HeaderValue::from(row.size));
     if let Ok(v) = HeaderValue::from_str(if row.executable { "true" } else { "false" }) {
-        h.insert(HeaderName::from_static("x-helper-executable"), v);
+        res.headers_mut()
+            .insert(HeaderName::from_static("x-helper-executable"), v);
     }
     Ok(res)
 }
@@ -141,7 +117,7 @@ async fn delete_helper(
     Path(agent): Path<Uuid>,
     Query(q): Query<HelperPathQuery>,
 ) -> Result<StatusCode, ApiError> {
-    let a = visible_agent(&c, &s, agent).await?;
+    let a = load_agent(&s, &c, agent).await?;
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
     // Serializes with a template apply, which writes the helper set under this lock.
     agents::lock_for_write(&mut *tx, a.id).await?;
