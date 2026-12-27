@@ -106,19 +106,21 @@ impl Prv {
         .await
     }
 
+    /// The rig's member creates a share of `port` for a new agent; returns the agent and share.
+    async fn new_preview(&self, port: i32) -> (Uuid, Value) {
+        let r = &self.r;
+        let agent = r.h.any_agent(r.org, r.ws).await;
+        let uri = format!("/v1/agents/{agent}/previews");
+        let body = json!({"port": port});
+        let (s, v) = r.call(Method::POST, &uri, Some(body)).await;
+        assert_eq!(s, 201, "{v}");
+        (agent, v)
+    }
+
     /// The rig's member creates a share and mints a live preview credential for it through
     /// the real authorize → redeem flow (a sealed grant produced in-process).
     async fn share_with_session(&self, port: i32) -> (Value, String, Uuid) {
-        let r = &self.r;
-        let agent = r.h.any_agent(r.org, r.ws).await;
-        let (s, v) = r
-            .call(
-                Method::POST,
-                &format!("/v1/agents/{agent}/previews"),
-                Some(json!({"port": port})),
-            )
-            .await;
-        assert_eq!(s, 201, "{v}");
+        let (_, v) = self.new_preview(port).await;
         let label = v["label"].as_str().unwrap().to_owned();
         let (tok, session) = self.authorize_and_redeem(&label).await;
         (v, tok, session)
@@ -208,14 +210,7 @@ impl Prv {
 async fn authorize_flow_redirects_and_redeem_mints_the_session() {
     let p = prv_rig().await;
     let r = &p.r;
-    let agent = r.h.any_agent(r.org, r.ws).await;
-    let (_, v) = r
-        .call(
-            Method::POST,
-            &format!("/v1/agents/{agent}/previews"),
-            Some(json!({"port": 3000})),
-        )
-        .await;
+    let (_, v) = p.new_preview(3000).await;
     let label = v["label"].as_str().unwrap().to_owned();
 
     // Step 1 without a session: 302 to the sign-in with a same-origin return_to.
@@ -298,14 +293,7 @@ async fn authorize_flow_redirects_and_redeem_mints_the_session() {
 async fn authorize_hostile_inputs_never_shape_the_redirect() {
     let p = prv_rig().await;
     let r = &p.r;
-    let agent = r.h.any_agent(r.org, r.ws).await;
-    let (_, v) = r
-        .call(
-            Method::POST,
-            &format!("/v1/agents/{agent}/previews"),
-            Some(json!({"port": 3000})),
-        )
-        .await;
+    let (_, v) = p.new_preview(3000).await;
     let label = v["label"].as_str().unwrap().to_owned();
     let ok = |body: &str| {
         assert!(
@@ -445,14 +433,7 @@ async fn resolve_matrix_is_uniform_for_every_denial_cause() {
 async fn grant_replay_wrong_label_nonce_and_tamper() {
     let p = prv_rig().await;
     let r = &p.r;
-    let agent = r.h.any_agent(r.org, r.ws).await;
-    let (_, v) = r
-        .call(
-            Method::POST,
-            &format!("/v1/agents/{agent}/previews"),
-            Some(json!({"port": 3000})),
-        )
-        .await;
+    let (_, v) = p.new_preview(3000).await;
     let label = v["label"].as_str().unwrap().to_owned();
     let nonce = "nonce-replay-1";
     let (s, hd, _v) =
@@ -566,14 +547,7 @@ async fn grant_replay_wrong_label_nonce_and_tamper() {
 async fn expired_grant_is_refused() {
     let p = prv_rig().await;
     let r = &p.r;
-    let agent = r.h.any_agent(r.org, r.ws).await;
-    let (_, v) = r
-        .call(
-            Method::POST,
-            &format!("/v1/agents/{agent}/previews"),
-            Some(json!({"port": 3000})),
-        )
-        .await;
+    let (_, v) = p.new_preview(3000).await;
     let share_id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
     let label = v["label"].as_str().unwrap().to_owned();
     // Seal a grant with exp in the past (the service's own struct, the rig's key).
@@ -608,14 +582,7 @@ async fn expired_grant_is_refused() {
 async fn dead_dashboard_session_cannot_redeem() {
     let p = prv_rig().await;
     let r = &p.r;
-    let agent = r.h.any_agent(r.org, r.ws).await;
-    let (_, v) = r
-        .call(
-            Method::POST,
-            &format!("/v1/agents/{agent}/previews"),
-            Some(json!({"port": 3000})),
-        )
-        .await;
+    let (_, v) = p.new_preview(3000).await;
     let label = v["label"].as_str().unwrap().to_owned();
     let nonce = "n-dead";
     let (s, hd, v) =

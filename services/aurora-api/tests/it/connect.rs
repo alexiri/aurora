@@ -239,6 +239,13 @@ impl W {
         json!({"scope": "workspace", "workspace_id": self.ws, "method_id": method})
     }
 
+    async fn connect_acme(&self, who: &str, body: Value) -> (u16, Value) {
+        let (s, _, v) = self
+            .call(who, Method::POST, "/v1/apps/acme_app/connect", Some(body))
+            .await;
+        (s, v)
+    }
+
     async fn page(&self, who: &str, extra_cookie: Option<&str>, uri: &str) -> (String, bool) {
         let ck = match extra_cookie {
             Some(c) => format!("{who}; {c}"),
@@ -303,14 +310,7 @@ async fn fields_connect_with_probe_blocklist_and_no_credentials_leak() {
     let w = world(None).await;
     let mut b = w.connect_body("api_key");
     b["fields"] = json!({"api_token": "sekret-token"});
-    let (s, _, v) = w
-        .call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(b.clone()),
-        )
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b.clone()).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["kind"], "connected");
     assert_eq!(v["connection"]["label"], "me@acme.io");
@@ -333,43 +333,13 @@ async fn fields_connect_with_probe_blocklist_and_no_credentials_leak() {
     assert_eq!(n, 1);
     // probe sent the app's own bearer injection
     // member cannot connect; unknown field -> 400
-    assert_eq!(
-        w.call(
-            &w.member,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(b)
-        )
-        .await
-        .0,
-        403
-    );
+    assert_eq!(w.connect_acme(&w.member, b).await.0, 403);
     let mut bad = w.connect_body("api_key");
     bad["fields"] = json!({"api_token": "x", "zzz": "y"});
-    assert_eq!(
-        w.call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(bad)
-        )
-        .await
-        .0,
-        400
-    );
+    assert_eq!(w.connect_acme(&w.owner, bad).await.0, 400);
     let mut miss = w.connect_body("api_key");
     miss["fields"] = json!({});
-    assert_eq!(
-        w.call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(miss)
-        )
-        .await
-        .0,
-        400
-    );
+    assert_eq!(w.connect_acme(&w.owner, miss).await.0, 400);
 }
 
 /// (FIX-106, D-178 Q-R5-7) The opt-out of server certificate verification is a named, audited,
@@ -393,18 +363,14 @@ async fn a_tls_verification_opt_out_is_audited_and_visible_on_the_connection() {
     };
     let mut b = w.connect_body("api_key");
     b["fields"] = json!({"api_token": "t1", "tls_verification": "off"});
-    let (s, _, v) = w
-        .call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["connection"]["metadata"]["tls_verification"], "off");
     let id: Uuid = v["connection"]["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(audit(id).await.as_deref(), Some("off"));
     let mut b = w.connect_body("api_key");
     b["fields"] = json!({"api_token": "t2", "tls_verification": "verify"});
-    let (s, _, v) = w
-        .call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b).await;
     assert_eq!(s, 200, "{v}");
     let id: Uuid = v["connection"]["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(audit(id).await, None);
@@ -415,9 +381,7 @@ async fn probe_failure_is_422() {
     let w = world(None).await;
     let mut b = w.connect_body("api_key");
     b["fields"] = json!({"api_token": "bad"});
-    let (s, _, v) = w
-        .call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b).await;
     assert_eq!(s, 422, "{v}");
     assert_eq!(v["error"]["code"], "connect_probe_failed");
     assert_eq!(v["error"]["details"]["upstream_status"], 403);
@@ -440,9 +404,7 @@ async fn probe_failure_says_why() {
     ] {
         let mut b = w.connect_body("api_key");
         b["fields"] = json!({ "api_token": token });
-        let (s, _, v) = w
-            .call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-            .await;
+        let (s, v) = w.connect_acme(&w.owner, b).await;
         assert_eq!(s, 422, "{v}");
         assert_eq!(v["error"]["code"], "connect_probe_failed");
         assert_eq!(v["error"]["details"]["cause"], cause, "{v}");
@@ -456,9 +418,7 @@ async fn probe_failure_says_why() {
     w.h.app = test_router(w.h.state.clone());
     let mut b = w.connect_body("api_key");
     b["fields"] = json!({"api_token": "fine"});
-    let (s, _, v) = w
-        .call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b).await;
     assert_eq!(s, 422, "{v}");
     let d = &v["error"]["details"];
     assert_eq!(d["cause"], "unreachable", "{v}");
@@ -470,14 +430,7 @@ async fn probe_failure_says_why() {
 #[tokio::test]
 async fn client_required_refusals_carry_who_can() {
     let w = world(None).await;
-    let (s, _, v) = w
-        .call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(w.connect_body("oauth")),
-        )
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, w.connect_body("oauth")).await;
     assert_eq!(s, 422, "{v}");
     assert_eq!(v["error"]["code"], "oauth_client_required");
     let who = &v["error"]["details"]["who_can"];
@@ -491,14 +444,7 @@ async fn client_required_refusals_carry_who_can() {
 #[tokio::test]
 async fn oauth_requires_client_and_unavailable_app_is_403() {
     let w = world(None).await;
-    let (s, _, v) = w
-        .call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(w.connect_body("oauth")),
-        )
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, w.connect_body("oauth")).await;
     assert_eq!(
         (s, v["error"]["code"].as_str()),
         (422, Some("oauth_client_required"))
@@ -508,14 +454,7 @@ async fn oauth_requires_client_and_unavailable_app_is_403() {
         .execute(w.h.pool())
         .await
         .unwrap();
-    let (s, _, v) = w
-        .call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(w.connect_body("oauth")),
-        )
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, w.connect_body("oauth")).await;
     assert_eq!(
         (s, v["error"]["code"].as_str()),
         (403, Some("app_unavailable"))
@@ -593,28 +532,22 @@ async fn a_token_connections_scopes_are_probed_declared_and_editable() {
         }
         b
     };
-    let post = |b: Value| {
-        let w = &w;
-        async move {
-            w.call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-                .await
-        }
-    };
+    let post = |b: Value| w.connect_acme(&w.owner, b);
     // No declaration: the read probe (`read:a`) passes for a good token, so only it is ticked; the
     // write scope is never probed.
-    let (s, _, v) = post(connect(None, "t1")).await;
+    let (s, v) = post(connect(None, "t1")).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["connection"]["scopes"], json!(["read:a"]));
     // A token the probe refuses has none ticked.
-    let (s, _, v) = post(connect(None, "bad")).await;
+    let (s, v) = post(connect(None, "bad")).await;
     assert_eq!(s, 422, "the main probe fails for a bad token: {v}");
     // Declared by the person.
-    let (s, _, v) = post(connect(Some(json!(["read:b", "write:a"])), "t2")).await;
+    let (s, v) = post(connect(Some(json!(["read:b", "write:a"])), "t2")).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["connection"]["scopes"], json!(["read:b", "write:a"]));
     let id = v["connection"]["id"].as_str().unwrap().to_owned();
     // A scope the method does not declare is a 400.
-    let (s, _, v) = post(connect(Some(json!(["nope"])), "t3")).await;
+    let (s, v) = post(connect(Some(json!(["nope"])), "t3")).await;
     assert_eq!(s, 400, "{v}");
     // Editable afterwards, within the method's scopes.
     let path = format!("/v1/connections/{id}");
@@ -874,22 +807,13 @@ async fn reconnect_updates_in_place_and_clears_reauth() {
     let w = world(None).await;
     let mut b = w.connect_body("api_key");
     b["fields"] = json!({"api_token": "t1"});
-    let (_, _, v) = w
-        .call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(b.clone()),
-        )
-        .await;
+    let (_, v) = w.connect_acme(&w.owner, b.clone()).await;
     let id: Uuid = v["connection"]["id"].as_str().unwrap().parse().unwrap();
     sqlx::query("UPDATE app_connections SET status='reauth_required', status_reason='invalid_grant', label='Renamed' WHERE id=$1")
         .bind(id).execute(w.h.pool()).await.unwrap();
     b["fields"] = json!({"api_token": "t2"});
     b["reconnect_connection_id"] = json!(id);
-    let (s, _, v) = w
-        .call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(
         (
@@ -911,14 +835,7 @@ async fn a_connection_records_its_connect_method_and_a_reconnect_rewrites_it() {
     let w = world(None).await;
     let mut b = w.connect_body("api_key");
     b["fields"] = json!({"api_token": "t1"});
-    let (s, _, v) = w
-        .call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(b.clone()),
-        )
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b.clone()).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["connection"]["connect_method"], "api_key");
     let id: Uuid = v["connection"]["id"].as_str().unwrap().parse().unwrap();
@@ -937,9 +854,7 @@ async fn a_connection_records_its_connect_method_and_a_reconnect_rewrites_it() {
         .unwrap();
     b["fields"] = json!({"api_token": "t2"});
     b["reconnect_connection_id"] = json!(id);
-    let (s, _, v) = w
-        .call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["connection"]["connect_method"], "api_key");
 }
@@ -952,38 +867,17 @@ async fn a_connection_can_be_read_only_from_connect_time_and_changed_later() {
     let mut b = w.connect_body("api_key");
     b["fields"] = json!({"api_token": "t1"});
     // Default: write.
-    let (s, _, v) = w
-        .call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(b.clone()),
-        )
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b.clone()).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["connection"]["access"], "write");
     // An unknown value is refused before anything is stored.
     b["access"] = json!("admin");
-    let (s, _, v) = w
-        .call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(b.clone()),
-        )
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b.clone()).await;
     assert_eq!(s, 400, "{v}");
     // Read-only from the start.
     b["access"] = json!("read");
     b["fields"] = json!({"api_token": "t2"});
-    let (s, _, v) = w
-        .call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(b.clone()),
-        )
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b.clone()).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["connection"]["access"], "read");
     let id: Uuid = v["connection"]["id"].as_str().unwrap().parse().unwrap();
@@ -997,9 +891,7 @@ async fn a_connection_can_be_read_only_from_connect_time_and_changed_later() {
     b.as_object_mut().unwrap().remove("access");
     b["fields"] = json!({"api_token": "t3"});
     b["reconnect_connection_id"] = json!(id);
-    let (s, _, v) = w
-        .call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["connection"]["access"], "read");
     // PATCH changes it; a bad value is refused.
@@ -1030,14 +922,7 @@ async fn connect_records_credential_key_names_and_a_reconnect_clears_a_major_upg
     let w = world(None).await;
     let mut b = w.connect_body("api_key");
     b["fields"] = json!({"api_token": "super-secret-value"});
-    let (_, _, v) = w
-        .call(
-            &w.owner,
-            Method::POST,
-            "/v1/apps/acme_app/connect",
-            Some(b.clone()),
-        )
-        .await;
+    let (_, v) = w.connect_acme(&w.owner, b.clone()).await;
     let id: Uuid = v["connection"]["id"].as_str().unwrap().parse().unwrap();
     let keys: Option<Vec<String>> =
         sqlx::query_scalar("SELECT credential_keys FROM app_connections WHERE id=$1")
@@ -1067,9 +952,7 @@ async fn connect_records_credential_key_names_and_a_reconnect_clears_a_major_upg
     );
     b["fields"] = json!({"api_token": "t2"});
     b["reconnect_connection_id"] = json!(id);
-    let (s, _, v) = w
-        .call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-        .await;
+    let (s, v) = w.connect_acme(&w.owner, b).await;
     assert_eq!(s, 200, "{v}");
     let (status, why, ver, keys): (String, Option<String>, String, Option<Vec<String>>) =
         sqlx::query_as("SELECT status, status_reason, app_version, credential_keys FROM app_connections WHERE id=$1")
@@ -1145,24 +1028,18 @@ async fn hook_exchange_form_carries_the_connection_access() {
         .await;
     let w = world(Some(stub.uri())).await;
     let mut b = w.connect_body("hook_form");
-    let go = |b: Value| {
-        let w = &w;
-        async move {
-            w.call(&w.owner, Method::POST, "/v1/apps/acme_app/connect", Some(b))
-                .await
-        }
-    };
+    let go = |b: Value| w.connect_acme(&w.owner, b);
     // Default and explicit access.
-    let (s, _, v) = go(b.clone()).await;
+    let (s, v) = go(b.clone()).await;
     assert_eq!(s, 200, "{v}");
     b["access"] = json!("read");
-    let (s, _, v) = go(b.clone()).await;
+    let (s, v) = go(b.clone()).await;
     assert_eq!(s, 200, "{v}");
     let id = v["connection"]["id"].clone();
     // A reconnect that does not say passes the current access.
     b.as_object_mut().unwrap().remove("access");
     b["reconnect_connection_id"] = id;
-    let (s, _, v) = go(b.clone()).await;
+    let (s, v) = go(b.clone()).await;
     assert_eq!(s, 200, "{v}");
     let forms: Vec<Option<String>> = stub
         .received_requests()
@@ -1190,7 +1067,7 @@ async fn hook_exchange_form_carries_the_connection_access() {
     // The reserved key is not a form field: a user cannot set it.
     b.as_object_mut().unwrap().remove("reconnect_connection_id");
     b["fields"] = json!({"aurora_access": "write"});
-    let (s, _, v) = go(b).await;
+    let (s, v) = go(b).await;
     assert_eq!(s, 400, "{v}");
 }
 

@@ -108,13 +108,7 @@ apps:
 "#;
         let a = crate::plugins_lifecycle::setup(&self.h).await;
         let v = a.upload(yaml).await;
-        let v = if v["status"] == "pending_approval" {
-            let (s, b) = a.act(&v["id"], "approve").await;
-            assert_eq!(s, 200, "{b}");
-            b
-        } else {
-            v
-        };
+        let v = a.approve_if_pending(v).await;
         assert_eq!(v["status"], "active", "{v}");
     }
 

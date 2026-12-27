@@ -82,6 +82,17 @@ impl Admin<'_> {
         .await
     }
 
+    /// Approves an upload that waits for it (asserting 200) and returns the approved package;
+    /// any other upload is returned as it is.
+    pub(crate) async fn approve_if_pending(&self, v: Value) -> Value {
+        if v["status"] != "pending_approval" {
+            return v;
+        }
+        let (s, b) = self.act(&v["id"], "approve").await;
+        assert_eq!(s, 200, "{b}");
+        b
+    }
+
     /// Uploads the package signed by the trusted key, asserts it is `pending_approval` and approves it
     /// (the signed + approved install every app test's `world()` starts with; P5-DEDUP-1 T1).
     pub(crate) async fn install(&self, y: &str) -> Value {

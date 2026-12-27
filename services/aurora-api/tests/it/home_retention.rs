@@ -97,6 +97,12 @@ impl W {
         (s.as_u16(), v)
     }
 
+    async fn delete_files(&self, who: Uuid, agent: Uuid, confirm: &str) -> (u16, Value) {
+        let uri = format!("/v1/agents/{agent}/sandbox/delete-files");
+        let body = json!({ "confirm": confirm });
+        self.call(who, Method::POST, &uri, Some(body)).await
+    }
+
     /// A booted computer, its turn finished, put to sleep through the ordinary Sleep route and stop
     /// arm: the computer is `stopped`, its home is on record.
     async fn asleep(&self, handle: &str) -> Live {
@@ -708,14 +714,7 @@ async fn an_order_waits_for_the_computer_to_be_down_and_for_a_runner_that_can_do
     done(&w.r, &lv, turn).await;
     // A person orders the removal while the computer is awake: it is put to sleep first, as Sleep
     // now does, and no removal is handed out while it runs.
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "requested"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "requested").await;
     assert_eq!(s, 202, "{v}");
     assert_eq!(v["files"]["removal_pending"], true);
     assert_eq!(v["files"]["removal_reason"], "requested");
@@ -1418,21 +1417,15 @@ async fn keep_files_refuses_what_it_should() {
 async fn delete_files_checks_who_asks_what_is_typed_and_the_state_of_the_agent() {
     let w = world().await;
     let lv = w.asleep("doomed").await;
-    let uri = format!("/v1/agents/{}/sandbox/delete-files", lv.agent);
-    let confirm = |c: &str| Some(json!({ "confirm": c }));
     // A plain member (can_use) is not an administrator.
-    let (s, v) = w
-        .call(w.member, Method::POST, &uri, confirm("doomed"))
-        .await;
+    let (s, v) = w.delete_files(w.member, lv.agent, "doomed").await;
     assert!(matches!(s, 403 | 404), "{s} {v}");
     // The handle must be typed.
-    let (s, v) = w.call(w.owner, Method::POST, &uri, confirm("nope")).await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "nope").await;
     assert_eq!((s, code(&v)), (422, "confirmation_mismatch"), "{v}");
     assert!(w.cycle(&lv).await.order_at.is_none());
     // An organization administrator who cannot use the workspace may, as can_administer.
-    let (s, v) = w
-        .call(w.org_admin, Method::POST, &uri, confirm("doomed"))
-        .await;
+    let (s, v) = w.delete_files(w.org_admin, lv.agent, "doomed").await;
     assert_eq!(s, 202, "{v}");
     let c = w.cycle(&lv).await;
     assert_eq!(c.reason.as_deref(), Some("requested"));
@@ -1454,7 +1447,7 @@ async fn delete_files_checks_who_asks_what_is_typed_and_the_state_of_the_agent()
     assert_eq!(v["files"]["removed_reason"], "requested", "{v}");
     assert!(v["files"]["removed_by"].is_string());
     // No files any more: 409 no_files.
-    let (s, v) = w.call(w.owner, Method::POST, &uri, confirm("doomed")).await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "doomed").await;
     assert_eq!((s, code(&v)), (409, "no_files"), "{v}");
     w.r.h
         .wait_audit_rows("agent.home_delete_requested", Some(lv.agent), 1)
@@ -1466,15 +1459,7 @@ async fn delete_files_refuses_busy_frozen_and_external_agents() {
     let w = world().await;
     // Busy: a turn is running.
     let (lv, _turn) = running(&w.r, "busy").await;
-    let uri = format!("/v1/agents/{}/sandbox/delete-files", lv.agent);
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &uri,
-            Some(json!({"confirm": "busy"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "busy").await;
     assert_eq!((s, code(&v)), (409, "sandbox_busy"), "{v}");
     assert_eq!(v["error"]["details"]["reasons"], json!(["turn"]), "{v}");
     assert!(w.cycle(&lv).await.order_at.is_none(), "nothing was written");
@@ -1489,37 +1474,16 @@ async fn delete_files_refuses_busy_frozen_and_external_agents() {
         )
         .await;
     assert_eq!(s, 200, "{v}");
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", cold.agent),
-            Some(json!({"confirm": "evidence"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, cold.agent, "evidence").await;
     assert_eq!((s, code(&v)), (423, "frozen"), "{v}");
     assert!(w.cycle(&cold).await.order_at.is_none());
     // Not hosted.
     let byo = w.r.h.byo_agent(w.r.org, w.r.ws, "byo-del", "Byo").await;
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{byo}/sandbox/delete-files"),
-            Some(json!({"confirm": "byo-del"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, byo, "byo-del").await;
     assert_eq!((s, code(&v)), (409, "not_hosted"), "{v}");
     // A hosted agent whose computer never ran has no files.
     let fresh = w.r.agent("never-ran", false).await;
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{fresh}/sandbox/delete-files"),
-            Some(json!({"confirm": "never-ran"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, fresh, "never-ran").await;
     assert_eq!((s, code(&v)), (409, "no_files"), "{v}");
 }
 
@@ -1528,14 +1492,7 @@ async fn delete_files_refuses_busy_frozen_and_external_agents() {
 async fn a_requested_order_is_not_carried_out_for_an_agent_frozen_since() {
     let w = world().await;
     let lv = w.asleep("late-freeze").await;
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "late-freeze"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "late-freeze").await;
     assert_eq!(s, 202, "{v}");
     let (s, v) = w
         .call(
@@ -1619,14 +1576,7 @@ async fn a_running_computer_is_never_claimable_for_a_removal() {
     let w = world().await;
     let (lv, turn) = running(&w.r, "awake").await;
     done(&w.r, &lv, turn).await;
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "awake"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "awake").await;
     assert_eq!(s, 202, "{v}");
     assert_eq!(
         w.cycle(&lv).await.state,
@@ -1689,14 +1639,7 @@ async fn the_person_of_a_personal_workspace_is_told_when_an_administrator_delete
         .await
         .unwrap();
     w.r.h.mail.clear();
-    let (s, v) = w
-        .call(
-            w.org_admin,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "told"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.org_admin, lv.agent, "told").await;
     assert_eq!(s, 202, "{v}");
     let mails = w.r.h.mail.sent();
     assert_eq!(mails.len(), 1, "{mails:?}");
@@ -1708,14 +1651,7 @@ async fn the_person_of_a_personal_workspace_is_told_when_an_administrator_delete
     );
     // The person's own order tells nobody.
     w.r.h.mail.clear();
-    let (s, _) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "told"})),
-        )
-        .await;
+    let (s, _) = w.delete_files(w.owner, lv.agent, "told").await;
     assert_eq!(s, 202);
     assert!(w.r.h.mail.sent().is_empty());
 }
@@ -1726,14 +1662,7 @@ async fn the_person_of_a_personal_workspace_is_told_when_an_administrator_delete
 async fn delete_files_shows_an_administrator_who_cannot_use_the_agent_only_state_and_files() {
     let w = world().await;
     let lv = w.asleep("reduced").await;
-    let (s, v) = w
-        .call(
-            w.org_admin,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "reduced"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.org_admin, lv.agent, "reduced").await;
     assert_eq!(s, 202, "{v}");
     assert_eq!(v["files"]["removal_pending"], true, "{v}");
     assert!(v["start_log"].as_array().unwrap().is_empty(), "{v}");
@@ -1742,14 +1671,7 @@ async fn delete_files_shows_an_administrator_who_cannot_use_the_agent_only_state
     assert!(v["keep_awake_reasons"].as_array().unwrap().is_empty());
     assert!(v["boot_id"].is_null() && v["start_attempt"].is_null() && v["started_at"].is_null());
     // A person who can use the agent still gets the whole view.
-    let full = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "reduced"})),
-        )
-        .await;
+    let full = w.delete_files(w.owner, lv.agent, "reduced").await;
     assert_eq!(full.0, 202);
     assert!(
         full.1["boot_id"].is_string() && full.1["start_attempt"].is_object(),
@@ -1769,14 +1691,7 @@ async fn a_requested_order_is_withdrawn_by_an_administrator_until_it_is_claimed(
     // Nothing to withdraw: 200, unchanged.
     let (s, v) = w.call(w.owner, Method::DELETE, &del, None).await;
     assert_eq!(s, 200, "{v}");
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &del,
-            Some(json!({"confirm": "withdraw"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "withdraw").await;
     assert_eq!(s, 202, "{v}");
     // Keep does not cancel a person's order.
     let (s, v) = w.r.user_call(Method::POST, &keep, None).await;
@@ -1791,14 +1706,7 @@ async fn a_requested_order_is_withdrawn_by_an_administrator_until_it_is_claimed(
     let c = w.cycle(&lv).await;
     assert!(c.order_at.is_none() && c.reason.is_none(), "{c:?}");
     // Order again; a runner claims it: too late to withdraw.
-    let (s, _) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &del,
-            Some(json!({"confirm": "withdraw"})),
-        )
-        .await;
+    let (s, _) = w.delete_files(w.owner, lv.agent, "withdraw").await;
     assert_eq!(s, 202);
     assert_eq!(w.deletes().await.len(), 1);
     let (s, v) = w.call(w.owner, Method::DELETE, &del, None).await;
@@ -1809,14 +1717,7 @@ async fn a_requested_order_is_withdrawn_by_an_administrator_until_it_is_claimed(
 async fn a_requested_order_does_not_hold_a_start_when_no_connected_runner_can_carry_it_out() {
     let w = world().await;
     let lv = w.asleep("upgrade-order").await;
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "upgrade-order"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "upgrade-order").await;
     assert_eq!(s, 202, "{v}");
     // The API was upgraded before the runners: the runner does not report `home_delete`.
     sqlx::query("UPDATE runners SET capabilities = capabilities - 'home_delete'")
@@ -1882,14 +1783,7 @@ async fn delete_files_on_a_claimed_idle_order_says_it_is_in_progress() {
     let lv = w.asleep("busy-order").await;
     w.idle_order(&lv).await;
     assert_eq!(w.deletes().await.len(), 1);
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "busy-order"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "busy-order").await;
     assert_eq!((s, code(&v)), (409, "files_removal_in_progress"), "{v}");
 }
 
@@ -1930,14 +1824,7 @@ async fn a_pending_idle_order_is_finished_even_when_retention_is_turned_off() {
 async fn a_pending_requested_order_is_finished_even_when_the_agent_is_frozen() {
     let w = world().await;
     let lv = w.asleep("n1-req").await;
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "n1-req"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "n1-req").await;
     assert_eq!(s, 202, "{v}");
     let order = w.deletes().await[0]["order_id"]
         .as_str()
@@ -1988,14 +1875,7 @@ async fn the_personal_workspace_notice_respects_the_email_switch() {
         .await
         .unwrap();
     w.r.h.mail.clear();
-    let (s, v) = w
-        .call(
-            w.org_admin,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "quiet"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.org_admin, lv.agent, "quiet").await;
     assert_eq!(s, 202, "{v}");
     assert!(w.r.h.mail.sent().is_empty());
 }
@@ -2008,14 +1888,7 @@ async fn ordering_a_removal_resolves_the_idle_notice_item() {
     let now = w.t0(&lv).await + Duration::days(24);
     assert_eq!(w.sweep(30, now).await.week_notices, 1);
     assert_eq!(w.items(w.owner).await.len(), 1);
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "item"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, lv.agent, "item").await;
     assert_eq!(s, 202, "{v}");
     assert!(w.items(w.owner).await.is_empty());
 }
@@ -2260,14 +2133,7 @@ async fn the_files_clock_says_when_a_computer_was_last_used_and_when_its_files_g
     cfg.hosted.home_idle_retention_days = 30;
     w.r.h.state.ops_live.store(std::sync::Arc::new(cfg));
     // A removal ordered by an administrator: no removal date while it stands.
-    let (st, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", lv.agent),
-            Some(json!({"confirm": "clock"})),
-        )
-        .await;
+    let (st, v) = w.delete_files(w.owner, lv.agent, "clock").await;
     assert_eq!(st, 202, "{v}");
     assert_eq!(v["files"]["removal_pending"], true, "{v}");
     assert!(v["files"]["removal_at"].is_null(), "{v}");
@@ -2804,14 +2670,7 @@ async fn the_oldest_unused_order_ignores_a_computer_whose_files_are_gone() {
         .unwrap();
     // `zed` (28 days, the oldest) has its files deleted by an administrator, through the route and
     // the runner's result.
-    let (st, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", o.zed),
-            Some(json!({"confirm": "zed"})),
-        )
-        .await;
+    let (st, v) = w.delete_files(w.owner, o.zed, "zed").await;
     assert_eq!(st, 202, "{v}");
     let order = w.deletes().await[0]["order_id"]
         .as_str()
@@ -3013,14 +2872,7 @@ async fn measured_sizes_reach_the_views_and_a_removal_clears_them() {
     assert_eq!(s, 400);
 
     // A removal (the runner's real `deleted` result) takes the size away: no stale number.
-    let (s, v) = w
-        .call(
-            w.owner,
-            Method::POST,
-            &format!("/v1/agents/{}/sandbox/delete-files", small.agent),
-            Some(json!({"confirm": "small"})),
-        )
-        .await;
+    let (s, v) = w.delete_files(w.owner, small.agent, "small").await;
     assert_eq!(s, 202, "{v}");
     let items = w.deletes().await;
     assert_eq!(items.len(), 1, "{items:?}");

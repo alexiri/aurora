@@ -105,6 +105,24 @@ impl OwnerCase {
         (s.as_u16(), v)
     }
 
+    async fn create_group(&self, who: &str, name: &str) -> (u16, Value) {
+        let uri = format!("/v1/orgs/{}/groups", self.org);
+        let body = json!({ "name": name });
+        self.call(who, Method::POST, &uri, Some(body)).await
+    }
+
+    /// Binds `group` to `ws` with the `member` role.
+    async fn bind_group(&self, who: &str, ws: Uuid, group: Uuid) -> (u16, Value) {
+        let uri = format!("/v1/workspaces/{ws}/access/groups/{group}");
+        let body = json!({"role": "member"});
+        self.call(who, Method::PUT, &uri, Some(body)).await
+    }
+
+    async fn add_group_member(&self, who: &str, group: Uuid, user: Uuid) -> (u16, Value) {
+        let uri = format!("/v1/groups/{group}/members/{user}");
+        self.call(who, Method::PUT, &uri, None).await
+    }
+
     async fn approval(&self, conv: Option<Uuid>) -> Uuid {
         let id = Uuid::now_v7();
         sqlx::query(
@@ -306,24 +324,10 @@ async fn personal_workspace_adds_are_the_persons_alone() {
         .await;
     assert_eq!((s, code(&v)), (403, "personal_workspace_owner_only"), "{v}");
     // A group binding: the same refusal.
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::POST,
-            &format!("/v1/orgs/{}/groups", f.org),
-            Some(json!({"name": "g"})),
-        )
-        .await;
+    let (s, v) = f.create_group(&f.admin_cookie, "g").await;
     assert_eq!(s, 201, "{v}");
     let g: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::PUT,
-            &format!("/v1/workspaces/{ws}/access/groups/{g}"),
-            Some(json!({"role": "member"})),
-        )
-        .await;
+    let (s, v) = f.bind_group(&f.admin_cookie, ws, g).await;
     assert_eq!((s, code(&v)), (403, "personal_workspace_owner_only"), "{v}");
 
     // The person adds Carol; then the admin's raise is refused, the remove works.
@@ -469,34 +473,13 @@ async fn self_grant_rules() {
         )
         .await;
     assert_eq!(s, 204, "{v}");
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::POST,
-            &format!("/v1/orgs/{}/groups", f.org),
-            Some(json!({"name": "admins-g"})),
-        )
-        .await;
+    let (s, v) = f.create_group(&f.admin_cookie, "admins-g").await;
     assert_eq!(s, 201, "{v}");
     let g: Uuid = v["id"].as_str().unwrap().parse().unwrap();
     // Group membership is an organization act (org owner/admin), not the workspace's.
-    let (s, _) = f
-        .call(
-            &f.admin_cookie,
-            Method::PUT,
-            &format!("/v1/groups/{g}/members/{}", f.admin),
-            None,
-        )
-        .await;
+    let (s, _) = f.add_group_member(&f.admin_cookie, g, f.admin).await;
     assert_eq!(s, 200);
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::PUT,
-            &format!("/v1/workspaces/{ws}/access/groups/{g}"),
-            Some(json!({"role": "member"})),
-        )
-        .await;
+    let (s, v) = f.bind_group(&f.admin_cookie, ws, g).await;
     assert_eq!(s, 200, "{v}");
     let via: Vec<String> = sqlx::query_scalar(
         "SELECT metadata->>'via' FROM audit_log WHERE action = 'workspace_access.self_grant' \
@@ -733,33 +716,12 @@ impl OwnerCase {
     /// A group holding `user`, bound `member` to `ws` by Bob. The membership comes first, so
     /// joining is not itself a grant.
     async fn group_bound(&self, ws: Uuid, user: Uuid) -> Uuid {
-        let (s, v) = self
-            .call(
-                &self.admin_cookie,
-                Method::POST,
-                &format!("/v1/orgs/{}/groups", self.org),
-                Some(json!({"name": "side-door"})),
-            )
-            .await;
+        let (s, v) = self.create_group(&self.admin_cookie, "side-door").await;
         assert_eq!(s, 201, "{v}");
         let g: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-        let (s, v) = self
-            .call(
-                &self.admin_cookie,
-                Method::PUT,
-                &format!("/v1/groups/{g}/members/{user}"),
-                None,
-            )
-            .await;
+        let (s, v) = self.add_group_member(&self.admin_cookie, g, user).await;
         assert_eq!(s, 200, "{v}");
-        let (s, v) = self
-            .call(
-                &self.bob_cookie,
-                Method::PUT,
-                &format!("/v1/workspaces/{ws}/access/groups/{g}"),
-                Some(json!({"role": "member"})),
-            )
-            .await;
+        let (s, v) = self.bind_group(&self.bob_cookie, ws, g).await;
         assert_eq!(s, 200, "{v}");
         g
     }
@@ -966,14 +928,7 @@ async fn leaving_and_rejoining_the_org_keeps_a_suspension() {
 
     // Added back, and back into the group: still suspended there.
     f.h.member(f.org, carol, "member", "active").await;
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::PUT,
-            &format!("/v1/groups/{g}/members/{carol}"),
-            None,
-        )
-        .await;
+    let (s, v) = f.add_group_member(&f.admin_cookie, g, carol).await;
     assert_eq!(s, 200, "{v}");
     assert!(!f.can_use(ws, carol).await, "access must not come back");
 
@@ -1152,26 +1107,12 @@ impl Mailer for FailMailer {
 async fn a_failing_self_grant_notice_keeps_the_group_change() {
     let mut f = owner_case().await;
     let ws = f.h.workspace_owned_by(f.org, f.bob).await;
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::POST,
-            &format!("/v1/orgs/{}/groups", f.org),
-            Some(json!({"name": "notice-g"})),
-        )
-        .await;
+    let (s, v) = f.create_group(&f.admin_cookie, "notice-g").await;
     assert_eq!(s, 201, "{v}");
     let g: Uuid = v["id"].as_str().unwrap().parse().unwrap();
     // The group is bound with `member` before the admin belongs to it: the binding itself is
     // no self-grant (the admin is not a member yet), the add below is.
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::PUT,
-            &format!("/v1/workspaces/{ws}/access/groups/{g}"),
-            Some(json!({"role": "member"})),
-        )
-        .await;
+    let (s, v) = f.bind_group(&f.admin_cookie, ws, g).await;
     assert_eq!(s, 200, "{v}");
 
     // The failing mailer (the calendar suite's FailMailer pattern); the router serves from the
@@ -1185,14 +1126,7 @@ async fn a_failing_self_grant_notice_keeps_the_group_change() {
     // The admin adds themselves: a self-grant (session, critical row, notice) — and the
     // notice's mail fails.
     let before = f.h.mail.sent().len();
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::PUT,
-            &format!("/v1/groups/{g}/members/{}", f.admin),
-            None,
-        )
-        .await;
+    let (s, v) = f.add_group_member(&f.admin_cookie, g, f.admin).await;
     assert_eq!(s, 200, "{v}");
     let n: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM group_members WHERE group_id = $1 AND user_id = $2",
@@ -1297,33 +1231,12 @@ async fn workspace_get_by_an_administrator_names_the_audience() {
     .execute(f.h.pool())
     .await
     .unwrap();
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::POST,
-            &format!("/v1/orgs/{}/groups", f.org),
-            Some(json!({"name": "g3"})),
-        )
-        .await;
+    let (s, v) = f.create_group(&f.admin_cookie, "g3").await;
     assert_eq!(s, 201, "{v}");
     let g: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-    let (s, _) = f
-        .call(
-            &f.admin_cookie,
-            Method::PUT,
-            &format!("/v1/groups/{g}/members/{carol}"),
-            None,
-        )
-        .await;
+    let (s, _) = f.add_group_member(&f.admin_cookie, g, carol).await;
     assert_eq!(s, 200);
-    let (s, v) = f
-        .call(
-            &f.bob_cookie,
-            Method::PUT,
-            &format!("/v1/workspaces/{ws}/access/groups/{g}"),
-            Some(json!({"role": "member"})),
-        )
-        .await;
+    let (s, v) = f.bind_group(&f.bob_cookie, ws, g).await;
     assert_eq!(s, 200, "{v}");
 
     // The administrator: no own access, administers, the audience counts 8 people
@@ -1624,26 +1537,12 @@ async fn change_members_self_grant_rules_on_an_already_bound_group() {
     let f = owner_case().await;
     // A shared workspace Bob owns in his own right: the notice's recipient.
     let ws = f.h.workspace_owned_by(f.org, f.bob).await;
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::POST,
-            &format!("/v1/orgs/{}/groups", f.org),
-            Some(json!({"name": "bound-g"})),
-        )
-        .await;
+    let (s, v) = f.create_group(&f.admin_cookie, "bound-g").await;
     assert_eq!(s, 201, "{v}");
     let g: Uuid = v["id"].as_str().unwrap().parse().unwrap();
     // Bind first, join second (the unsafe order the reviews found). The admin is not yet a
     // member, so the binding itself is no self-grant.
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::PUT,
-            &format!("/v1/workspaces/{ws}/access/groups/{g}"),
-            Some(json!({"role": "member"})),
-        )
-        .await;
+    let (s, v) = f.bind_group(&f.admin_cookie, ws, g).await;
     assert_eq!(s, 200, "{v}");
     let n: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_log WHERE action = 'workspace_access.self_grant' \
@@ -1667,14 +1566,7 @@ async fn change_members_self_grant_rules_on_an_already_bound_group() {
     assert_eq!((s.as_u16(), code(&v)), (403, "session_required"), "{v}");
 
     // By session: allowed, the critical row and the notice to Bob.
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::PUT,
-            &format!("/v1/groups/{g}/members/{}", f.admin),
-            None,
-        )
-        .await;
+    let (s, v) = f.add_group_member(&f.admin_cookie, g, f.admin).await;
     assert_eq!(s, 200, "{v}");
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT target_id::text, metadata->>'via' FROM audit_log \
@@ -1712,25 +1604,11 @@ async fn change_members_self_grant_rules_on_an_already_bound_group() {
 #[tokio::test]
 async fn change_members_into_a_group_bound_to_a_personal_workspace() {
     let f = owner_case().await;
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::POST,
-            &format!("/v1/orgs/{}/groups", f.org),
-            Some(json!({"name": "personal-g"})),
-        )
-        .await;
+    let (s, v) = f.create_group(&f.admin_cookie, "personal-g").await;
     assert_eq!(s, 201, "{v}");
     let g: Uuid = v["id"].as_str().unwrap().parse().unwrap();
     // The person binds the group to their personal workspace (C-1161: an add is the person's).
-    let (s, v) = f
-        .call(
-            &f.bob_cookie,
-            Method::PUT,
-            &format!("/v1/workspaces/{}/access/groups/{g}", f.ws),
-            Some(json!({"role": "member"})),
-        )
-        .await;
+    let (s, v) = f.bind_group(&f.bob_cookie, f.ws, g).await;
     assert_eq!(s, 200, "{v}");
 
     let carol = f.h.user("carol-r1@x.io", false).await;
@@ -1747,26 +1625,12 @@ async fn change_members_into_a_group_bound_to_a_personal_workspace() {
 
     // An administrator adding anyone — another member or the person — is refused.
     for target in [carol, f.bob] {
-        let (s, v) = f
-            .call(
-                &f.admin_cookie,
-                Method::PUT,
-                &format!("/v1/groups/{g}/members/{target}"),
-                None,
-            )
-            .await;
+        let (s, v) = f.add_group_member(&f.admin_cookie, g, target).await;
         assert_eq!((s, code(&v)), (403, "personal_workspace_owner_only"), "{v}");
     }
 
     // The person themselves can.
-    let (s, v) = f
-        .call(
-            &f.bob_cookie,
-            Method::PUT,
-            &format!("/v1/groups/{g}/members/{carol}"),
-            None,
-        )
-        .await;
+    let (s, v) = f.add_group_member(&f.bob_cookie, g, carol).await;
     assert_eq!(s, 200, "{v}");
 
     // A plain member without admin rights is unaffected (still refuses to edit membership).
@@ -1788,25 +1652,11 @@ async fn change_members_into_a_group_bound_to_a_personal_workspace() {
 async fn an_administrator_unbinds_a_group_without_own_access() {
     let f = owner_case().await;
     let ws = f.h.workspace_owned_by(f.org, f.bob).await;
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::POST,
-            &format!("/v1/orgs/{}/groups", f.org),
-            Some(json!({"name": "unbind-g"})),
-        )
-        .await;
+    let (s, v) = f.create_group(&f.admin_cookie, "unbind-g").await;
     assert_eq!(s, 201, "{v}");
     let g: Uuid = v["id"].as_str().unwrap().parse().unwrap();
     // Bob (the workspace's own-right owner) binds the group.
-    let (s, v) = f
-        .call(
-            &f.bob_cookie,
-            Method::PUT,
-            &format!("/v1/workspaces/{ws}/access/groups/{g}"),
-            Some(json!({"role": "member"})),
-        )
-        .await;
+    let (s, v) = f.bind_group(&f.bob_cookie, ws, g).await;
     assert_eq!(s, 200, "{v}");
 
     // The administrator has no binding in the workspace and still removes the binding.
@@ -1840,14 +1690,7 @@ async fn an_administrator_unbinds_a_group_without_own_access() {
     assert_eq!(n, 1);
 
     // Adding a binding to a personal workspace is still the person's alone (C-1161).
-    let (s, v) = f
-        .call(
-            &f.admin_cookie,
-            Method::PUT,
-            &format!("/v1/workspaces/{}/access/groups/{g}", f.ws),
-            Some(json!({"role": "member"})),
-        )
-        .await;
+    let (s, v) = f.bind_group(&f.admin_cookie, f.ws, g).await;
     assert_eq!((s, code(&v)), (403, "personal_workspace_owner_only"), "{v}");
 }
 

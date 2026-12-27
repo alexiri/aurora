@@ -162,13 +162,7 @@ async fn install(a: &Admin<'_>) {
     let v = a
         .upload_with(&yaml(), &[("tests/params.yaml", fixtures().as_bytes())])
         .await;
-    let v = if v["status"] == "pending_approval" {
-        let (s, b) = a.act(&v["id"], "approve").await;
-        assert_eq!(s, 200, "{b}");
-        b
-    } else {
-        v
-    };
+    let v = a.approve_if_pending(v).await;
     assert_eq!(v["status"], "active", "{v}");
 }
 
@@ -339,11 +333,7 @@ apps:
           - bearer: "{credentials.api_token}"
 "#;
     let v = a.upload_with(manifest, &[]).await;
-    let v = if v["status"] == "pending_approval" {
-        a.act(&v["id"], "approve").await.1
-    } else {
-        v
-    };
+    let v = a.approve_if_pending(v).await;
     assert_eq!(v["status"], "active", "{v}");
     let w = world(&h).await;
     let conn = Uuid::now_v7();
@@ -433,11 +423,7 @@ apps:
           - bearer: "{credentials.api_token}"
 "#;
     let v = a.upload_with(manifest, &[]).await;
-    let v = if v["status"] == "pending_approval" {
-        a.act(&v["id"], "approve").await.1
-    } else {
-        v
-    };
+    let v = a.approve_if_pending(v).await;
     assert_eq!(v["status"], "active", "{v}");
     let w = world(&h).await;
     let z = "0".repeat(40);
@@ -500,11 +486,7 @@ async fn simulate_an_own_server_origin_matches_the_gateway() {
             )],
         )
         .await;
-    let v = if v["status"] == "pending_approval" {
-        a.act(&v["id"], "approve").await.1
-    } else {
-        v
-    };
+    let v = a.approve_if_pending(v).await;
     assert_eq!(v["status"], "active", "{v}");
     let w = world(&h).await;
     let conn = Uuid::now_v7();
@@ -599,11 +581,7 @@ apps:
           - bearer: "{credentials.api_token}"
 "#;
     let v = a.upload_with(manifest, &[]).await;
-    let v = if v["status"] == "pending_approval" {
-        a.act(&v["id"], "approve").await.1
-    } else {
-        v
-    };
+    let v = a.approve_if_pending(v).await;
     assert_eq!(v["status"], "active", "{v}");
     let w = world(&h).await;
     let conn = Uuid::now_v7();

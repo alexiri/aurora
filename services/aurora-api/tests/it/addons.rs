@@ -190,6 +190,11 @@ impl W {
         (s, v)
     }
 
+    async fn check_source(&self, sid: impl std::fmt::Display) -> (StatusCode, Value) {
+        let uri = format!("/v1/admin/addon-sources/{sid}/check");
+        self.send(Method::POST, &uri, None).await
+    }
+
     /// Serve `versions` (version → archive bytes) of addon `package_id` and set the
     /// manifest; returns the manifest text.
     async fn publish(&self, package_id: &str, versions: &[(&str, Vec<u8>)]) -> String {
@@ -384,26 +389,14 @@ async fn a_new_version_arrives_only_through_a_check() {
     // "Check now" ingests it. An identical permission set activates automatically
     // (the ordinary rules; only the *first* addon version waits for approval).
     let sid = w.source_id().await;
-    let (s, v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, v) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "updated", "{v}");
     assert_eq!(v["ingested"].as_array().unwrap().len(), 1);
     assert_eq!(v["ingested"][0]["version"], "1.1.0");
 
     // Check again: up_to_date, nothing new.
-    let (s, v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, v) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "up_to_date");
     assert_eq!(v["ingested"].as_array().unwrap().len(), 0);
@@ -428,13 +421,7 @@ async fn digest_mismatch_and_foreign_signature_never_parse() {
     // Corrupt the digest of 2.0.0: the archive is never parsed.
     let bad = m.replace(&sha256_hex(&good), &"a".repeat(64));
     w.files.lock().unwrap_or_else(|e| e.into_inner()).manifest = Some(bad.into_bytes());
-    let (s, v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, v) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert!(
         v["failed_versions"]
@@ -458,13 +445,7 @@ async fn digest_mismatch_and_foreign_signature_never_parse() {
         ],
     )
     .await;
-    let (s, v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, v) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["ingested"].as_array().unwrap().len(), 0);
     assert!(
@@ -492,13 +473,7 @@ async fn a_changed_signing_key_never_auto_trusts() {
     )
     .await;
 
-    let (s, v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, v) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "failed");
 
@@ -553,13 +528,7 @@ async fn a_changed_signing_key_never_auto_trusts() {
     assert_eq!(key, PackageBuilder::key_id(&w.key));
 
     // The next check ingests the queued version.
-    let (s, v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, v) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "updated");
 }
@@ -571,13 +540,7 @@ async fn unreachable_source_fails_cleanly_and_keeps_state() {
     let sid = w.source_id().await;
 
     w.fail_manifest(500).await;
-    let (s, _v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, _v) = w.check_source(&sid).await;
     // (C-596) a failed check is a result, not an error: the source keeps serving its last state.
     assert_eq!(s, StatusCode::OK);
     assert_eq!(_v["status"], "failed", "{_v}");
@@ -596,13 +559,7 @@ async fn unreachable_source_fails_cleanly_and_keeps_state() {
         &[("1.0.0", signed(&yaml("acme", "1.0.0", &[HOST]), &w.key))],
     )
     .await;
-    let (s, v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, v) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "up_to_date");
 }
@@ -928,13 +885,7 @@ async fn a_package_must_be_signed_by_the_sources_own_key_and_carry_its_identity(
         ],
     )
     .await;
-    let (s, v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, v) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let reasons: std::collections::BTreeMap<String, String> = v["failed_versions"]
         .as_array()
@@ -969,13 +920,7 @@ async fn a_package_must_be_signed_by_the_sources_own_key_and_carry_its_identity(
         "{bad:?}"
     );
     // … and are not retried: the next check has nothing to say about them.
-    let (s, v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, v) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["failed_versions"].as_array().unwrap().len(), 0, "{v}");
     assert_eq!(v["status"], "up_to_date");
@@ -1053,13 +998,7 @@ async fn update_badges_follow_the_repository_and_updates_never_auto_activate() {
         ],
     )
     .await;
-    let (s, v) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, v) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "updated");
     assert_eq!(v["ingested"][0]["status"], "pending_approval");
@@ -1106,13 +1045,7 @@ async fn update_badges_follow_the_repository_and_updates_never_auto_activate() {
         &[("1.1.0", signed(&yaml("acme", "1.1.0", &[HOST]), &w.key))],
     )
     .await;
-    let (s, _) = w
-        .send(
-            Method::POST,
-            &format!("/v1/admin/addon-sources/{sid}/check"),
-            None,
-        )
-        .await;
+    let (s, _) = w.check_source(&sid).await;
     assert_eq!(s, StatusCode::OK);
     let (_, v) = w.get(&format!("/v1/admin/addon-sources/{sid}")).await;
     assert_eq!(
@@ -1147,12 +1080,7 @@ async fn the_addon_actions_are_security_critical_and_written_with_the_change() {
         Some(json!({"update_interval": "1w"})),
     )
     .await;
-    w.send(
-        Method::POST,
-        &format!("/v1/admin/addon-sources/{sid}/check"),
-        None,
-    )
-    .await;
+    w.check_source(&sid).await;
     let actions: std::collections::BTreeSet<String> =
         sqlx::query_scalar("SELECT action FROM audit_log WHERE action LIKE 'addon%'")
             .fetch_all(w.h.pool())

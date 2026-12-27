@@ -140,6 +140,11 @@ impl W {
         self.h.call_tok(tok, m, uri, body).await
     }
 
+    async fn workspace_view(&self, token: &str) -> (u16, Value) {
+        let uri = format!("/v1/workspaces/{}", self.ws);
+        self.call(token, Method::GET, &uri, None).await
+    }
+
     async fn open(&self, tok: &str, body: Value) -> (u16, Value) {
         self.call(
             tok,
@@ -509,14 +514,7 @@ async fn opening_notifies_the_people_and_the_other_owners_with_the_banner_set() 
 
     // The banner fields on the workspace (C-1165): the person sees who opened it, why and
     // until; `emergency_reader` is true only for the opener.
-    let (s, v) = w
-        .call(
-            &w.person_tok,
-            Method::GET,
-            &format!("/v1/workspaces/{}", w.ws),
-            None,
-        )
-        .await;
+    let (s, v) = w.workspace_view(&w.person_tok).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(
         v["audience"]["emergency"]["id"],
@@ -535,14 +533,7 @@ async fn opening_notifies_the_people_and_the_other_owners_with_the_banner_set() 
     );
     assert_eq!(v["audience"]["emergency"]["active"], json!(true), "{v}");
     assert_eq!(v["emergency_reader"], json!(false), "{v}");
-    let (s, v) = w
-        .call(
-            &w.opener_tok,
-            Method::GET,
-            &format!("/v1/workspaces/{}", w.ws),
-            None,
-        )
-        .await;
+    let (s, v) = w.workspace_view(&w.opener_tok).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["emergency_reader"], json!(true), "{v}");
 }
@@ -561,14 +552,7 @@ async fn a_reader_with_own_access_gets_the_reader_banner_and_their_own_grant_id(
     let (_, both_tok) = w.h.good_session(both).await;
 
     // Without a grant: not an emergency reader, no id.
-    let (s, v) = w
-        .call(
-            &both_tok,
-            Method::GET,
-            &format!("/v1/workspaces/{}", w.ws),
-            None,
-        )
-        .await;
+    let (s, v) = w.workspace_view(&both_tok).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["emergency_reader"], json!(false), "{v}");
     assert!(v["emergency_reader_id"].is_null(), "{v}");
@@ -579,14 +563,7 @@ async fn a_reader_with_own_access_gets_the_reader_banner_and_their_own_grant_id(
         .await;
     assert_eq!(s, 201, "{v}");
     let grant: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-    let (s, v) = w
-        .call(
-            &both_tok,
-            Method::GET,
-            &format!("/v1/workspaces/{}", w.ws),
-            None,
-        )
-        .await;
+    let (s, v) = w.workspace_view(&both_tok).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["emergency_reader"], json!(true), "{v}");
     assert_eq!(v["emergency_reader_id"], json!(grant), "{v}");
@@ -597,14 +574,7 @@ async fn a_reader_with_own_access_gets_the_reader_banner_and_their_own_grant_id(
         .await;
     assert_eq!(s, 201, "{v}");
     let only: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-    let (s, v) = w
-        .call(
-            &w.opener_tok,
-            Method::GET,
-            &format!("/v1/workspaces/{}", w.ws),
-            None,
-        )
-        .await;
+    let (s, v) = w.workspace_view(&w.opener_tok).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["emergency_reader"], json!(true), "{v}");
     assert_eq!(v["emergency_reader_id"], json!(only), "{v}");
@@ -783,14 +753,7 @@ async fn the_peoples_banner_shows_active_access_even_when_a_newer_grant_ended() 
     assert_eq!(s, 200, "{v}");
 
     // The banner is A's ACTIVE grant, not B's newer ended one.
-    let (s, v) = w
-        .call(
-            &w.person_tok,
-            Method::GET,
-            &format!("/v1/workspaces/{}", w.ws),
-            None,
-        )
-        .await;
+    let (s, v) = w.workspace_view(&w.person_tok).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["audience"]["emergency"]["id"], json!(a_grant), "{v}");
     assert_eq!(v["audience"]["emergency"]["active"], json!(true), "{v}");
@@ -806,14 +769,7 @@ async fn the_peoples_banner_shows_active_access_even_when_a_newer_grant_ended() 
         .await;
     assert_eq!(s, 201, "{v}");
     let c_grant: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-    let (s, v) = w
-        .call(
-            &w.person_tok,
-            Method::GET,
-            &format!("/v1/workspaces/{}", w.ws),
-            None,
-        )
-        .await;
+    let (s, v) = w.workspace_view(&w.person_tok).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["audience"]["emergency"]["id"], json!(c_grant), "{v}");
     assert_eq!(v["audience"]["emergency"]["active"], json!(true), "{v}");
@@ -1515,14 +1471,7 @@ async fn the_workspace_answer_names_the_callers_own_grant_expiry() {
     let second_expires = v["expires_at"].as_str().unwrap().to_owned();
     assert_ne!(first_expires, second_expires);
 
-    let (s, v) = w
-        .call(
-            &w.opener_tok,
-            Method::GET,
-            &format!("/v1/workspaces/{}", w.ws),
-            None,
-        )
-        .await;
+    let (s, v) = w.workspace_view(&w.opener_tok).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["emergency_reader"], json!(true), "{v}");
     assert_eq!(v["emergency_reader_id"], json!(first.to_string()), "{v}");
@@ -1559,14 +1508,7 @@ async fn an_api_key_of_the_grant_holder_is_not_announced_an_emergency_reader() {
     seed_key(&w.h, w.org, Some(w.ws), w.person, "auk_wskey-token").await;
 
     // The session: announced, with their own grant.
-    let (s, v) = w
-        .call(
-            &w.person_tok,
-            Method::GET,
-            &format!("/v1/workspaces/{}", w.ws),
-            None,
-        )
-        .await;
+    let (s, v) = w.workspace_view(&w.person_tok).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["emergency_reader"], json!(true), "{v}");
     assert_eq!(v["emergency_reader_id"], json!(grant.to_string()), "{v}");
@@ -1714,14 +1656,7 @@ async fn an_expired_grant_refuses_at_use_before_any_sweep() {
         matches!(s, 403 | 404),
         "expired at use, no sweep needed: {s} {v}"
     );
-    let (s, v) = w
-        .call(
-            &w.opener_tok,
-            Method::GET,
-            &format!("/v1/workspaces/{}", w.ws),
-            None,
-        )
-        .await;
+    let (s, v) = w.workspace_view(&w.opener_tok).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["emergency_reader"], json!(false), "{v}");
     assert_eq!(v["audience"]["emergency"]["active"], json!(false), "{v}");
@@ -2075,14 +2010,7 @@ impl W {
             .await
             .unwrap();
         assert!(reader.is_none(), "the old grant never comes back");
-        let (s, v) = self
-            .call(
-                &self.person_tok,
-                Method::GET,
-                &format!("/v1/workspaces/{}", self.ws),
-                None,
-            )
-            .await;
+        let (s, v) = self.workspace_view(&self.person_tok).await;
         assert_eq!(s, 200, "{v}");
         assert_eq!(v["audience"]["emergency"]["active"], json!(false), "{v}");
     }

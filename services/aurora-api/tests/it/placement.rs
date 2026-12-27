@@ -1430,13 +1430,7 @@ impl Env {
     async fn fix038_connection(&self, yaml: &str) -> Uuid {
         let a = crate::plugins_lifecycle::setup(&self.h).await;
         let v = a.upload(yaml).await;
-        let v = if v["status"] == "pending_approval" {
-            let (s, b) = a.act(&v["id"], "approve").await;
-            assert_eq!(s, 200, "{b}");
-            b
-        } else {
-            v
-        };
+        let v = a.approve_if_pending(v).await;
         assert_eq!(v["status"], "active", "{v}");
         let id = Uuid::now_v7();
         sqlx::query("INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref) VALUES ($1,$2,NULL,'pkg_app','pkg','1.0.0','cc','active','x')")

@@ -152,13 +152,7 @@ async fn status_of(h: &Harness, approval: Uuid) -> String {
 
 async fn install(a: &Admin<'_>, version: &str, grants: &str, host: &str) -> Value {
     let v = a.upload(&yaml(version, grants, host)).await;
-    let v = if v["status"] == "pending_approval" {
-        let (s, b) = a.act(&v["id"], "approve").await;
-        assert_eq!(s, 200, "{b}");
-        b
-    } else {
-        v
-    };
+    let v = a.approve_if_pending(v).await;
     assert_eq!(v["status"], "active", "{v}");
     v
 }
@@ -796,10 +790,7 @@ async fn a_full_grant_racing_an_auto_activating_custom_only_upload_never_survive
     let agents = [w.agent, w.agent2];
     let upload = async {
         let v = a.upload(&yaml("1.1.0", CUSTOM_ONLY, HOST)).await;
-        if v["status"] == "pending_approval" {
-            let (s, b) = a.act(&v["id"], "approve").await;
-            assert_eq!(s, 200, "{b}");
-        }
+        a.approve_if_pending(v).await;
     };
     let puts = futures::future::join_all(agents.iter().map(|ag| {
         let w = &w;
