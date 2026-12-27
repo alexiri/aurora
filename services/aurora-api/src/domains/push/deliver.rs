@@ -1266,6 +1266,55 @@ mod tests {
         }
     }
 
+    /// A notice push holds its type and a dashboard path, and the title only on a device that
+    /// opted into names. Its topic decides which waiting push it replaces.
+    #[test]
+    fn notice_pushes_keep_their_payload_and_topic() {
+        type Build = fn(&SubRow, &str) -> Result<Message, String>;
+        let path = "/o/acme";
+        let kinds: [(&str, bool, Build); 7] = [
+            ("self_grant", false, |s, p| self_grant_message(s, "T", p)),
+            ("emergency_access", false, |s, p| {
+                emergency_access_message(s, "T", p)
+            }),
+            ("workspace_lifecycle", true, |s, p| {
+                lifecycle_message(s, Kind::WorkspaceLifecycle, "T", p)
+            }),
+            ("org_lifecycle", true, |s, p| {
+                lifecycle_message(s, Kind::OrgLifecycle, "T", p)
+            }),
+            ("default_store", true, |s, p| {
+                lifecycle_message(s, Kind::DefaultStore, "T", p)
+            }),
+            ("template_update", true, |s, p| {
+                lifecycle_message(s, Kind::TemplateUpdate, "T", p)
+            }),
+            ("reach_request", true, |s, p| {
+                lifecycle_message(s, Kind::ReachRequest, "T", p)
+            }),
+        ];
+        for (ty, typed_topic, build) in kinds {
+            for show_details in [false, true] {
+                let device = sub(show_details);
+                let m = build(&device, path).unwrap();
+                let mut expected = json!({"v": 1, "type": ty, "url": path});
+                if show_details {
+                    expected["title"] = json!("T");
+                }
+                let v: Value = serde_json::from_slice(&m.plaintext).unwrap();
+                assert_eq!(v, expected);
+                assert_eq!(m.ttl_secs, PUSH_TTL_MAX.as_secs());
+                assert_eq!(m.urgency, "normal");
+                let subject = if typed_topic {
+                    format!("{ty}\n{path}")
+                } else {
+                    path.to_owned()
+                };
+                assert_eq!(m.topic, topic(device.id, subject.as_bytes()), "{ty}");
+            }
+        }
+    }
+
     #[test]
     fn statuses_map_to_the_documented_results() {
         for (s, o) in [
