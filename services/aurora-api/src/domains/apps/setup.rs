@@ -519,25 +519,13 @@ pub async fn setup_status(
         }
         None => connections::org_app_available(&state.pool, view.org, app_id).await?,
     };
+    // The facts every method is evaluated against (one query each, shared with the catalogue's pass).
+    let mut facts = Facts::load(state, view, org_slug, Some(app_id)).await?;
     let available_who_can = if available {
         None
     } else {
-        Some(
-            WhoCan::build(
-                state,
-                WhoCanRole::OrgAdmin,
-                view.org,
-                None,
-                "allow_app",
-                view.org_admin
-                    .then(|| dash_paths::org_apps(&org_slug, "apps")),
-            )
-            .await,
-        )
+        Some(facts.allow_app_who().await)
     };
-
-    // The facts every method is evaluated against (one query each, shared with the catalogue's pass).
-    let mut facts = Facts::load(state, view, org_slug.clone(), Some(app_id)).await?;
     let registered = facts.registered(app);
 
     let keys: Vec<String> = app
@@ -637,7 +625,7 @@ pub struct SignInGap {
 }
 
 /// The apps of the active catalogue that have a method for a person that needs an OAuth client
-/// which does not exist for `org`, computed by [`setup_status`] (C-924). An app whose people
+/// which does not exist for `org`, computed with [`Facts::methods`] (C-924). An app whose people
 /// methods are all blocked by the client is a gap to fix; one with another working way is
 /// `token_only`. Apps blocked by something else (a self-hosted server) are not listed.
 pub async fn sign_in_gaps(state: &AppState, org: Uuid) -> Result<Vec<SignInGap>, ApiError> {
@@ -649,11 +637,16 @@ pub async fn sign_in_gaps(state: &AppState, org: Uuid) -> Result<Vec<SignInGap>,
         workspace: None,
         org_admin: true,
     };
+    let (org_slug, _) = contacts::slugs(&state.pool, org, None)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Organization not found."))?;
+    let mut facts = Facts::load(state, view, org_slug, None).await?;
     let mut out = Vec::new();
     for app in &snap.apps {
-        let status = setup_status(state, &app.app_id, view).await?;
-        let people: Vec<&SetupMethod> = status
-            .methods
+        let (app, pkg) = find_app(&snap, &app.app_id)?;
+        // What a method needs does not depend on whether the organization allows the app.
+        let methods = facts.methods(app, pkg, true).await;
+        let people: Vec<&SetupMethod> = methods
             .iter()
             .filter(|m| m.audience == MethodAudience::Person)
             .collect();
@@ -672,7 +665,7 @@ pub async fn sign_in_gaps(state: &AppState, org: Uuid) -> Result<Vec<SignInGap>,
         }
         out.push(SignInGap {
             app_id: app.app_id.clone(),
-            name: status.name,
+            name: app.about.name.clone(),
             package: app.package_id.clone(),
             client_key: blocked.client_key.clone().unwrap_or_default(),
             token_only: works,

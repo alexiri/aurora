@@ -26,9 +26,11 @@ use crate::http::auth::{Caller, require_own};
 use aurora_core::sanitize::label as name;
 use aurora_core::{ApiError, dash_paths, ids, sanitize};
 use aurora_db::DbError;
-use aurora_db::repo::app_setup_requests::{self as repo, Closing, RequestRow};
+use aurora_db::authz::WorkspaceAuth;
+use aurora_db::repo::app_setup_requests::{self as repo, AskerRow, Closing, RequestRow};
 use aurora_db::repo::contacts;
 use chrono::Utc;
+use sqlx::PgConnection;
 use std::collections::HashMap;
 use std::time::Duration;
 use uuid::Uuid;
@@ -378,22 +380,8 @@ pub async fn ask(
         name(&aurora_db::repo::app_setup_requests::asker_name(&state.pool, caller.user_id).await?);
 
     let mut tx = state.pool.begin().await.map_err(DbError::from)?;
-    let mut req = repo::open_for_update(&mut *tx, org, SUBJECT_APP, app_id).await?;
-    let mut opened = false;
-    if req.is_none() {
-        opened = repo::insert(
-            &mut *tx,
-            ids::new_id(),
-            org,
-            SUBJECT_APP,
-            app_id,
-            &needs_json,
-            unavailable,
-        )
-        .await?;
-        req = repo::open_for_update(&mut *tx, org, SUBJECT_APP, app_id).await?;
-    }
-    let req = req.ok_or_else(|| ApiError::internal("The request vanished."))?;
+    let (req, opened) =
+        open_or_join(&mut tx, org, SUBJECT_APP, app_id, &needs_json, unavailable).await?;
     repo::set_needs(&mut *tx, req.id, &needs_json, unavailable).await?;
     let new_asker =
         repo::add_asker(&mut *tx, req.id, caller.user_id, ws, reason.as_deref()).await?;
@@ -403,66 +391,22 @@ pub async fn ask(
         dash_paths::org_apps(&names.org_slug, "apps")
     );
     if opened || new_asker {
-        let mut kind = "asked".to_owned();
-        let (title, detail) = if opened {
-            (
-                format!("{asker} wants {app_label} in {}", name(&names.org_name)),
-                format!(
-                    "{asker} asked for {app_label}.{}\n\n{sentence}",
-                    they_wrote(reason.as_deref())
-                ),
-            )
-        } else {
-            // Others joined an open request: one digest per hour (the hour is part of the claim).
-            kind = format!("more:{}", Utc::now().format("%Y%m%d%H"));
-            let who = repo::askers(&mut *tx, &[req.id]).await?;
-            let list: Vec<String> = who.iter().take(10).map(|a| name(&a.display_name)).collect();
-            (
-                format!(
-                    "{asker} also wants {app_label} in {}",
-                    name(&names.org_name)
-                ),
-                format!(
-                    "{} now want {app_label}: {}.{}\n\n{sentence}",
-                    who.len(),
-                    list.join(", "),
-                    they_wrote(reason.as_deref())
-                ),
-            )
-        };
-        for (admin, _) in repo::org_admins(&mut *tx, org).await? {
-            repo::insert_notice(&mut *tx, req.id, admin, &kind, &title, &detail, &href).await?;
-        }
+        let admins = repo::org_admins(&mut *tx, org).await?;
+        notify_admins(
+            &mut tx,
+            req.id,
+            &asker,
+            &app_label,
+            &names.org_name,
+            reason.as_deref(),
+            &sentence,
+            opened,
+            admins.iter().map(|(a, _)| (*a, href.as_str())).collect(),
+        )
+        .await?;
     }
     tx.commit().await.map_err(DbError::from)?;
-    if new_asker {
-        audit::record(
-            state,
-            audit_event_with(
-                AuditActor::from_caller(caller),
-                "app_setup_request.ask",
-                org,
-                Some(ws),
-                SUBJECT_APP,
-                app_id,
-                req.id,
-                serde_json::json!({ "has_reason": reason.is_some() }),
-            ),
-        );
-    }
-    let row = repo::open_for_update(&state.pool, org, SUBJECT_APP, app_id)
-        .await?
-        .unwrap_or(req);
-    // The asker sees only their own ask (an owner or admin sees them all).
-    let viewer = if org_admin {
-        Viewer::OrgAdmin
-    } else {
-        Viewer::Asker(caller.user_id)
-    };
-    to_dto(state, vec![row], viewer)
-        .await?
-        .pop()
-        .ok_or_else(|| ApiError::internal("The request vanished."))
+    answer(state, caller, &auth, req, new_asker, reason.is_some()).await
 }
 
 /// `DELETE /workspaces/{ws}/apps/{app}/setup-request`: withdraws the caller's ask.
@@ -643,98 +587,147 @@ pub async fn ask_subject(
         ));
     }
     let names = org_names(state, org).await?;
-    let label = if subject == SUBJECT_CHAT {
-        if key.is_empty() {
-            "a chat platform".to_owned()
-        } else {
-            chat_label(&key)
-        }
-    } else {
-        "an AI key".to_owned()
-    };
+    let label = thing_in(None, subject, &key);
     let asker = name(&repo::asker_name(&state.pool, caller.user_id).await?);
-    let org_name = name(&names.org_name);
     let to_instance =
         subject == SUBJECT_CHAT && !repo::has_active_connector(&state.pool, connector).await?;
 
     let mut tx = state.pool.begin().await.map_err(DbError::from)?;
     let none = serde_json::json!([]);
-    let mut req = repo::open_for_update(&mut *tx, org, subject, &key).await?;
-    let mut opened = false;
-    if req.is_none() {
-        opened = repo::insert(&mut *tx, ids::new_id(), org, subject, &key, &none, false).await?;
-        req = repo::open_for_update(&mut *tx, org, subject, &key).await?;
-    }
-    let req = req.ok_or_else(|| ApiError::internal("The request vanished."))?;
+    let (req, opened) = open_or_join(&mut tx, org, subject, &key, &none, false).await?;
     let new_asker =
         repo::add_asker(&mut *tx, req.id, caller.user_id, ws, reason.as_deref()).await?;
     if opened || new_asker {
-        let (kind, title, detail) = if opened {
-            (
-                "asked".to_owned(),
-                format!("{asker} wants {label} in {org_name}"),
-                format!(
-                    "{asker} asked for {label}.{}\n\n{}",
-                    they_wrote(reason.as_deref()),
-                    fix_sentence(subject)
-                ),
-            )
-        } else {
-            let who = repo::askers(&mut *tx, &[req.id]).await?;
-            let list: Vec<String> = who.iter().take(10).map(|a| name(&a.display_name)).collect();
-            (
-                format!("more:{}", Utc::now().format("%Y%m%d%H")),
-                format!("{asker} also wants {label} in {org_name}"),
-                format!(
-                    "{} now want {label}: {}.{}\n\n{}",
-                    who.len(),
-                    list.join(", "),
-                    they_wrote(reason.as_deref()),
-                    fix_sentence(subject)
-                ),
-            )
-        };
         let admin_href = if subject == SUBJECT_CHAT {
             org_href(&names.org_slug, "chat-platforms")
         } else {
             dash_paths::org_ai_models(&names.org_slug)
         };
-        for (admin, _) in repo::org_admins(&mut *tx, org).await? {
-            repo::insert_notice(&mut *tx, req.id, admin, &kind, &title, &detail, &admin_href)
-                .await?;
-        }
-        if to_instance {
-            for admin in repo::instance_admins(&mut *tx).await? {
-                repo::insert_notice(
-                    &mut *tx,
-                    req.id,
-                    admin,
-                    &kind,
-                    &title,
-                    &detail,
-                    "/admin/chat-platforms",
-                )
-                .await?;
-            }
-        }
+        let org_admins = repo::org_admins(&mut *tx, org).await?;
+        let instance_admins = if to_instance {
+            repo::instance_admins(&mut *tx).await?
+        } else {
+            Vec::new()
+        };
+        let admins = org_admins
+            .into_iter()
+            .map(|(a, _)| (a, admin_href.as_str()))
+            .chain(
+                instance_admins
+                    .into_iter()
+                    .map(|a| (a, "/admin/chat-platforms")),
+            )
+            .collect();
+        notify_admins(
+            &mut tx,
+            req.id,
+            &asker,
+            &label,
+            &names.org_name,
+            reason.as_deref(),
+            fix_sentence(subject),
+            opened,
+            admins,
+        )
+        .await?;
     }
     tx.commit().await.map_err(DbError::from)?;
+    answer(state, caller, &auth, req, new_asker, reason.is_some()).await
+}
+
+/// The open request of `subject` and `key`, locked and opened here when there is none; `true` when
+/// this call opened it.
+async fn open_or_join(
+    tx: &mut PgConnection,
+    org: Uuid,
+    subject: &str,
+    key: &str,
+    needs: &serde_json::Value,
+    unavailable: bool,
+) -> Result<(RequestRow, bool), ApiError> {
+    let mut req = repo::open_for_update(&mut *tx, org, subject, key).await?;
+    let mut opened = false;
+    if req.is_none() {
+        opened = repo::insert(
+            &mut *tx,
+            ids::new_id(),
+            org,
+            subject,
+            key,
+            needs,
+            unavailable,
+        )
+        .await?;
+        req = repo::open_for_update(&mut *tx, org, subject, key).await?;
+    }
+    let req = req.ok_or_else(|| ApiError::internal("The request vanished."))?;
+    Ok((req, opened))
+}
+
+/// Tells each `(admin, link)` of an ask: a new request says who asked, a join is one digest per hour
+/// (the hour is part of the claim).
+#[allow(clippy::too_many_arguments)]
+async fn notify_admins(
+    tx: &mut PgConnection,
+    request: Uuid,
+    asker: &str,
+    label: &str,
+    org_name: &str,
+    reason: Option<&str>,
+    sentence: &str,
+    opened: bool,
+    admins: Vec<(Uuid, &str)>,
+) -> Result<(), ApiError> {
+    let wrote = they_wrote(reason);
+    let org_name = name(org_name);
+    let (kind, title, detail) = if opened {
+        (
+            "asked".to_owned(),
+            format!("{asker} wants {label} in {org_name}"),
+            format!("{asker} asked for {label}.{wrote}\n\n{sentence}"),
+        )
+    } else {
+        let who = repo::askers(&mut *tx, &[request]).await?;
+        let list: Vec<String> = who.iter().take(10).map(|a| name(&a.display_name)).collect();
+        let (n, list) = (who.len(), list.join(", "));
+        (
+            format!("more:{}", Utc::now().format("%Y%m%d%H")),
+            format!("{asker} also wants {label} in {org_name}"),
+            format!("{n} now want {label}: {list}.{wrote}\n\n{sentence}"),
+        )
+    };
+    for (admin, href) in admins {
+        repo::insert_notice(&mut *tx, request, admin, &kind, &title, &detail, href).await?;
+    }
+    Ok(())
+}
+
+/// The end of an ask, after its commit: audits a new asker and answers the request as the caller
+/// sees it (an asker their own ask only, an owner or admin every ask).
+async fn answer(
+    state: &AppState,
+    caller: &Caller,
+    auth: &WorkspaceAuth,
+    req: RequestRow,
+    new_asker: bool,
+    has_reason: bool,
+) -> Result<AppSetupRequest, ApiError> {
     if new_asker {
         audit::record(
             state,
             audit_event_with(
                 AuditActor::from_caller(caller),
                 "app_setup_request.ask",
-                org,
-                Some(ws),
-                subject,
-                &key,
+                auth.org_id,
+                Some(auth.workspace_id),
+                &req.subject,
+                &req.app_id,
                 req.id,
-                serde_json::json!({ "has_reason": reason.is_some() }),
+                serde_json::json!({ "has_reason": has_reason }),
             ),
         );
     }
-    let row = repo::open_for_update(&state.pool, org, subject, &key)
+    let row = repo::open_for_update(&state.pool, auth.org_id, &req.subject, &req.app_id)
         .await?
         .unwrap_or(req);
     let viewer = if auth.org_role.is_admin() {
@@ -742,10 +735,7 @@ pub async fn ask_subject(
     } else {
         Viewer::Asker(caller.user_id)
     };
-    to_dto(state, vec![row], viewer)
-        .await?
-        .pop()
-        .ok_or_else(|| ApiError::internal("The request vanished."))
+    to_one(state, row, viewer).await
 }
 
 fn org_href(org_slug: &str, page: &str) -> String {
@@ -931,6 +921,14 @@ async fn close_declined(
     let row = repo::get(&state.pool, id)
         .await?
         .ok_or_else(|| ApiError::internal("The request vanished."))?;
+    to_one(state, row, viewer).await
+}
+
+async fn to_one(
+    state: &AppState,
+    row: RequestRow,
+    viewer: Viewer,
+) -> Result<AppSetupRequest, ApiError> {
     to_dto(state, vec![row], viewer)
         .await?
         .pop()
@@ -1001,10 +999,10 @@ async fn reevaluate_inner(state: &AppState, org: Option<Uuid>) -> Result<(), Api
         let askers = repo::askers(&state.pool, &[req.id]).await?;
         let mut ready = Vec::new();
         let mut last_needs: Option<(Vec<SetupNeed>, bool)> = None;
+        let Some((org_slug, _)) = contacts::slugs(&state.pool, req.org_id, None).await? else {
+            continue;
+        };
         for a in &askers {
-            let Some((org_slug, _)) = contacts::slugs(&state.pool, req.org_id, None).await? else {
-                continue;
-            };
             let available = crate::domains::connect::service::available_in_workspace(
                 state,
                 req.org_id,
@@ -1017,7 +1015,7 @@ async fn reevaluate_inner(state: &AppState, org: Option<Uuid>) -> Result<(), Api
                 workspace: Some(a.workspace_id),
                 org_admin: false,
             };
-            let mut facts = Facts::load(state, view, org_slug, Some(&req.app_id)).await?;
+            let mut facts = Facts::load(state, view, org_slug.clone(), Some(&req.app_id)).await?;
             let r = setup::readiness(&mut facts, app, pkg, available).await;
             if r.state == ReadinessState::Ready {
                 ready.push(a);
@@ -1033,53 +1031,16 @@ async fn reevaluate_inner(state: &AppState, org: Option<Uuid>) -> Result<(), Api
             continue;
         }
         let app_label = sanitize::label(&app.about.name);
-        let mut tx = state.pool.begin().await.map_err(DbError::from)?;
-        if repo::open_for_update(&mut *tx, req.org_id, SUBJECT_APP, &req.app_id)
-            .await?
-            .is_none_or(|r| r.id != req.id)
-        {
-            continue;
-        }
-        let mut left = askers.len() as i64;
-        for a in &ready {
-            if repo::remove_asker(&mut *tx, req.id, a.user_id)
-                .await?
-                .is_some()
-            {
-                left -= 1;
-            }
-            let ws_slug = contacts::slugs(&state.pool, req.org_id, Some(a.workspace_id))
-                .await?
-                .and_then(|(o, w)| w.map(|w| (o, w)));
-            let href =
-                ws_slug.map_or_else(|| "/".to_owned(), |(o, w)| format!("/o/{o}/w/{w}/apps"));
-            repo::insert_notice(
-                &mut *tx,
-                req.id,
-                a.user_id,
-                "resolved",
-                &format!("{app_label} is ready"),
-                &format!("{app_label} is ready. Give it to your agent from its Access tab."),
-                &href,
-            )
-            .await?;
-        }
-        if left <= 0 {
-            repo::close(&mut *tx, req.id, RESOLVED).await?;
-        }
-        tx.commit().await.map_err(DbError::from)?;
-        audit::record(
+        resolve_ready(
             state,
-            audit_event(
-                AuditActor::system("app-setup-requests"),
-                "app_setup_request.resolve",
-                req.org_id,
-                None,
-                SUBJECT_APP,
-                &req.app_id,
-                req.id,
-            ),
-        );
+            &req,
+            askers.len(),
+            &ready,
+            &format!("{app_label} is ready"),
+            &format!("{app_label} is ready. Give it to your agent from its Access tab."),
+            |o, w| format!("/o/{o}/w/{w}/apps"),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -1114,6 +1075,30 @@ async fn reevaluate_other(state: &AppState, req: &RequestRow) -> Result<(), ApiE
             "Your organization added an AI key. Your agents can use it once it is given to them.",
         )
     };
+    let count = askers.len();
+    resolve_ready(
+        state,
+        req,
+        count,
+        &ready,
+        title,
+        detail,
+        dash_paths::ws_overview,
+    )
+    .await
+}
+
+/// Tells each `ready` asker once and takes them off the request, which closes as `resolved` when none
+/// of its `asker_count` are left. Nothing happens when the request is no longer the open one.
+async fn resolve_ready(
+    state: &AppState,
+    req: &RequestRow,
+    asker_count: usize,
+    ready: &[&AskerRow],
+    title: &str,
+    detail: &str,
+    href: fn(&str, &str) -> String,
+) -> Result<(), ApiError> {
     let mut tx = state.pool.begin().await.map_err(DbError::from)?;
     if repo::open_for_update(&mut *tx, req.org_id, &req.subject, &req.app_id)
         .await?
@@ -1121,20 +1106,20 @@ async fn reevaluate_other(state: &AppState, req: &RequestRow) -> Result<(), ApiE
     {
         return Ok(());
     }
-    let mut left = askers.len() as i64;
-    for a in &ready {
+    let mut left = asker_count as i64;
+    for a in ready {
         if repo::remove_asker(&mut *tx, req.id, a.user_id)
             .await?
             .is_some()
         {
             left -= 1;
         }
-        let href = contacts::slugs(&state.pool, req.org_id, Some(a.workspace_id))
+        let link = contacts::slugs(&state.pool, req.org_id, Some(a.workspace_id))
             .await?
-            .and_then(|(o, w)| w.map(|w| dash_paths::ws_overview(&o, &w)))
+            .and_then(|(o, w)| w.map(|w| href(&o, &w)))
             .unwrap_or_else(|| "/".to_owned());
         repo::insert_notice(
-            &mut *tx, req.id, a.user_id, "resolved", title, detail, &href,
+            &mut *tx, req.id, a.user_id, "resolved", title, detail, &link,
         )
         .await?;
     }
