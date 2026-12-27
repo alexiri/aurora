@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -49,8 +50,10 @@ import { ManagePage } from "./manage-page";
 import { AnswerFixAction } from "./answer-fix";
 import { SettingsFrame } from "./settings-shell";
 import { SshPage } from "./ssh-page";
-import { TerminalTab } from "./terminal-tab";
 import { useInstance, useOrg } from "@/lib/api/queries";
+
+// The terminal emulator is a separate chunk: only the Terminal tab pays for it.
+const TerminalTab = dynamic(() => import("./terminal-tab").then((m) => m.TerminalTab), { ssr: false, loading: () => <Loading label="Loading terminal…" /> });
 
 /** (FIX-314) The header's **In chat** lines, each a link to the agent's chats. */
 function HeaderChats({ agentId, href, onOpen }: { agentId: string; href: string; onOpen: () => void }) {
