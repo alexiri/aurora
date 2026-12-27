@@ -3,9 +3,9 @@
 //! policy/approval store and the target of the stored connection).
 
 use crate::common::Capture;
+use crate::common::lane::{MemPolicy as Src, Rows, mem_registry, no_llm_registry};
 use async_trait::async_trait;
-use aurora_config::{LlmSection, SecretsSection};
-use aurora_db::repo::gateway::{AppConnectionRow, PolicyRuleRow, ScopePolicyRows, SecretMetaRow};
+use aurora_db::repo::gateway::{AppConnectionRow, PolicyRuleRow, ScopePolicyRows};
 use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
@@ -14,9 +14,9 @@ use aurora_gateway::invalidation::Hub;
 use aurora_gateway::plaintext::PlaintextCache;
 
 use aurora_gateway::reqlog::RequestLog;
-use aurora_gateway::resolve::{PolicySource, Resolver};
+use aurora_gateway::resolve::Resolver;
 use aurora_gateway::snapshot::{SnapshotStore, parse};
-use aurora_secrets::{MemoryStore, SecretRef, SecretVault, StoreRegistry};
+use aurora_secrets::{MemoryStore, SecretRef, SecretVault};
 use aurora_testkit::TestDb;
 use base64::Engine;
 use serde_json::{Value, json};
@@ -70,39 +70,6 @@ impl CredentialResolver for Static {
             capabilities: vec![],
             byo: None,
         }))
-    }
-}
-
-struct Rows {
-    ws: ScopePolicyRows,
-    conn: AppConnectionRow,
-}
-
-struct Src(Mutex<Rows>);
-
-#[async_trait]
-impl PolicySource for Src {
-    async fn scope_policy(&self, _o: Uuid, ws: Option<Uuid>) -> Result<ScopePolicyRows, String> {
-        Ok(if ws.is_some() {
-            self.0.lock().unwrap().ws.clone()
-        } else {
-            ScopePolicyRows::default()
-        })
-    }
-    async fn secrets(&self, _o: Uuid, _w: Uuid) -> Result<Vec<SecretMetaRow>, String> {
-        Ok(vec![])
-    }
-    async fn slugs(&self, _w: Uuid) -> Result<Option<(String, String)>, String> {
-        Ok(Some(("acme".into(), "main".into())))
-    }
-    async fn connection(
-        &self,
-        _o: Uuid,
-        _w: Uuid,
-        id: Uuid,
-    ) -> Result<Option<AppConnectionRow>, String> {
-        let r = self.0.lock().unwrap();
-        Ok((r.conn.id == id).then(|| r.conn.clone()))
     }
 }
 
@@ -222,7 +189,7 @@ async fn start_with(
         }
         user = u;
     }
-    let mem = Arc::new(MemoryStore::new("mem"));
+    let mem = MemoryStore::new("mem");
     mem.preload(
         "pgconn",
         None,
@@ -231,11 +198,7 @@ async fn start_with(
         .to_string()
         .as_bytes(),
     );
-    mem.allow_reference(w.org, "*");
-    let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
-    let keyring = Arc::new(aurora_crypto::Keyring::parse(&format!("k1:{key}"), "k1").unwrap());
-    let mut reg = StoreRegistry::from_config(&SecretsSection::default(), keyring).unwrap();
-    reg.register(mem);
+    let reg = mem_registry(w.org, mem);
     let conn_id = Uuid::now_v7();
     let mut conn = AppConnectionRow {
         id: conn_id,
@@ -267,19 +230,15 @@ async fn start_with(
             .push(rule("write", &["pg_write"], conn_id, w.agent_a, true));
     }
     tweak(&mut ws, &mut conn);
-    let src = Arc::new(Src(Mutex::new(Rows { ws, conn })));
+    let src = Arc::new(Src(Mutex::new(Rows {
+        ws,
+        conns: vec![conn],
+        ..Rows::default()
+    })));
     let store = SnapshotStore::new();
     store.install(parse("h1", snapshot()).unwrap());
-    let llm = Arc::new(
-        aurora_llm::ProviderRegistry::from_config(&LlmSection {
-            enabled_providers: vec![],
-            provider_preference: vec![],
-            dev_upstream_overrides: Default::default(),
-            endpoints: vec![],
-        })
-        .unwrap(),
-    );
-    let resolver = Arc::new(Resolver::new(src.clone(), llm).with_snapshots(store.clone()));
+    let resolver =
+        Arc::new(Resolver::new(src.clone(), no_llm_registry()).with_snapshots(store.clone()));
     let vault = Arc::new(SecretVault::new(reg));
     let plaintext = Arc::new(PlaintextCache::new(vault.clone()));
     let captured = Arc::new(Capture::default());

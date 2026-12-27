@@ -2,20 +2,21 @@
 //! GW-011: proxy-level token freshness: refresh before use, stale retry, reauth, context.
 #![allow(dead_code)]
 
+use crate::apps::{allow_conn, host_json};
+use crate::common::lane::{MemPolicy as Src, OneAgent, Reply, Rows, parse_reply};
 use async_trait::async_trait;
 use aurora_config::SecretsSection;
-use aurora_db::repo::gateway::{AppConnectionRow, PolicyRuleRow, ScopePolicyRows, SecretMetaRow};
-use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
+use aurora_db::repo::gateway::AppConnectionRow;
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
 use aurora_gateway::plaintext::PlaintextCache;
 
 use aurora_gateway::refresh::TokenManager;
 use aurora_gateway::reqlog::{LogWriter, RequestLog};
-use aurora_gateway::resolve::{PolicySource, Resolver};
+use aurora_gateway::resolve::Resolver;
 use aurora_gateway::snapshot::{SnapshotStore, parse};
 use aurora_secrets::{Purpose, SealContext};
-use aurora_secrets::{SecretRef, SecretVault, StoreRegistry};
+use aurora_secrets::{SecretVault, StoreRegistry};
 use aurora_testkit::TestDb;
 use axum::Router;
 use axum::extract::State;
@@ -45,71 +46,6 @@ struct World {
     org: Uuid,
     ws: Uuid,
     agent: Uuid,
-}
-
-struct Static(World);
-
-#[async_trait]
-impl CredentialResolver for Static {
-    async fn resolve(&self, token: &str) -> Result<Option<RequestIdentity>, ResolveError> {
-        if token != TOKEN {
-            return Ok(None);
-        }
-        let w = self.0;
-        Ok(Some(crate::common::identity(
-            CredentialKind::Agent,
-            w.agent,
-            w.ws,
-            w.org,
-        )))
-    }
-}
-
-#[derive(Default)]
-struct Rows {
-    ws: ScopePolicyRows,
-    secrets: Vec<SecretMetaRow>,
-    conns: Vec<AppConnectionRow>,
-    /// `(restricted, available)`
-    availability: (bool, Vec<String>),
-}
-
-struct Src(Mutex<Rows>);
-
-#[async_trait]
-impl PolicySource for Src {
-    async fn scope_policy(&self, _o: Uuid, ws: Option<Uuid>) -> Result<ScopePolicyRows, String> {
-        Ok(if ws.is_some() {
-            self.0.lock().unwrap().ws.clone()
-        } else {
-            ScopePolicyRows::default()
-        })
-    }
-    async fn secrets(&self, _o: Uuid, _w: Uuid) -> Result<Vec<SecretMetaRow>, String> {
-        Ok(self.0.lock().unwrap().secrets.clone())
-    }
-    async fn slugs(&self, _w: Uuid) -> Result<Option<(String, String)>, String> {
-        Ok(Some(("acme".into(), "main".into())))
-    }
-    async fn connections(
-        &self,
-        _o: Uuid,
-        _w: Uuid,
-        app_ids: &[String],
-    ) -> Result<Vec<AppConnectionRow>, String> {
-        Ok(self
-            .0
-            .lock()
-            .unwrap()
-            .conns
-            .iter()
-            .filter(|c| app_ids.contains(&c.app_id))
-            .cloned()
-            .collect())
-    }
-    async fn app_availability(&self, _o: Uuid, _w: Uuid) -> Result<(bool, Vec<String>), String> {
-        Ok(self.0.lock().unwrap().availability.clone())
-    }
 }
 
 struct Null;
@@ -167,71 +103,6 @@ async fn upstream(
     }
     Ok(r)
 }
-fn app_json(id: &str, tools: Value, optional_tok: bool) -> Value {
-    json!({
-        "app_id": id, "package_id": "pkg", "about": {"id": id, "name": id},
-        "credentials": [{"name": "tok", "secret": true, "optional": optional_tok},
-                        {"name": "access_token", "secret": true, "optional": true}],
-        "metadata": [{"name": "sub"}], "connect": [], "token": null,
-        "tools": tools, "approvals": {}, "agent": null, "database": null
-    })
-}
-
-fn host_json(app: &str, prefix: Option<&str>, extra: Value) -> Value {
-    let mut h = json!({
-        "host": "127.0.0.1", "path_prefix": prefix, "app_id": app, "claim_status": "active",
-        "tenant": null, "rewrite_host": null, "inject": [], "finalize": null,
-        "transform": null, "intercept": null, "passthrough": []
-    });
-    for (k, v) in extra.as_object().cloned().unwrap_or_default() {
-        h[k] = v;
-    }
-    h
-}
-
-fn snapshot(apps: Vec<Value>, hosts: Vec<Value>) -> Value {
-    json!({
-        "format": 1, "contract": 1,
-        "packages": [{"package_id": "pkg", "version": "1.0.0", "digest": "d", "publisher": "p",
-                      "hooks_digest": null, "egress": {}, "context": ["org_id"]}],
-        "oauth_clients": [], "apps": apps, "hosts": hosts, "reserved_hosts": []
-    })
-}
-
-fn conn(w: &World, app: &str, path: &str, tenant: Option<&str>) -> AppConnectionRow {
-    AppConnectionRow {
-        id: Uuid::now_v7(),
-        workspace_id: Some(w.ws),
-        app_id: app.into(),
-        label: format!("{app}-{path}"),
-        status: "active".into(),
-        credentials_ref: SecretRef::ext("mem", path, None, "1").unwrap().to_column(),
-        credentials_version: 1,
-        credentials_expires_at: None,
-        metadata: json!({"sub": "tenant1", "region": "eu-west-1"}),
-        tenant_host: tenant.map(str::to_owned),
-        instance_id: None,
-        connect_method: None,
-        access: "write".into(),
-        scopes: Vec::new(),
-    }
-}
-
-fn rule(name: &str, action: &str, targets: Value, approval: bool) -> PolicyRuleRow {
-    PolicyRuleRow {
-        logical_id: Uuid::now_v7(),
-        name: name.into(),
-        enabled: true,
-        identities: json!([]),
-        targets,
-        action: action.into(),
-        require_approval: approval,
-        approval_timeout_secs: None,
-        rate_limit: None,
-        conditions: json!([]),
-    }
-}
-
 #[derive(Default)]
 struct Provider {
     calls: usize,
@@ -480,7 +351,8 @@ async fn start_inner(
     }
     let handler = Arc::new(handler);
     let gw = ca::generate("gw").unwrap();
-    let (proxy, _) = crate::common::spawn_proxy(&gw, Arc::new(Static(w)), handler, None).await;
+    let creds = Arc::new(OneAgent::new(TOKEN, w.agent, w.ws, w.org));
+    let (proxy, _) = crate::common::spawn_proxy(&gw, creds, handler, None).await;
     Rig {
         env: Env { proxy, up },
         db,
@@ -602,24 +474,6 @@ async fn a_second_401_stands() {
     assert_eq!(r.hits.load(Ordering::SeqCst), 2);
     assert_eq!(r.health_line().await.as_deref(), Some("rejected"));
 }
-struct Reply {
-    status: u16,
-    head: String,
-    body: String,
-}
-
-impl Reply {
-    fn json(&self) -> Value {
-        serde_json::from_str(&self.body).unwrap_or(Value::Null)
-    }
-
-    fn code(&self) -> String {
-        serde_json::from_str::<Value>(&self.body).map_or(String::new(), |v| {
-            v["error"]["code"].as_str().unwrap_or("").to_owned()
-        })
-    }
-}
-
 async fn send(env: &Env, method: &str, path: &str, extra: &str, body: &str) -> Reply {
     let mut s = crate::common::connect(env.proxy).await;
     let auth = base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"));
@@ -631,63 +485,11 @@ async fn send(env: &Env, method: &str, path: &str, extra: &str, body: &str) -> R
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    Reply {
-        status,
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
-}
-
-fn dechunk(b: &str) -> String {
-    let mut out = String::new();
-    let mut rest = b;
-    while let Some((len, tail)) = rest.split_once("\r\n") {
-        let Ok(n) = usize::from_str_radix(len.trim(), 16) else {
-            return b.to_owned();
-        };
-        if n == 0 || tail.len() < n {
-            break;
-        }
-        out.push_str(&tail[..n]);
-        rest = tail[n..].trim_start_matches("\r\n");
-    }
-    if out.is_empty() { b.to_owned() } else { out }
+    parse_reply(&out).dechunked()
 }
 
 async fn get(env: &Env, path: &str, extra: &str) -> Reply {
     send(env, "GET", path, extra, "").await
-}
-
-fn allow_conn(c: &AppConnectionRow, tools: Option<Vec<&str>>) -> PolicyRuleRow {
-    rule(
-        "grant",
-        "allow",
-        json!([{"type": "connection", "id": c.id, "tools": tools}]),
-        false,
-    )
-}
-
-fn one_app(inject: Value) -> Value {
-    snapshot(
-        vec![app_json("demo", json!(null), false)],
-        vec![host_json("demo", None, json!({"inject": inject}))],
-    )
-}
-
-fn granted(app_conn: AppConnectionRow) -> impl FnOnce(&World) -> Rows {
-    move |_| {
-        let mut r = Rows::default();
-        r.ws.rules.push(allow_conn(&app_conn, None));
-        r.conns.push(app_conn);
-        r
-    }
 }
 
 #[tokio::test]

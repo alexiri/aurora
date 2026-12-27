@@ -98,17 +98,7 @@ async fn call_plain(env: &Env, method: &str, host: &str, path: &str, extra: &str
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    Reply {
-        status: head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
+    parse_reply(&out).dechunked()
 }
 
 /// Nothing of the credential, in any form, reached the upstream or came back.

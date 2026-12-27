@@ -2,21 +2,19 @@
 //! GW-003 pipeline tests: policy view, selection, decision, injection, guidance, log.
 //! The policy source is in memory; DB-backed loading is covered in `policy_db.rs`.
 
+use crate::common::Capture;
+use crate::common::lane::{MemPolicy as Src, Reply, Rows, parse_reply};
+use crate::common::secrets::{allow_secret, auth, counting_backing, key_b64, no_llm, rule, secret};
 use async_trait::async_trait;
 use aurora_config::{LlmEndpoint, LlmSection, SecretsSection};
-use aurora_core::Secret;
-use aurora_db::repo::gateway::{PolicyRuleRow, RequestLogRow, ScopePolicyRows, SecretMetaRow};
 use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
 use aurora_gateway::invalidation::{Invalidatable, Invalidate, Scope};
 use aurora_gateway::plaintext::PlaintextCache;
-use aurora_gateway::reqlog::{LogWriter, RequestLog};
-use aurora_gateway::resolve::{PolicySource, Resolver};
-use aurora_secrets::{
-    MemoryStore, Purpose, SealContext, SecretRef, SecretStore, SecretVault, StoreCapabilities,
-    StoreHealth, StoreRegistry,
-};
+use aurora_gateway::reqlog::RequestLog;
+use aurora_gateway::resolve::Resolver;
+use aurora_secrets::{SecretRef, SecretVault, StoreRegistry};
 use base64::Engine;
 use bytes::Bytes;
 use http::{Request, Response};
@@ -129,87 +127,6 @@ const SPK_BOB: &str = "auc_bob";
 const ALICE: Uuid = Uuid::from_u128(0xa11ce);
 const BOB: Uuid = Uuid::from_u128(0xb0b);
 
-#[derive(Default)]
-struct Rows {
-    org: ScopePolicyRows,
-    ws: ScopePolicyRows,
-    secrets: Vec<SecretMetaRow>,
-}
-
-struct Src(Mutex<Rows>);
-
-#[async_trait]
-impl PolicySource for Src {
-    async fn scope_policy(&self, _o: Uuid, ws: Option<Uuid>) -> Result<ScopePolicyRows, String> {
-        let r = self.0.lock().unwrap();
-        Ok(if ws.is_some() {
-            r.ws.clone()
-        } else {
-            r.org.clone()
-        })
-    }
-    async fn secrets(&self, _o: Uuid, _w: Uuid) -> Result<Vec<SecretMetaRow>, String> {
-        Ok(self.0.lock().unwrap().secrets.clone())
-    }
-    async fn slugs(&self, _w: Uuid) -> Result<Option<(String, String)>, String> {
-        Ok(Some(("acme".into(), "main".into())))
-    }
-}
-
-/// Counts reads, delegates to a memory store.
-struct Counting {
-    inner: Arc<MemoryStore>,
-    gets: Arc<AtomicUsize>,
-}
-
-#[async_trait]
-impl SecretStore for Counting {
-    fn id(&self) -> &str {
-        self.inner.id()
-    }
-    fn kind(&self) -> &'static str {
-        self.inner.kind()
-    }
-    fn capabilities(&self) -> StoreCapabilities {
-        self.inner.capabilities()
-    }
-    async fn put(&self, c: &SealContext, p: &Secret<Vec<u8>>) -> aurora_secrets::Result<SecretRef> {
-        self.inner.put(c, p).await
-    }
-    async fn get(&self, c: &SealContext, r: &SecretRef) -> aurora_secrets::Result<Secret<Vec<u8>>> {
-        self.gets.fetch_add(1, Ordering::SeqCst);
-        self.inner.get(c, r).await
-    }
-    async fn delete(&self, c: &SealContext, r: &SecretRef) -> aurora_secrets::Result<()> {
-        self.inner.delete(c, r).await
-    }
-    async fn resolve_reference(
-        &self,
-        c: &SealContext,
-        p: &str,
-        f: Option<&str>,
-    ) -> aurora_secrets::Result<SecretRef> {
-        self.inner.resolve_reference(c, p, f).await
-    }
-    async fn health(&self) -> StoreHealth {
-        self.inner.health().await
-    }
-}
-
-#[derive(Default)]
-struct Capture(Mutex<Vec<RequestLogRow>>);
-
-#[async_trait]
-impl LogWriter for Capture {
-    async fn write(
-        &self,
-        rows: &[RequestLogRow],
-    ) -> Result<(), aurora_gateway::reqlog::WriteError> {
-        self.0.lock().unwrap().extend_from_slice(rows);
-        Ok(())
-    }
-}
-
 struct Env {
     w: Arc<World>,
     proxy: SocketAddr,
@@ -267,50 +184,6 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
     Ok(r)
 }
 
-fn key_b64() -> String {
-    base64::engine::general_purpose::STANDARD.encode([7u8; 32])
-}
-
-fn rule(name: &str, action: &str, targets: Value, extra: Value) -> PolicyRuleRow {
-    let mut r = PolicyRuleRow {
-        logical_id: Uuid::now_v7(),
-        name: name.into(),
-        enabled: true,
-        identities: json!([]),
-        targets,
-        action: action.into(),
-        require_approval: false,
-        approval_timeout_secs: None,
-        rate_limit: None,
-        conditions: json!([]),
-    };
-    if let Some(v) = extra.get("rate_limit") {
-        r.rate_limit = Some(v.clone());
-    }
-    if let Some(v) = extra.get("conditions") {
-        r.conditions = v.clone();
-    }
-    r
-}
-
-fn secret(w: &World, name: &str, injection: Value, vref: &SecretRef) -> SecretMetaRow {
-    SecretMetaRow {
-        id: Uuid::now_v7(),
-        workspace_id: Some(w.ws),
-        name: name.into(),
-        kind: "generic".into(),
-        llm_provider: None,
-        llm_auth_mode: None,
-        llm_endpoint_id: None,
-        host_pattern: "127.0.0.1".into(),
-        path_pattern: None,
-        injection,
-        value_ref: vref.to_column(),
-        value_version: 1,
-        origin: None,
-    }
-}
-
 thread_local! {
     /// (P4-CNT) shared rule counters for the next `start*` on this thread.
     static RATE: std::cell::RefCell<Option<aurora_gateway::ratelimit::RuleCounters>> =
@@ -344,23 +217,7 @@ async fn start_with(
     llm: LlmSection,
     body_limit: Option<usize>,
 ) -> Env {
-    start_backed(mk, llm, body_limit, |w| {
-        let mem = Arc::new(MemoryStore::new("mem"));
-        mem.preload("k1", None, b"s3cr3t");
-        mem.allow_reference(w.org, "*");
-        let gets = Arc::new(AtomicUsize::new(0));
-        let keyring =
-            Arc::new(aurora_crypto::Keyring::parse(&format!("k1:{}", key_b64()), "k1").unwrap());
-        let mut reg = StoreRegistry::from_config(&SecretsSection::default(), keyring).unwrap();
-        reg.register(Arc::new(Counting {
-            inner: mem,
-            gets: gets.clone(),
-        }));
-        let _ = (Purpose::SecretValue,);
-        let vref = SecretRef::ext("mem", "k1", None, "1").unwrap();
-        (reg, vref, gets)
-    })
-    .await
+    start_backed(mk, llm, body_limit, |w| counting_backing(w.org)).await
 }
 
 /// `backing` builds the store registry, the ref the secret row points at, and a read counter.
@@ -551,34 +408,6 @@ async fn refused_vault_reference_injects_nothing() {
     assert!(!r.body.contains("path="), "{}", r.body);
 }
 
-fn no_llm() -> LlmSection {
-    LlmSection {
-        enabled_providers: vec![],
-        provider_preference: vec![],
-        dev_upstream_overrides: Default::default(),
-        endpoints: vec![],
-    }
-}
-
-fn auth() -> String {
-    format!(
-        "Proxy-Authorization: Basic {}\r\n",
-        base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"))
-    )
-}
-
-struct Reply {
-    status: u16,
-    head: String,
-    body: String,
-}
-
-impl Reply {
-    fn json(&self) -> Value {
-        serde_json::from_str(&self.body).unwrap_or(Value::Null)
-    }
-}
-
 /// Absolute-form GET through the proxy.
 async fn get(env: &Env, path_and_query: &str, extra: &str) -> Reply {
     get_as(env, TOKEN, path_and_query, extra).await
@@ -586,10 +415,7 @@ async fn get(env: &Env, path_and_query: &str, extra: &str) -> Reply {
 
 async fn get_as(env: &Env, token: &str, path_and_query: &str, extra: &str) -> Reply {
     let mut s = crate::common::connect(env.proxy).await;
-    let auth = format!(
-        "Proxy-Authorization: Basic {}\r\n",
-        base64::engine::general_purpose::STANDARD.encode(format!("agent:{token}"))
-    );
+    let auth = auth(token);
     let req = format!(
         "GET http://{}{path_and_query} HTTP/1.1\r\nHost: {}\r\n{auth}{extra}Connection: close\r\n\r\n",
         env.up, env.up
@@ -597,49 +423,13 @@ async fn get_as(env: &Env, token: &str, path_and_query: &str, extra: &str) -> Re
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
     // Chunked bodies: keep only JSON/lines (tests search substrings).
-    Reply {
-        status,
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
-}
-
-fn dechunk(b: &str) -> String {
-    let mut out = String::new();
-    let mut rest = b;
-    while let Some((len, tail)) = rest.split_once("\r\n") {
-        let Ok(n) = usize::from_str_radix(len.trim(), 16) else {
-            return b.to_owned();
-        };
-        if n == 0 || tail.len() < n {
-            break;
-        }
-        out.push_str(&tail[..n]);
-        rest = tail[n..].trim_start_matches("\r\n");
-    }
-    if out.is_empty() { b.to_owned() } else { out }
-}
-
-fn allow_secret(r: &SecretMetaRow) -> PolicyRuleRow {
-    rule(
-        "grant",
-        "allow",
-        json!([{"type":"secret","id":r.id}]),
-        json!({}),
-    )
+    parse_reply(&out).dechunked()
 }
 
 fn grant_env(recipe: Value) -> impl FnOnce(&World, &SecretRef) -> Rows {
     move |w, v| {
-        let s = secret(w, "s", recipe, v);
+        let s = secret(w.ws, "s", recipe, v);
         let mut rows = Rows::default();
         rows.ws.rules.push(allow_secret(&s));
         rows.secrets.push(s);
@@ -711,7 +501,7 @@ async fn ungranted_not_injected_and_guidance() {
         |w, v| {
             let mut rows = Rows::default();
             rows.secrets
-                .push(secret(w, "s", json!({"kind":"bearer"}), v));
+                .push(secret(w.ws, "s", json!({"kind":"bearer"}), v));
             rows
         },
         no_llm(),
@@ -738,7 +528,7 @@ async fn blocks_and_never_decrypts() {
     // block rule
     let env = start(
         |w, v| {
-            let s = secret(w, "s", json!({"kind":"bearer"}), v);
+            let s = secret(w.ws, "s", json!({"kind":"bearer"}), v);
             let mut rows = Rows::default();
             rows.ws
                 .rules
@@ -763,7 +553,7 @@ async fn blocks_and_never_decrypts() {
     // default block with an injected credential (allow rule does not match: condition fails)
     let env = start(
         |w, v| {
-            let s = secret(w, "s", json!({"kind":"bearer"}), v);
+            let s = secret(w.ws, "s", json!({"kind":"bearer"}), v);
             let mut rows = Rows::default();
             rows.ws.default_action = "block".into();
             rows.ws.rules.push(rule(
@@ -841,9 +631,9 @@ async fn multiple_providers_and_choice() {
     let ids2 = ids.clone();
     let env = start(
         move |w, v| {
-            let a = secret(w, "a", json!({"kind":"bearer"}), v);
+            let a = secret(w.ws, "a", json!({"kind":"bearer"}), v);
             let b = secret(
-                w,
+                w.ws,
                 "b",
                 json!({"kind":"header","name":"x-b","format":"{value}"}),
                 v,
@@ -908,7 +698,7 @@ async fn two_llm_keys_on_one_host_are_picked_by_the_connection_header() {
     let env = start(
         move |w, v| {
             let key = |name: &str| {
-                let mut s = secret(w, name, json!({}), v);
+                let mut s = secret(w.ws, name, json!({}), v);
                 s.kind = "llm".into();
                 s.llm_provider = Some("litellm".into());
                 s.llm_auth_mode = Some("api_key".into());
@@ -947,7 +737,7 @@ async fn two_llm_keys_on_one_host_are_picked_by_the_connection_header() {
         let body = format!("{{\"model\":\"{model}\"}}");
         let req = format!(
             "POST http://{up}/v1/messages HTTP/1.1\r\nHost: {up}\r\n{}x-aurora-connection-id: {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            auth(),
+            auth(TOKEN),
             body.len()
         );
         let proxy = env.proxy;
@@ -1007,7 +797,7 @@ async fn llm_key_bearer_and_strips_x_api_key() {
     let up = l.local_addr().unwrap();
     let env = start(
         |w, v| {
-            let mut s = secret(w, "llm", json!({}), v);
+            let mut s = secret(w.ws, "llm", json!({}), v);
             s.kind = "llm".into();
             s.llm_provider = Some("litellm".into());
             s.llm_auth_mode = Some("api_key".into());
@@ -1143,7 +933,7 @@ async fn post_status(env: &Env, payload: &str) -> u16 {
         "POST http://{}/x HTTP/1.1\r\nHost: {}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
         env.up,
         env.up,
-        auth(),
+        auth(TOKEN),
         payload.len()
     );
     crate::common::write_flushed(&mut s, req.as_bytes()).await;
@@ -1159,10 +949,7 @@ async fn post_status(env: &Env, payload: &str) -> u16 {
 /// Absolute-form request with `method` and `payload` as `token`; returns (status, body).
 async fn send_as(env: &Env, token: &str, method: &str, path: &str, payload: &str) -> Reply {
     let mut s = crate::common::connect(env.proxy).await;
-    let auth = format!(
-        "Proxy-Authorization: Basic {}\r\n",
-        base64::engine::general_purpose::STANDARD.encode(format!("agent:{token}"))
-    );
+    let auth = auth(token);
     let req = format!(
         "{method} http://{}{path} HTTP/1.1\r\nHost: {}\r\n{auth}Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
         env.up,
@@ -1172,18 +959,7 @@ async fn send_as(env: &Env, token: &str, method: &str, path: &str, payload: &str
     crate::common::write_flushed(&mut s, req.as_bytes()).await;
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    Reply {
-        status,
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
+    parse_reply(&out).dechunked()
 }
 
 /// (P4-EVAL-2, C-868, SEC-114) A turn of an eval conversation (its `auc_` credential carries
@@ -1241,7 +1017,7 @@ async fn eval_turn_model_calls_pass() {
     let port = up.port();
     let env = start(
         |w, v| {
-            let mut s = secret(w, "llm", json!({}), v);
+            let mut s = secret(w.ws, "llm", json!({}), v);
             s.kind = "llm".into();
             s.llm_provider = Some("litellm".into());
             s.llm_auth_mode = Some("api_key".into());
@@ -1295,7 +1071,7 @@ async fn eval_turn_model_calls_pass() {
 #[tokio::test]
 async fn condition_body_limit_is_configurable() {
     let mk = |w: &World, v: &SecretRef| {
-        let s = secret(w, "s", json!({"kind":"bearer"}), v);
+        let s = secret(w.ws, "s", json!({"kind":"bearer"}), v);
         let mut rows = Rows::default();
         rows.ws.default_action = "block".into();
         rows.ws.rules.push(rule(
@@ -1411,7 +1187,7 @@ async fn a_boolean_written_another_way_does_not_dodge_a_block_rule() {
 async fn sec03_rate_limited_request_never_opens_the_secret() {
     let env = start(
         |w, v| {
-            let s = secret(w, "s", json!({"kind":"bearer"}), v);
+            let s = secret(w.ws, "s", json!({"kind":"bearer"}), v);
             let mut rows = Rows::default();
             rows.ws.rules.push(rule(
                 "slow",
@@ -1442,7 +1218,7 @@ async fn sec04_injection_only_where_the_secret_pattern_serves() {
     // Host pattern names a different host: never opened, never injected.
     let env = start(
         |w, v| {
-            let mut s = secret(w, "s", json!({"kind":"bearer"}), v);
+            let mut s = secret(w.ws, "s", json!({"kind":"bearer"}), v);
             s.host_pattern = "other.example.invalid".into();
             let mut rows = Rows::default();
             rows.ws.rules.push(allow_secret(&s));
@@ -1463,7 +1239,7 @@ async fn sec04_injection_only_where_the_secret_pattern_serves() {
     // Path pattern: served path injects, other path does not.
     let env = start(
         |w, v| {
-            let mut s = secret(w, "s", json!({"kind":"bearer"}), v);
+            let mut s = secret(w.ws, "s", json!({"kind":"bearer"}), v);
             s.path_pattern = Some("/api/**".into());
             let mut rows = Rows::default();
             rows.ws.rules.push(allow_secret(&s));
@@ -1535,7 +1311,7 @@ async fn byo_require_context_leaves_uncredentialed_traffic_alone() {
     // A secret exists but no allow rule selects it: nothing would be injected.
     let env = start(
         |w, v| {
-            let s = secret(w, "s", json!({"kind":"bearer"}), v);
+            let s = secret(w.ws, "s", json!({"kind":"bearer"}), v);
             Rows {
                 secrets: vec![s],
                 ..Rows::default()
@@ -1557,7 +1333,7 @@ async fn byo_require_context_leaves_uncredentialed_traffic_alone() {
 async fn sec44_user_allow_rule_injects_only_for_its_speaker() {
     let env = start(
         |w, v| {
-            let s = secret(w, "s", json!({"kind":"bearer"}), v);
+            let s = secret(w.ws, "s", json!({"kind":"bearer"}), v);
             let mut grant = allow_secret(&s);
             grant.identities = json!([{"kind":"user","id":ALICE}]);
             let mut rows = Rows::default();
@@ -1621,7 +1397,7 @@ async fn sec44_user_allow_rule_injects_only_for_its_speaker() {
 async fn sec44_user_block_rule_does_not_match_speakerless_traffic() {
     let env = start(
         |w, v| {
-            let s = secret(w, "s", json!({"kind":"bearer"}), v);
+            let s = secret(w.ws, "s", json!({"kind":"bearer"}), v);
             let mut block = rule(
                 "no-alice",
                 "block",
@@ -1733,7 +1509,7 @@ async fn two_gateways(
         json!([{"type":"network","host":"127.0.0.1"}]),
         json!({"rate_limit":{"count":count,"per":"minute"}}),
     );
-    let rows = |r: &PolicyRuleRow| {
+    let rows = |r: &aurora_db::repo::gateway::PolicyRuleRow| {
         let r = r.clone();
         move |_: &World, _: &SecretRef| {
             let mut rows = Rows::default();
@@ -1903,7 +1679,7 @@ async fn blocked_request_consumes_nothing_from_the_shared_store() {
 async fn get_tunnel(env: &Env, target: SocketAddr, path_and_query: &str, extra: &str) -> Reply {
     use rustls::pki_types::ServerName;
     let mut s = crate::common::connect(env.proxy).await;
-    let a = auth();
+    let a = auth(TOKEN);
     s.write_all(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n{a}\r\n").as_bytes())
         .await
         .unwrap();
@@ -1925,17 +1701,7 @@ async fn get_tunnel(env: &Env, target: SocketAddr, path_and_query: &str, extra: 
     t.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), t.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    Reply {
-        status: head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
+    parse_reply(&out).dechunked()
 }
 
 /// (FIX-104, D-180, SEC-04) Without `gateway.insecure_loopback_injection` a claimed host's
@@ -1988,7 +1754,7 @@ async fn sec04_llm_key_only_to_the_configured_origin() {
         };
         let env = start(
             |w, v| {
-                let mut s = secret(w, "llm", json!({}), v);
+                let mut s = secret(w.ws, "llm", json!({}), v);
                 s.kind = "llm".into();
                 s.llm_provider = Some("litellm".into());
                 s.llm_auth_mode = Some("api_key".into());

@@ -8,8 +8,8 @@
 //!   scripts/dev/test.sh <lane> rust -p aurora-gateway gitlab_ce --run-ignored only --no-capture
 //! ```
 
-use crate::card_lookups::{Src, Static, TOKEN, World, approve, card, derived, get, pending};
-use aurora_config::{LlmSection, SecretsSection};
+use crate::card_lookups::{TOKEN, World, approve, card, derived, get, pending};
+use crate::common::lane::{MemPolicy, OneAgent, Rows, mem_registry, no_llm_registry};
 use aurora_db::repo::gateway::{AppConnectionRow, ScopePolicyRows};
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
@@ -21,7 +21,7 @@ use aurora_gateway::resolve::Resolver;
 use aurora_gateway::snapshot::{SnapshotStore, parse};
 use aurora_registry::Manifest;
 use aurora_registry::snapshot::{ActivePackage, compile};
-use aurora_secrets::{MemoryStore, SecretRef, SecretVault, StoreRegistry};
+use aurora_secrets::{MemoryStore, SecretRef, SecretVault};
 use aurora_testkit::TestDb;
 use base64::Engine;
 use reqwest::Method;
@@ -380,17 +380,13 @@ pub(crate) async fn gateway_with(
         ws: Uuid::now_v7(),
         agent: Uuid::now_v7(),
     };
-    let mem = Arc::new(MemoryStore::new("mem"));
+    let mem = MemoryStore::new("mem");
     mem.preload(
         "c1",
         None,
         json!({ "access_token": token }).to_string().as_bytes(),
     );
-    mem.allow_reference(w.org, "*");
-    let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
-    let keyring = Arc::new(aurora_crypto::Keyring::parse(&format!("k1:{key}"), "k1").unwrap());
-    let mut reg = StoreRegistry::from_config(&SecretsSection::default(), keyring).unwrap();
-    reg.register(mem);
+    let reg = mem_registry(w.org, mem);
     let conn = AppConnectionRow {
         id: Uuid::now_v7(),
         workspace_id: Some(w.ws),
@@ -412,22 +408,14 @@ pub(crate) async fn gateway_with(
         ..ScopePolicyRows::default()
     };
     grant(conn.id, &mut ws);
-    let src = Arc::new(Src {
-        ws: Mutex::new(ws),
+    let src = Arc::new(MemPolicy(Mutex::new(Rows {
+        ws,
         conns: vec![conn],
-    });
+        ..Rows::default()
+    })));
     let store = SnapshotStore::new();
     store.install(parse("h1", snapshot()).unwrap());
-    let llm = Arc::new(
-        aurora_llm::ProviderRegistry::from_config(&LlmSection {
-            enabled_providers: vec![],
-            provider_preference: vec![],
-            dev_upstream_overrides: Default::default(),
-            endpoints: vec![],
-        })
-        .unwrap(),
-    );
-    let resolver = Arc::new(Resolver::new(src, llm).with_snapshots(store.clone()));
+    let resolver = Arc::new(Resolver::new(src, no_llm_registry()).with_snapshots(store.clone()));
     let plaintext = Arc::new(PlaintextCache::new(Arc::new(SecretVault::new(reg))));
     let (shutdown, rx) = tokio::sync::watch::channel(false);
     std::mem::forget(shutdown);
@@ -465,7 +453,8 @@ pub(crate) async fn gateway_with(
         .with_card_lookups(runner),
     );
     let gw = ca::generate("gw").unwrap();
-    let (proxy, _) = crate::common::spawn_proxy(&gw, Arc::new(Static(w)), handler, None).await;
+    let creds = Arc::new(OneAgent::new(TOKEN, w.agent, w.ws, w.org));
+    let (proxy, _) = crate::common::spawn_proxy(&gw, creds, handler, None).await;
     Gw {
         w,
         proxy,

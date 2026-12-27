@@ -4,20 +4,14 @@
 //! gateway makes (the connection's credential, nothing of the agent's), `lookup_required`, the
 //! re-read at release, and the requests that must make no read at all.
 
-use async_trait::async_trait;
-use aurora_config::{LlmSection, SecretsSection};
-use aurora_db::repo::gateway::{AppConnectionRow, ScopePolicyRows, SecretMetaRow};
-use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
+use crate::common::lane::{
+    Hosted, MemPolicy, OneAgent, Reply, Rows, held_handler, mem_registry, parse_reply,
+};
+use aurora_db::repo::gateway::{AppConnectionRow, ScopePolicyRows};
+use aurora_gateway::auth::CredentialResolver;
 use aurora_gateway::ca;
-use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
-use aurora_gateway::hold::Holds;
-use aurora_gateway::invalidation::Hub;
-use aurora_gateway::park::ParkConfig;
-use aurora_gateway::plaintext::PlaintextCache;
 use aurora_gateway::reqlog::RequestLog;
-use aurora_gateway::resolve::{PolicySource, Resolver};
-use aurora_gateway::snapshot::{SnapshotStore, parse};
-use aurora_secrets::{MemoryStore, SecretRef, SecretVault, StoreRegistry};
+use aurora_secrets::{MemoryStore, SecretRef};
 use aurora_testkit::TestDb;
 use base64::Engine;
 use bytes::Bytes;
@@ -43,62 +37,6 @@ pub(crate) struct World {
     pub(crate) org: Uuid,
     pub(crate) ws: Uuid,
     pub(crate) agent: Uuid,
-}
-
-pub(crate) struct Static(pub(crate) World);
-
-#[async_trait]
-impl CredentialResolver for Static {
-    async fn resolve(&self, token: &str) -> Result<Option<RequestIdentity>, ResolveError> {
-        if token != TOKEN {
-            return Ok(None);
-        }
-        let w = self.0;
-        Ok(Some(crate::common::identity(
-            CredentialKind::Agent,
-            w.agent,
-            w.ws,
-            w.org,
-        )))
-    }
-}
-
-pub(crate) struct Src {
-    pub(crate) ws: Mutex<ScopePolicyRows>,
-    pub(crate) conns: Vec<AppConnectionRow>,
-}
-
-#[async_trait]
-impl PolicySource for Src {
-    async fn scope_policy(&self, _o: Uuid, ws: Option<Uuid>) -> Result<ScopePolicyRows, String> {
-        Ok(if ws.is_some() {
-            self.ws.lock().unwrap().clone()
-        } else {
-            ScopePolicyRows::default()
-        })
-    }
-    async fn secrets(&self, _o: Uuid, _w: Uuid) -> Result<Vec<SecretMetaRow>, String> {
-        Ok(vec![])
-    }
-    async fn slugs(&self, _w: Uuid) -> Result<Option<(String, String)>, String> {
-        Ok(Some(("acme".into(), "main".into())))
-    }
-    async fn connections(
-        &self,
-        _o: Uuid,
-        _w: Uuid,
-        app_ids: &[String],
-    ) -> Result<Vec<AppConnectionRow>, String> {
-        Ok(self
-            .conns
-            .iter()
-            .filter(|c| app_ids.contains(&c.app_id))
-            .cloned()
-            .collect())
-    }
-    async fn app_availability(&self, _o: Uuid, _w: Uuid) -> Result<(bool, Vec<String>), String> {
-        Ok((false, vec![]))
-    }
 }
 
 /// How the app answers a `GET` of a booking.
@@ -213,7 +151,7 @@ struct Env {
     seen: Arc<Mutex<Vec<Seen>>>,
     log: Arc<RequestLog>,
     rows: Arc<crate::common::Capture>,
-    ws_policy: Arc<Src>,
+    ws_policy: Arc<MemPolicy>,
 }
 
 impl Env {
@@ -262,42 +200,15 @@ async fn start_parking(pool: sqlx::PgPool, snap: Value) -> Env {
     start_as(pool, snap, true, true).await
 }
 
-/// The credential of a turn of a hosted agent: parkable.
-struct Hosted {
-    w: World,
-    conversation: Uuid,
-}
-
-#[async_trait]
-impl CredentialResolver for Hosted {
-    async fn resolve(&self, token: &str) -> Result<Option<RequestIdentity>, ResolveError> {
-        Ok((token == TOKEN).then(|| {
-            let mut i = crate::common::identity(
-                CredentialKind::Context,
-                self.w.agent,
-                self.w.ws,
-                self.w.org,
-            );
-            i.conversation_id = Some(self.conversation);
-            i.turn_id = Some(Uuid::now_v7());
-            i
-        }))
-    }
-}
-
 async fn start_as(pool: sqlx::PgPool, snap: Value, grant_cancel: bool, parking: bool) -> Env {
     let w = World {
         org: Uuid::now_v7(),
         ws: Uuid::now_v7(),
         agent: Uuid::now_v7(),
     };
-    let mem = Arc::new(MemoryStore::new("mem"));
+    let mem = MemoryStore::new("mem");
     mem.preload("c1", None, br#"{"tok":"T0K-secret"}"#);
-    mem.allow_reference(w.org, "*");
-    let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
-    let keyring = Arc::new(aurora_crypto::Keyring::parse(&format!("k1:{key}"), "k1").unwrap());
-    let mut reg = StoreRegistry::from_config(&SecretsSection::default(), keyring).unwrap();
-    reg.register(mem);
+    let reg = mem_registry(w.org, mem);
     let conn = AppConnectionRow {
         id: Uuid::now_v7(),
         workspace_id: Some(w.ws),
@@ -325,10 +236,11 @@ async fn start_as(pool: sqlx::PgPool, snap: Value, grant_cancel: bool, parking: 
         ws.derived
             .push(derived("d2", conn.id, "cancel_booking", true));
     }
-    let src = Arc::new(Src {
-        ws: Mutex::new(ws),
+    let src = Arc::new(MemPolicy(Mutex::new(Rows {
+        ws,
         conns: vec![conn],
-    });
+        ..Rows::default()
+    })));
     let script = Arc::new(Mutex::new(booking("Room 31/3-004")));
     let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -383,68 +295,13 @@ async fn start_as(pool: sqlx::PgPool, snap: Value, grant_cancel: bool, parking: 
             }
         });
     }
-    let store = SnapshotStore::new();
-    store.install(parse("h1", snap).unwrap());
-    let llm = Arc::new(
-        aurora_llm::ProviderRegistry::from_config(&LlmSection {
-            enabled_providers: vec![],
-            provider_preference: vec![],
-            dev_upstream_overrides: Default::default(),
-            endpoints: vec![],
-        })
-        .unwrap(),
-    );
-    let resolver = Arc::new(Resolver::new(src.clone(), llm).with_snapshots(store.clone()));
-    let plaintext = Arc::new(PlaintextCache::new(Arc::new(SecretVault::new(reg))));
-    let (shutdown, rx) = tokio::sync::watch::channel(false);
-    std::mem::forget(shutdown);
-    let hub = Hub::new();
-    tokio::spawn(hub.clone().run(pool.clone(), rx.clone()));
-    while !hub.is_connected() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let holds = Arc::new(
-        Holds::new(
-            pool.clone(),
-            hub,
-            Uuid::now_v7(),
-            Duration::from_secs(60),
-            Some(rx),
-        )
-        .with_park(ParkConfig {
-            enabled: parking,
-            threshold_secs: 30,
-            ..ParkConfig::default()
-        }),
-    );
-    let rows = Arc::new(crate::common::Capture::default());
-    let log = RequestLog::new(rows.clone());
-    let guard = Arc::new(
-        aurora_gateway::guard::Guard::new(&["127.0.0.0/8".to_owned()], Vec::new()).unwrap(),
-    );
-    let runner = Arc::new(aurora_gateway::lookup::Runner::new(Arc::new(
-        aurora_gateway::upstream::Upstream::new(guard, None, None, Duration::from_secs(3)).unwrap(),
-    )));
-    let handler = Arc::new(
-        PolicyHandler::new(PolicyHandlerParts {
-            resolver,
-            plaintext,
-            log: log.clone(),
-            external_url: "https://aurora.test/".into(),
-            holds: Some(holds),
-            touch_pool: None,
-        })
-        .with_insecure_loopback_injection(true)
-        .with_card_lookups(runner),
-    );
+    let (handler, log, rows) = held_handler(&pool, src.clone(), snap, reg, parking, None).await;
     let gw = ca::generate("gw").unwrap();
+    let agent = OneAgent::new(TOKEN, w.agent, w.ws, w.org);
     let resolver: Arc<dyn CredentialResolver> = if parking {
-        Arc::new(Hosted {
-            w,
-            conversation: Uuid::now_v7(),
-        })
+        Arc::new(Hosted(agent, Uuid::now_v7()))
     } else {
-        Arc::new(Static(w))
+        Arc::new(agent)
     };
     let (proxy, _) = crate::common::spawn_proxy(&gw, resolver, handler, None).await;
     Env {
@@ -460,11 +317,6 @@ async fn start_as(pool: sqlx::PgPool, snap: Value, grant_cancel: bool, parking: 
     }
 }
 
-struct Reply {
-    status: u16,
-    body: String,
-}
-
 async fn send(env: &Env, method: &str, path: &str, extra: &str) -> Reply {
     let mut s = crate::common::connect(env.proxy).await;
     let auth = base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"));
@@ -475,16 +327,7 @@ async fn send(env: &Env, method: &str, path: &str, extra: &str) -> Reply {
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(20), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    Reply {
-        status: head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
-        body: body.to_owned(),
-    }
+    parse_reply(&out)
 }
 
 /// The id of a pending approval of `ws`, polled with a deadline; `not` is skipped.
@@ -1540,16 +1383,7 @@ async fn send_json(env: &Env, path: &str, body: &Value) -> Reply {
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(20), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    Reply {
-        status: head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
-        body: body.to_owned(),
-    }
+    parse_reply(&out)
 }
 
 /// A read tool that sends no query string refuses one from an agent; it refuses the lookup's too.

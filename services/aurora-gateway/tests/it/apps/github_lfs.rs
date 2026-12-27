@@ -159,15 +159,6 @@ async fn shipped_github(grant: Grant) -> Env {
     env
 }
 
-fn reason(r: &Reply) -> String {
-    serde_json::from_str::<Value>(&r.body).map_or(String::new(), |v| {
-        v["error"]["details"]["reason"]
-            .as_str()
-            .unwrap_or("")
-            .to_owned()
-    })
-}
-
 fn no_credential(r: &Reply) {
     for needle in [REMOTE_AUTH, SIGNATURE, "Authorization", "x-amz-"] {
         assert!(!r.body.contains(needle), "{needle}: {}", r.body);
@@ -406,14 +397,8 @@ async fn over_tls(proxy: SocketAddr, host: &str, path: &str, body: &str) -> (u16
     s.flush().await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    (status, dechunk(body))
+    let r = parse_reply(&out).dechunked();
+    (r.status, r.body)
 }
 
 #[tokio::test]
@@ -474,7 +459,7 @@ async fn github_untooled_requests_are_refused_under_a_full_grant() {
         let r = send_host_with(&env, method, "localhost", path, extra, body).await;
         assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
         assert_eq!(
-            reason(&r),
+            r.reason(),
             "app_untooled_blocked",
             "{method} {path}: {}",
             r.body
@@ -692,6 +677,6 @@ async fn github_an_added_write_that_ends_like_git_is_refused() {
         )
         .await;
         assert_eq!(r.status, 403, "{path}: {}", r.body);
-        assert_eq!(reason(&r), "app_untooled_blocked", "{path}: {}", r.body);
+        assert_eq!(r.reason(), "app_untooled_blocked", "{path}: {}", r.body);
     }
 }

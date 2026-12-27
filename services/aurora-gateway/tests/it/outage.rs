@@ -5,6 +5,7 @@
 //! connection at once and refuses new ones, `Mode::Stall` accepts and never answers. The hub's
 //! LISTEN connection goes through its own proxy so a LISTEN-only loss can be injected.
 
+use crate::common::lane::{Reply, parse_reply};
 use async_trait::async_trait;
 use aurora_config::SecretsSection;
 use aurora_core::Secret;
@@ -678,54 +679,6 @@ async fn upstream(
     )))
 }
 
-struct Reply {
-    status: u16,
-    head: String,
-    body: String,
-}
-
-impl Reply {
-    fn json(&self) -> Value {
-        serde_json::from_str(&self.body).unwrap_or(Value::Null)
-    }
-    fn code(&self) -> String {
-        self.json()["error"]["code"]
-            .as_str()
-            .unwrap_or("")
-            .to_owned()
-    }
-    fn reason(&self) -> String {
-        self.json()["error"]["details"]["reason"]
-            .as_str()
-            .unwrap_or("")
-            .to_owned()
-    }
-    fn header(&self, name: &str) -> Option<String> {
-        self.head.lines().skip(1).find_map(|l| {
-            let (k, v) = l.split_once(':')?;
-            k.trim()
-                .eq_ignore_ascii_case(name)
-                .then(|| v.trim().to_owned())
-        })
-    }
-}
-
-fn dechunk(b: &str) -> String {
-    let mut out = String::new();
-    let mut rest = b;
-    while let Some((len, tail)) = rest.split_once("\r\n") {
-        let Ok(n) = usize::from_str_radix(len.trim(), 16) else {
-            return b.to_owned();
-        };
-        if n == 0 || tail.len() < n {
-            break;
-        }
-        out.push_str(&tail[..n]);
-        rest = tail[n..].trim_start_matches("\r\n");
-    }
-    if out.is_empty() { b.to_owned() } else { out }
-}
-
 /// Absolute-form GET through the proxy as `token` to `host` (default: the upstream).
 async fn get_as(g: &Gw, token: &str, host: Option<&str>, path: &str) -> Reply {
     let mut s = crate::common::connect(g.proxy).await;
@@ -737,18 +690,7 @@ async fn get_as(g: &Gw, token: &str, host: Option<&str>, path: &str) -> Reply {
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(8), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    Reply {
-        status,
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
+    parse_reply(&out).dechunked()
 }
 
 async fn get(g: &Gw, path: &str) -> Reply {

@@ -3,9 +3,10 @@
 //! posture layered over instance / org / workspace, and CONNECT-time rule semantics.
 
 use crate::common::Capture;
+use crate::common::lane::{MemPolicy as Src, Rows};
 use async_trait::async_trait;
 use aurora_config::{EgressEntry, LlmSection, OpenLanePosture as CfgPosture};
-use aurora_db::repo::gateway::{PolicyRuleRow, ScopePolicyRows, SecretMetaRow};
+use aurora_db::repo::gateway::PolicyRuleRow;
 use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
@@ -13,7 +14,7 @@ use aurora_gateway::governance::{GovSource, Governance, instance_from_config};
 use aurora_gateway::plaintext::PlaintextCache;
 
 use aurora_gateway::reqlog::RequestLog;
-use aurora_gateway::resolve::{PolicySource, Resolver};
+use aurora_gateway::resolve::Resolver;
 use aurora_secrets::{SecretVault, StoreRegistry};
 use base64::Engine;
 use serde_json::{Value, json};
@@ -60,32 +61,6 @@ impl CredentialResolver for Creds {
             capabilities: caps,
             byo: None,
         }))
-    }
-}
-
-#[derive(Clone, Default)]
-struct Rows {
-    org: ScopePolicyRows,
-    ws: ScopePolicyRows,
-}
-
-struct Src(Mutex<Rows>);
-
-#[async_trait]
-impl PolicySource for Src {
-    async fn scope_policy(&self, _o: Uuid, ws: Option<Uuid>) -> Result<ScopePolicyRows, String> {
-        let r = self.0.lock().unwrap();
-        Ok(if ws.is_some() {
-            r.ws.clone()
-        } else {
-            r.org.clone()
-        })
-    }
-    async fn secrets(&self, _o: Uuid, _w: Uuid) -> Result<Vec<SecretMetaRow>, String> {
-        Ok(vec![])
-    }
-    async fn slugs(&self, _w: Uuid) -> Result<Option<(String, String)>, String> {
-        Ok(Some(("acme".into(), "main".into())))
     }
 }
 

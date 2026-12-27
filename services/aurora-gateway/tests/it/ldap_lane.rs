@@ -284,17 +284,7 @@ async fn post_plain(env: &Env, path: &str, body: &str) -> Reply {
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    Reply {
-        status: head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
+    parse_reply(&out).dechunked()
 }
 
 async fn post_to(env: &Env, host: &str, method: &str, path: &str, body: &str) -> Reply {
@@ -335,17 +325,7 @@ async fn post_to(env: &Env, host: &str, method: &str, path: &str, body: &str) ->
     crate::common::write_flushed(&mut t, req.as_bytes()).await;
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(10), t.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    Reply {
-        status: head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
+    parse_reply(&out).dechunked()
 }
 
 #[tokio::test]

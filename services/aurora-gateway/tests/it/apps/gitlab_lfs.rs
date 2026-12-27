@@ -138,15 +138,6 @@ fn basic() -> String {
     format!("authorization: Basic {}", STANDARD.encode("oauth2:GLTOKEN"))
 }
 
-fn reason(r: &Reply) -> String {
-    serde_json::from_str::<Value>(&r.body).map_or(String::new(), |v| {
-        v["error"]["details"]["reason"]
-            .as_str()
-            .unwrap_or("")
-            .to_owned()
-    })
-}
-
 #[tokio::test]
 async fn gitlab_lfs_a_read_grant_fetches_and_never_uploads() {
     let env = shipped_gitlab_granting(true).await;
@@ -203,7 +194,7 @@ async fn gitlab_lfs_a_full_grant_sends_every_lfs_request_with_the_connections_cr
         let r = send_host(&env, method, "localhost", &path).await;
         assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
         assert_eq!(
-            reason(&r),
+            r.reason(),
             "app_untooled_blocked",
             "{method} {path}: {}",
             r.body
@@ -232,7 +223,7 @@ async fn gitlab_lfs_a_batch_without_exactly_one_known_operation_is_refused() {
             let r = send_host_with(&env, "POST", "localhost", BATCH, LFS, body).await;
             assert_eq!(r.status, 403, "{read_only} {body}: {}", r.body);
             assert_eq!(
-                reason(&r),
+                r.reason(),
                 "app_untooled_blocked",
                 "{read_only} {body}: {}",
                 r.body
@@ -286,7 +277,7 @@ async fn gitlab_lfs_an_unreadable_batch_is_refused_under_a_secret_too() {
     ] {
         let r = send_host_with(&env, "POST", "localhost", BATCH, LFS, body).await;
         assert_eq!(r.status, 403, "{body}: {}", r.body);
-        assert_eq!(reason(&r), "app_untooled_blocked", "{body}: {}", r.body);
+        assert_eq!(r.reason(), "app_untooled_blocked", "{body}: {}", r.body);
     }
     let r = send_host_with(&env, "POST", "localhost", BATCH, LFS, DOWNLOAD).await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -406,7 +397,7 @@ async fn gitlab_lfs_a_release_by_force_asks_even_under_a_full_grant() {
     ] {
         let r = send_host_with(&env, "POST", "localhost", UNLOCK, LFS, body).await;
         assert_eq!(r.status, 403, "{body}: {}", r.body);
-        assert_eq!(reason(&r), "app_untooled_blocked", "{body}: {}", r.body);
+        assert_eq!(r.reason(), "app_untooled_blocked", "{body}: {}", r.body);
     }
     let query = format!("{UNLOCK}?force=true");
     let r = send_host_with(&env, "POST", "localhost", &query, LFS, "{}").await;
@@ -439,7 +430,7 @@ async fn gitlab_lfs_a_git_path_under_a_dash_segment_is_refused() {
             let r = send_host(&env, method, "localhost", path).await;
             assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
             assert_eq!(
-                reason(&r),
+                r.reason(),
                 "app_untooled_blocked",
                 "{method} {path}: {}",
                 r.body

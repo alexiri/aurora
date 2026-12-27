@@ -5,10 +5,11 @@
 //! under which no tool matches) is refused as on arrival and never reaches the upstream, while a
 //! request that would still need approval is released once (the approval stands).
 
+use crate::common::lane::{
+    MemPolicy as Src, OneAgent, Reply, Rows, mem_registry, no_llm_registry, parse_reply,
+};
 use async_trait::async_trait;
-use aurora_config::{LlmSection, SecretsSection};
-use aurora_db::repo::gateway::{AppConnectionRow, PolicyRuleRow, ScopePolicyRows, SecretMetaRow};
-use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
+use aurora_db::repo::gateway::{AppConnectionRow, PolicyRuleRow, ScopePolicyRows};
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
 use aurora_gateway::hold::Holds;
@@ -16,9 +17,9 @@ use aurora_gateway::invalidation::{Hub, Invalidatable};
 use aurora_gateway::plaintext::PlaintextCache;
 
 use aurora_gateway::reqlog::{LogWriter, RequestLog};
-use aurora_gateway::resolve::{PolicySource, ResolveCache, Resolver};
+use aurora_gateway::resolve::{ResolveCache, Resolver};
 use aurora_gateway::snapshot::{SnapshotStore, parse};
-use aurora_secrets::{MemoryStore, SecretRef, SecretVault, StoreRegistry};
+use aurora_secrets::{MemoryStore, SecretRef, SecretVault};
 use aurora_testkit::TestDb;
 use base64::Engine;
 use bytes::Bytes;
@@ -45,66 +46,6 @@ struct World {
     org: Uuid,
     ws: Uuid,
     agent: Uuid,
-}
-
-struct Static(World);
-
-#[async_trait]
-impl CredentialResolver for Static {
-    async fn resolve(&self, token: &str) -> Result<Option<RequestIdentity>, ResolveError> {
-        if token != TOKEN {
-            return Ok(None);
-        }
-        let w = self.0;
-        Ok(Some(crate::common::identity(
-            CredentialKind::Agent,
-            w.agent,
-            w.ws,
-            w.org,
-        )))
-    }
-}
-
-/// The policy the gateway reads; the tests edit it while a request is held, the way the API
-/// edits the database, and then drop the resolver cache (the invalidation event).
-struct Src {
-    ws: Mutex<ScopePolicyRows>,
-    conns: Mutex<Vec<AppConnectionRow>>,
-}
-
-#[async_trait]
-impl PolicySource for Src {
-    async fn scope_policy(&self, _o: Uuid, ws: Option<Uuid>) -> Result<ScopePolicyRows, String> {
-        Ok(if ws.is_some() {
-            self.ws.lock().unwrap().clone()
-        } else {
-            ScopePolicyRows::default()
-        })
-    }
-    async fn secrets(&self, _o: Uuid, _w: Uuid) -> Result<Vec<SecretMetaRow>, String> {
-        Ok(vec![])
-    }
-    async fn slugs(&self, _w: Uuid) -> Result<Option<(String, String)>, String> {
-        Ok(Some(("acme".into(), "main".into())))
-    }
-    async fn connections(
-        &self,
-        _o: Uuid,
-        _w: Uuid,
-        app_ids: &[String],
-    ) -> Result<Vec<AppConnectionRow>, String> {
-        Ok(self
-            .conns
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|c| app_ids.contains(&c.app_id))
-            .cloned()
-            .collect())
-    }
-    async fn app_availability(&self, _o: Uuid, _w: Uuid) -> Result<(bool, Vec<String>), String> {
-        Ok((false, vec![]))
-    }
 }
 
 struct Null;
@@ -166,10 +107,8 @@ struct Env {
 impl Env {
     /// Applies an edit and delivers the invalidation, as the API's NOTIFY would.
     fn edit(&self, f: impl FnOnce(&mut ScopePolicyRows, &mut Vec<AppConnectionRow>)) {
-        f(
-            &mut self.src.ws.lock().unwrap(),
-            &mut self.src.conns.lock().unwrap(),
-        );
+        let r = &mut *self.src.0.lock().unwrap();
+        f(&mut r.ws, &mut r.conns);
         self.cache.flush_all();
     }
 }
@@ -189,13 +128,9 @@ async fn start(pool: sqlx::PgPool) -> Env {
         ws: Uuid::now_v7(),
         agent: Uuid::now_v7(),
     };
-    let mem = Arc::new(MemoryStore::new("mem"));
+    let mem = MemoryStore::new("mem");
     mem.preload("c1", None, br#"{"tok":"T0K"}"#);
-    mem.allow_reference(w.org, "*");
-    let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
-    let keyring = Arc::new(aurora_crypto::Keyring::parse(&format!("k1:{key}"), "k1").unwrap());
-    let mut reg = StoreRegistry::from_config(&SecretsSection::default(), keyring).unwrap();
-    reg.register(mem);
+    let reg = mem_registry(w.org, mem);
     let conn = AppConnectionRow {
         id: Uuid::now_v7(),
         workspace_id: Some(w.ws),
@@ -219,10 +154,11 @@ async fn start(pool: sqlx::PgPool) -> Env {
     };
     ws.derived.push(derived("d1", conn.id, "read_item", false));
     ws.derived.push(derived("d2", conn.id, "write_item", true));
-    let src = Arc::new(Src {
-        ws: Mutex::new(ws),
-        conns: Mutex::new(vec![conn]),
-    });
+    let src = Arc::new(Src(Mutex::new(Rows {
+        ws,
+        conns: vec![conn],
+        ..Rows::default()
+    })));
     let hits = Arc::new(AtomicUsize::new(0));
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let up = l.local_addr().unwrap();
@@ -258,16 +194,8 @@ async fn start(pool: sqlx::PgPool) -> Env {
     });
     let store = SnapshotStore::new();
     store.install(parse("h1", snapshot(true, false)).unwrap());
-    let llm = Arc::new(
-        aurora_llm::ProviderRegistry::from_config(&LlmSection {
-            enabled_providers: vec![],
-            provider_preference: vec![],
-            dev_upstream_overrides: Default::default(),
-            endpoints: vec![],
-        })
-        .unwrap(),
-    );
-    let resolver = Arc::new(Resolver::new(src.clone(), llm).with_snapshots(store.clone()));
+    let resolver =
+        Arc::new(Resolver::new(src.clone(), no_llm_registry()).with_snapshots(store.clone()));
     let cache = resolver.cache();
     let plaintext = Arc::new(PlaintextCache::new(Arc::new(SecretVault::new(reg))));
     let (shutdown, rx) = tokio::sync::watch::channel(false);
@@ -296,7 +224,8 @@ async fn start(pool: sqlx::PgPool) -> Env {
         .with_insecure_loopback_injection(true),
     );
     let gw = ca::generate("gw").unwrap();
-    let (proxy, _) = crate::common::spawn_proxy(&gw, Arc::new(Static(w)), handler, None).await;
+    let creds = Arc::new(OneAgent::new(TOKEN, w.agent, w.ws, w.org));
+    let (proxy, _) = crate::common::spawn_proxy(&gw, creds, handler, None).await;
     Env {
         w,
         proxy,
@@ -310,11 +239,6 @@ async fn start(pool: sqlx::PgPool) -> Env {
     }
 }
 
-struct Reply {
-    status: u16,
-    body: String,
-}
-
 async fn send(env: &Env, method: &str, path: &str, body: &str) -> Reply {
     let mut s = crate::common::connect(env.proxy).await;
     let auth = base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"));
@@ -326,17 +250,7 @@ async fn send(env: &Env, method: &str, path: &str, body: &str) -> Reply {
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    Reply {
-        status,
-        body: body.to_owned(),
-    }
+    parse_reply(&out)
 }
 
 /// The id of the pending approval of `ws`, polled with a deadline.

@@ -61,31 +61,6 @@ async fn store(tools: Option<Vec<&'static str>>) -> Env {
     env
 }
 
-fn reason(r: &Reply) -> String {
-    serde_json::from_str::<Value>(&r.body).map_or(String::new(), |v| {
-        v["error"]["details"]["reason"]
-            .as_str()
-            .unwrap_or("")
-            .to_owned()
-    })
-}
-
-async fn decisions(env: &Env) -> Vec<(String, Option<String>, Option<String>)> {
-    env.log.flush().await;
-    env.rows
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|r| {
-            (
-                r.decision.to_string(),
-                r.tool_id.clone(),
-                r.route_id.clone(),
-            )
-        })
-        .collect()
-}
-
 #[tokio::test]
 async fn a_refused_path_is_refused_under_a_full_grant_in_every_spelling() {
     let env = store(None).await;
@@ -103,7 +78,7 @@ async fn a_refused_path_is_refused_under_a_full_grant_in_every_spelling() {
         assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
         assert_eq!(r.code(), "blocked_by_policy", "{method} {path}");
         assert_eq!(
-            reason(&r),
+            r.reason(),
             "app_path_refused",
             "{method} {path}: {}",
             r.body
@@ -117,7 +92,7 @@ async fn a_refused_path_is_refused_under_a_full_grant_in_every_spelling() {
     }
     // The nearest requests it does not take go to the tools.
     let r = send(&env, "GET", "/api/v4/settings/x", "", "").await;
-    assert_ne!(reason(&r), "app_path_refused", "{}", r.body);
+    assert_ne!(r.reason(), "app_path_refused", "{}", r.body);
     env.log.flush().await;
     let rows = env.rows.lock().unwrap().clone();
     assert!(
@@ -151,7 +126,7 @@ async fn a_near_miss_is_refused_in_words_and_never_reaches_a_fallback() {
     ] {
         let r = send(&env, "PUT", path, "", "{}").await;
         assert_eq!(r.status, 403, "{path}: {}", r.body);
-        assert_eq!(reason(&r), "app_untooled_blocked", "{path}: {}", r.body);
+        assert_eq!(r.reason(), "app_untooled_blocked", "{path}: {}", r.body);
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(
             v["error"]["details"]["near_route"], "Merge a thing",
@@ -186,7 +161,7 @@ async fn a_fallback_read_is_off_unless_a_rule_names_it() {
     let env = store(None).await;
     let r = get(&env, "/api/v4/users", "").await;
     assert_eq!(r.status, 403, "{}", r.body);
-    assert_eq!(reason(&r), "tool_default_off", "{}", r.body);
+    assert_eq!(r.reason(), "tool_default_off", "{}", r.body);
     // The named read next to it works under the same grant.
     assert_eq!(get(&env, "/api/v4/things/5", "").await.status, 200);
     let d = decisions(&env).await;

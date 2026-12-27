@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! GW-010: registry snapshot, app candidates, identification, mechanisms.
 
-use async_trait::async_trait;
-use aurora_config::SecretsSection;
-use aurora_db::repo::gateway::{
-    AppConnectionRow, InstanceHostRow, PolicyRuleRow, ScopePolicyRows, SecretMetaRow,
+use crate::common::lane::{
+    MemPolicy as Src, Reply, Rows, mem_registry, no_llm_registry, parse_reply,
 };
+use async_trait::async_trait;
+use aurora_db::repo::gateway::{AppConnectionRow, InstanceHostRow, PolicyRuleRow, SecretMetaRow};
 use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
@@ -13,9 +13,9 @@ use aurora_gateway::mechanisms::finalize::{SignParams, UNSIGNED_PAYLOAD, sign};
 use aurora_gateway::plaintext::PlaintextCache;
 
 use aurora_gateway::reqlog::{LogWriter, RequestLog};
-use aurora_gateway::resolve::{PolicySource, Resolver};
+use aurora_gateway::resolve::Resolver;
 use aurora_gateway::snapshot::{SnapshotStore, parse};
-use aurora_secrets::{MemoryStore, SecretRef, SecretVault, StoreRegistry};
+use aurora_secrets::{MemoryStore, SecretRef, SecretVault};
 use base64::Engine;
 use bytes::Bytes;
 use http::{Request, Response};
@@ -128,91 +128,6 @@ mod sandbox_lfs;
 mod self_hosted;
 /// (FIX-290) How often an unresolvable service of Aurora's is logged.
 mod service_log;
-
-#[derive(Default)]
-struct Rows {
-    ws: ScopePolicyRows,
-    /// The organization's rules (default: none).
-    org: ScopePolicyRows,
-    secrets: Vec<SecretMetaRow>,
-    conns: Vec<AppConnectionRow>,
-    /// `(restricted, available)`
-    availability: (bool, Vec<String>),
-    /// Active app instances visible to the org (D-74).
-    instances: Vec<InstanceHostRow>,
-    /// (P5-WEBHOOK-2) Per connection: the stored webhook configuration and the org's
-    /// `settings.outgoing_webhooks`.
-    wh: std::collections::HashMap<Uuid, (Value, Option<Value>)>,
-}
-
-struct Src(Mutex<Rows>);
-
-#[async_trait]
-impl PolicySource for Src {
-    async fn scope_policy(&self, _o: Uuid, ws: Option<Uuid>) -> Result<ScopePolicyRows, String> {
-        Ok(if ws.is_some() {
-            self.0.lock().unwrap().ws.clone()
-        } else {
-            self.0.lock().unwrap().org.clone()
-        })
-    }
-    async fn webhook_config(
-        &self,
-        _o: Uuid,
-        id: Uuid,
-    ) -> Result<(Option<Value>, Option<Value>), String> {
-        Ok(self
-            .0
-            .lock()
-            .unwrap()
-            .wh
-            .get(&id)
-            .map_or((None, None), |(c, o)| (Some(c.clone()), o.clone())))
-    }
-    async fn connection(
-        &self,
-        _o: Uuid,
-        _w: Uuid,
-        id: Uuid,
-    ) -> Result<Option<AppConnectionRow>, String> {
-        Ok(self
-            .0
-            .lock()
-            .unwrap()
-            .conns
-            .iter()
-            .find(|c| c.id == id)
-            .cloned())
-    }
-    async fn secrets(&self, _o: Uuid, _w: Uuid) -> Result<Vec<SecretMetaRow>, String> {
-        Ok(self.0.lock().unwrap().secrets.clone())
-    }
-    async fn slugs(&self, _w: Uuid) -> Result<Option<(String, String)>, String> {
-        Ok(Some(("acme".into(), "main".into())))
-    }
-    async fn connections(
-        &self,
-        _o: Uuid,
-        _w: Uuid,
-        app_ids: &[String],
-    ) -> Result<Vec<AppConnectionRow>, String> {
-        Ok(self
-            .0
-            .lock()
-            .unwrap()
-            .conns
-            .iter()
-            .filter(|c| app_ids.contains(&c.app_id))
-            .cloned()
-            .collect())
-    }
-    async fn app_availability(&self, _o: Uuid, _w: Uuid) -> Result<(bool, Vec<String>), String> {
-        Ok(self.0.lock().unwrap().availability.clone())
-    }
-    async fn instances(&self, _o: Uuid) -> Result<Vec<InstanceHostRow>, String> {
-        Ok(self.0.lock().unwrap().instances.clone())
-    }
-}
 
 /// Keeps every request-log row (the secret-link tests read them).
 struct Capture(Arc<Mutex<Vec<aurora_db::repo::gateway::RequestLogRow>>>);
@@ -434,7 +349,7 @@ fn app_json(id: &str, tools: Value, optional_tok: bool) -> Value {
     })
 }
 
-fn host_json(app: &str, prefix: Option<&str>, extra: Value) -> Value {
+pub(crate) fn host_json(app: &str, prefix: Option<&str>, extra: Value) -> Value {
     let mut h = json!({
         "host": "127.0.0.1", "path_prefix": prefix, "app_id": app, "claim_status": "active",
         "tenant": null, "rewrite_host": null, "inject": [], "finalize": null,
@@ -555,15 +470,11 @@ async fn start_via(
     with_holds: bool,
     egress_proxy: Option<String>,
 ) -> (Env, Arc<Src>, Arc<SnapshotStore>) {
-    let mem = Arc::new(MemoryStore::new("mem"));
+    let mem = MemoryStore::new("mem");
     for (p, c) in creds {
         mem.preload(p, None, c.as_bytes());
     }
-    mem.allow_reference(w.org, "*");
-    let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
-    let keyring = Arc::new(aurora_crypto::Keyring::parse(&format!("k1:{key}"), "k1").unwrap());
-    let mut reg = StoreRegistry::from_config(&SecretsSection::default(), keyring).unwrap();
-    reg.register(mem);
+    let reg = mem_registry(w.org, mem);
     let src = Arc::new(Src(Mutex::new(mk(&w))));
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let up = l.local_addr().unwrap();
@@ -579,16 +490,8 @@ async fn start_via(
     });
     let store = SnapshotStore::new();
     store.install(parse("h1", snap).unwrap());
-    let llm = Arc::new(
-        aurora_llm::ProviderRegistry::from_config(&aurora_config::LlmSection {
-            enabled_providers: vec![],
-            provider_preference: vec![],
-            dev_upstream_overrides: Default::default(),
-            endpoints: vec![],
-        })
-        .unwrap(),
-    );
-    let resolver = Arc::new(Resolver::new(src.clone(), llm).with_snapshots(store.clone()));
+    let resolver =
+        Arc::new(Resolver::new(src.clone(), no_llm_registry()).with_snapshots(store.clone()));
     let resolve_cache = resolver.cache();
     let plaintext = Arc::new(PlaintextCache::new(Arc::new(SecretVault::new(reg))));
     let rows = Arc::new(Mutex::new(Vec::new()));
@@ -665,18 +568,67 @@ async fn start_via(
     )
 }
 
-struct Reply {
-    status: u16,
-    head: String,
-    body: String,
+/// A real database, the gateway's own role on it, and a world whose ids are not yet rows.
+async fn gateway_db() -> (aurora_testkit::TestDb, aurora_db::PgPool, World) {
+    let mut db = aurora_testkit::TestDb::new().await;
+    let role_url = db.gateway_role_url().await.unwrap();
+    let pool = aurora_db::PgPool::connect(&role_url).await.unwrap();
+    let w = World {
+        org: Uuid::now_v7(),
+        ws: Uuid::now_v7(),
+        agent: Uuid::now_v7(),
+    };
+    (db, pool, w)
 }
 
-impl Reply {
-    fn code(&self) -> String {
-        serde_json::from_str::<Value>(&self.body).map_or(String::new(), |v| {
-            v["error"]["code"].as_str().unwrap_or("").to_owned()
+/// The organization and the workspace of `w`, as rows.
+async fn seed_workspace(db: &aurora_testkit::TestDb, w: &World) {
+    sqlx::query(
+        "INSERT INTO organizations (id, slug, name, external_id) VALUES ($1,'o','O','ext')",
+    )
+    .bind(w.org)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO workspaces (id, org_id, slug, name) VALUES ($1,$2,'w','W')")
+        .bind(w.ws)
+        .bind(w.org)
+        .execute(db.pool())
+        .await
+        .unwrap();
+}
+
+/// [`seed_workspace`] and `c` as a connection of the `demo` app.
+async fn seed_connection(db: &aurora_testkit::TestDb, w: &World, c: &AppConnectionRow) {
+    seed_workspace(db, w).await;
+    sqlx::query(
+        "INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref) \
+         VALUES ($1,$2,$3,'demo','pkg','1','L','active',$4)",
+    )
+    .bind(c.id)
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(&c.credentials_ref)
+    .execute(db.pool())
+    .await
+    .unwrap();
+}
+
+/// The decision, tool and route of every request-log row.
+async fn decisions(env: &Env) -> Vec<(String, Option<String>, Option<String>)> {
+    env.log.flush().await;
+    env.rows
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r.decision.to_string(),
+                r.tool_id.clone(),
+                r.route_id.clone(),
+            )
         })
-    }
+        .collect()
 }
 
 async fn send(env: &Env, method: &str, path: &str, extra: &str, body: &str) -> Reply {
@@ -701,41 +653,14 @@ async fn send_as(
     crate::common::write_flushed(&mut s, req.as_bytes()).await;
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    Reply {
-        status,
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
-}
-
-fn dechunk(b: &str) -> String {
-    let mut out = String::new();
-    let mut rest = b;
-    while let Some((len, tail)) = rest.split_once("\r\n") {
-        let Ok(n) = usize::from_str_radix(len.trim(), 16) else {
-            return b.to_owned();
-        };
-        if n == 0 || tail.len() < n {
-            break;
-        }
-        out.push_str(&tail[..n]);
-        rest = tail[n..].trim_start_matches("\r\n");
-    }
-    if out.is_empty() { b.to_owned() } else { out }
+    parse_reply(&out).dechunked()
 }
 
 async fn get(env: &Env, path: &str, extra: &str) -> Reply {
     send(env, "GET", path, extra, "").await
 }
 
-fn allow_conn(c: &AppConnectionRow, tools: Option<Vec<&str>>) -> PolicyRuleRow {
+pub(crate) fn allow_conn(c: &AppConnectionRow, tools: Option<Vec<&str>>) -> PolicyRuleRow {
     rule(
         "grant",
         "allow",
@@ -1447,17 +1372,7 @@ async fn send_host_with(
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    Reply {
-        status: head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
+    parse_reply(&out).dechunked()
 }
 
 fn inst_app() -> Value {
@@ -3792,17 +3707,7 @@ async fn get_host_with(env: &Env, host: &str, path: &str, extra: &str) -> Reply 
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    Reply {
-        status: head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
+    parse_reply(&out).dechunked()
 }
 
 /// An instance-bound app with a read tool on `{instance}`; the manifest knows nothing of any base

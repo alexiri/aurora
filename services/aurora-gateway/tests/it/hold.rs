@@ -2,11 +2,11 @@
 //! GW-004 approval holds against a real database; the policy source is in memory.
 
 use crate::common::Capture;
-use async_trait::async_trait;
-use aurora_config::{LlmSection, SecretsSection};
-use aurora_core::Secret;
-use aurora_db::repo::gateway::{PolicyRuleRow, ScopePolicyRows, SecretMetaRow};
-use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
+use crate::common::lane::{MemPolicy as Src, OneAgent, Reply, Rows, parse_reply};
+pub(crate) use crate::common::secrets::no_llm;
+use crate::common::secrets::{allow_secret, auth, counting_backing, secret};
+use aurora_config::LlmSection;
+use aurora_gateway::auth::CredentialResolver;
 use aurora_gateway::byo::TunnelRegistry;
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
@@ -16,13 +16,9 @@ use aurora_gateway::invalidation::Hub;
 use aurora_gateway::plaintext::PlaintextCache;
 use aurora_gateway::proxy::{ByoParts, Proxy, ProxyParts};
 use aurora_gateway::reqlog::RequestLog;
-use aurora_gateway::resolve::{PolicySource, Resolver};
-use aurora_secrets::{
-    MemoryStore, Purpose, SealContext, SecretRef, SecretStore, SecretVault, StoreCapabilities,
-    StoreHealth, StoreRegistry,
-};
+use aurora_gateway::resolve::Resolver;
+use aurora_secrets::{SecretRef, SecretVault};
 use aurora_testkit::TestDb;
-use base64::Engine;
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::Full;
@@ -47,91 +43,6 @@ pub(crate) struct World {
     pub(crate) org: Uuid,
     pub(crate) ws: Uuid,
     pub(crate) agent: Uuid,
-}
-
-struct Static(Arc<World>);
-
-#[async_trait]
-impl CredentialResolver for Static {
-    async fn resolve(&self, token: &str) -> Result<Option<RequestIdentity>, ResolveError> {
-        if token != TOKEN {
-            return Ok(None);
-        }
-        let w = &self.0;
-        Ok(Some(crate::common::identity(
-            CredentialKind::Agent,
-            w.agent,
-            w.ws,
-            w.org,
-        )))
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Rows {
-    org: ScopePolicyRows,
-    ws: ScopePolicyRows,
-    secrets: Vec<SecretMetaRow>,
-}
-
-struct Src(Mutex<Rows>);
-
-#[async_trait]
-impl PolicySource for Src {
-    async fn scope_policy(&self, _o: Uuid, ws: Option<Uuid>) -> Result<ScopePolicyRows, String> {
-        let r = self.0.lock().unwrap();
-        Ok(if ws.is_some() {
-            r.ws.clone()
-        } else {
-            r.org.clone()
-        })
-    }
-    async fn secrets(&self, _o: Uuid, _w: Uuid) -> Result<Vec<SecretMetaRow>, String> {
-        Ok(self.0.lock().unwrap().secrets.clone())
-    }
-    async fn slugs(&self, _w: Uuid) -> Result<Option<(String, String)>, String> {
-        Ok(Some(("acme".into(), "main".into())))
-    }
-}
-
-/// Counts reads, delegates to a memory store.
-struct Counting {
-    inner: Arc<MemoryStore>,
-    gets: Arc<AtomicUsize>,
-}
-
-#[async_trait]
-impl SecretStore for Counting {
-    fn id(&self) -> &str {
-        self.inner.id()
-    }
-    fn kind(&self) -> &'static str {
-        self.inner.kind()
-    }
-    fn capabilities(&self) -> StoreCapabilities {
-        self.inner.capabilities()
-    }
-    async fn put(&self, c: &SealContext, p: &Secret<Vec<u8>>) -> aurora_secrets::Result<SecretRef> {
-        self.inner.put(c, p).await
-    }
-    async fn get(&self, c: &SealContext, r: &SecretRef) -> aurora_secrets::Result<Secret<Vec<u8>>> {
-        self.gets.fetch_add(1, Ordering::SeqCst);
-        self.inner.get(c, r).await
-    }
-    async fn delete(&self, c: &SealContext, r: &SecretRef) -> aurora_secrets::Result<()> {
-        self.inner.delete(c, r).await
-    }
-    async fn resolve_reference(
-        &self,
-        c: &SealContext,
-        p: &str,
-        f: Option<&str>,
-    ) -> aurora_secrets::Result<SecretRef> {
-        self.inner.resolve_reference(c, p, f).await
-    }
-    async fn health(&self) -> StoreHealth {
-        self.inner.health().await
-    }
 }
 
 #[allow(dead_code)]
@@ -172,50 +83,6 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
     Ok(r)
 }
 
-fn key_b64() -> String {
-    base64::engine::general_purpose::STANDARD.encode([7u8; 32])
-}
-
-fn rule(name: &str, action: &str, targets: Value, extra: Value) -> PolicyRuleRow {
-    let mut r = PolicyRuleRow {
-        logical_id: Uuid::now_v7(),
-        name: name.into(),
-        enabled: true,
-        identities: json!([]),
-        targets,
-        action: action.into(),
-        require_approval: false,
-        approval_timeout_secs: None,
-        rate_limit: None,
-        conditions: json!([]),
-    };
-    if let Some(v) = extra.get("rate_limit") {
-        r.rate_limit = Some(v.clone());
-    }
-    if let Some(v) = extra.get("conditions") {
-        r.conditions = v.clone();
-    }
-    r
-}
-
-fn secret(w: &World, name: &str, injection: Value, vref: &SecretRef) -> SecretMetaRow {
-    SecretMetaRow {
-        id: Uuid::now_v7(),
-        workspace_id: Some(w.ws),
-        name: name.into(),
-        kind: "generic".into(),
-        llm_provider: None,
-        llm_auth_mode: None,
-        llm_endpoint_id: None,
-        host_pattern: "127.0.0.1".into(),
-        path_pattern: None,
-        injection,
-        value_ref: vref.to_column(),
-        value_version: 1,
-        origin: None,
-    }
-}
-
 fn world() -> Arc<World> {
     Arc::new(World {
         org: Uuid::now_v7(),
@@ -244,19 +111,7 @@ pub(crate) async fn start_with(
     custom: Option<CustomResolver>,
 ) -> Env {
     let w = world();
-    let mem = Arc::new(MemoryStore::new("mem"));
-    mem.preload("k1", None, b"s3cr3t");
-    mem.allow_reference(w.org, "*");
-    let gets = Arc::new(AtomicUsize::new(0));
-    let keyring =
-        Arc::new(aurora_crypto::Keyring::parse(&format!("k1:{}", key_b64()), "k1").unwrap());
-    let mut reg = StoreRegistry::from_config(&SecretsSection::default(), keyring).unwrap();
-    reg.register(Arc::new(Counting {
-        inner: mem,
-        gets: gets.clone(),
-    }));
-    let _ = (Purpose::SecretValue,);
-    let vref = SecretRef::ext("mem", "k1", None, "1").unwrap();
+    let (reg, vref, gets) = counting_backing(w.org);
     let src = Arc::new(Src(Mutex::new(mk(&w, &vref))));
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let up = l.local_addr().unwrap();
@@ -316,7 +171,10 @@ pub(crate) async fn start_with(
             };
             (r, byo, Some(t))
         }
-        None => (Arc::new(Static(w.clone())), ByoParts::default(), None),
+        None => {
+            let creds = OneAgent::new(TOKEN, w.agent, w.ws, w.org);
+            (Arc::new(creds), ByoParts::default(), None)
+        }
     };
     let p = Proxy::with_byo(
         ProxyParts {
@@ -350,34 +208,6 @@ pub(crate) async fn start_with(
     }
 }
 
-pub(crate) fn no_llm() -> LlmSection {
-    LlmSection {
-        enabled_providers: vec![],
-        provider_preference: vec![],
-        dev_upstream_overrides: Default::default(),
-        endpoints: vec![],
-    }
-}
-
-fn auth() -> String {
-    format!(
-        "Proxy-Authorization: Basic {}\r\n",
-        base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"))
-    )
-}
-
-struct Reply {
-    status: u16,
-    head: String,
-    body: String,
-}
-
-impl Reply {
-    fn json(&self) -> Value {
-        serde_json::from_str(&self.body).unwrap_or(Value::Null)
-    }
-}
-
 /// Absolute-form GET through the proxy.
 async fn get(env: &Env, path_and_query: &str, extra: &str) -> Reply {
     let mut s = crate::common::connect(env.proxy).await;
@@ -385,59 +215,23 @@ async fn get(env: &Env, path_and_query: &str, extra: &str) -> Reply {
         "GET http://{}{path_and_query} HTTP/1.1\r\nHost: {}\r\n{}{extra}Connection: close\r\n\r\n",
         env.up,
         env.up,
-        auth()
+        auth(TOKEN)
     );
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
     // Chunked bodies: keep only JSON/lines (tests search substrings).
-    Reply {
-        status,
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
-}
-
-fn dechunk(b: &str) -> String {
-    let mut out = String::new();
-    let mut rest = b;
-    while let Some((len, tail)) = rest.split_once("\r\n") {
-        let Ok(n) = usize::from_str_radix(len.trim(), 16) else {
-            return b.to_owned();
-        };
-        if n == 0 || tail.len() < n {
-            break;
-        }
-        out.push_str(&tail[..n]);
-        rest = tail[n..].trim_start_matches("\r\n");
-    }
-    if out.is_empty() { b.to_owned() } else { out }
+    parse_reply(&out).dechunked()
 }
 
 pub(crate) fn approval_env(w: &World, v: &SecretRef) -> Rows {
-    let s = secret(w, "s", json!({"kind":"bearer"}), v);
+    let s = secret(w.ws, "s", json!({"kind":"bearer"}), v);
     let mut rows = Rows::default();
     let mut r = allow_secret(&s);
     r.require_approval = true;
     rows.ws.rules.push(r);
     rows.secrets.push(s);
     rows
-}
-
-fn allow_secret(r: &SecretMetaRow) -> PolicyRuleRow {
-    rule(
-        "grant",
-        "allow",
-        json!([{"type":"secret","id":r.id}]),
-        json!({}),
-    )
 }
 
 /// Plays "the API": first decision wins, optionally with a NOTIFY.
@@ -709,7 +503,7 @@ async fn client_disconnect_abandons() {
         "GET http://{}/x HTTP/1.1\r\nHost: {}\r\n{}\r\n",
         env.up,
         env.up,
-        auth()
+        auth(TOKEN)
     );
     s.write_all(req.as_bytes()).await.unwrap();
     let (id, _, _) = pending_for(&env.pool, env.w.ws).await;

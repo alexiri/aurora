@@ -3,20 +3,21 @@
 //! hold against a real database; the decision is applied the way the API applies it
 //! (`approvals` row + `aurora_approval` NOTIFY) and the request then proceeds or is refused.
 
-use async_trait::async_trait;
-use aurora_config::{LlmSection, SecretsSection};
-use aurora_db::repo::gateway::{AppConnectionRow, InstanceHostRow, ScopePolicyRows, SecretMetaRow};
-use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
+use crate::common::Capture;
+use crate::common::lane::{
+    MemPolicy as Src, OneAgent, Reply, Rows, mem_registry, no_llm_registry, parse_reply,
+};
+use aurora_db::repo::gateway::{AppConnectionRow, InstanceHostRow, ScopePolicyRows};
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
 use aurora_gateway::hold::Holds;
 use aurora_gateway::invalidation::Hub;
 use aurora_gateway::plaintext::PlaintextCache;
 
-use aurora_gateway::reqlog::{LogWriter, RequestLog};
-use aurora_gateway::resolve::{PolicySource, Resolver};
+use aurora_gateway::reqlog::RequestLog;
+use aurora_gateway::resolve::Resolver;
 use aurora_gateway::snapshot::{SnapshotStore, parse};
-use aurora_secrets::{MemoryStore, SecretRef, SecretVault, StoreRegistry};
+use aurora_secrets::{MemoryStore, SecretRef, SecretVault};
 use aurora_testkit::TestDb;
 use base64::Engine;
 use bytes::Bytes;
@@ -29,7 +30,7 @@ use hyper_util::server::conn::auto;
 use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -42,82 +43,6 @@ struct World {
     org: Uuid,
     ws: Uuid,
     agent: Uuid,
-}
-
-struct Static(World);
-
-#[async_trait]
-impl CredentialResolver for Static {
-    async fn resolve(&self, token: &str) -> Result<Option<RequestIdentity>, ResolveError> {
-        if token != TOKEN {
-            return Ok(None);
-        }
-        let w = self.0;
-        Ok(Some(crate::common::identity(
-            CredentialKind::Agent,
-            w.agent,
-            w.ws,
-            w.org,
-        )))
-    }
-}
-
-struct Src {
-    org: ScopePolicyRows,
-    ws: ScopePolicyRows,
-    conns: Vec<AppConnectionRow>,
-    instances: Vec<InstanceHostRow>,
-}
-
-#[async_trait]
-impl PolicySource for Src {
-    async fn instances(&self, _org: Uuid) -> Result<Vec<InstanceHostRow>, String> {
-        Ok(self.instances.clone())
-    }
-    async fn scope_policy(&self, _o: Uuid, ws: Option<Uuid>) -> Result<ScopePolicyRows, String> {
-        Ok(if ws.is_some() {
-            self.ws.clone()
-        } else {
-            self.org.clone()
-        })
-    }
-    async fn secrets(&self, _o: Uuid, _w: Uuid) -> Result<Vec<SecretMetaRow>, String> {
-        Ok(vec![])
-    }
-    async fn slugs(&self, _w: Uuid) -> Result<Option<(String, String)>, String> {
-        Ok(Some(("acme".into(), "main".into())))
-    }
-    async fn connections(
-        &self,
-        _o: Uuid,
-        _w: Uuid,
-        app_ids: &[String],
-    ) -> Result<Vec<AppConnectionRow>, String> {
-        Ok(self
-            .conns
-            .iter()
-            .filter(|c| app_ids.contains(&c.app_id))
-            .cloned()
-            .collect())
-    }
-    async fn app_availability(&self, _o: Uuid, _w: Uuid) -> Result<(bool, Vec<String>), String> {
-        Ok((false, vec![]))
-    }
-}
-
-/// Keeps the rows the gateway writes (the request log), as the real writer would receive them.
-#[derive(Default)]
-struct Null(Arc<std::sync::Mutex<Vec<aurora_db::repo::gateway::RequestLogRow>>>);
-
-#[async_trait]
-impl LogWriter for Null {
-    async fn write(
-        &self,
-        rows: &[aurora_db::repo::gateway::RequestLogRow],
-    ) -> Result<(), aurora_gateway::reqlog::WriteError> {
-        self.0.lock().unwrap().extend_from_slice(rows);
-        Ok(())
-    }
 }
 
 async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infallible> {
@@ -167,16 +92,7 @@ struct Env {
     up: SocketAddr,
     pool: sqlx::PgPool,
     log: Arc<RequestLog>,
-    logged: Arc<std::sync::Mutex<Vec<aurora_db::repo::gateway::RequestLogRow>>>,
-}
-
-/// The policy rows a test world serves: the workspace's rules, its connections and the registered instances.
-struct Rows {
-    /// The organization's rules (empty unless a test adds some).
-    org: ScopePolicyRows,
-    ws: ScopePolicyRows,
-    conns: Vec<AppConnectionRow>,
-    instances: Vec<InstanceHostRow>,
+    logged: Arc<Capture>,
 }
 
 async fn start(pool: sqlx::PgPool) -> Env {
@@ -216,10 +132,9 @@ fn demo_rows(w: &World) -> Rows {
                "targets":[{"type":"connection","id":conn.id,"tools":["write_item"]}]}),
     ));
     Rows {
-        org: ScopePolicyRows::default(),
         ws,
         conns: vec![conn],
-        instances: vec![],
+        ..Rows::default()
     }
 }
 
@@ -229,20 +144,10 @@ async fn start_with(pool: sqlx::PgPool, snap: Value, mk: impl FnOnce(&World) -> 
         ws: Uuid::now_v7(),
         agent: Uuid::now_v7(),
     };
-    let mem = Arc::new(MemoryStore::new("mem"));
+    let mem = MemoryStore::new("mem");
     mem.preload("c1", None, br#"{"tok":"T0K"}"#);
-    mem.allow_reference(w.org, "*");
-    let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
-    let keyring = Arc::new(aurora_crypto::Keyring::parse(&format!("k1:{key}"), "k1").unwrap());
-    let mut reg = StoreRegistry::from_config(&SecretsSection::default(), keyring).unwrap();
-    reg.register(mem);
-    let rows = mk(&w);
-    let src = Arc::new(Src {
-        org: rows.org,
-        ws: rows.ws,
-        conns: rows.conns,
-        instances: rows.instances,
-    });
+    let reg = mem_registry(w.org, mem);
+    let src = Arc::new(Src(Mutex::new(mk(&w))));
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let up = l.local_addr().unwrap();
     tokio::spawn(async move {
@@ -257,16 +162,7 @@ async fn start_with(pool: sqlx::PgPool, snap: Value, mk: impl FnOnce(&World) -> 
     });
     let store = SnapshotStore::new();
     store.install(parse("h1", snap).unwrap());
-    let llm = Arc::new(
-        aurora_llm::ProviderRegistry::from_config(&LlmSection {
-            enabled_providers: vec![],
-            provider_preference: vec![],
-            dev_upstream_overrides: Default::default(),
-            endpoints: vec![],
-        })
-        .unwrap(),
-    );
-    let resolver = Arc::new(Resolver::new(src, llm).with_snapshots(store));
+    let resolver = Arc::new(Resolver::new(src, no_llm_registry()).with_snapshots(store));
     let plaintext = Arc::new(PlaintextCache::new(Arc::new(SecretVault::new(reg))));
     let (shutdown, rx) = tokio::sync::watch::channel(false);
     std::mem::forget(shutdown);
@@ -282,8 +178,8 @@ async fn start_with(pool: sqlx::PgPool, snap: Value, mk: impl FnOnce(&World) -> 
         Duration::from_secs(30),
         Some(rx),
     ));
-    let logged = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let log = RequestLog::new(Arc::new(Null(logged.clone())));
+    let logged = Arc::new(Capture::default());
+    let log = RequestLog::new(logged.clone());
     let handler = Arc::new(
         PolicyHandler::new(PolicyHandlerParts {
             resolver,
@@ -296,7 +192,8 @@ async fn start_with(pool: sqlx::PgPool, snap: Value, mk: impl FnOnce(&World) -> 
         .with_insecure_loopback_injection(true),
     );
     let gw = ca::generate("gw").unwrap();
-    let (proxy, _) = crate::common::spawn_proxy(&gw, Arc::new(Static(w)), handler, None).await;
+    let creds = Arc::new(OneAgent::new(TOKEN, w.agent, w.ws, w.org));
+    let (proxy, _) = crate::common::spawn_proxy(&gw, creds, handler, None).await;
     Env {
         w,
         proxy,
@@ -305,11 +202,6 @@ async fn start_with(pool: sqlx::PgPool, snap: Value, mk: impl FnOnce(&World) -> 
         log,
         logged,
     }
-}
-
-struct Reply {
-    status: u16,
-    body: String,
 }
 
 async fn send(env: &Env, method: &str, path: &str, body: &str) -> Reply {
@@ -323,17 +215,7 @@ async fn send(env: &Env, method: &str, path: &str, body: &str) -> Reply {
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    Reply {
-        status,
-        body: body.to_owned(),
-    }
+    parse_reply(&out)
 }
 
 async fn pending(pool: &sqlx::PgPool, ws: Uuid) -> Uuid {
@@ -665,7 +547,7 @@ async fn a_tool_with_two_routes_logs_and_holds_the_route_it_took() {
     assert_eq!(r.status, 200, "{}", r.body);
     // The request log names the tool and, beside it, the route of every request.
     env.log.flush().await;
-    let rows = env.logged.lock().unwrap().clone();
+    let rows = env.logged.0.lock().unwrap().clone();
     let of = |decision: &str| {
         rows.iter()
             .find(|r| r.decision == decision)

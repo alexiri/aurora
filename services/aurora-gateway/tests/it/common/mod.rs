@@ -13,6 +13,9 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
+pub mod lane;
+pub mod secrets;
+
 fn trust() -> &'static Mutex<HashMap<SocketAddr, String>> {
     static T: OnceLock<Mutex<HashMap<SocketAddr, String>>> = OnceLock::new();
     T.get_or_init(Mutex::default)

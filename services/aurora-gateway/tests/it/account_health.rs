@@ -26,39 +26,9 @@ async fn start_health(min_interval: Duration) -> Fx {
 
 /// [`start_health`] over a given snapshot of the `demo` app.
 async fn start_health_on(min_interval: Duration, snap: Value) -> Fx {
-    let mut db = aurora_testkit::TestDb::new().await;
-    let role_url = db.gateway_role_url().await.unwrap();
-    let pool = aurora_db::PgPool::connect(&role_url).await.unwrap();
-    let w = World {
-        org: Uuid::now_v7(),
-        ws: Uuid::now_v7(),
-        agent: Uuid::now_v7(),
-    };
-    sqlx::query(
-        "INSERT INTO organizations (id, slug, name, external_id) VALUES ($1,'o','O','ext')",
-    )
-    .bind(w.org)
-    .execute(db.pool())
-    .await
-    .unwrap();
-    sqlx::query("INSERT INTO workspaces (id, org_id, slug, name) VALUES ($1,$2,'w','W')")
-        .bind(w.ws)
-        .bind(w.org)
-        .execute(db.pool())
-        .await
-        .unwrap();
+    let (db, pool, w) = gateway_db().await;
     let c = conn(&w, "demo", "c1", None);
-    sqlx::query(
-        "INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref) \
-         VALUES ($1,$2,$3,'demo','pkg','1','L','active',$4)",
-    )
-    .bind(c.id)
-    .bind(w.org)
-    .bind(w.ws)
-    .bind(&c.credentials_ref)
-    .execute(db.pool())
-    .await
-    .unwrap();
+    seed_connection(&db, &w, &c).await;
     let conn_id = c.id;
     let (env, ..) = start_in(
         w,
@@ -235,27 +205,8 @@ async fn a_projected_tools_401_records_the_failure_and_logs_the_upstream_status(
 /// A generic secret (a website's token) injected by host: its own row records the health, through the same role.
 #[tokio::test]
 async fn a_secret_account_records_its_health_in_its_own_row() {
-    let mut db = aurora_testkit::TestDb::new().await;
-    let role_url = db.gateway_role_url().await.unwrap();
-    let pool = aurora_db::PgPool::connect(&role_url).await.unwrap();
-    let w = World {
-        org: Uuid::now_v7(),
-        ws: Uuid::now_v7(),
-        agent: Uuid::now_v7(),
-    };
-    sqlx::query(
-        "INSERT INTO organizations (id, slug, name, external_id) VALUES ($1,'o','O','ext')",
-    )
-    .bind(w.org)
-    .execute(db.pool())
-    .await
-    .unwrap();
-    sqlx::query("INSERT INTO workspaces (id, org_id, slug, name) VALUES ($1,$2,'w','W')")
-        .bind(w.ws)
-        .bind(w.org)
-        .execute(db.pool())
-        .await
-        .unwrap();
+    let (db, pool, w) = gateway_db().await;
+    seed_workspace(&db, &w).await;
     let s = SecretMetaRow {
         id: Uuid::now_v7(),
         workspace_id: Some(w.ws),

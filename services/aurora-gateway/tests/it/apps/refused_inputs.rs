@@ -363,39 +363,9 @@ struct Fx {
 
 /// A connection with a real row, whose pasted token is `token`.
 async fn stored(token: &str) -> Fx {
-    let mut db = aurora_testkit::TestDb::new().await;
-    let role_url = db.gateway_role_url().await.unwrap();
-    let pool = aurora_db::PgPool::connect(&role_url).await.unwrap();
-    let w = World {
-        org: Uuid::now_v7(),
-        ws: Uuid::now_v7(),
-        agent: Uuid::now_v7(),
-    };
-    sqlx::query(
-        "INSERT INTO organizations (id, slug, name, external_id) VALUES ($1,'o','O','ext')",
-    )
-    .bind(w.org)
-    .execute(db.pool())
-    .await
-    .unwrap();
-    sqlx::query("INSERT INTO workspaces (id, org_id, slug, name) VALUES ($1,$2,'w','W')")
-        .bind(w.ws)
-        .bind(w.org)
-        .execute(db.pool())
-        .await
-        .unwrap();
+    let (db, pool, w) = gateway_db().await;
     let c = conn(&w, "demo", "c1", None);
-    sqlx::query(
-        "INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref) \
-         VALUES ($1,$2,$3,'demo','pkg','1','L','active',$4)",
-    )
-    .bind(c.id)
-    .bind(w.org)
-    .bind(w.ws)
-    .bind(&c.credentials_ref)
-    .execute(db.pool())
-    .await
-    .unwrap();
+    seed_connection(&db, &w, &c).await;
     let id = c.id;
     let creds = json!({ "tok": token }).to_string();
     let refuse = json!({"token_scopes": {"scopes": ["sudo"], "path": "/pat/self",

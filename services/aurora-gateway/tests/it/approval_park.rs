@@ -6,9 +6,11 @@
 //! `approval_grants.rs`, which reuses this harness.
 
 use crate::common::Capture;
+pub(crate) use crate::common::lane::Reply;
+use crate::common::lane::{MemPolicy as Src, Rows, mem_registry, parse_reply};
 use async_trait::async_trait;
-use aurora_config::{LlmEndpoint, LlmSection, SecretsSection};
-use aurora_db::repo::gateway::{AppConnectionRow, RequestLogRow, ScopePolicyRows, SecretMetaRow};
+use aurora_config::{LlmEndpoint, LlmSection};
+use aurora_db::repo::gateway::{AppConnectionRow, RequestLogRow, ScopePolicyRows};
 use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
@@ -19,9 +21,9 @@ use aurora_gateway::park::ParkConfig;
 use aurora_gateway::plaintext::PlaintextCache;
 use aurora_gateway::proxy::{Proxy, ProxyParts};
 use aurora_gateway::reqlog::RequestLog;
-use aurora_gateway::resolve::{PolicySource, ResolveCache, Resolver};
+use aurora_gateway::resolve::{ResolveCache, Resolver};
 use aurora_gateway::snapshot::{SnapshotStore, parse};
-use aurora_secrets::{MemoryStore, SecretRef, SecretVault, StoreRegistry};
+use aurora_secrets::{MemoryStore, SecretRef, SecretVault};
 use base64::Engine;
 use bytes::Bytes;
 use http::{Request, Response};
@@ -102,46 +104,6 @@ impl CredentialResolver for Static {
     }
 }
 
-pub(crate) struct Src {
-    pub ws: Mutex<ScopePolicyRows>,
-    pub conns: Mutex<Vec<AppConnectionRow>>,
-}
-
-#[async_trait]
-impl PolicySource for Src {
-    async fn scope_policy(&self, _o: Uuid, ws: Option<Uuid>) -> Result<ScopePolicyRows, String> {
-        Ok(if ws.is_some() {
-            self.ws.lock().unwrap().clone()
-        } else {
-            ScopePolicyRows::default()
-        })
-    }
-    async fn secrets(&self, _o: Uuid, _w: Uuid) -> Result<Vec<SecretMetaRow>, String> {
-        Ok(vec![])
-    }
-    async fn slugs(&self, _w: Uuid) -> Result<Option<(String, String)>, String> {
-        Ok(Some(("acme".into(), "main".into())))
-    }
-    async fn connections(
-        &self,
-        _o: Uuid,
-        _w: Uuid,
-        app_ids: &[String],
-    ) -> Result<Vec<AppConnectionRow>, String> {
-        Ok(self
-            .conns
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|c| app_ids.contains(&c.app_id))
-            .cloned()
-            .collect())
-    }
-    async fn app_availability(&self, _o: Uuid, _w: Uuid) -> Result<(bool, Vec<String>), String> {
-        Ok((false, vec![]))
-    }
-}
-
 fn snapshot() -> Value {
     json!({
         "format": 1, "contract": 1,
@@ -213,10 +175,8 @@ pub(crate) struct Env {
 
 impl Env {
     pub fn edit(&self, f: impl FnOnce(&mut ScopePolicyRows, &mut Vec<AppConnectionRow>)) {
-        f(
-            &mut self.src.ws.lock().unwrap(),
-            &mut self.src.conns.lock().unwrap(),
-        );
+        let r = &mut *self.src.0.lock().unwrap();
+        f(&mut r.ws, &mut r.conns);
         self.cache.flush_all();
     }
 
@@ -248,13 +208,9 @@ pub(crate) async fn start(pool: sqlx::PgPool, o: Opts) -> Env {
         agent: Uuid::now_v7(),
     };
     let conv = Uuid::now_v7();
-    let mem = Arc::new(MemoryStore::new("mem"));
+    let mem = MemoryStore::new("mem");
     mem.preload("c1", None, br#"{"tok":"T0K"}"#);
-    mem.allow_reference(w.org, "*");
-    let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
-    let keyring = Arc::new(aurora_crypto::Keyring::parse(&format!("k1:{key}"), "k1").unwrap());
-    let mut reg = StoreRegistry::from_config(&SecretsSection::default(), keyring).unwrap();
-    reg.register(mem);
+    let reg = mem_registry(w.org, mem);
     let conn = AppConnectionRow {
         id: Uuid::now_v7(),
         workspace_id: Some(w.ws),
@@ -279,10 +235,11 @@ pub(crate) async fn start(pool: sqlx::PgPool, o: Opts) -> Env {
         .push(derived("d1", conn.id, "read_item", false, json!([])));
     ws.derived
         .push(derived("d2", conn.id, "write_item", true, json!([])));
-    let src = Arc::new(Src {
-        ws: Mutex::new(ws),
-        conns: Mutex::new(vec![conn]),
-    });
+    let src = Arc::new(Src(Mutex::new(Rows {
+        ws,
+        conns: vec![conn],
+        ..Rows::default()
+    })));
     let hits = Arc::new(AtomicUsize::new(0));
     let upstream_down = Arc::new(AtomicBool::new(false));
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -429,27 +386,6 @@ pub(crate) async fn start(pool: sqlx::PgPool, o: Opts) -> Env {
     }
 }
 
-pub(crate) struct Reply {
-    pub status: u16,
-    pub head: String,
-    pub body: String,
-}
-
-impl Reply {
-    pub fn json(&self) -> Value {
-        serde_json::from_str(&self.body).unwrap_or(Value::Null)
-    }
-    pub fn details(&self) -> Value {
-        self.json()["error"]["details"].clone()
-    }
-    pub fn code(&self) -> String {
-        self.json()["error"]["code"]
-            .as_str()
-            .unwrap_or("")
-            .to_owned()
-    }
-}
-
 /// One request through the proxy. `chunked` sends the body with `Transfer-Encoding: chunked`.
 pub(crate) async fn send_ex(
     env: &Env,
@@ -475,18 +411,7 @@ pub(crate) async fn send_ex(
     crate::common::write_flushed(&mut s, req.as_bytes()).await;
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(15), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    Reply {
-        status,
-        head: head.to_owned(),
-        body: body.to_owned(),
-    }
+    parse_reply(&out)
 }
 
 pub(crate) async fn send(env: &Env, method: &str, path: &str, body: &str) -> Reply {
@@ -1012,18 +937,7 @@ async fn send_hdr(env: &Env, method: &str, path: &str, extra: &str, body: &str) 
     crate::common::write_flushed(&mut s, req.as_bytes()).await;
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(15), s.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    Reply {
-        status,
-        head: head.to_owned(),
-        body: body.to_owned(),
-    }
+    parse_reply(&out)
 }
 
 const JSON_HDR: &str = "Content-Type: application/json\r\n";

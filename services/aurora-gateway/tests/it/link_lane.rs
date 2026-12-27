@@ -293,26 +293,7 @@ async fn request(env: &Env, host: &str, method: &str, path: &str, extra: &str) -
     t.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(20), t.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    Reply {
-        status: head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
-}
-
-fn header(r: &Reply, name: &str) -> Option<String> {
-    r.head.lines().skip(1).find_map(|l| {
-        let (k, v) = l.split_once(':')?;
-        k.trim()
-            .eq_ignore_ascii_case(name)
-            .then(|| v.trim().to_owned())
-    })
+    parse_reply(&out).dechunked()
 }
 
 /// No canary anywhere in what an agent (or the log) can see.
@@ -336,14 +317,14 @@ async fn the_stored_url_is_fetched_exactly_and_the_agent_steers_nothing() {
     assert_eq!(r.status, 200, "{} {}", r.head, r.body);
     assert_eq!(r.body, ICS);
     assert_eq!(
-        header(&r, "content-type").as_deref(),
+        r.header("content-type").as_deref(),
         Some("text/calendar; charset=utf-8")
     );
-    assert_eq!(header(&r, "age").as_deref(), Some("0"));
-    assert!(header(&r, "etag").is_some(), "{}", r.head);
+    assert_eq!(r.header("age").as_deref(), Some("0"));
+    assert!(r.header("etag").is_some(), "{}", r.head);
     // The upstream's cookie and no-store never reach the agent.
-    assert!(header(&r, "set-cookie").is_none(), "{}", r.head);
-    assert!(header(&r, "cache-control").is_none(), "{}", r.head);
+    assert!(r.header("set-cookie").is_none(), "{}", r.head);
+    assert!(r.header("cache-control").is_none(), "{}", r.head);
     clean("response head", &r.head);
 
     assert_eq!(l.upstream_count(), 1);
@@ -415,7 +396,7 @@ async fn head_works_post_is_405_and_a_read_only_connection_reads() {
     let h = l.call(0, "HEAD", "/", "").await;
     assert_eq!(h.status, 200, "{}", h.head);
     assert!(h.body.is_empty(), "{}", h.body);
-    assert!(header(&h, "content-length").is_some());
+    assert!(h.header("content-length").is_some());
     for m in ["POST", "PUT", "DELETE", "PATCH"] {
         let r = l.call(0, m, "/", "").await;
         assert_eq!(r.status, 405, "{m}: {}", r.body);
@@ -445,13 +426,13 @@ async fn the_cache_answers_after_admission_and_never_outlives_the_connection() {
     let l = lane(&[pq()]).await;
     let first = l.get(0, "/", "").await;
     assert_eq!(first.status, 200);
-    let etag = header(&first, "etag").unwrap();
+    let etag = first.header("etag").unwrap();
     // Within the TTL: no second upstream call, logged as a hit, with an Age.
     let second = l.get(0, "/", "").await;
     assert_eq!(second.status, 200);
     assert_eq!(second.body, ICS);
-    assert_eq!(header(&second, "etag").as_deref(), Some(etag.as_str()));
-    assert!(header(&second, "age").is_some());
+    assert_eq!(second.header("etag").as_deref(), Some(etag.as_str()));
+    assert!(second.header("age").is_some());
     assert_eq!(l.upstream_count(), 1);
     let rows = l.rows().await;
     assert_eq!(rows.len(), 2);
@@ -544,7 +525,7 @@ async fn redirects_are_followed_up_to_three_and_never_shown() {
     let r = l.get(0, "/", "").await;
     assert_eq!(r.status, 200, "{} {}", r.head, r.body);
     assert_eq!(r.body, ICS);
-    assert!(header(&r, "location").is_none());
+    assert!(r.header("location").is_none());
     clean("redirected response", &r.head);
     // /r0 needs a fourth.
     let r = l.get(1, "/", "").await;
@@ -552,7 +533,7 @@ async fn redirects_are_followed_up_to_three_and_never_shown() {
         (r.status, r.code().as_str()),
         (502, "link_too_many_redirects")
     );
-    assert!(header(&r, "location").is_none());
+    assert!(r.header("location").is_none());
     clean("too many redirects", &format!("{}{}", r.head, r.body));
 }
 
@@ -567,7 +548,7 @@ async fn a_redirect_to_http_or_a_private_address_is_refused() {
             "{}",
             r.body
         );
-        assert!(header(&r, "location").is_none());
+        assert!(r.header("location").is_none());
     }
 }
 
@@ -756,12 +737,7 @@ async fn a_link_hold_at_shutdown_is_503_with_retry_after() {
     let r = t.await.unwrap();
     assert_eq!(r.status, 503, "{} {}", r.head, r.body);
     assert_eq!(r.code(), "gateway_restarting");
-    assert_eq!(
-        header(&r, "retry-after").as_deref(),
-        Some("1"),
-        "{}",
-        r.head
-    );
+    assert_eq!(r.header("retry-after").as_deref(), Some("1"), "{}", r.head);
     assert_eq!(l.upstream_count(), 0);
 }
 

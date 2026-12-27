@@ -207,7 +207,12 @@ impl Lane {
     }
 
     fn set_config(&self, cfg: Value, org: Option<Value>) {
-        self.src.0.lock().unwrap().wh.insert(self.id, (cfg, org));
+        self.src
+            .0
+            .lock()
+            .unwrap()
+            .webhooks
+            .insert(self.id, (cfg, org));
         self.env.resolve_cache.flush_all();
     }
 }
@@ -277,7 +282,7 @@ async fn lane_snap(
             } else {
                 allow_conn(&c, None)
             });
-            r.wh.insert(c.id, (cfg, org));
+            r.webhooks.insert(c.id, (cfg, org));
             *id2.lock().unwrap() = Some(c.id);
             r.conns.push(c);
             r
@@ -325,26 +330,7 @@ async fn request(env: &Env, host: &str, method: &str, extra: &str, body: &str) -
     t.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(60), t.read_to_end(&mut out)).await;
-    let text = String::from_utf8_lossy(&out).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    Reply {
-        status: head
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0),
-        head: head.to_owned(),
-        body: dechunk(body),
-    }
-}
-
-fn header(r: &Reply, name: &str) -> Option<String> {
-    r.head.lines().skip(1).find_map(|l| {
-        let (k, v) = l.split_once(':')?;
-        k.trim()
-            .eq_ignore_ascii_case(name)
-            .then(|| v.trim().to_owned())
-    })
+    parse_reply(&out).dechunked()
 }
 
 fn hdr(req: &Received, name: &str) -> Option<String> {
@@ -375,7 +361,7 @@ async fn a_projected_tool_is_refused_and_nothing_is_sent() {
         assert_eq!(r.status, 403, "{} {}", r.head, r.body);
         assert_eq!(r.code(), "tool_projection_unsupported", "{}", r.body);
         assert_eq!(
-            header(&r, "x-aurora-error").as_deref(),
+            r.header("x-aurora-error").as_deref(),
             Some("tool_projection_unsupported"),
             "{}",
             r.head
@@ -405,16 +391,16 @@ async fn a_send_posts_exactly_the_rendered_body_with_only_the_allowed_headers() 
     assert_eq!(r.body, "{\"ok\":true}");
     // Only Content-Type, Retry-After and the delivery id come back; never a cookie or an internal header.
     assert_eq!(
-        header(&r, "content-type").as_deref(),
+        r.header("content-type").as_deref(),
         Some("application/json")
     );
-    assert_eq!(header(&r, "retry-after").as_deref(), Some("7"));
+    assert_eq!(r.header("retry-after").as_deref(), Some("7"));
     assert!(
-        header(&r, "set-cookie").is_none() && header(&r, "x-internal").is_none(),
+        r.header("set-cookie").is_none() && r.header("x-internal").is_none(),
         "{}",
         r.head
     );
-    let delivery = header(&r, "x-aurora-delivery").expect("delivery id");
+    let delivery = r.header("x-aurora-delivery").expect("delivery id");
     clean("response", &format!("{} {}", r.head, r.body));
     // The receiver got the stored URL exactly (the agent's path and query are not forwarded).
     let got = l.upstream();
@@ -490,7 +476,7 @@ async fn refusals_come_before_any_upstream_call_and_say_they_are_the_gateways() 
         r.body
     );
     assert_eq!(
-        header(&r, "x-aurora-error").as_deref(),
+        r.header("x-aurora-error").as_deref(),
         Some("method_not_allowed")
     );
     let r = l.post("Content-Type: text/plain\r\n", &ok).await;
@@ -525,10 +511,7 @@ async fn refusals_come_before_any_upstream_call_and_say_they_are_the_gateways() 
         );
         let v: Value = serde_json::from_str(&r.body).unwrap();
         assert_eq!(v["error"]["details"], json!({"slot": slot, "rule": rule}));
-        assert_eq!(
-            header(&r, "x-aurora-error").as_deref(),
-            Some("invalid_slot")
-        );
+        assert_eq!(r.header("x-aurora-error").as_deref(), Some("invalid_slot"));
     }
     let r = l.post(JSON, "not json").await;
     assert_eq!((r.status, r.code().as_str()), (422, "invalid_slot"));
@@ -597,9 +580,9 @@ async fn the_lowest_of_the_instance_org_and_connection_limits_applies_at_once() 
         "{}",
         r.body
     );
-    assert!(header(&r, "retry-after").is_some());
+    assert!(r.header("retry-after").is_some());
     assert_eq!(
-        header(&r, "x-aurora-error").as_deref(),
+        r.header("x-aurora-error").as_deref(),
         Some("webhook_rate_limited")
     );
     assert_eq!(l.upstream().len(), 5);
@@ -699,7 +682,7 @@ async fn the_receivers_answer_is_mapped_capped_and_checked_for_an_echo() {
         r.body
     );
     assert_eq!(
-        header(&r, "x-aurora-error").as_deref(),
+        r.header("x-aurora-error").as_deref(),
         Some("link_not_found")
     );
     // The receiver echoes the body (which holds the secret): withheld.
@@ -717,12 +700,12 @@ async fn the_receivers_answer_is_mapped_capped_and_checked_for_an_echo() {
     let r = l.post(JSON, &ok).await;
     assert_eq!(r.status, 200);
     assert_eq!(r.body.len(), 64 * 1024);
-    assert_eq!(header(&r, "x-aurora-truncated").as_deref(), Some("1"));
+    assert_eq!(r.header("x-aurora-truncated").as_deref(), Some("1"));
     // A receiver's own 418 is its own answer (no gateway error header).
     let l = lane("/teapot", config(json!({})), None, None).await;
     let r = l.post(JSON, &ok).await;
     assert_eq!(r.status, 418);
-    assert!(header(&r, "x-aurora-error").is_none());
+    assert!(r.header("x-aurora-error").is_none());
 }
 
 #[tokio::test]
@@ -764,7 +747,7 @@ async fn a_connect_failure_is_502_link_unreachable_and_nothing_was_delivered() {
     let v: Value = serde_json::from_str(&r.body).unwrap();
     assert_eq!(v["error"]["details"]["may_have_been_delivered"], false);
     assert_eq!(
-        header(&r, "x-aurora-error").as_deref(),
+        r.header("x-aurora-error").as_deref(),
         Some("link_unreachable")
     );
 }

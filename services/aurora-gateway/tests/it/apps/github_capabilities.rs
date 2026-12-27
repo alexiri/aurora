@@ -126,31 +126,6 @@ async fn shipped(tools: Option<&'static [&'static str]>) -> Env {
     env
 }
 
-fn reason(r: &Reply) -> String {
-    serde_json::from_str::<Value>(&r.body).map_or(String::new(), |v| {
-        v["error"]["details"]["reason"]
-            .as_str()
-            .unwrap_or("")
-            .to_owned()
-    })
-}
-
-async fn decisions(env: &Env) -> Vec<(String, Option<String>, Option<String>)> {
-    env.log.flush().await;
-    env.rows
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|r| {
-            (
-                r.decision.to_string(),
-                r.tool_id.clone(),
-                r.route_id.clone(),
-            )
-        })
-        .collect()
-}
-
 /// A grant of one tool lets through the mutations of that tool and no other: a mutation lands
 /// in the tool of what it does, so granting Comment never lets a merge through, and the other
 /// way round.
@@ -240,7 +215,7 @@ async fn another_case_of_a_named_route_and_of_a_refused_path_is_refused() {
     ] {
         let r = send_host_with(&env, method, "localhost", path, JSON, "{}").await;
         assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
-        assert_eq!(reason(&r), "app_untooled_blocked", "{method} {path}");
+        assert_eq!(r.reason(), "app_untooled_blocked", "{method} {path}");
     }
     for (method, path) in [
         ("GET", "/api/v3/repos/o/r/HOOKS"),
@@ -250,6 +225,6 @@ async fn another_case_of_a_named_route_and_of_a_refused_path_is_refused() {
     ] {
         let r = send_host_with(&env, method, "localhost", path, JSON, "{}").await;
         assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
-        assert_eq!(reason(&r), "app_path_refused", "{method} {path}");
+        assert_eq!(r.reason(), "app_path_refused", "{method} {path}");
     }
 }
