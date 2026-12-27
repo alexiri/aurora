@@ -272,7 +272,7 @@ pub fn token_refs(neutral: &str) -> (Vec<String>, Vec<String>) {
     (users, spaces)
 }
 
-/// Whether `c` draws nothing, so that it must not stand between a marker and its text.
+/// Characters that take no room, so a command or a marker written behind them still looks like one.
 pub fn is_invisible(c: char) -> bool {
     matches!(
         c,
@@ -288,8 +288,8 @@ pub fn is_invisible(c: char) -> bool {
     )
 }
 
-/// The Markdown of a message for a platform that draws no cards: the text, then each card
-/// block as Markdown (buttons, menus and inputs are left out).
+/// A message's text and card as one neutral Markdown text, for a platform without buttons or
+/// menus: the card's action tokens are never written (the core's card carries a dashboard link).
 pub fn compose(content: &Content) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(t) = content.text.as_deref().filter(|t| !t.is_empty()) {
