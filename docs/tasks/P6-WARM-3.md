@@ -73,4 +73,13 @@ view; `… web playwright <the chat specs you touched> --project=mocked`; tsc an
   server logs refused connections for attachment content, which the mock does not serve through the server.
 - `tsc --noEmit`: passed. `eslint .`: 0 errors, 7 warnings, all in files not touched here.
 - `scripts/guards/run-all.sh`: all guards passed.
-- Not run: `pnpm build`; nothing was tried against a real API.
+- Not run by the lane: `pnpm build` (the live check below used the production image).
+
+### Live check (2026-12-27, throwaway kind cluster, with P6-WARM-2, FIX-400 and FIX-402)
+
+One browser run per case, on an idle machine with a stub model, so these are not production numbers.
+
+- A message to a sleeping computer, nothing typed first: answered after 3.5 s.
+- Typing first: ready 2.5 s after the first key, answered 0.3 s after Send, on the computer the typing started.
+- Typing and sending nothing: the Computer tab said "sleeps in 2 minutes when idle"; the computer stopped 130 s after the last key
+  and did not start again. `sandbox_starts` counted one used and one unused warm start.
