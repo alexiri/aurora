@@ -132,13 +132,6 @@ pub fn normalize_host(host: &str) -> String {
     h.trim_end_matches('.').to_ascii_lowercase()
 }
 
-fn canon(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
-        v4 => v4,
-    }
-}
-
 fn name_in(list: &[Allow], host: &str) -> bool {
     list.iter().any(|a| match a {
         Allow::Host(h) => h == host,
@@ -162,32 +155,8 @@ fn is_link_local(ip: IpAddr) -> bool {
     }
 }
 
-fn cidr_contains(net: IpAddr, bits: u8, ip: IpAddr) -> bool {
-    match (net, ip) {
-        (IpAddr::V4(n), IpAddr::V4(i)) => {
-            let bits = u32::from(bits.min(32));
-            let mask = if bits == 0 {
-                0
-            } else {
-                u32::MAX << (32 - bits)
-            };
-            u32::from(n) & mask == u32::from(i) & mask
-        }
-        (IpAddr::V6(n), IpAddr::V6(i)) => {
-            let bits = u32::from(bits.min(128));
-            let mask = if bits == 0 {
-                0
-            } else {
-                u128::MAX << (128 - bits)
-            };
-            u128::from(n) & mask == u128::from(i) & mask
-        }
-        _ => false,
-    }
-}
-
 // The refused-range table is shared with the API's probe guard: `aurora_core::ranges`.
-use aurora_core::ranges::{app_address_opens, is_metadata, is_special};
+use aurora_core::ranges::{app_address_opens, canon, cidr_contains, is_metadata, is_special};
 
 impl Guard {
     /// `allowed` entries: CIDR, IP, hostname or `*.suffix`. A wildcard `own` address covers this

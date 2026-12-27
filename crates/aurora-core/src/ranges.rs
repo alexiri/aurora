@@ -270,14 +270,19 @@ pub struct PrivateAllow {
     suffixes: Vec<String>,
 }
 
-fn canon(ip: IpAddr) -> IpAddr {
+/// An IPv4-mapped IPv6 address as the IPv4 address it names; any other unchanged.
+#[must_use]
+pub fn canon(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
         v4 => v4,
     }
 }
 
-fn cidr_contains(net: IpAddr, bits: u8, ip: IpAddr) -> bool {
+/// Whether `ip` is in `net/bits`. Families never match each other: pass both through [`canon`]
+/// first.
+#[must_use]
+pub fn cidr_contains(net: IpAddr, bits: u8, ip: IpAddr) -> bool {
     match (net, ip) {
         (IpAddr::V4(n), IpAddr::V4(i)) => {
             let bits = u32::from(bits.min(32));
@@ -372,6 +377,13 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn an_ipv4_mapped_address_is_in_an_ipv4_range_only_once_canonical() {
+        let (net, mapped) = (ip("10.244.0.0"), ip("::ffff:10.244.3.4"));
+        assert!(!cidr_contains(net, 16, mapped));
+        assert!(cidr_contains(net, 16, canon(mapped)));
     }
 
     /// (FIX-290, D-511) Only private unicast space is open to a self-hosted app's host: never
