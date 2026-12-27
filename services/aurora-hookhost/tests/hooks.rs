@@ -36,7 +36,11 @@ fn guest() -> Option<&'static Vec<u8>> {
     static G: OnceLock<Option<Vec<u8>>> = OnceLock::new();
     G.get_or_init(|| {
         if !target_installed() {
-            eprintln!("SKIP: wasm32-wasip2 target not installed");
+            assert!(
+                std::env::var("CI").as_deref() != Ok("true"),
+                "wasm32-wasip2 target not installed: these tests must run in CI, not skip"
+            );
+            eprintln!("SKIPPED: wasm32-wasip2 target not installed");
             return None;
         }
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

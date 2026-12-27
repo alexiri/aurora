@@ -1,6 +1,6 @@
 //! Builds the example guests with `cargo build --target wasm32-wasip2` and runs
-//! the registry validator on the resulting components. Skips (loudly) when the
-//! target is not installed.
+//! the registry validator on the resulting components. Without the target they skip
+//! on a developer's machine and fail in CI.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -16,7 +16,11 @@ fn target_installed() -> bool {
 
 fn build_guest(name: &str) -> Option<Vec<u8>> {
     if !target_installed() {
-        eprintln!("SKIP: wasm32-wasip2 target not installed (rustup target add wasm32-wasip2)");
+        assert!(
+            std::env::var("CI").as_deref() != Ok("true"),
+            "wasm32-wasip2 target not installed: these tests must run in CI, not skip"
+        );
+        eprintln!("SKIPPED: wasm32-wasip2 target not installed (rustup target add wasm32-wasip2)");
         return None;
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

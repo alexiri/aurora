@@ -1648,6 +1648,9 @@ not pass by skipping (REVIEW-5 pattern 2).
   documented-ACL case, SEC-62) and the runner's podman tests (`AURORA_TEST_PODMAN`, SEC-26), each requiring a
   non-zero passed count. (The Vault suites still skip silently outside their own `vault` job; converting them is
   left open.)
+- The tests that build a guest plugin (`aurora-hookhost` `hooks`, `aurora-plugin-sdk` `guest_components`) need the
+  `wasm32-wasip2` target: without it they skip on a developer's machine and fail when `CI=true` (FIX-451). The
+  `rust-test` shards install it.
 - The e2e scripts (`gateway.sh`, `hosted.sh`, `channels.sh`) run through `scripts/e2e/lib-skip.sh`: with `CI=true`
   a `SKIPPED:` line anywhere in the output fails the script, unless the job declares an exception in
   `AURORA_E2E_ALLOW_SKIPPED` (a regex, commented in the workflow). `scripts/guards/e2e-skip.sh` self-tests it.
