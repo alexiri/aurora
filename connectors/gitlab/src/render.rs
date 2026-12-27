@@ -13,8 +13,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use aurora_channels::content::{MentionToken, parse_mention_token};
-use aurora_channels::{Block, Content};
+use aurora_channels::content::{MentionToken, for_each_token, is_invisible};
+pub use aurora_channels::content::{compose, token_refs};
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
 const ZWSP: char = '\u{200B}';
@@ -56,22 +56,6 @@ fn inside(ranges: &[Range<usize>], i: usize) -> bool {
 }
 
 // ------------------------------------------------------------ quick actions
-
-/// Characters that take no room, so a command written behind them looks like a command.
-fn is_invisible(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{3164}'
-            | '\u{FEFF}'
-            | '\u{FFA0}'
-    )
-}
 
 /// The one kind of code whose lines are left alone: a backtick fence at the start of a line,
 /// closed, with no other fence line inside. Every other block GitLab might read differently from
@@ -467,39 +451,6 @@ pub fn defuse(text: &str, allowed: &BTreeSet<String>) -> String {
 
 // ------------------------------------------------------------ tokens
 
-fn for_each_token(neutral: &str, mut f: impl FnMut(Range<usize>, MentionToken<'_>)) {
-    let mut from = 0;
-    while let Some(p) = neutral[from..].find('<') {
-        let start = from + p;
-        let Some(len) = neutral[start..].find('>') else {
-            return;
-        };
-        match parse_mention_token(&neutral[start + 1..start + len]) {
-            Some(t) => {
-                f(start..start + len + 1, t);
-                from = start + len + 1;
-            }
-            None => from = start + 1,
-        }
-    }
-}
-
-/// The user and space references mentioned in `neutral`.
-pub fn token_refs(neutral: &str) -> (Vec<String>, Vec<String>) {
-    let (mut users, mut spaces) = (Vec::<String>::new(), Vec::<String>::new());
-    for_each_token(neutral, |_, t| {
-        let (list, r) = match t {
-            MentionToken::User(r) | MentionToken::Bot(r) => (&mut users, r),
-            MentionToken::Space(r) => (&mut spaces, r),
-            MentionToken::Here => return,
-        };
-        if !list.iter().any(|x| x == r) {
-            list.push(r.to_owned());
-        }
-    });
-    (users, spaces)
-}
-
 fn replace_tokens(neutral: &str, lk: &Lookups) -> String {
     let mut out = String::with_capacity(neutral.len());
     let mut at = 0;
@@ -636,35 +587,4 @@ fn attribute_values<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
             Some(after.trim_start().trim_start_matches(['"', '\'']))
         })
         .collect()
-}
-
-// ------------------------------------------------------------ content
-
-/// A message's text and card as one neutral Markdown text. A tracker has no buttons or menus:
-/// the card's action tokens are never written (the core's card carries a dashboard link). A
-/// progress card is never posted.
-pub fn compose(content: &Content) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(t) = content.text.as_deref().filter(|t| !t.is_empty()) {
-        parts.push(t.to_owned());
-    }
-    for block in content.card.iter().flat_map(|c| &c.blocks) {
-        match block {
-            Block::Header { text } => parts.push(format!("**{text}**")),
-            Block::Text { text } | Block::Context { text } => parts.push(text.clone()),
-            Block::Fields { pairs } => parts.push(
-                pairs
-                    .iter()
-                    .map(|f| format!("- **{}:** {}", f.label, f.value))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            Block::Link { label, url } => {
-                let label = label.replace('[', "\\[").replace(']', "\\]");
-                parts.push(format!("[{label}]({url})"));
-            }
-            Block::Buttons { .. } | Block::Select { .. } | Block::Input { .. } => {}
-        }
-    }
-    parts.join("\n\n")
 }

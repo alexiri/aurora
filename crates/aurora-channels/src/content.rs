@@ -8,11 +8,13 @@
 //! strings authored by the core. `<@here>` comes only from the core: [`Content::with_here`],
 //! or a standalone `@here` in an agent's message body ([`Content::agent_markdown`]).
 
+use std::ops::Range;
+
 use aurora_core::sanitize;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::card::Card;
+use crate::card::{Block, Card};
 
 /// Maximum characters of neutral text per message.
 pub const MAX_TEXT_CHARS: usize = 8000;
@@ -234,6 +236,104 @@ pub fn parse_mention_token(inner: &str) -> Option<MentionToken<'_>> {
         return valid_mention_ref(r).then_some(MentionToken::Space(r));
     }
     None
+}
+
+/// Calls `f` with each mention token of `neutral` and the bytes it takes, `<` and `>` included.
+pub fn for_each_token(neutral: &str, mut f: impl FnMut(Range<usize>, MentionToken<'_>)) {
+    let mut from = 0;
+    while let Some(p) = neutral[from..].find('<') {
+        let start = from + p;
+        let Some(len) = neutral[start..].find('>') else {
+            return;
+        };
+        match parse_mention_token(&neutral[start + 1..start + len]) {
+            Some(t) => {
+                f(start..start + len + 1, t);
+                from = start + len + 1;
+            }
+            None => from = start + 1,
+        }
+    }
+}
+
+/// The user (or bot) and space references `neutral` names, so they can be looked up.
+pub fn token_refs(neutral: &str) -> (Vec<String>, Vec<String>) {
+    let (mut users, mut spaces) = (Vec::<String>::new(), Vec::<String>::new());
+    for_each_token(neutral, |_, t| {
+        let (list, r) = match t {
+            MentionToken::User(r) | MentionToken::Bot(r) => (&mut users, r),
+            MentionToken::Space(r) => (&mut spaces, r),
+            MentionToken::Here => return,
+        };
+        if !list.iter().any(|x| x == r) {
+            list.push(r.to_owned());
+        }
+    });
+    (users, spaces)
+}
+
+/// Whether `c` draws nothing, so that it must not stand between a marker and its text.
+pub fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+    )
+}
+
+/// The Markdown of a message for a platform that draws no cards: the text, then each card
+/// block as Markdown (buttons, menus and inputs are left out).
+pub fn compose(content: &Content) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(t) = content.text.as_deref().filter(|t| !t.is_empty()) {
+        parts.push(t.to_owned());
+    }
+    for block in content.card.iter().flat_map(|c| &c.blocks) {
+        match block {
+            Block::Header { text } => parts.push(format!("**{text}**")),
+            Block::Text { text } | Block::Context { text } => parts.push(text.clone()),
+            Block::Fields { pairs } => parts.push(
+                pairs
+                    .iter()
+                    .map(|f| format!("- **{}:** {}", f.label, f.value))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            Block::Link { label, url } => {
+                let label = label.replace('[', "\\[").replace(']', "\\]");
+                parts.push(format!("[{label}]({url})"));
+            }
+            Block::Buttons { .. } | Block::Select { .. } | Block::Input { .. } => {}
+        }
+    }
+    parts.join("\n\n")
+}
+
+/// Longest title an inbound event carries.
+pub const MAX_TITLE_CHARS: usize = 300;
+
+/// A title as the contract takes it: one line, at most [`MAX_TITLE_CHARS`], never empty.
+pub fn title(raw: Option<&str>) -> String {
+    let t: String = raw
+        .unwrap_or_default()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_TITLE_CHARS)
+        .collect();
+    if t.trim().is_empty() {
+        "(untitled)".to_owned()
+    } else {
+        t
+    }
 }
 
 /// C-1146: a mention handle is `^[@~#][A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.

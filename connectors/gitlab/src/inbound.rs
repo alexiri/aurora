@@ -11,7 +11,7 @@ use crate::render;
 const MAX_MENTIONS: usize = 20;
 /// Files of one message (`files.max_count`).
 pub const MAX_FILES: usize = 10;
-pub const MAX_TITLE_CHARS: usize = 300;
+pub use aurora_channels::content::{MAX_TITLE_CHARS, title};
 
 /// Whether `text` mentions `@username` itself, outside code: any letter case, at a word
 /// boundary. A group the account belongs to is no direct tag.
@@ -166,23 +166,6 @@ pub fn uploads(project: u64, body: &str) -> Vec<FileRef> {
         }
     }
     out
-}
-
-/// A title as the contract takes it: at most 300 characters, never empty.
-pub fn title(raw: Option<&str>) -> String {
-    let t: String = raw
-        .unwrap_or_default()
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .take(MAX_TITLE_CHARS)
-        .collect();
-    if t.trim().is_empty() {
-        "(untitled)".to_owned()
-    } else {
-        t
-    }
 }
 
 #[cfg(test)]

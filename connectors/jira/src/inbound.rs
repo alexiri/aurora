@@ -12,7 +12,7 @@ use crate::wiki;
 const MAX_MENTIONS: usize = 20;
 /// Files of one message (`files.max_count`).
 pub const MAX_FILES: usize = 10;
-pub const MAX_TITLE_CHARS: usize = 300;
+pub use aurora_channels::content::{MAX_TITLE_CHARS, title};
 
 /// Whether `h` is a handle the contract takes (`^[@~#][A-Za-z0-9][A-Za-z0-9._-]{0,63}$`).
 pub fn handle_of(name: &str) -> Option<String> {
@@ -100,21 +100,4 @@ pub fn files(text: &str, attachments: &[Attachment]) -> Vec<FileRef> {
             size: a.size,
         })
         .collect()
-}
-
-/// A title as the contract takes it: one line, at most 300 characters, never empty.
-pub fn title(raw: Option<&str>) -> String {
-    let t: String = raw
-        .unwrap_or_default()
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .take(MAX_TITLE_CHARS)
-        .collect();
-    if t.trim().is_empty() {
-        "(untitled)".to_owned()
-    } else {
-        t
-    }
 }
