@@ -11,7 +11,6 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { GovernanceFields } from "@/components/admin/settings/governance-settings-view";
-import { SettingsSectionFields } from "@/components/admin/settings/settings-section-fields";
 import { SettingsIndexView, groupSections } from "@/components/admin/settings/settings-index-view";
 import { adminRoutes } from "@/lib/routes";
 import { withFields } from "./support/settings-fields";
@@ -103,14 +102,6 @@ describe("SettingsSectionFields (C-971)", () => {
     expect(sent.values["byo.enabled"]).toBe(true);
     expect(sent.values["governance.llm.require_key_origin"]).toBe(true);
     expect(sent.values["governance.agent_tokens.max_age_days"]).toBe(30);
-  });
-
-  it("takes a plain `keys` subset with its own title", async () => {
-    mockFetch({ "GET /v1/admin/settings/governance": () => json(200, governance()) });
-    wrap(<SettingsSectionFields section="governance" keys={["byo.enabled"]} title="BYO switch" />);
-    await screen.findByRole("heading", { name: "BYO switch" });
-    expect(document.getElementById("byo.enabled")).toBeTruthy();
-    expect(document.getElementById("governance.egress.minimum_posture")).toBeNull();
   });
 });
 

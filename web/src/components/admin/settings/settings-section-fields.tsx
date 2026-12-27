@@ -11,30 +11,14 @@ import { useSettingsSection } from "@/lib/api/settings";
  * section's whole document: the form draws every key of the section in its draft, shows only the chosen
  * ones, and the untouched keys go back with the value the server holds (see `SettingsSectionForm`).
  *
- * - `keys`: show only these keys, in one block titled `title` (default: the section's title).
- * - `groups`: show several titled blocks (each a subset of keys); wins over `keys`.
+ * - `groups`: show these titled blocks (each a subset of keys); without it, the whole section.
  */
-export function SettingsSectionFields({
-  section,
-  keys,
-  groups,
-  title,
-  description,
-}: {
-  section: string;
-  keys?: string[];
-  groups?: SettingsGroup[];
-  title?: string;
-  description?: string;
-}) {
+export function SettingsSectionFields({ section, groups }: { section: string; groups?: SettingsGroup[] }) {
   const q = useSettingsSection(section);
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
-  const data = q.data;
-  const shown: SettingsGroup[] | undefined =
-    groups ?? (keys ? [{ title: title ?? data.title, description: description ?? data.description, keys }] : undefined);
   return (
     // Re-key on the generation so the form always starts from what the server holds.
-    <SettingsSectionForm key={data.generation} section={data} groups={shown} onReload={() => void q.refetch()} />
+    <SettingsSectionForm key={q.data.generation} section={q.data} groups={groups} onReload={() => void q.refetch()} />
   );
 }
