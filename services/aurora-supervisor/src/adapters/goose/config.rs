@@ -333,6 +333,39 @@ pub(crate) mod tests {
         super::build_env(o, root).unwrap()
     }
 
+    #[test]
+    fn the_whole_environment_is_set_in_order() {
+        let env = build_env(&opts("anthropic_messages", "high"), Path::new("/r"));
+        let got: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        assert_eq!(
+            got,
+            [
+                "PATH=/usr/bin",
+                "HOME=/workspace",
+                "HTTPS_PROXY=http://127.0.0.1:4100",
+                "HTTP_PROXY=http://127.0.0.1:4100",
+                "https_proxy=http://127.0.0.1:4100",
+                "http_proxy=http://127.0.0.1:4100",
+                "GOOSE_PATH_ROOT=/r",
+                "GOOSE_MODE=auto",
+                "GOOSE_TELEMETRY_ENABLED=false",
+                "GOOSE_DISABLE_KEYRING=1",
+                "GOOSE_DISABLE_SESSION_NAMING=true",
+                "CONTEXT_FILE_NAMES=[\"AGENTS.md\"]",
+                "GOOSE_PROVIDER=anthropic",
+                "ANTHROPIC_API_KEY=aurora-placeholder",
+                "ANTHROPIC_HOST=https://llm.example",
+                "GOOSE_SUBAGENT_PROVIDER=anthropic",
+                "GOOSE_SUBAGENT_MODEL=small-model",
+                "GOOSE_MODEL=claude-sonnet-4-5",
+                "GOOSE_CONTEXT_LIMIT=200000",
+                "GOOSE_THINKING_EFFORT=high",
+                "GOOSE_CA_CERT_PATH=/run/aurora/ca.pem",
+                "SSL_CERT_FILE=/run/aurora/ca.pem",
+            ]
+        );
+    }
+
     /// (P5-GUIDE-7) The session's own variables (`AURORA_SESSION`) reach the harness process.
     #[test]
     fn the_session_environment_reaches_the_harness_process() {

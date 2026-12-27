@@ -518,6 +518,37 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_whole_environment_is_set_in_order() {
+        let env = build_env(&opts("anthropic_messages", "high"), Path::new("/r"));
+        let got: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        assert_eq!(
+            got,
+            [
+                "PATH=/usr/bin",
+                "HOME=/workspace",
+                "HTTPS_PROXY=http://127.0.0.1:4100",
+                "HTTP_PROXY=http://127.0.0.1:4100",
+                "https_proxy=http://127.0.0.1:4100",
+                "http_proxy=http://127.0.0.1:4100",
+                "XDG_CONFIG_HOME=/r/config",
+                "XDG_DATA_HOME=/r/data",
+                "XDG_CACHE_HOME=/r/cache",
+                "XDG_STATE_HOME=/r/state",
+                "OPENCODE_CONFIG=/r/config/opencode.json",
+                "OPENCODE_DISABLE_MODELS_FETCH=1",
+                "OPENCODE_DISABLE_DEFAULT_PLUGINS=1",
+                "OPENCODE_DISABLE_LSP_DOWNLOAD=1",
+                "OPENCODE_DISABLE_AUTOUPDATE=1",
+                "OPENCODE_DISABLE_PROJECT_CONFIG=1",
+                "OPENCODE_DISABLE_CLAUDE_CODE=1",
+                "ANTHROPIC_API_KEY=aurora-placeholder",
+                "SSL_CERT_FILE=/run/aurora/ca.pem",
+                "NODE_EXTRA_CA_CERTS=/run/aurora/ca.pem",
+            ]
+        );
+    }
+
+    #[test]
     fn environment_golden_every_vendor_switch_is_on_and_only_the_placeholder_is_a_credential() {
         let env = build_env(&opts("anthropic_messages", "high"), Path::new("/r"));
         for (k, v) in SWITCHES {

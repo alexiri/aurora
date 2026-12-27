@@ -318,6 +318,26 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_environment_is_set_in_order() {
+        let env = build_env(&opts("openai_responses", "high"), Path::new("/c"));
+        let got: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        assert_eq!(
+            got,
+            [
+                "TZ=UTC",
+                "HTTPS_PROXY=http://127.0.0.1:4100",
+                "HTTP_PROXY=http://127.0.0.1:4100",
+                "https_proxy=http://127.0.0.1:4100",
+                "http_proxy=http://127.0.0.1:4100",
+                "OPENAI_API_KEY=aurora-placeholder",
+                "CODEX_HOME=/c",
+                "CODEX_CA_CERTIFICATE=/run/aurora/ca.pem",
+                "SSL_CERT_FILE=/run/aurora/ca.pem",
+            ]
+        );
+    }
+
+    #[test]
     fn effort_table() {
         assert_eq!(effort("low"), Some("low"));
         assert_eq!(effort("medium"), Some("medium"));
