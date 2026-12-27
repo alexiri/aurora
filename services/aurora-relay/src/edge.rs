@@ -1053,7 +1053,6 @@ async fn proxy(
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn authority_of(endpoint: &str) -> Option<String> {
     let rest = endpoint
         .strip_prefix("wss://")
@@ -1250,9 +1249,6 @@ pub fn rewrite_response_headers(app_headers: &HeaderMap) -> HeaderMap {
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     h
 }
-
-/// Idle read timeout of an app response (`PREVIEW_HEADER_TIMEOUT` for the first byte).
-pub const HEADER_TIMEOUT: Duration = aurora_core::limits::PREVIEW_HEADER_TIMEOUT;
 
 /// The hyper accept loop of the edge listener (:4112). Each connection is served with the
 /// state; request bodies beyond `body_max` are refused with 413; total concurrent streams

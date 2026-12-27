@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::api::StreamsAnswer;
 use crate::edge::RelayBody;
 use crate::state::State;
-use crate::stream::{LegWs, LiveStream, Slot, StreamKey, Streams, dial, run_leg};
+use crate::stream::{LiveStream, Slot, StreamKey, Streams, dial, run_leg};
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::HeaderMap;
@@ -646,10 +646,6 @@ pub fn build_request_head(
     m.make_ascii_uppercase();
     request_head(&m, path, &headers, body_len)
 }
-
-/// The 101 path needs the leg's raw WebSocket for the bridge after the response head;
-/// kept for parity with the runner's framing helpers.
-pub type RawLeg = LegWs;
 
 #[cfg(test)]
 mod tests {

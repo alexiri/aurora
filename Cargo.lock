@@ -861,12 +861,9 @@ version = "0.3.7"
 name = "aurora-hookhost"
 version = "0.3.7"
 dependencies = [
- "anyhow",
- "async-trait",
  "aurora-config",
  "aurora-core",
  "aurora-crypto",
- "aurora-hook-wit",
  "aurora-policy",
  "aurora-registry",
  "aurora-summary",
@@ -999,7 +996,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
- "tower",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -1182,7 +1178,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
- "tracing-subscriber",
  "uuid",
 ]
 

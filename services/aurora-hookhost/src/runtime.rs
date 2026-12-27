@@ -2,7 +2,6 @@
 //! `Store` and instance per call, memory limiter, epoch-enforced wall clock and a
 //! WASI 0.2 subset linked with empty sandboxes (decision I-22).
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aurora_core::limits::{HOOK_FETCH_MAX, HOOK_FETCH_TIMEOUT, HOOK_MEMORY};
@@ -450,5 +449,3 @@ fn link_wasi(l: &mut Linker<Ctx>) -> wasmtime::Result<()> {
     cli::terminal_stderr::add_to_linker::<Ctx, WasiCli>(l, Ctx::cli)?;
     Ok(())
 }
-
-pub type SharedRuntime = Arc<Runtime>;
