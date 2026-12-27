@@ -347,6 +347,34 @@ fn environment_contents() {
         get("HTTPS_PROXY").unwrap().find('@').is_none(),
         "no credentials in the proxy URL"
     );
+    // The whole environment: nothing beyond these, and `AURORA_BOOT` only by reference.
+    let all: Vec<String> = env
+        .iter()
+        .map(|e| format!("{}={}", e.name, e.value.as_deref().unwrap_or("<ref>")))
+        .collect();
+    assert_eq!(
+        all,
+        [
+            "APP_FLAG=1",
+            "AURORA_AGENT_HANDLE=Daneel",
+            "AURORA_SANDBOX_ID=0192f1c0-aaaa-7bbb-8ccc-0123456789ab",
+            "CURL_CA_BUNDLE=/run/aurora/ca.pem",
+            "GIT_SSL_CAINFO=/run/aurora/ca.pem",
+            "HOME=/workspace",
+            "HTTPS_PROXY=http://127.0.0.1:3128",
+            "HTTP_PROXY=http://127.0.0.1:3128",
+            "LANG=C.UTF-8",
+            "NODE_EXTRA_CA_CERTS=/run/aurora/ca.pem",
+            "NO_PROXY=localhost,127.0.0.1",
+            "REQUESTS_CA_BUNDLE=/run/aurora/ca.pem",
+            "SSL_CERT_FILE=/run/aurora/ca.pem",
+            "TZ=UTC",
+            "http_proxy=http://127.0.0.1:3128",
+            "https_proxy=http://127.0.0.1:3128",
+            "no_proxy=localhost,127.0.0.1",
+            "AURORA_BOOT=<ref>",
+        ]
+    );
 }
 
 #[test]

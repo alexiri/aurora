@@ -205,31 +205,7 @@ fn env_var(name: &str, value: &str) -> EnvVar {
 /// Non-secret container environment (`11 §The boot document`) plus `AURORA_BOOT` by reference.
 /// Request entries override defaults, except `AURORA_BOOT`, which can never be a literal.
 pub fn container_env(req: &StartRequest) -> Vec<EnvVar> {
-    let proxy = "http://127.0.0.1:3128";
-    let ca = "/run/aurora/ca.pem";
-    let mut env: BTreeMap<String, String> = BTreeMap::new();
-    for (k, v) in [
-        ("TZ", "UTC"),
-        ("HOME", "/workspace"),
-        ("LANG", "C.UTF-8"),
-        ("HTTPS_PROXY", proxy),
-        ("HTTP_PROXY", proxy),
-        ("https_proxy", proxy),
-        ("http_proxy", proxy),
-        ("NO_PROXY", "localhost,127.0.0.1"),
-        ("no_proxy", "localhost,127.0.0.1"),
-        ("SSL_CERT_FILE", ca),
-        ("NODE_EXTRA_CA_CERTS", ca),
-        ("REQUESTS_CA_BUNDLE", ca),
-        ("CURL_CA_BUNDLE", ca),
-        ("GIT_SSL_CAINFO", ca),
-    ] {
-        env.insert(k.into(), v.into());
-    }
-    env.insert("AURORA_SANDBOX_ID".into(), req.sandbox_id.to_string());
-    for (k, v) in &req.spec.env {
-        env.insert(k.clone(), v.clone());
-    }
+    let mut env = crate::backends::base_env(req);
     env.remove(BOOT_KEY);
     let mut out: Vec<EnvVar> = env.iter().map(|(k, v)| env_var(k, v)).collect();
     out.push(EnvVar {

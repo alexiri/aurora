@@ -5,9 +5,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use aurora_protocol::runner::{
-    HarnessId, HomeDurability, Observed, Range, ResourceRanges, RunnerCapabilities,
-};
+use aurora_protocol::runner::{HarnessId, Observed, Range, ResourceRanges, RunnerCapabilities};
 use chrono::Utc;
 use uuid::Uuid;
 
@@ -197,42 +195,19 @@ impl Backend for FakeBackend {
     }
 
     fn capabilities(&self) -> RunnerCapabilities {
-        RunnerCapabilities {
-            backend: "fake".into(),
-            home_durability: HomeDurability::Resident,
-            resources: ResourceRanges {
-                cpu: Range {
-                    min: 250,
-                    max: 4000,
-                },
-                memory_mib: Range {
-                    min: 256,
-                    max: 8192,
-                },
-                pids: Range { min: 64, max: 4096 },
-                home_gib: Range { min: 1, max: 100 },
+        let resources = ResourceRanges {
+            cpu: Range {
+                min: 250,
+                max: 4000,
             },
-            max_sandboxes: self.max_sandboxes,
-            harnesses: vec![HarnessId::Fake],
-            max_attachment_bytes: 25 * 1024 * 1024,
-            // Filled in by the runner from `runner.image` at registration.
-            image: None,
-            held_awake_ceiling: None,
-            defaults: None,
-            image_capabilities: vec![],
-            // Set by the runner at registration when the stream listener opened (P4-PRV-2).
-            previews: false,
-            // (P4-PRV-2, `16 §W18`) Whether the stream listener speaks TLS; set by the runner
-            // at registration from `runner.stream_tls` (the API derives the dial scheme).
-            stream_tls: false,
-            // (P4-TERM, C-623) Terminals are an operator/api decision, resolved at
-            // registration from the answered `terminal` config flag.
-            terminal: false,
-            files: false,
-            ssh: false,
-            home_location: None,
-            home_delete: true,
-        }
+            memory_mib: Range {
+                min: 256,
+                max: 8192,
+            },
+            pids: Range { min: 64, max: 4096 },
+            home_gib: Range { min: 1, max: 100 },
+        };
+        super::base_capabilities("fake", resources, self.max_sandboxes, vec![HarnessId::Fake])
     }
 
     async fn delete_home(

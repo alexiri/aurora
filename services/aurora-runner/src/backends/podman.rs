@@ -8,9 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use aurora_config::RunnerConfig;
-use aurora_protocol::runner::{
-    HarnessId, HomeDurability, Observed, Range, ResourceRanges, RunnerCapabilities,
-};
+use aurora_protocol::runner::{HarnessId, Observed, Range, ResourceRanges, RunnerCapabilities};
 use bollard::Docker;
 use bollard::errors::Error as DockerError;
 use bollard::models::{
@@ -350,31 +348,7 @@ impl PodmanBackend {
 
     /// Non-secret environment (`11 §The boot document`); request entries win.
     fn environment(req: &StartRequest) -> Vec<String> {
-        let proxy = "http://127.0.0.1:3128";
-        let ca = "/run/aurora/ca.pem";
-        let mut env: BTreeMap<String, String> = BTreeMap::new();
-        for (k, v) in [
-            ("TZ", "UTC"),
-            ("HOME", "/workspace"),
-            ("LANG", "C.UTF-8"),
-            ("HTTPS_PROXY", proxy),
-            ("HTTP_PROXY", proxy),
-            ("https_proxy", proxy),
-            ("http_proxy", proxy),
-            ("NO_PROXY", "localhost,127.0.0.1"),
-            ("no_proxy", "localhost,127.0.0.1"),
-            ("SSL_CERT_FILE", ca),
-            ("NODE_EXTRA_CA_CERTS", ca),
-            ("REQUESTS_CA_BUNDLE", ca),
-            ("CURL_CA_BUNDLE", ca),
-            ("GIT_SSL_CAINFO", ca),
-        ] {
-            env.insert(k.into(), v.into());
-        }
-        env.insert("AURORA_SANDBOX_ID".into(), req.sandbox_id.to_string());
-        for (k, v) in &req.spec.env {
-            env.insert(k.clone(), v.clone());
-        }
+        let mut env = super::base_env(req);
         // The boot document is delivered only through the container env (I-23).
         env.insert(
             "AURORA_BOOT".into(),
@@ -574,44 +548,22 @@ impl Backend for PodmanBackend {
     }
 
     fn capabilities(&self) -> RunnerCapabilities {
-        RunnerCapabilities {
-            backend: "podman".into(),
-            home_durability: HomeDurability::Resident,
-            resources: ResourceRanges {
-                cpu: Range {
-                    min: 250,
-                    max: 8000,
-                },
-                memory_mib: Range {
-                    min: 256,
-                    max: 32768,
-                },
-                pids: Range { min: 64, max: 8192 },
-                // Size limits are best-effort on podman.
-                home_gib: Range { min: 1, max: 100 },
+        let resources = ResourceRanges {
+            cpu: Range {
+                min: 250,
+                max: 8000,
             },
-            max_sandboxes: self.s.max_sandboxes,
-            // The sandbox image decides whether the CLI is present; docs/16 lists both ids.
-            harnesses: vec![HarnessId::ClaudeCode, HarnessId::Fake],
-            max_attachment_bytes: 25 * 1024 * 1024,
-            // Filled in by the runner from `runner.image` at registration.
-            image: None,
-            held_awake_ceiling: None,
-            defaults: None,
-            image_capabilities: vec![],
-            // Set by the runner at registration when the stream listener opened (P4-PRV-2).
-            previews: false,
-            // (P4-PRV-2, `16 §W18`) Whether the stream listener speaks TLS; set by the runner
-            // at registration from `runner.stream_tls` (the API derives the dial scheme).
-            stream_tls: false,
-            // (P4-TERM, C-623) Terminals are an operator/api decision, resolved at
-            // registration from the answered `terminal` config flag.
-            terminal: false,
-            files: false,
-            ssh: false,
-            home_location: None,
-            home_delete: true,
-        }
+            memory_mib: Range {
+                min: 256,
+                max: 32768,
+            },
+            pids: Range { min: 64, max: 8192 },
+            // Size limits are best-effort on podman.
+            home_gib: Range { min: 1, max: 100 },
+        };
+        // The sandbox image decides whether the CLI is present; docs/16 lists both ids.
+        let harnesses = vec![HarnessId::ClaudeCode, HarnessId::Fake];
+        super::base_capabilities("podman", resources, self.s.max_sandboxes, harnesses)
     }
 
     /// (P6-LIM-8, SEC-206) Containers of the sandbox, in any state, are looked up by the sandbox
@@ -1189,6 +1141,54 @@ mod tests {
             assert_eq!(*deleted.lock().unwrap(), want, "{check}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The whole environment: request entries override the defaults, but not the boot document.
+    #[test]
+    fn environment_is_complete() {
+        use aurora_protocol::common::SecretString;
+        use aurora_protocol::runner::{SandboxResources, SandboxSpec};
+        let req = StartRequest {
+            sandbox_id: Uuid::nil(),
+            boot_id: Uuid::nil(),
+            spec: SandboxSpec {
+                image: "img".into(),
+                env: vec![
+                    ("TZ".into(), "Europe/Zurich".into()),
+                    ("AURORA_BOOT".into(), "overwritten".into()),
+                ],
+                boot_secret: SecretString::new("BOOTSECRETVALUE"),
+                home_ref: "aurora-home-x".into(),
+                home_gib: 1,
+                resources: SandboxResources {
+                    cpu_millis: 500,
+                    memory_mib: 512,
+                    pids: 256,
+                },
+                labels: BTreeMap::new(),
+            },
+        };
+        assert_eq!(
+            PodmanBackend::environment(&req),
+            [
+                "AURORA_BOOT=BOOTSECRETVALUE",
+                "AURORA_SANDBOX_ID=00000000-0000-0000-0000-000000000000",
+                "CURL_CA_BUNDLE=/run/aurora/ca.pem",
+                "GIT_SSL_CAINFO=/run/aurora/ca.pem",
+                "HOME=/workspace",
+                "HTTPS_PROXY=http://127.0.0.1:3128",
+                "HTTP_PROXY=http://127.0.0.1:3128",
+                "LANG=C.UTF-8",
+                "NODE_EXTRA_CA_CERTS=/run/aurora/ca.pem",
+                "NO_PROXY=localhost,127.0.0.1",
+                "REQUESTS_CA_BUNDLE=/run/aurora/ca.pem",
+                "SSL_CERT_FILE=/run/aurora/ca.pem",
+                "TZ=Europe/Zurich",
+                "http_proxy=http://127.0.0.1:3128",
+                "https_proxy=http://127.0.0.1:3128",
+                "no_proxy=localhost,127.0.0.1",
+            ]
+        );
     }
 
     /// SEC-26 / SEC-34: the rendered container spec is hardened (no live podman needed).

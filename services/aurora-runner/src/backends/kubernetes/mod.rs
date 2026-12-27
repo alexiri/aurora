@@ -9,9 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use aurora_config::RunnerConfig;
-use aurora_protocol::runner::{
-    HarnessId, HomeDurability, Observed, Range, ResourceRanges, RunnerCapabilities,
-};
+use aurora_protocol::runner::{HarnessId, Observed, Range, ResourceRanges, RunnerCapabilities};
 use chrono::{DateTime, Utc};
 use k8s_openapi::api::core::v1::{
     Event, Namespace, PersistentVolumeClaim, Pod, Secret, Service, Toleration,
@@ -867,46 +865,23 @@ impl Backend for KubernetesBackend {
     }
 
     fn capabilities(&self) -> RunnerCapabilities {
-        RunnerCapabilities {
-            backend: "kubernetes".into(),
-            home_durability: HomeDurability::Resident,
-            resources: ResourceRanges {
-                cpu: Range {
-                    min: 250,
-                    max: 8000,
-                },
-                memory_mib: Range {
-                    min: 256,
-                    max: 32768,
-                },
-                // Declared for profile validation; Kubernetes limits PIDs per node (kubelet
-                // `podPidsLimit`), not per Pod.
-                pids: Range { min: 64, max: 8192 },
-                home_gib: Range { min: 1, max: 1000 },
+        let resources = ResourceRanges {
+            cpu: Range {
+                min: 250,
+                max: 8000,
             },
-            max_sandboxes: self.s.max_sandboxes,
-            // Both ids, as podman (docs/16 `harnesses`): the image decides whether the CLI exists.
-            harnesses: vec![HarnessId::ClaudeCode, HarnessId::Fake],
-            max_attachment_bytes: 25 * 1024 * 1024,
-            // Filled in by the runner from `runner.image` at registration.
-            image: None,
-            held_awake_ceiling: None,
-            defaults: None,
-            image_capabilities: vec![],
-            // Set by the runner at registration when the stream listener opened (P4-PRV-2).
-            previews: false,
-            // (P4-PRV-2, `16 §W18`) Whether the stream listener speaks TLS; set by the runner
-            // at registration from `runner.stream_tls` (the API derives the dial scheme).
-            stream_tls: false,
-            // (P4-TERM, C-623) Terminals are an operator/api decision, resolved at
-            // registration from the answered `terminal` config flag.
-            terminal: false,
-            files: false,
-            ssh: false,
-            // Filled in by the runner at registration (`home_location`).
-            home_location: None,
-            home_delete: true,
-        }
+            memory_mib: Range {
+                min: 256,
+                max: 32768,
+            },
+            // Declared for profile validation; Kubernetes limits PIDs per node (kubelet
+            // `podPidsLimit`), not per Pod.
+            pids: Range { min: 64, max: 8192 },
+            home_gib: Range { min: 1, max: 1000 },
+        };
+        // Both ids, as podman (docs/16 `harnesses`): the image decides whether the CLI exists.
+        let harnesses = vec![HarnessId::ClaudeCode, HarnessId::Fake];
+        super::base_capabilities("kubernetes", resources, self.s.max_sandboxes, harnesses)
     }
 
     /// `<namespace>/<namespace uid>`: a claim lives and dies with its namespace, and the uid
