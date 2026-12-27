@@ -3,7 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use std::collections::BTreeSet;
 
-use aurora_registry::{Manifest, Violation, validate};
+use aurora_registry::Manifest;
+
+use crate::support::{codes, run};
 
 const SUMMARY: &str =
     "          - { label: Summary, source: body, steps: [ { json: /fields/summary } ] }";
@@ -39,17 +41,6 @@ apps:
 
 fn good() -> String {
     manifest(&[PROJECT, SUMMARY, OTHER])
-}
-
-fn run(y: &str) -> Vec<Violation> {
-    match Manifest::parse(y, "0.1.0") {
-        Err(v) => v,
-        Ok(m) => validate::manifest(&m),
-    }
-}
-
-fn codes(y: &str) -> BTreeSet<&'static str> {
-    run(y).iter().map(|v| v.code).collect()
 }
 
 fn with_other(row: &str) -> String {

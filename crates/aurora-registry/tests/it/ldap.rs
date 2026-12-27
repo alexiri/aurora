@@ -3,8 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use std::collections::BTreeSet;
 
+use aurora_registry::Manifest;
 use aurora_registry::diff::{Widening, widens};
-use aurora_registry::{Manifest, Violation, validate};
+
+use crate::support::{codes, run};
 
 fn manifest(ldap: &str, hosts: &str, extra: &str) -> String {
     format!(
@@ -32,17 +34,6 @@ const LDAP: &str = r#"      server: xldap.cern.ch
       base_dn: "DC=cern,DC=ch"
       attributes: [uid, mail, displayName]"#;
 const HOSTS: &str = "      - match: { host: dir.ldap.aurora.internal }\n        inject: []";
-
-fn run(y: &str) -> Vec<Violation> {
-    match Manifest::parse(y, "0.1.0") {
-        Err(v) => v,
-        Ok(m) => validate::manifest(&m),
-    }
-}
-
-fn codes(y: &str) -> BTreeSet<&'static str> {
-    run(y).iter().map(|v| v.code).collect()
-}
 
 #[test]
 fn a_well_formed_ldap_app_is_valid_and_reaches_the_snapshot() {

@@ -4,7 +4,10 @@
 //! and roles: a valid package passes, and each rule has a package that breaks only it.
 use aurora_registry::{Manifest, validate};
 
-const BASE: &str = r#"package: { id: store-pkg, version: 1.0.0, contract: 1, min_core: 0.1.0, publisher: aurora, name: Store }
+use crate::support::store_tools;
+
+const BASE: &str = concat!(
+    r#"package: { id: store-pkg, version: 1.0.0, contract: 1, min_core: 0.1.0, publisher: aurora, name: Store }
 apps:
   - about: { id: store, name: Store }
     connect:
@@ -18,38 +21,9 @@ apps:
     refuse:
       paths:
         - { methods: [POST, DELETE], path: "/api/v4/settings/**" }
-    tools:
-      read:
-        items:
-          - id: read_things
-            name: Read things
-            description: Things
-            host: store.example.org
-            path: "/api/v4/things/**"
-            methods: [GET]
-          - id: other_reads
-            name: Other reads
-            description: Any other read
-            default: off
-            fallback: true
-            host: store.example.org
-            path: "/api/v4/**"
-            methods: [GET]
-      write:
-        items:
-          - id: merge
-            name: Merge
-            description: Merge a thing
-            host: store.example.org
-            path: "/api/v4/things/*/merge"
-            methods: [PUT]
-            number_segments: [4]
-          - id: other_changes
-            name: Other changes
-            description: Any other change
-            approval: always
-            fallback: true
-            replaces: [old_change]
+"#,
+    store_tools!(),
+    r#"            replaces: [old_change]
             host: store.example.org
             path: "/api/v4/**"
             methods: [POST, PUT, PATCH, DELETE]
@@ -59,7 +33,8 @@ apps:
     roles:
       - { id: reader, name: Reader, description: Read only, tools: [read_things] }
       - { id: changer, name: Changer, description: Read and merge, tools: [read_things, merge] }
-"#;
+"#
+);
 
 fn codes(y: &str) -> Vec<&'static str> {
     let m = Manifest::parse(y, "0.1.0").unwrap_or_else(|e| panic!("{e:?}"));

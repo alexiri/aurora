@@ -1,11 +1,11 @@
 //! (phase 5, P5-WEBHOOK-1, D-320, C-909, SEC-127) The send mode of `secret_link`: the manifest
 //! rules and their linter codes, and the preset files of the archive.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use std::collections::BTreeSet;
-
 use aurora_registry::manifest::SecretLinkMode;
 use aurora_registry::webhook::{archive_rules, presets};
-use aurora_registry::{Manifest, Package, Violation, validate};
+use aurora_registry::{Manifest, Package, Violation};
+
+use crate::support::{codes, run};
 
 fn manifest(credentials: &str, section: &str, tools: &str) -> String {
     format!(
@@ -33,17 +33,6 @@ apps:
 const CREDS: &str = "      - { name: url, secret: true }";
 const SECTION: &str = "    secret_link: { credential: url, mode: send, presets: [slack.json] }";
 const TOOLS: &str = "      write:\n        items:\n          - { id: send, name: Send, host: \"*.link.aurora.internal\", path: /, methods: [POST] }";
-
-fn run(y: &str) -> Vec<Violation> {
-    match Manifest::parse(y, "0.1.0") {
-        Err(v) => v,
-        Ok(m) => validate::manifest(&m),
-    }
-}
-
-fn codes(y: &str) -> BTreeSet<&'static str> {
-    run(y).iter().map(|v| v.code).collect()
-}
 
 #[test]
 fn a_well_formed_send_mode_app_is_valid_and_reaches_the_snapshot_model() {

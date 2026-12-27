@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use crate::support::{org, workspace};
 use aurora_db::bus::{self, BusError, BusEvent, Channel, Listener};
 use aurora_db::claim::{ClaimSpec, claim};
 use aurora_db::{DbError, PgPool, jobs};
@@ -10,29 +11,6 @@ use aurora_testkit::TestDb;
 use serde_json::json;
 use sqlx::Row;
 use uuid::Uuid;
-
-async fn org(pool: &PgPool) -> Uuid {
-    let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO organizations (id, slug, name, external_id) VALUES ($1, $2, 'o', $2)")
-        .bind(id)
-        .bind(id.to_string())
-        .execute(pool)
-        .await
-        .unwrap();
-    id
-}
-
-async fn workspace(pool: &PgPool, org: Uuid) -> Uuid {
-    let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO workspaces (id, org_id, slug, name) VALUES ($1, $2, $3, 'w')")
-        .bind(id)
-        .bind(org)
-        .bind(id.to_string())
-        .execute(pool)
-        .await
-        .unwrap();
-    id
-}
 
 async fn agent(
     pool: &PgPool,

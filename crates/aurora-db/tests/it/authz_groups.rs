@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! P4-GRP-1 (D-130, D-156, SEC-71): the effective-access law with groups, on a real Postgres.
 
+use crate::support::{org, workspace};
 use aurora_db::authz::{
     self, AccessSourceKind, OrgRole, WorkspaceRole, automation_authorized, can_approve, can_own,
     can_use, combine_roles, effective_access, workspace_has_active_owner,
@@ -13,29 +14,6 @@ use uuid::Uuid;
 struct Fx {
     org: Uuid,
     ws: Uuid,
-}
-
-async fn org(pool: &PgPool) -> Uuid {
-    let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO organizations (id, slug, name, external_id) VALUES ($1, $2, 'o', $2)")
-        .bind(id)
-        .bind(id.to_string())
-        .execute(pool)
-        .await
-        .unwrap();
-    id
-}
-
-async fn workspace(pool: &PgPool, org: Uuid) -> Uuid {
-    let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO workspaces (id, org_id, slug, name) VALUES ($1, $2, $3, 'w')")
-        .bind(id)
-        .bind(org)
-        .bind(id.to_string())
-        .execute(pool)
-        .await
-        .unwrap();
-    id
 }
 
 async fn user(pool: &PgPool) -> Uuid {

@@ -3,8 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use std::collections::BTreeSet;
 
+use aurora_registry::Manifest;
 use aurora_registry::diff::{Widening, widens};
-use aurora_registry::{Manifest, Violation, validate};
+
+use crate::support::{codes, run};
 
 const LOOKUPS: &str = r#"        lookups:
           booking:
@@ -47,17 +49,6 @@ apps:
 
 fn good() -> String {
     manifest(&format!("{LOOKUPS}\n{FIELDS}"))
-}
-
-fn run(y: &str) -> Vec<Violation> {
-    match Manifest::parse(y, "0.1.0") {
-        Err(v) => v,
-        Ok(m) => validate::manifest(&m),
-    }
-}
-
-fn codes(y: &str) -> BTreeSet<&'static str> {
-    run(y).iter().map(|v| v.code).collect()
 }
 
 fn with(from: &str, to: &str) -> String {

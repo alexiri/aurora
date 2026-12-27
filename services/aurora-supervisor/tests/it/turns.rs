@@ -3,17 +3,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::common::{decode_basic, stub_gateway};
+use crate::common::{Conn, decode_basic, stub_gateway};
 use aurora_protocol::common::SecretString;
 use aurora_supervisor::channel::{self, ChannelConfig};
 use aurora_supervisor::fake::FakeHarness;
 use aurora_supervisor::supervisor::{Supervisor, SupervisorConfig};
-use futures::{SinkExt, StreamExt};
-use serde_json::{Value, json};
-use tokio::net::{TcpListener, TcpStream};
+use futures::StreamExt;
+use serde_json::json;
+use tokio::net::TcpListener;
 use tokio::time::timeout;
-use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message;
 
 const T: Duration = Duration::from_secs(10);
 const CONV: &str = "00000000-0000-0000-0000-0000000000c1";
@@ -24,76 +22,13 @@ struct Runner {
     dir: std::path::PathBuf,
 }
 
-struct Conn {
-    ws: WebSocketStream<TcpStream>,
-    seq: u64,
-    last_in: u64,
-    hello: Value,
-}
-
 impl Runner {
     async fn accept(&self, resume_from: u64, start_seq: u64, last_in: u64) -> Conn {
-        let (tcp, _) = timeout(T, self.listener.accept()).await.unwrap().unwrap();
-        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
-        let hello: Value = match timeout(T, ws.next()).await.unwrap().unwrap().unwrap() {
-            Message::Text(t) => serde_json::from_str(t.as_str()).unwrap(),
-            m => panic!("unexpected {m:?}"),
-        };
-        let welcome = json!({"welcome": {
-            "session": {"sandbox_id": "00000000-0000-0000-0000-000000000001",
-                        "boot_id": "00000000-0000-0000-0000-000000000002",
-                        "issued_at": 1, "mac": "m"},
-            "resume_from": resume_from }});
-        ws.send(Message::text(welcome.to_string())).await.unwrap();
-        Conn {
-            ws,
-            seq: start_seq,
-            last_in,
-            hello,
-        }
+        Conn::accept(&self.listener, resume_from, start_seq, last_in).await
     }
 }
 
 impl Conn {
-    async fn send(&mut self, kind: &str, body: Value) {
-        self.seq += 1;
-        let f = json!({"seq": self.seq, "ack": self.last_in, "kind": kind, "body": body});
-        self.ws.send(Message::text(f.to_string())).await.unwrap();
-    }
-
-    /// Next sequenced frame (acks skipped); asserts strictly contiguous seqs.
-    async fn next(&mut self) -> Value {
-        loop {
-            let m = timeout(T, self.ws.next())
-                .await
-                .expect("timeout")
-                .expect("closed")
-                .unwrap();
-            let Message::Text(t) = m else { continue };
-            let v: Value = serde_json::from_str(t.as_str()).unwrap();
-            if v["kind"] == "ack" {
-                continue;
-            }
-            let seq = v["seq"].as_u64().unwrap();
-            assert_eq!(
-                seq,
-                self.last_in + 1,
-                "frame out of order or duplicated: {v}"
-            );
-            self.last_in = seq;
-            return v;
-        }
-    }
-
-    async fn next_of(&mut self, kind: &str) -> Value {
-        loop {
-            let v = self.next().await;
-            if v["kind"] == kind {
-                return v["body"].clone();
-            }
-        }
-    }
-
     async fn deliver(&mut self, turn: &str, text: &str, cred: &str) {
         self.send(
             "turn.deliver",

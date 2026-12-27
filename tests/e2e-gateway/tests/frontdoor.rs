@@ -228,10 +228,3 @@ async fn haproxy_front_door_relays_the_gateway_wire_to_the_upstream() {
     };
     frontdoor_smoke(&addr, "haproxy").await;
 }
-
-/// The snapshot JSON shape the smoke relies on stays compile-checked even when
-/// the scenario is skipped (no unused-import churn).
-#[allow(dead_code)]
-fn unused_shape_probe(v: &serde_json::Value) -> bool {
-    v["error"]["code"].is_string()
-}

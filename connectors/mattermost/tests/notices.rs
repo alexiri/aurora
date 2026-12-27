@@ -3,15 +3,14 @@
 //! records every request; the last test repeats the send against a real server.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeSet;
+mod support;
+
 use std::sync::Arc;
-use std::time::Duration;
 
 use aurora_channels::Content;
 use aurora_connector_mattermost::api::NetPolicy;
-use aurora_connector_mattermost::integ::{Integ, Settings};
+use aurora_connector_mattermost::integ::Integ;
 use aurora_connector_mattermost::ops;
-use aurora_connector_sdk::{CoreClient, IntegrationHandle, RetryPolicy, spawn_event_poster};
 use aurora_core::sanitize;
 use aurora_protocol::connector::*;
 use serde_json::{Value, json};
@@ -27,53 +26,13 @@ const PERSON: &str = "pers0000000000000000000001";
 const POST: &str = "post0000000000000000000001";
 
 async fn integ_at(server: &str, team: &str, bot: &str, token: &str, admin: &str) -> Arc<Integ> {
-    let client = Arc::new(
-        CoreClient::new("http://127.0.0.1:9", "aun_test", RetryPolicy::default()).unwrap(),
-    );
-    let (tx, rx) = tokio::sync::watch::channel(false);
-    let sink = spawn_event_poster(client, rx);
-    std::mem::forget(tx);
-    let settings = Settings {
-        public_url: Some("https://connector.test".into()),
-        hmac_key: b"k".to_vec(),
-        catchup_window: Duration::from_secs(60),
-        api_url: None,
-        token_check: Duration::from_secs(3600),
-        capabilities: None,
-        test_control: false,
-        net: NetPolicy::allow_all(),
-    };
-    let id = Uuid::from_u128(1);
-    let integration = Integration {
-        id,
-        org_id: Uuid::nil(),
-        scope: None,
-        tenant_ref: format!("mm.test/{team}"),
-        tenant_label: "T".into(),
-        config: json!({"server_url": server}),
-        credentials: json!({"bot_token": token, "admin_token": admin}),
-        credentials_version: 1,
-        shared_bot: Some(SharedBot {
-            platform_user_ref: bot.into(),
-            handle: "aurora".into(),
-            display_name: "Aurora".into(),
-        }),
-        status: "active".into(),
-    };
-    let declared: BTreeSet<String> = ["threads", "ephemeral", "edits", "reactions"]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-    Arc::new(
-        Integ::from_config(
-            &integration,
-            &[],
-            &declared,
-            sink,
-            IntegrationHandle::new(id),
-            settings,
-        )
-        .unwrap(),
+    support::integ(
+        "http://127.0.0.1:9",
+        server,
+        team,
+        bot,
+        json!({"bot_token": token, "admin_token": admin}),
+        &["threads", "ephemeral", "edits", "reactions"],
     )
 }
 
@@ -84,13 +43,7 @@ fn stored(kind: &str, marker: &str) -> Value {
 
 async fn rig() -> (Arc<Integ>, MockServer) {
     let mm = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("/api/v4/channels/{CH}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "id": CH, "team_id": TEAM, "type": "O", "name": "general", "display_name": "General"
-        })))
-        .mount(&mm)
-        .await;
+    support::mock_channel(&mm, CH, TEAM).await;
     for p in ["/api/v4/posts", "/api/v4/posts/ephemeral"] {
         Mock::given(method("POST"))
             .and(path(p))

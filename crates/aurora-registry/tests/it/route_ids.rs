@@ -9,6 +9,8 @@ use aurora_registry::index::Snapshot;
 use aurora_registry::snapshot::{ActivePackage, compile};
 use aurora_registry::{Manifest, validate};
 
+use crate::support::{manifest, snapshot};
+
 const BASE: &str = r#"package: { id: store-pkg, version: 1.0.0, contract: 1, min_core: 0.1.0, publisher: aurora, name: Store }
 apps:
   - about: { id: store, name: Store }
@@ -41,24 +43,6 @@ apps:
     approvals:
       get_thing: { title: Get a thing, fields: [] }
 "#;
-
-fn manifest(y: &str) -> Manifest {
-    let mut m = Manifest::parse(y, "0.1.0").unwrap_or_else(|e| panic!("{e:?}"));
-    for a in &mut m.apps {
-        a.agent = None;
-    }
-    m
-}
-
-fn snapshot(m: &Manifest) -> Snapshot {
-    let p = ActivePackage {
-        manifest: m.clone(),
-        digest: "d".into(),
-        publisher: "aurora".into(),
-        hooks_digest: None,
-    };
-    Snapshot::from_slice(&compile(&[p], &[], &[], 1).unwrap().json).unwrap()
-}
 
 fn took(snap: &Snapshot, path: &str, method: &str) -> Option<(String, String)> {
     let m = identify_app(snap, "store.example.org", 443, path).unwrap();

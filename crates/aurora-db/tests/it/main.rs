@@ -27,6 +27,7 @@ mod skill_library_git_url_migration;
 mod skill_library_instance_migration;
 mod skill_library_source_migration;
 mod skill_titles_uses_migration;
+mod support;
 mod unstorable;
 mod usage_ledger_migration;
 mod usage_per_model_migration;

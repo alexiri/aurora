@@ -2,6 +2,7 @@
 //! (P6-CHL-1, C-1223, SEC-184; 18 §Channel lists) Migration `20261201000307`: the channel
 //! allow/deny entries, one per (level scope, integration, space), and what deletes them.
 
+use crate::support::org;
 use aurora_db::PgPool;
 use aurora_db::repo::orgs;
 use aurora_testkit::TestDb;
@@ -30,17 +31,6 @@ async fn agent(pool: &PgPool, org: Uuid, ws: Uuid, handle: &str) -> Uuid {
     .execute(pool)
     .await
     .unwrap();
-    id
-}
-
-async fn org(pool: &PgPool) -> Uuid {
-    let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO organizations (id, slug, name, external_id) VALUES ($1, $2, 'o', $2)")
-        .bind(id)
-        .bind(id.to_string())
-        .execute(pool)
-        .await
-        .unwrap();
     id
 }
 

@@ -26,6 +26,7 @@ use uuid::Uuid;
 use crate::driver::*;
 use crate::fake_core::{CoreProbe, FakeCore, eventually};
 use crate::jira_platform::FakeJira;
+use crate::served::serve;
 use crate::target::{ConnectorUnderTest, Harness, TOKEN};
 
 /// The integration's webhook secret.
@@ -304,15 +305,6 @@ async fn report(State(c): State<Control>, Json(v): Json<Value>) -> Reply {
 
 async fn unknown(Path(path): Path<String>) -> Reply {
     refused(format!("the Jira driver has no /fake/{path}"))
-}
-
-async fn serve(app: Router) -> anyhow::Result<String> {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let address = listener.local_addr()?;
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    Ok(format!("http://{address}"))
 }
 
 /// The platform side the shared scenarios talk to: the people, the project and readiness.

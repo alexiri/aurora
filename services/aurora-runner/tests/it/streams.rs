@@ -13,23 +13,22 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::terminal_streams::{connect_supervisor, next_text};
 use aurora_runner::api::{ApiClient, RetryPolicy};
 use aurora_runner::channel::{ChannelServer, ChannelSettings};
 use aurora_runner::hub::ChannelHub as _;
 use aurora_runner::stream_listener::{CLOSE_NORMAL, StreamListener};
 use futures::{SinkExt, StreamExt};
-use serde_json::{Value, json};
-use tokio::net::{TcpListener, TcpStream};
+use serde_json::json;
+use tokio::net::TcpListener;
 use tokio::sync::watch;
+use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::{Message, handshake::client::Request as WsRequest};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-
-type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const KEY: [u8; 32] = [11; 32];
 
@@ -77,45 +76,6 @@ async fn rig(
     (server, ch_addr, st_addr, stop_tx, stop_tx2)
 }
 
-/// The fake supervisor: the W6 client a boot runs. Admits one channel and answers the
-/// stream frames the listener sends (this is leg 2 of the round trip under test).
-async fn connect_supervisor(addr: std::net::SocketAddr, sandbox: Uuid, boot: Uuid) -> Client {
-    let (mut ws, _) = connect_async(format!("ws://{addr}/v1/supervisor"))
-        .await
-        .unwrap();
-    ws.send(Message::text(
-        json!({"hello": {"protocol": 1, "bootstrap_token": "aup_secret"}}).to_string(),
-    ))
-    .await
-    .unwrap();
-    // Welcome (the claim mock names the session) — drain frames until it arrives.
-    let _ = next_text(&mut ws).await;
-    let _ = (sandbox, boot);
-    ws
-}
-
-/// Next text frame (skips pings and acks).
-async fn next_text(ws: &mut Client) -> Value {
-    loop {
-        match tokio::time::timeout(Duration::from_secs(5), ws.next())
-            .await
-            .expect("frame timed out")
-        {
-            Some(Ok(Message::Text(t))) => {
-                let v: Value = serde_json::from_str(&t).unwrap();
-                if v["kind"] != "ack" {
-                    return v;
-                }
-            }
-            Some(Ok(Message::Close(c))) => {
-                return json!({"close": c.map_or(0, |c| u16::from(c.code))});
-            }
-            Some(Ok(_)) => {}
-            Some(Err(_)) | None => return json!({"close": "dropped"}),
-        }
-    }
-}
-
 fn mount_runner_api(api: &MockServer, sandbox: Uuid, boot: Uuid) {
     // Wiremock mounts are async; the `mock` feature of tokio makes `mount` sync-blockable
     // through `block_on` — the channel IT mounts before its clients connect, same shape.
@@ -159,7 +119,7 @@ async fn leg1_handshake_completes_after_stream_open_and_echoes_bytes() {
     let (_server, ch_addr, st_addr, _stop, _stop2) = rig(&api).await;
 
     // The supervisor connects first (the channel must be live for `holds_channel`).
-    let mut sup = connect_supervisor(ch_addr, sandbox, boot).await;
+    let mut sup = connect_supervisor(ch_addr).await;
 
     // The relay's dial runs concurrently: the runner only sends `stream.open` (leg 2) once
     // the relay's request arrives, and answers 101 only after `stream.opened` — so the test

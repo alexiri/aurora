@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::TempDir;
+use crate::common::{TempDir, apply_all, part, projector};
 use aurora_protocol::runner::HomeSync;
 use aurora_protocol::supervisor::{MAX_FILE_PART_DECODED, SupervisorToRunner};
 use aurora_supervisor::channel::ChannelSender;
@@ -15,24 +15,6 @@ use rustix::fs::{CWD, FileType, Mode, mknodat};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
-
-fn projector(root: &Path) -> HomeProjector {
-    HomeProjector::new(HomeConfig {
-        root: root.to_path_buf(),
-        skills_dir: Some(".claude/skills".into()),
-        instruction_files: vec!["AGENTS.md".into()],
-        pg: None,
-        agent_cli: false,
-    })
-}
-
-fn part(generation: u64, i: u32, n: u32, kind: &str, entries: Value) -> HomeSync {
-    serde_json::from_value(json!({
-        "generation": generation, "part_index": i, "part_count": n,
-        "part": {"kind": kind, "entries": entries}
-    }))
-    .unwrap()
-}
 
 /// Full generation: skills, memory, render_inputs, tools, manifest, final.
 fn generation(g: u64, skills: &[(&str, &str)], memories: &[(&str, &str)]) -> Vec<HomeSync> {
@@ -67,14 +49,6 @@ fn generation(g: u64, skills: &[(&str, &str)], memories: &[(&str, &str)]) -> Vec
         part(g, 4, 6, "manifest", json!(manifest)),
         part(g, 5, 6, "final", json!([])),
     ]
-}
-
-fn apply_all(p: &mut HomeProjector, parts: &[HomeSync]) -> PartOutcome {
-    let mut last = PartOutcome::Staged;
-    for s in parts {
-        last = p.apply_part(s).unwrap();
-    }
-    last
 }
 
 /// (P4-HAR) The projection follows the adapter's declared `instruction_files` and `skills_dir`:

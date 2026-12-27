@@ -1,10 +1,10 @@
 //! (P6-CARD-3) An approval entry's context `hints` and `find` lookups: every refusal of the
 //! linter, the permission diff, and the one Aurora header an operation may name.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use std::collections::BTreeSet;
-
+use aurora_registry::Manifest;
 use aurora_registry::diff::widens;
-use aurora_registry::{Manifest, Violation, validate};
+
+use crate::support::{codes, run};
 
 const GOOD: &str = r#"package: { id: boxes-pkg, version: 1.0.0, contract: 1, min_core: 0.1.0, publisher: aurora, name: Boxes }
 apps:
@@ -43,17 +43,6 @@ apps:
         fields:
           - { label: Text, source: lookup, lookup: item, take: text }
 "#;
-
-fn run(y: &str) -> Vec<Violation> {
-    match Manifest::parse(y, "0.1.0") {
-        Err(v) => v,
-        Ok(m) => validate::manifest(&m),
-    }
-}
-
-fn codes(y: &str) -> BTreeSet<&'static str> {
-    run(y).iter().map(|v| v.code).collect()
-}
 
 fn with(from: &str, to: &str) -> String {
     assert!(GOOD.contains(from), "{from}");

@@ -9,11 +9,14 @@
 //! and user ids it hands out derive from the label and the session hash.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod common;
+
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use futures::{SinkExt, StreamExt};
+use common::{bind_any, fake_runner, until};
+use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
@@ -32,59 +35,6 @@ fn share_of(label: &str) -> Uuid {
 }
 
 // ------------------------------------------------------------------ fakes
-
-/// Serves leg 1 and pipes each stream to the loopback app.
-async fn fake_runner(listener: TcpListener, app_port: u16) {
-    loop {
-        let Ok((tcp, _)) = listener.accept().await else {
-            return;
-        };
-        tokio::spawn(async move {
-            let Ok(ws) = tokio_tungstenite::accept_async(tcp).await else {
-                return;
-            };
-            let (mut sink, mut source) = ws.split();
-            let Ok(tcp) = TcpStream::connect(("127.0.0.1", app_port)).await else {
-                let _ = sink.send(Message::Close(None)).await;
-                return;
-            };
-            let (mut app_r, mut app_w) = tcp.into_split();
-            let to_app = async move {
-                while let Some(Ok(msg)) = source.next().await {
-                    match msg {
-                        Message::Binary(b) => {
-                            if app_w.write_all(&b).await.is_err() {
-                                return;
-                            }
-                        }
-                        Message::Close(_) => return,
-                        _ => {}
-                    }
-                }
-            };
-            let to_ws = async move {
-                let mut buf = vec![0u8; 16 * 1024];
-                loop {
-                    match app_r.read(&mut buf).await {
-                        Ok(0) | Err(_) => {
-                            let _ = sink.send(Message::Close(None)).await;
-                            return;
-                        }
-                        Ok(n) => {
-                            if sink.send(Message::binary(buf[..n].to_vec())).await.is_err() {
-                                return;
-                            }
-                        }
-                    }
-                }
-            };
-            // Both directions run to their end: the relay now asks the app to close after
-            // each answer, so the app's EOF follows its last byte at once and the leg must
-            // not be dropped before the relay has read every frame it carried.
-            tokio::join!(to_app, to_ws);
-        });
-    }
-}
 
 /// The loopback app: `/echo`, `/big` (100 kB) and `/hold` (answers once the test adds a
 /// permit to `release`).
@@ -222,12 +172,6 @@ struct Rig {
     _stop: tokio::sync::watch::Sender<bool>,
 }
 
-async fn bind_any() -> (TcpListener, u16) {
-    let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = l.local_addr().unwrap().port();
-    (l, port)
-}
-
 async fn rig() -> Rig {
     let release = Arc::new(Semaphore::new(0));
     let (app_l, app_port) = bind_any().await;
@@ -323,15 +267,6 @@ async fn get(
 ) -> (u16, String, Vec<(String, String)>) {
     let mut tcp = send_get(r, label, path, cookie).await;
     read_response(&mut tcp).await
-}
-
-/// Polls until `f` holds (deadline 20 s): the open-stream table settles asynchronously.
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(20);
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for: {what}");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
 }
 
 /// Opens `n` held streams on `label` for `cookie` and waits until the relay counts them.

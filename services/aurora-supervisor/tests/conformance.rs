@@ -53,6 +53,44 @@ async fn routed(a: &dyn HarnessAdapter, options: SessionOptions) -> SessionOptio
     path.apply(options)
 }
 
+/// One turn that calls the platform `ping` tool, with `tests/fixtures/mcp-probe.js` as the MCP
+/// bridge: the call starts and finishes, and the probe was called once. Returns the probe's line,
+/// whose `chain` of ancestor processes each caller checks.
+async fn platform_ping(adapter: &dyn HarnessAdapter, mut o: SessionOptions) -> serde_json::Value {
+    let log = std::env::temp_dir().join(format!("p5-harn-probe-{}.log", Uuid::now_v7()));
+    let probe = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mcp-probe.js");
+    o.mcp_bridge = McpBridgeSpec {
+        command: vec!["node".into(), probe.into()],
+    };
+    o.env
+        .push(("MCP_PROBE_LOG".into(), log.display().to_string()));
+    let mut s = adapter
+        .start_session(routed(adapter, o).await)
+        .await
+        .unwrap();
+    let ev = drain(s.run_turn(turn("call the ping tool")).await.unwrap()).await;
+    assert!(
+        matches!(assert_one_terminal(&ev), HarnessEvent::Done { .. }),
+        "{ev:?}"
+    );
+    let call = ev.iter().find_map(|e| match e {
+        HarnessEvent::ToolStarted { call_id, name, .. } if name == "mcp__aurora__ping" => {
+            Some(call_id.clone())
+        }
+        _ => None,
+    });
+    let call = call.unwrap_or_else(|| panic!("no mcp__aurora__ping call: {ev:?}"));
+    assert!(
+        ev.iter().any(|e| matches!(e, HarnessEvent::ToolFinished { call_id, ok: true, .. } if *call_id == call)),
+        "{ev:?}"
+    );
+    let probed = std::fs::read_to_string(&log).expect("the MCP server was never called");
+    let first: serde_json::Value = serde_json::from_str(probed.lines().next().unwrap()).unwrap();
+    assert_eq!(probed.lines().count(), 1, "one call, one probe line");
+    s.release().await.unwrap();
+    first
+}
+
 /// Prompts that drive an adapter into each scenario. `None` = scenario not drivable (skipped).
 struct Profile {
     say: &'static str,
@@ -1007,40 +1045,12 @@ async fn pi_platform_tool_calls_come_from_a_descendant_of_the_pi_process() {
     let Some(adapter) = pi_adapter() else { return };
     let up = HarnessUpstream::start_with_mcp_tool("mcp__aurora__ping").await;
     let proxy = RefusingProxy::start().await;
-    let log = std::env::temp_dir().join(format!("p5-harn-pi-probe-{}.log", Uuid::now_v7()));
-    let probe = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mcp-probe.js");
-    let mut o = pi_opts(up.base(), &proxy.url, "anthropic_messages", "mcp", None);
-    o.mcp_bridge = McpBridgeSpec {
-        command: vec!["node".into(), probe.into()],
-    };
-    o.env
-        .push(("MCP_PROBE_LOG".into(), log.display().to_string()));
-    let mut s = adapter
-        .start_session(routed(&adapter, o).await)
-        .await
-        .unwrap();
-    let ev = drain(s.run_turn(turn("call the ping tool")).await.unwrap()).await;
-    assert!(
-        matches!(assert_one_terminal(&ev), HarnessEvent::Done { .. }),
-        "{ev:?}"
-    );
+    let o = pi_opts(up.base(), &proxy.url, "anthropic_messages", "mcp", None);
     // The platform tool is exposed directly, under Pi's MCP name, and the call finished.
-    let call = ev.iter().find_map(|e| match e {
-        HarnessEvent::ToolStarted { call_id, name, .. } if name == "mcp__aurora__ping" => {
-            Some(call_id.clone())
-        }
-        _ => None,
-    });
-    let call = call.unwrap_or_else(|| panic!("no mcp__aurora__ping call: {ev:?}"));
-    assert!(
-        ev.iter().any(|e| matches!(e, HarnessEvent::ToolFinished { call_id, ok: true, .. } if *call_id == call)),
-        "{ev:?}"
-    );
+    let first = platform_ping(&adapter, o).await;
     // D-301: the bridge ran as a descendant of the Pi process the adapter started (never a shared or
     // background service): some ancestor of the MCP server is `pi`, and the server's parent is not
     // the top of the process tree.
-    let probed = std::fs::read_to_string(&log).expect("the MCP server was never called");
-    let first: serde_json::Value = serde_json::from_str(probed.lines().next().unwrap()).unwrap();
     let chain = first["chain"].as_array().unwrap();
     assert!(chain.len() >= 2, "{first}");
     assert!(
@@ -1054,8 +1064,6 @@ async fn pi_platform_tool_calls_come_from_a_descendant_of_the_pi_process() {
         }),
         "no ancestor of the MCP server is the pi process: {first}"
     );
-    assert_eq!(probed.lines().count(), 1, "one call, one probe line");
-    s.release().await.unwrap();
 }
 
 #[tokio::test]
@@ -1344,9 +1352,7 @@ async fn goose_platform_tool_calls_come_from_a_descendant_of_the_goose_process()
     };
     let up = HarnessUpstream::start_with_tools("aurora__ping", "shell").await;
     let proxy = RefusingProxy::start().await;
-    let log = std::env::temp_dir().join(format!("p5-harn-goose-probe-{}.log", Uuid::now_v7()));
-    let probe = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mcp-probe.js");
-    let mut o = goose_opts(
+    let o = goose_opts(
         up.base(),
         &proxy.url,
         "anthropic_messages",
@@ -1355,34 +1361,8 @@ async fn goose_platform_tool_calls_come_from_a_descendant_of_the_goose_process()
         Uuid::now_v7(),
         None,
     );
-    o.mcp_bridge = McpBridgeSpec {
-        command: vec!["node".into(), probe.into()],
-    };
-    o.env
-        .push(("MCP_PROBE_LOG".into(), log.display().to_string()));
-    let mut s = adapter
-        .start_session(routed(&adapter, o).await)
-        .await
-        .unwrap();
-    let ev = drain(s.run_turn(turn("call the ping tool")).await.unwrap()).await;
-    assert!(
-        matches!(assert_one_terminal(&ev), HarnessEvent::Done { .. }),
-        "{ev:?}"
-    );
-    let call = ev.iter().find_map(|e| match e {
-        HarnessEvent::ToolStarted { call_id, name, .. } if name == "mcp__aurora__ping" => {
-            Some(call_id.clone())
-        }
-        _ => None,
-    });
-    let call = call.unwrap_or_else(|| panic!("no mcp__aurora__ping call: {ev:?}"));
-    assert!(
-        ev.iter().any(|e| matches!(e, HarnessEvent::ToolFinished { call_id, ok: true, .. } if *call_id == call)),
-        "{ev:?}"
-    );
+    let first = platform_ping(&adapter, o).await;
     // D-301: some ancestor of the MCP server is the goose process this adapter started.
-    let probed = std::fs::read_to_string(&log).expect("the MCP server was never called");
-    let first: serde_json::Value = serde_json::from_str(probed.lines().next().unwrap()).unwrap();
     let chain = first["chain"].as_array().unwrap();
     assert!(
         chain.iter().skip(1).any(|p| p["cmd"]
@@ -1392,8 +1372,6 @@ async fn goose_platform_tool_calls_come_from_a_descendant_of_the_goose_process()
             .any(|w| w.rsplit('/').next() == Some("goose"))),
         "no ancestor of the MCP server is the goose process: {first}"
     );
-    assert_eq!(probed.lines().count(), 1, "one call, one probe line");
-    s.release().await.unwrap();
 }
 
 #[tokio::test]
@@ -1816,9 +1794,7 @@ async fn opencode_platform_tool_calls_come_from_a_descendant_of_the_opencode_pro
     };
     let up = HarnessUpstream::start_with_all_tools("aurora_ping", "bash", "task").await;
     let proxy = RefusingProxy::start().await;
-    let log = std::env::temp_dir().join(format!("p5-harn-opencode-probe-{}.log", Uuid::now_v7()));
-    let probe = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mcp-probe.js");
-    let mut o = opencode_opts(
+    let o = opencode_opts(
         up.base(),
         &proxy.url,
         "anthropic_messages",
@@ -1827,35 +1803,9 @@ async fn opencode_platform_tool_calls_come_from_a_descendant_of_the_opencode_pro
         Uuid::now_v7(),
         None,
     );
-    o.mcp_bridge = McpBridgeSpec {
-        command: vec!["node".into(), probe.into()],
-    };
-    o.env
-        .push(("MCP_PROBE_LOG".into(), log.display().to_string()));
-    let mut s = adapter
-        .start_session(routed(&adapter, o).await)
-        .await
-        .unwrap();
-    let ev = drain(s.run_turn(turn("call the ping tool")).await.unwrap()).await;
-    assert!(
-        matches!(assert_one_terminal(&ev), HarnessEvent::Done { .. }),
-        "{ev:?}"
-    );
-    let call = ev.iter().find_map(|e| match e {
-        HarnessEvent::ToolStarted { call_id, name, .. } if name == "mcp__aurora__ping" => {
-            Some(call_id.clone())
-        }
-        _ => None,
-    });
-    let call = call.unwrap_or_else(|| panic!("no mcp__aurora__ping call: {ev:?}"));
-    assert!(
-        ev.iter().any(|e| matches!(e, HarnessEvent::ToolFinished { call_id, ok: true, .. } if *call_id == call)),
-        "{ev:?}"
-    );
+    let first = platform_ping(&adapter, o).await;
     // D-301: some ancestor of the MCP server is the opencode process this adapter started (an
     // in-process run, never a shared server).
-    let probed = std::fs::read_to_string(&log).expect("the MCP server was never called");
-    let first: serde_json::Value = serde_json::from_str(probed.lines().next().unwrap()).unwrap();
     let chain = first["chain"].as_array().unwrap();
     assert!(
         chain.iter().skip(1).any(|p| p["cmd"]
@@ -1865,8 +1815,6 @@ async fn opencode_platform_tool_calls_come_from_a_descendant_of_the_opencode_pro
             .any(|w| w.rsplit('/').next() == Some("opencode"))),
         "no ancestor of the MCP server is the opencode process: {first}"
     );
-    assert_eq!(probed.lines().count(), 1, "one call, one probe line");
-    s.release().await.unwrap();
 }
 
 #[tokio::test]

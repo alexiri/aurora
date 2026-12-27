@@ -8,64 +8,17 @@
 
 use std::time::Duration;
 
-use crate::common::{TempDir, stub_gateway};
+use crate::common::{Conn, TempDir, stub_gateway};
 use aurora_supervisor::fake::FakeHarness;
 use aurora_supervisor::supervisor::{Supervisor, SupervisorConfig};
-use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
-use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message;
 
 const T: Duration = Duration::from_secs(10);
 
-struct Conn {
-    ws: WebSocketStream<TcpStream>,
-    seq: u64,
-    last_in: u64,
-}
-
 impl Conn {
-    async fn send(&mut self, kind: &str, body: Value) {
-        self.seq += 1;
-        let f = json!({"seq": self.seq, "ack": self.last_in, "kind": kind, "body": body});
-        self.ws.send(Message::text(f.to_string())).await.unwrap();
-    }
-
-    async fn next(&mut self) -> Value {
-        loop {
-            let m = timeout(T, self.ws.next())
-                .await
-                .expect("timeout")
-                .expect("closed")
-                .unwrap();
-            let Message::Text(t) = m else { continue };
-            let v: Value = serde_json::from_str(t.as_str()).unwrap();
-            if v["kind"] == "ack" {
-                continue;
-            }
-            let seq = v["seq"].as_u64().unwrap();
-            assert_eq!(
-                seq,
-                self.last_in + 1,
-                "frame out of order or duplicated: {v}"
-            );
-            self.last_in = seq;
-            return v;
-        }
-    }
-
-    async fn next_of(&mut self, kind: &str) -> Value {
-        loop {
-            let v = self.next().await;
-            if v["kind"] == kind {
-                return v["body"].clone();
-            }
-        }
-    }
-
     /// Applies the whole sync generation (manifest, the part under test, final). The `previews`
     /// part itself never touches the projector; the `final` part commits the generation and
     /// answers `home.synced`.
@@ -143,24 +96,8 @@ async fn start_with_harvest(home: &TempDir, harvest: Option<Duration>) -> (TcpLi
     tokio::spawn(async move {
         let _ = chan.task.await;
     });
-    let (tcp, _) = timeout(T, listener.accept()).await.unwrap().unwrap();
-    let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
-    let hello: Value = match timeout(T, ws.next()).await.unwrap().unwrap().unwrap() {
-        Message::Text(t) => serde_json::from_str(t.as_str()).unwrap(),
-        m => panic!("unexpected {m:?}"),
-    };
-    assert_eq!(hello["hello"]["bootstrap_token"], "aup_test");
-    let welcome = json!({"welcome": {
-        "session": {"sandbox_id": "00000000-0000-0000-0000-000000000001",
-                    "boot_id": "00000000-0000-0000-0000-000000000002",
-                    "issued_at": 1, "mac": "m"},
-        "resume_from": 0 }});
-    ws.send(Message::text(welcome.to_string())).await.unwrap();
-    let mut conn = Conn {
-        ws,
-        seq: 0,
-        last_in: 0,
-    };
+    let mut conn = Conn::accept(&listener, 0, 0, 0).await;
+    assert_eq!(conn.hello["hello"]["bootstrap_token"], "aup_test");
     conn.next_of("ready").await;
     (listener, conn)
 }

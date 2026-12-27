@@ -1,12 +1,135 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use aurora_protocol::runner::HomeSync;
+use aurora_supervisor::home::{HomeConfig, HomeProjector, PartOutcome};
 use aurora_supervisor::proxy::GatewayUpstream;
 use base64::Engine as _;
+use futures::{SinkExt, StreamExt};
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
 
 const LO: &str = "127.0.0.1:0";
+const FRAME_WAIT: Duration = Duration::from_secs(10);
+
+/// The runner's end of a supervisor channel.
+pub struct Conn {
+    pub ws: WebSocketStream<TcpStream>,
+    pub seq: u64,
+    pub last_in: u64,
+    pub hello: Value,
+}
+
+impl Conn {
+    /// Accepts the next connection, reads its `hello` and answers `welcome`.
+    pub async fn accept(
+        listener: &TcpListener,
+        resume_from: u64,
+        start_seq: u64,
+        last_in: u64,
+    ) -> Self {
+        let (tcp, _) = timeout(FRAME_WAIT, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        let hello: Value = match timeout(FRAME_WAIT, ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+        {
+            Message::Text(t) => serde_json::from_str(t.as_str()).unwrap(),
+            m => panic!("unexpected {m:?}"),
+        };
+        let welcome = json!({"welcome": {
+            "session": {"sandbox_id": "00000000-0000-0000-0000-000000000001",
+                        "boot_id": "00000000-0000-0000-0000-000000000002",
+                        "issued_at": 1, "mac": "m"},
+            "resume_from": resume_from }});
+        ws.send(Message::text(welcome.to_string())).await.unwrap();
+        Self {
+            ws,
+            seq: start_seq,
+            last_in,
+            hello,
+        }
+    }
+
+    pub async fn send(&mut self, kind: &str, body: Value) {
+        self.seq += 1;
+        let f = json!({"seq": self.seq, "ack": self.last_in, "kind": kind, "body": body});
+        self.ws.send(Message::text(f.to_string())).await.unwrap();
+    }
+
+    /// Next sequenced frame (acks skipped); asserts strictly contiguous seqs.
+    pub async fn next(&mut self) -> Value {
+        loop {
+            let m = timeout(FRAME_WAIT, self.ws.next())
+                .await
+                .expect("timeout")
+                .expect("closed")
+                .unwrap();
+            let Message::Text(t) = m else { continue };
+            let v: Value = serde_json::from_str(t.as_str()).unwrap();
+            if v["kind"] == "ack" {
+                continue;
+            }
+            let seq = v["seq"].as_u64().unwrap();
+            assert_eq!(
+                seq,
+                self.last_in + 1,
+                "frame out of order or duplicated: {v}"
+            );
+            self.last_in = seq;
+            return v;
+        }
+    }
+
+    pub async fn next_of(&mut self, kind: &str) -> Value {
+        loop {
+            let v = self.next().await;
+            if v["kind"] == kind {
+                return v["body"].clone();
+            }
+        }
+    }
+}
+
+/// A projector into `root` for an `AGENTS.md` harness with skills under `.claude/skills`.
+pub fn projector(root: &Path) -> HomeProjector {
+    HomeProjector::new(HomeConfig {
+        root: root.to_path_buf(),
+        skills_dir: Some(".claude/skills".into()),
+        instruction_files: vec!["AGENTS.md".into()],
+        pg: None,
+        agent_cli: false,
+    })
+}
+
+/// Part `i` of `n` of home-sync generation `generation`.
+pub fn part(generation: u64, i: u32, n: u32, kind: &str, entries: Value) -> HomeSync {
+    serde_json::from_value(json!({
+        "generation": generation, "part_index": i, "part_count": n,
+        "part": {"kind": kind, "entries": entries}
+    }))
+    .unwrap()
+}
+
+/// Applies `parts` in order; the outcome of the last.
+pub fn apply_all(p: &mut HomeProjector, parts: &[HomeSync]) -> PartOutcome {
+    let mut last = PartOutcome::Staged;
+    for s in parts {
+        last = p.apply_part(s).unwrap();
+    }
+    last
+}
 
 /// A throwaway CA plus a `serverAuth` leaf for `names`; returns `(ca_pem, acceptor)`.
 pub fn tls_fixture(names: &[&str]) -> (String, tokio_rustls::TlsAcceptor) {

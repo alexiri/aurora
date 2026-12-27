@@ -3,22 +3,12 @@
 //! an instance integration (`org_id` null), its served organizations, and the one `served()`
 //! predicate.
 
+use crate::support::org;
 use aurora_db::PgPool;
 use aurora_db::repo::channel_integrations as repo;
 use aurora_db::repo::orgs;
 use aurora_testkit::TestDb;
 use uuid::Uuid;
-
-async fn org(pool: &PgPool) -> Uuid {
-    let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO organizations (id, slug, name, external_id) VALUES ($1, $2, 'o', $2)")
-        .bind(id)
-        .bind(id.to_string())
-        .execute(pool)
-        .await
-        .unwrap();
-    id
-}
 
 async fn connector(pool: &PgPool) {
     sqlx::query(

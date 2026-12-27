@@ -104,6 +104,14 @@ pub(crate) async fn rig_with(
 /// The fake supervisor: the W6 client a boot runs. Admits its channel (the claim mock names
 /// the session) and then answers the frames the listener sends (leg 2 under test).
 pub(crate) async fn connect_supervisor(addr: std::net::SocketAddr) -> Client {
+    connect_supervisor_within(addr, Duration::from_secs(5)).await
+}
+
+/// [`connect_supervisor`], waiting up to `wait` for the welcome.
+pub(crate) async fn connect_supervisor_within(
+    addr: std::net::SocketAddr,
+    wait: Duration,
+) -> Client {
     let (mut ws, _) = connect_async(format!("ws://{addr}/v1/supervisor"))
         .await
         .unwrap();
@@ -113,14 +121,19 @@ pub(crate) async fn connect_supervisor(addr: std::net::SocketAddr) -> Client {
     .await
     .unwrap();
     // Welcome — drain frames until it arrives (the pty.open comes after).
-    let _ = next_text(&mut ws).await;
+    let _ = next_text_within(&mut ws, wait).await;
     ws
 }
 
 /// Next text frame (skips pings and acks).
 pub(crate) async fn next_text(ws: &mut Client) -> Value {
+    next_text_within(ws, Duration::from_secs(5)).await
+}
+
+/// [`next_text`], waiting up to `wait` for each message.
+pub(crate) async fn next_text_within(ws: &mut Client, wait: Duration) -> Value {
     loop {
-        match tokio::time::timeout(Duration::from_secs(5), ws.next())
+        match tokio::time::timeout(wait, ws.next())
             .await
             .expect("frame timed out")
         {

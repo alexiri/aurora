@@ -7,9 +7,12 @@
 //! edge to proxy one request and to exercise the header hygiene rules of SEC-85.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod common;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use common::bind_any;
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -298,12 +301,6 @@ async fn route(
     }
     b.body(http_body_util::Full::new(bytes::Bytes::from(body)))
         .unwrap()
-}
-
-async fn bind_any() -> (TcpListener, u16) {
-    let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let port = l.local_addr().unwrap().port();
-    (l, port)
 }
 
 struct Rig {

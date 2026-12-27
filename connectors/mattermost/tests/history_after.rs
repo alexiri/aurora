@@ -3,14 +3,12 @@
 //! answers the newest `limit`. And `author.handle` is the platform username with its sigil.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
-use std::time::Duration;
+mod support;
 
-use aurora_connector_mattermost::api::NetPolicy;
-use aurora_connector_mattermost::integ::{Integ, Settings};
+use std::sync::Arc;
+
+use aurora_connector_mattermost::integ::Integ;
 use aurora_connector_mattermost::ops;
-use aurora_connector_sdk::{CoreClient, IntegrationHandle, RetryPolicy, spawn_event_poster};
 use aurora_protocol::connector::*;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -39,53 +37,16 @@ async fn rig() -> Rig {
         ))
         .mount(&mm)
         .await;
-    let client =
-        Arc::new(CoreClient::new(&core.uri(), "aun_test", RetryPolicy::default()).unwrap());
-    let (tx, rx) = tokio::sync::watch::channel(false);
-    let sink = spawn_event_poster(client, rx);
-    std::mem::forget(tx);
-    let settings = Settings {
-        public_url: Some("https://connector.test".into()),
-        hmac_key: b"k".to_vec(),
-        catchup_window: Duration::from_secs(60),
-        api_url: None,
-        token_check: Duration::from_secs(3600),
-        capabilities: None,
-        test_control: false,
-        net: NetPolicy::allow_all(),
-    };
-    let id = Uuid::from_u128(1);
-    let integration = Integration {
-        id,
-        org_id: Uuid::nil(),
-        scope: None,
-        tenant_ref: format!("mm.test/{TEAM}"),
-        tenant_label: "T".into(),
-        config: json!({"server_url": mm.uri()}),
-        credentials: json!({"bot_token": "b"}),
-        credentials_version: 1,
-        shared_bot: Some(SharedBot {
-            platform_user_ref: BOT.into(),
-            handle: "aurora".into(),
-            display_name: "Aurora".into(),
-        }),
-        status: "active".into(),
-    };
-    let declared: BTreeSet<String> = ["threads", "history"]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-    let integ = Integ::from_config(
-        &integration,
-        &[],
-        &declared,
-        sink,
-        IntegrationHandle::new(id),
-        settings,
-    )
-    .unwrap();
+    let integ = support::integ(
+        &core.uri(),
+        &mm.uri(),
+        TEAM,
+        BOT,
+        json!({"bot_token": "b"}),
+        &["threads", "history"],
+    );
     Rig {
-        integ: Arc::new(integ),
+        integ,
         mm,
         _core: core,
     }

@@ -2,42 +2,15 @@
 //! (`file_pieces` parts) that the projector joins; what an older supervisor does with them.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use crate::common::{TempDir, apply_all, part, projector};
+use aurora_protocol::runner::HomeSync;
+use aurora_supervisor::home::{HomeProjector, PartOutcome};
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
-use crate::common::TempDir;
-use aurora_protocol::runner::HomeSync;
-use aurora_supervisor::home::{HomeConfig, HomeProjector, PartOutcome};
-use serde_json::{Value, json};
-
 const API: &str = ".aurora/apps/gitlab/api.json";
-
-fn projector(root: &Path) -> HomeProjector {
-    HomeProjector::new(HomeConfig {
-        root: root.to_path_buf(),
-        skills_dir: Some(".claude/skills".into()),
-        instruction_files: vec!["AGENTS.md".into()],
-        pg: None,
-        agent_cli: false,
-    })
-}
-
-fn part(generation: u64, i: u32, n: u32, kind: &str, entries: Value) -> HomeSync {
-    serde_json::from_value(json!({
-        "generation": generation, "part_index": i, "part_count": n,
-        "part": {"kind": kind, "entries": entries}
-    }))
-    .unwrap()
-}
-
-fn apply_all(p: &mut HomeProjector, parts: &[HomeSync]) -> PartOutcome {
-    let mut last = PartOutcome::Staged;
-    for s in parts {
-        last = p.apply_part(s).unwrap();
-    }
-    last
-}
 
 /// The parts of generation `g`: render inputs, `parts` (kind, entries) in order, the manifest
 /// naming `manifest`, final.

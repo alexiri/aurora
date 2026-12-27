@@ -9,6 +9,9 @@ use std::time::Duration;
 use aurora_conformance_connector::fake_core::{FakeCore, eventually};
 use aurora_conformance_connector::jira_driver::{self, JiraDriver, SECRET};
 use aurora_conformance_connector::jira_platform::{FakeJira, SERVER};
+use aurora_conformance_connector::served::integration_of;
+#[allow(unused_imports)] // not every test binary reads all of them
+pub use aurora_conformance_connector::served::{addressed, data, failed, message};
 use aurora_conformance_connector::target::{ConnectorUnderTest, Harness, TOKEN};
 use aurora_connector_jira::connector::JiraConnector;
 use aurora_connector_jira::integ::{Account, Settings};
@@ -113,6 +116,7 @@ pub async fn start(options: Options, seed: impl FnOnce(&FakeJira)) -> T {
     let integration = Uuid::now_v7();
     let (presence, connection) = (Uuid::now_v7(), Uuid::now_v7());
     core.add_integration_with(integration_of(
+        SERVER,
         integration,
         options.config,
         options.credentials,
@@ -158,21 +162,6 @@ pub async fn start(options: Options, seed: impl FnOnce(&FakeJira)) -> T {
     .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     t
-}
-
-pub fn integration_of(id: Uuid, config: Value, credentials: Value) -> Integration {
-    Integration {
-        id,
-        org_id: Uuid::nil(),
-        scope: None,
-        tenant_ref: SERVER.into(),
-        tenant_label: "tracker.test".into(),
-        config,
-        credentials,
-        credentials_version: 1,
-        shared_bot: None,
-        status: "active".into(),
-    }
 }
 
 pub fn presence_of(
@@ -370,6 +359,7 @@ impl T {
     /// It gets it back, the core still serving `token` at `version`.
     pub fn reopen(&self, token: &str, version: u64) {
         self.h.core.add_integration_with(integration_of(
+            SERVER,
             self.integration,
             json!({"server_url": SERVER}),
             json!({"doorbell_secret": SECRET}),
@@ -393,29 +383,5 @@ impl T {
 
     pub async fn finish(self) {
         self.h.finish().await.expect("finish");
-    }
-}
-
-pub fn data(r: &OpResult) -> Value {
-    assert_eq!(r.outcome, Outcome::Ok, "op failed: {:?}", r.error);
-    r.data.clone().unwrap_or(Value::Null)
-}
-
-pub fn failed(r: &OpResult) -> ErrorCode {
-    assert_eq!(r.outcome, Outcome::Error, "op succeeded: {:?}", r.data);
-    r.error.clone().expect("error").code
-}
-
-pub fn message(e: &InboundEvent) -> MessagePosted {
-    match e.parse() {
-        Ok(EventPayload::MessagePosted(m)) => m,
-        other => panic!("not message.posted: {other:?}"),
-    }
-}
-
-pub fn addressed(e: &InboundEvent) -> ItemAddressed {
-    match e.parse() {
-        Ok(EventPayload::ItemAddressed(m)) => m,
-        other => panic!("not item.addressed: {other:?}"),
     }
 }

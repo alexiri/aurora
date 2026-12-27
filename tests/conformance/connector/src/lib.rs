@@ -19,4 +19,5 @@ pub mod gitlab_platform;
 pub mod jira_driver;
 pub mod jira_platform;
 pub mod mattermost_driver;
+pub mod served;
 pub mod target;

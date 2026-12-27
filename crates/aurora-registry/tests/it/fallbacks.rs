@@ -8,7 +8,10 @@ use aurora_registry::identify::{identify_app, identify_route, refused_path, unma
 use aurora_registry::index::Snapshot;
 use aurora_registry::snapshot::{ActivePackage, compile};
 
-const BASE: &str = r#"package: { id: store-pkg, version: 1.0.0, contract: 1, min_core: 0.1.0, publisher: aurora, name: Store }
+use crate::support::{manifest, snapshot, store_tools};
+
+const BASE: &str = concat!(
+    r#"package: { id: store-pkg, version: 1.0.0, contract: 1, min_core: 0.1.0, publisher: aurora, name: Store }
 apps:
   - about: { id: store, name: Store }
     connect:
@@ -24,62 +27,16 @@ apps:
         - { methods: [POST, PUT, PATCH, DELETE], path: "/api/v4/settings/**" }
         - { methods: [GET], path: "/api/v4/keys/*" }
         - { methods: [POST], path: "/api/v4/tokens/*/revoke" }
-    tools:
-      read:
-        items:
-          - id: read_things
-            name: Read things
-            description: Things
-            host: store.example.org
-            path: "/api/v4/things/**"
-            methods: [GET]
-          - id: other_reads
-            name: Other reads
-            description: Any other read
-            default: off
-            fallback: true
-            host: store.example.org
-            path: "/api/v4/**"
-            methods: [GET]
-      write:
-        items:
-          - id: merge
-            name: Merge
-            description: Merge a thing
-            host: store.example.org
-            path: "/api/v4/things/*/merge"
-            methods: [PUT]
-            number_segments: [4]
-          - id: other_changes
-            name: Other changes
-            description: Any other change
-            approval: always
-            fallback: true
-            host: store.example.org
+"#,
+    store_tools!(),
+    r#"            host: store.example.org
             path: "/api/v4/**"
             methods: [POST, PUT, PATCH, DELETE]
     approvals:
       merge: { title: Merge a thing, fields: [] }
       other_changes: { title: A request with no description, raw: true }
-"#;
-
-fn manifest(y: &str) -> Manifest {
-    let mut m = Manifest::parse(y, "0.1.0").unwrap_or_else(|e| panic!("{e:?}"));
-    for a in &mut m.apps {
-        a.agent = None;
-    }
-    m
-}
-
-fn snapshot(m: &Manifest) -> Snapshot {
-    let p = ActivePackage {
-        manifest: m.clone(),
-        digest: "d".into(),
-        publisher: "aurora".into(),
-        hooks_digest: None,
-    };
-    Snapshot::from_slice(&compile(&[p], &[], &[], 1).unwrap().json).unwrap()
-}
+"#
+);
 
 /// `(tool, near)`: the tool the request took and whether a named route nearly took it.
 fn took(snap: &Snapshot, path: &str, method: &str) -> (Option<String>, bool, bool) {

@@ -3,8 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use std::collections::BTreeSet;
 
+use aurora_registry::Manifest;
 use aurora_registry::manifest::SecretLink;
-use aurora_registry::{Manifest, Violation, validate};
+
+use crate::support::{codes, run};
 
 fn manifest(credentials: &str, section: &str, hosts: &str, tool: &str) -> String {
     format!(
@@ -34,17 +36,6 @@ const CREDS: &str = "      - { name: url, secret: true }";
 const SECTION: &str = "    secret_link: { credential: url, expect_prefix: \"BEGIN:VCALENDAR\" }";
 const TOOL: &str =
     "{ id: read, name: Read, host: \"*.link.aurora.internal\", path: /, methods: [GET] }";
-
-fn run(y: &str) -> Vec<Violation> {
-    match Manifest::parse(y, "0.1.0") {
-        Err(v) => v,
-        Ok(m) => validate::manifest(&m),
-    }
-}
-
-fn codes(y: &str) -> BTreeSet<&'static str> {
-    run(y).iter().map(|v| v.code).collect()
-}
 
 #[test]
 fn a_well_formed_secret_link_app_is_valid_and_reaches_the_snapshot() {

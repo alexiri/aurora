@@ -379,10 +379,6 @@ hookhost_url = "http://127.0.0.1:9"
             .join("\n")
     }
 
-    pub fn log_text(&self, name: &str) -> String {
-        std::fs::read_to_string(self.dir.join(format!("{name}.log"))).unwrap_or_default()
-    }
-
     /// Kill children first (runner before anything can start a container), then remove every
     /// container/volume of this installation, then drop the database.
     pub async fn finish(mut self) {
@@ -1340,13 +1336,5 @@ impl Stack {
             .unwrap();
         self.children.push((name.to_owned(), child));
         self.logs.push(log);
-    }
-
-    /// Stop a service started with [`Stack::spawn_extra`] (or any child) by name.
-    pub async fn kill_child(&mut self, name: &str) {
-        if let Some(i) = self.children.iter().position(|(n, _)| n == name) {
-            let (_, mut c) = self.children.remove(i);
-            let _ = c.kill().await;
-        }
     }
 }

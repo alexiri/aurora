@@ -34,6 +34,7 @@ mod routes;
 mod secret_link;
 mod semver_precedence;
 mod snapshot;
+mod support;
 mod webhook;
 mod widening;
 mod widening_routes;

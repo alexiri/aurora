@@ -15,6 +15,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::terminal_streams::{connect_supervisor_within, next_text_within};
 use aurora_runner::api::{ApiClient, RetryPolicy};
 use aurora_runner::channel::{ChannelServer, ChannelSettings};
 use aurora_runner::hub::ChannelHub as _;
@@ -101,40 +102,8 @@ async fn rig_with(
     }
 }
 
-async fn connect_supervisor(addr: std::net::SocketAddr) -> Client {
-    let (mut ws, _) = connect_async(format!("ws://{addr}/v1/supervisor"))
-        .await
-        .unwrap();
-    ws.send(Message::text(
-        json!({"hello": {"protocol": 1, "bootstrap_token": "aup_secret"}}).to_string(),
-    ))
-    .await
-    .unwrap();
-    let _ = next_text(&mut ws).await;
-    ws
-}
-
-/// Next text frame (skips pings, acks and binary frames); bounded.
-async fn next_text(ws: &mut Client) -> Value {
-    loop {
-        match tokio::time::timeout(Duration::from_secs(10), ws.next())
-            .await
-            .expect("frame timed out")
-        {
-            Some(Ok(Message::Text(t))) => {
-                let v: Value = serde_json::from_str(&t).unwrap();
-                if v["kind"] != "ack" {
-                    return v;
-                }
-            }
-            Some(Ok(Message::Close(c))) => {
-                return json!({"close": c.map_or(0, |c| u16::from(c.code))});
-            }
-            Some(Ok(_)) => {}
-            Some(Err(_)) | None => return json!({"close": "dropped"}),
-        }
-    }
-}
+/// How long these tests wait for a frame.
+const FRAME_WAIT: Duration = Duration::from_secs(10);
 
 async fn mount_runner_api(api: &MockServer, sandbox: Uuid, boot: Uuid) {
     Mock::given(method("POST"))
@@ -183,9 +152,9 @@ fn dial(st_addr: std::net::SocketAddr) -> tokio::task::JoinHandle<Result<Client,
 
 /// Opens a terminal leg: dial, the supervisor answers `pty.opened`, returns both ends.
 async fn open_terminal(r: &Rig) -> (Client, Client, u32) {
-    let mut sup = connect_supervisor(r.ch_addr).await;
+    let mut sup = connect_supervisor_within(r.ch_addr, FRAME_WAIT).await;
     let term = dial(r.st_addr);
-    let opened = next_text(&mut sup).await;
+    let opened = next_text_within(&mut sup, FRAME_WAIT).await;
     assert_eq!(opened["kind"], "pty.open", "{opened}");
     let pty_id = opened["body"]["pty_id"].as_u64().unwrap() as u32;
     sup.send(Message::text(
@@ -229,7 +198,7 @@ async fn terminal_leg_closes_4504_when_idle() {
         "closed before the idle limit: {idle:?}"
     );
     // The runner releases the PTY at the supervisor: `pty.close` for this id.
-    let close = next_text(&mut sup).await;
+    let close = next_text_within(&mut sup, FRAME_WAIT).await;
     assert_eq!(close["kind"], "pty.close", "{close}");
     assert_eq!(close["body"]["pty_id"], u64::from(pty_id), "{close}");
 }
@@ -285,9 +254,9 @@ async fn older_supervisor_ignoring_pty_open_ends_in_a_clean_refusal() {
     let (sandbox, boot) = (Uuid::new_v4(), Uuid::new_v4());
     mount_runner_api(&api, sandbox, boot).await;
     let r = rig(&api, HOUR, HOUR).await;
-    let mut sup = connect_supervisor(r.ch_addr).await;
+    let mut sup = connect_supervisor_within(r.ch_addr, FRAME_WAIT).await;
     let term = dial(r.st_addr);
-    let opened = next_text(&mut sup).await;
+    let opened = next_text_within(&mut sup, FRAME_WAIT).await;
     assert_eq!(opened["kind"], "pty.open", "{opened}");
     // ... and the "supervisor" says nothing at all.
     let err = term.await.unwrap().expect_err("no pty.opened, no upgrade");
@@ -304,7 +273,7 @@ async fn older_supervisor_ignoring_pty_open_ends_in_a_clean_refusal() {
     // The runner tells the supervisor to drop the abandoned PTY (`pty.close`), then asks again.
     let mut released = false;
     let again = loop {
-        let f = next_text(&mut sup).await;
+        let f = next_text_within(&mut sup, FRAME_WAIT).await;
         match f["kind"].as_str() {
             Some("pty.close") => released = true,
             Some("pty.open") => break f,

@@ -3,7 +3,7 @@
 //! Serves discovery, JWKS (ES256 key generated per instance), an auto-approving
 //! authorize endpoint (302 to `redirect_uri` with `code` + `state`) and a token
 //! endpoint that verifies the PKCE S256 verifier and returns an ID token whose
-//! claims are configurable through [`MockIdp::set_claims`] / [`MockIdp::set`].
+//! claims are configurable through [`MockIdp::set`].
 //!
 //! Phase 1 (RFE-004) the same code is the development IdP (`aurora-dev-idp`, `src/bin`): with
 //! [`Options::users`] it serves a login page listing fixture users and signs a user in
@@ -221,11 +221,6 @@ impl MockIdp {
     /// The query of the most recent `/authorize` request (e.g. to assert `prompt=login&max_age=0`).
     pub fn last_authorize(&self) -> HashMap<String, String> {
         self.inner.last_authorize.lock().expect("authorize").clone()
-    }
-
-    /// Replace all claims.
-    pub fn set_claims(&self, c: Claims) {
-        *self.inner.claims.lock().expect("claims") = c;
     }
 
     /// Mutate the current claims.
