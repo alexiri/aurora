@@ -160,54 +160,50 @@ impl Proxy {
 /// How long a client has to produce its first bytes and finish the TLS handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Peeks (without consuming) until the first bytes can be told apart from a TLS record header
-/// (`0x16 0x03 0x0n` handshake, TLS 1.0-1.3 record versions).
-async fn looks_like_tls(stream: &tokio::net::TcpStream) -> std::io::Result<bool> {
-    let mut buf = [0u8; 3];
+/// Peeks (without consuming) at up to `N` first bytes until `decide` can tell; `false` when the
+/// stream ends first.
+async fn peek_until<const N: usize>(
+    stream: &tokio::net::TcpStream,
+    decide: impl Fn(&[u8]) -> Option<bool>,
+) -> std::io::Result<bool> {
+    let mut buf = [0u8; N];
     loop {
         let n = stream.peek(&mut buf).await?;
         if n == 0 {
             return Ok(false);
         }
-        if buf[0] != 0x16 || (n >= 2 && buf[1] != 0x03) || (n >= 3 && buf[2] > 0x04) {
-            return Ok(false);
-        }
-        if n >= 3 {
-            return Ok(true);
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
-
-/// Peeks until the first bytes are recognisably (or not) a PostgreSQL startup-phase packet.
-async fn looks_like_pg(stream: &tokio::net::TcpStream) -> std::io::Result<bool> {
-    let mut buf = [0u8; 8];
-    loop {
-        let n = stream.peek(&mut buf).await?;
-        if n == 0 {
-            return Ok(false);
-        }
-        if let Some(v) = crate::db::pg::sniff(&buf[..n]) {
+        if let Some(v) = decide(&buf[..n]) {
             return Ok(v);
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
+/// Peeks until the first bytes can be told apart from a TLS record header (`0x16 0x03 0x0n`
+/// handshake, TLS 1.0-1.3 record versions).
+async fn looks_like_tls(stream: &tokio::net::TcpStream) -> std::io::Result<bool> {
+    peek_until::<3>(stream, |b| {
+        let n = b.len();
+        if b[0] != 0x16 || (n >= 2 && b[1] != 0x03) || (n >= 3 && b[2] > 0x04) {
+            return Some(false);
+        }
+        (n >= 3).then_some(true)
+    })
+    .await
+}
+
+/// Peeks until the first bytes are recognisably (or not) a PostgreSQL startup-phase packet.
+async fn looks_like_pg(stream: &tokio::net::TcpStream) -> std::io::Result<bool> {
+    peek_until::<8>(stream, crate::db::pg::sniff).await
+}
+
 /// Peeks until the first bytes are recognisably (or not) a PROXY protocol header.
 async fn looks_like_proxy_header(stream: &tokio::net::TcpStream) -> std::io::Result<bool> {
-    let mut buf = [0u8; 12];
-    loop {
-        let n = stream.peek(&mut buf).await?;
-        if n == 0 {
-            return Ok(false);
+    peek_until::<12>(stream, |b| {
+        if !crate::proxy_protocol::looks_like_proxy(b) {
+            return Some(false);
         }
-        if !crate::proxy_protocol::looks_like_proxy(&buf[..n]) {
-            return Ok(false);
-        }
-        if n >= 6 && buf[..6] == *b"PROXY " || n >= 12 {
-            return Ok(true);
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+        (b.starts_with(b"PROXY ") || b.len() >= 12).then_some(true)
+    })
+    .await
 }

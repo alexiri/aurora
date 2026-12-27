@@ -199,31 +199,13 @@ impl Proxy {
         };
         let identity = match self.resolver.resolve(&token).await {
             Ok(Some(id)) => Arc::new(id),
-            Ok(None) => {
-                count("bad_credential");
-                fatal(
-                    &mut io,
-                    "28P01",
-                    "password authentication failed: the gateway credential is unknown, revoked or expired",
-                )
-                .await;
-                return;
-            }
-            // (FIX-050, C-630) Present but refused (revoked, expired non-agent kind, its
-            // organization has no active owner): answered exactly like an unknown credential.
-            Err(ResolveError::Refused { .. }) => {
-                count("bad_credential");
-                fatal(
-                    &mut io,
-                    "28P01",
-                    "password authentication failed: the gateway credential is unknown, revoked or expired",
-                )
-                .await;
-                return;
-            }
-            // (RFE-013, C-312) An expired agent token is refused like a revoked one (28P01).
-            Err(ResolveError::Expired) => {
-                metrics::counter!("aurora_gateway_agent_token_expired_total").increment(1);
+            // (FIX-050, C-630) Unknown, or present but refused (revoked, expired non-agent kind,
+            // its organization has no active owner), and (RFE-013, C-312) an expired agent
+            // token: all answered alike.
+            r @ (Ok(None) | Err(ResolveError::Refused { .. } | ResolveError::Expired)) => {
+                if matches!(r, Err(ResolveError::Expired)) {
+                    metrics::counter!("aurora_gateway_agent_token_expired_total").increment(1);
+                }
                 count("bad_credential");
                 fatal(
                     &mut io,

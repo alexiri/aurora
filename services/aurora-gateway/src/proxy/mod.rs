@@ -214,12 +214,7 @@ impl Proxy {
             ),
         }
         let mut res = guidance::response(&err);
-        if http1 {
-            res.headers_mut().insert(
-                http::header::CONNECTION,
-                http::HeaderValue::from_static("close"),
-            );
-        }
+        closing(&mut res, http1);
         res
     }
 
@@ -275,12 +270,7 @@ impl Proxy {
             }
         }
         let mut res = guidance::response(&c.error);
-        if http1 {
-            res.headers_mut().insert(
-                http::header::CONNECTION,
-                http::HeaderValue::from_static("close"),
-            );
-        }
+        closing(&mut res, http1);
         res
     }
 
@@ -610,10 +600,7 @@ impl Proxy {
             Some(Ok(r)) => r,
             Some(Err(e)) => {
                 wire.replaced("upstream_error");
-                if let Some(h) = hook {
-                    h.on_error(&e);
-                }
-                return guidance::response(&e);
+                return refused(hook, e);
             }
         };
         wire.upstream_answered(&resp);
@@ -664,10 +651,7 @@ impl Proxy {
                     }
                     Err(e) => {
                         wire.replaced("upstream_error");
-                        if let Some(h) = hook {
-                            h.on_error(&e);
-                        }
-                        return guidance::response(&e);
+                        return refused(hook, e);
                     }
                 }
             }
@@ -747,11 +731,7 @@ impl Proxy {
         if resp.status() == http::StatusCode::SWITCHING_PROTOCOLS && upgrade_fut.is_none() {
             tracing::warn!("upstream answered 101 to a request that asked for no upgrade");
             wire.replaced("unsolicited_101");
-            let e = guidance::bad_gateway();
-            if let Some(h) = hook {
-                h.on_error(&e);
-            }
-            return guidance::response(&e);
+            return refused(hook, guidance::bad_gateway());
         }
         let needles = hook.as_ref().map(|h| h.echo_needles()).unwrap_or_default();
         // (FIX-104, SEC-01) A credential placed in the URL never comes back to the agent; and
@@ -766,10 +746,7 @@ impl Proxy {
                 Ok(r) => r,
                 Err(e) => {
                     wire.replaced("echo_check");
-                    if let Some(h) = hook {
-                        h.on_error(&e);
-                    }
-                    return guidance::response(&e);
+                    return refused(hook, e);
                 }
             };
         }
@@ -806,10 +783,7 @@ impl Proxy {
                 Ok(r) => r,
                 Err(e) => {
                     wire.replaced("response_projection");
-                    if let Some(h) = hook {
-                        h.on_error(&e);
-                    }
-                    return guidance::response(&e);
+                    return refused(hook, e);
                 }
             };
         }
@@ -1019,9 +993,6 @@ fn set_at(
 /// (FIX-104, SEC-01) 502 `upstream_echoed_credential` when the response headers or the first
 /// 64 KiB of its body carry one of `needles`; otherwise the response with its body intact.
 async fn echo_check(needles: &[Vec<u8>], resp: Response<Body>) -> Result<Response<Body>, ApiError> {
-    if needles.is_empty() {
-        return Ok(resp);
-    }
     let echoed = || {
         ApiError::new(
             http::StatusCode::BAD_GATEWAY,
@@ -1042,6 +1013,24 @@ async fn echo_check(needles: &[Vec<u8>], resp: Response<Body>) -> Result<Respons
         return Err(echoed());
     }
     Ok(Response::from_parts(parts, rest))
+}
+
+/// The refusal that replaces an answer: the request's hook records `e`, the agent gets it.
+fn refused(hook: Option<Box<dyn crate::pipeline::PostHook>>, e: ApiError) -> Response<Body> {
+    if let Some(h) = hook {
+        h.on_error(&e);
+    }
+    guidance::response(&e)
+}
+
+/// Marks an HTTP/1 answer as the connection's last.
+fn closing(res: &mut Response<Body>, http1: bool) {
+    if http1 {
+        res.headers_mut().insert(
+            http::header::CONNECTION,
+            http::HeaderValue::from_static("close"),
+        );
+    }
 }
 
 fn dial_error(e: &DialError) -> ApiError {
