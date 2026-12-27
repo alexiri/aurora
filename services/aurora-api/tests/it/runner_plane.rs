@@ -286,6 +286,35 @@ async fn every_poll_answers_the_stream_flags_registration_would() {
     assert_eq!(r.work(replica, 0).await["streams"], no_term);
 }
 
+/// The runner plane takes the versions it lists and the exact `Bearer ` scheme. The calls carry no
+/// replica, so one that passes both checks ends in 403.
+#[tokio::test]
+async fn runner_calls_check_the_protocol_version_and_the_bearer_scheme() {
+    let r = rig().await;
+    let bearer = format!("Bearer {}", r.tok);
+    let lower = format!("bearer {}", r.tok);
+    for (auth, protocol, expected) in [
+        (&bearer, None, 403),
+        (&bearer, Some("runner/0"), 403),
+        (&bearer, Some("runner/1"), 403),
+        (&bearer, Some("runner/2"), 426),
+        (&bearer, Some("relay/1"), 426),
+        (&lower, None, 401),
+    ] {
+        let mut headers = vec![("authorization", auth.as_str())];
+        headers.extend(protocol.map(|p| ("x-aurora-protocol", p)));
+        let body = json!({"wait_secs": 0, "capacity": {"running": 0, "max": 1}});
+        let (s, _, v) =
+            r.h.send(Method::POST, "/v1/runner/work", &headers, Some(body))
+                .await;
+        assert_eq!(s, expected, "{auth:.7} {protocol:?}: {v}");
+        if expected == 426 {
+            let supported = &v["error"]["details"]["supported"];
+            assert_eq!(*supported, json!(["runner/0", "runner/1"]));
+        }
+    }
+}
+
 #[tokio::test]
 async fn admin_provision_register_and_list() {
     let r = rig().await;
