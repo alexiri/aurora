@@ -250,15 +250,7 @@ impl Walk<'_> {
         let mut cur = start.clone();
         for hop in 0..=HOPS_MAX {
             self.admit(&cur).await?;
-            let target = match &env.override_origin {
-                Some(o) => {
-                    let mut t = o.clone();
-                    t.set_path(cur.path());
-                    t.set_query(cur.query());
-                    t
-                }
-                None => cur.clone(),
-            };
+            let target = env.dial_target(&cur);
             let mut resp = env
                 .http_instance
                 .request(method.clone(), target)

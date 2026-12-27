@@ -147,15 +147,7 @@ pub(super) async fn check(ctx: &Ctx<'_>, g: &mut Gathered) -> Result<(), Connect
     let mut cur = url.clone();
     let mut body: Option<Vec<u8>> = None;
     for hop in 0..=HOPS_MAX {
-        let target = match &env.override_origin {
-            Some(o) => {
-                let mut t = o.clone();
-                t.set_path(cur.path());
-                t.set_query(cur.query());
-                t
-            }
-            None => cur.clone(),
-        };
+        let target = env.dial_target(&cur);
         let mut resp = env
             .http_instance
             .get(target)

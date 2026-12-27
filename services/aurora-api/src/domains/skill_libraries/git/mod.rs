@@ -172,14 +172,10 @@ impl<'a> GitRepo<'a> {
         let bypass = logical
             .host_str()
             .is_some_and(|h| self.env.override_bypass.iter().any(|b| b == h));
-        match &self.env.override_origin {
-            Some(o) if !bypass => {
-                let mut t = o.clone();
-                t.set_path(logical.path());
-                t.set_query(logical.query());
-                t
-            }
-            _ => logical.clone(),
+        if bypass {
+            logical.clone()
+        } else {
+            self.env.dial_target(logical)
         }
     }
 

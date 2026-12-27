@@ -77,10 +77,9 @@ impl Caller {
         matches!(self.principal, Principal::Session { .. })
     }
 
-    /// Resolve access to a workspace: key confinement, then the access law.
-    /// Invisible => 404; workspace key on another workspace => 403 `workspace_mismatch`;
-    /// org key on another org's workspace => 404.
-    pub async fn workspace(&self, state: &AppState, ws: Uuid) -> Result<WorkspaceAuth, ApiError> {
+    /// Key confinement: a workspace key on another workspace => 403 `workspace_mismatch`; an org
+    /// key on another org's workspace => 404.
+    async fn confine_to_workspace(&self, state: &AppState, ws: Uuid) -> Result<(), ApiError> {
         if let Principal::ApiKey {
             org_id,
             workspace_id,
@@ -103,6 +102,14 @@ impl Caller {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Resolve access to a workspace: key confinement, then the access law.
+    /// Invisible => 404; workspace key on another workspace => 403 `workspace_mismatch`;
+    /// org key on another org's workspace => 404.
+    pub async fn workspace(&self, state: &AppState, ws: Uuid) -> Result<WorkspaceAuth, ApiError> {
+        self.confine_to_workspace(state, ws).await?;
         match authz::workspace_access(&state.pool, self.user_id, ws).await? {
             Some(a) => Ok(a),
             // (FIX-234, C-1160) An administrator without own access names the fact instead of
@@ -126,28 +133,7 @@ impl Caller {
     /// FIX-234 refusals (403 `workspace_access_required` for an administrator without own
     /// access, 404 otherwise) are unchanged.
     pub async fn workspace_read(&self, state: &AppState, ws: Uuid) -> Result<ReadAuth, ApiError> {
-        if let Principal::ApiKey {
-            org_id,
-            workspace_id,
-            ..
-        } = &self.principal
-        {
-            match workspace_id {
-                Some(k) if *k != ws => {
-                    return Err(ApiError::new(
-                        StatusCode::FORBIDDEN,
-                        "workspace_mismatch",
-                        "This API key is confined to a different workspace.",
-                    ));
-                }
-                Some(_) => {}
-                None => {
-                    if authz::workspace_org(&state.pool, ws).await? != Some(*org_id) {
-                        return Err(not_found_ws());
-                    }
-                }
-            }
-        }
+        self.confine_to_workspace(state, ws).await?;
         // An emergency grant widens the read even for a caller who also holds own access
         // (D-478(b): every conversation, direct ones included) — but only in a session.
         if self.is_session()
@@ -226,28 +212,7 @@ impl Caller {
     /// gets today's 404. It carries what the administer routes need to answer (the org, the
     /// workspace's personal person, and the caller's own access, if any).
     pub async fn administer(&self, state: &AppState, ws: Uuid) -> Result<AdminAuth, ApiError> {
-        if let Principal::ApiKey {
-            org_id,
-            workspace_id,
-            ..
-        } = &self.principal
-        {
-            match workspace_id {
-                Some(k) if *k != ws => {
-                    return Err(ApiError::new(
-                        StatusCode::FORBIDDEN,
-                        "workspace_mismatch",
-                        "This API key is confined to a different workspace.",
-                    ));
-                }
-                Some(_) => {}
-                None => {
-                    if authz::workspace_org(&state.pool, ws).await? != Some(*org_id) {
-                        return Err(not_found_ws());
-                    }
-                }
-            }
-        }
+        self.confine_to_workspace(state, ws).await?;
         let org_id = authz::workspace_org(&state.pool, ws)
             .await?
             .ok_or_else(not_found_ws)?;

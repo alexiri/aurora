@@ -423,15 +423,26 @@ impl Env {
             .store(ms, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// The address actually dialled: the logical one, or its path and query on the test override
+    /// origin. It checks nothing.
+    pub fn dial_target(&self, logical: &reqwest::Url) -> reqwest::Url {
+        match &self.override_origin {
+            Some(o) => {
+                let mut t = o.clone();
+                t.set_path(logical.path());
+                t.set_query(logical.query());
+                t
+            }
+            None => logical.clone(),
+        }
+    }
+
     /// Validate an outbound URL (https, host not an IP literal in a private range) and apply
     /// the test override.
     pub fn prepare(&self, raw: &str) -> Result<reqwest::Url, Refused> {
         let u = reqwest::Url::parse(raw).map_err(|_| Refused)?;
-        if let Some(o) = &self.override_origin {
-            let mut t = o.clone();
-            t.set_path(u.path());
-            t.set_query(u.query());
-            return Ok(t);
+        if self.override_origin.is_some() {
+            return Ok(self.dial_target(&u));
         }
         if u.scheme() != "https" || !u.username().is_empty() || u.password().is_some() {
             return Err(Refused);

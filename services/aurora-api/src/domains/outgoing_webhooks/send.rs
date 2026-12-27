@@ -108,15 +108,7 @@ pub(crate) async fn post(
     let mut with_body = true;
     let mut answered = false;
     for hop in 0..=REDIRECTS_MAX {
-        let target = match &state.connect.override_origin {
-            Some(o) => {
-                let mut t = o.clone();
-                t.set_path(cur.path());
-                t.set_query(cur.query());
-                t
-            }
-            None => cur.clone(),
-        };
+        let target = state.connect.dial_target(&cur);
         let own = cur.host_str() == first.host_str()
             && cur.port_or_known_default() == first.port_or_known_default();
         let mut rb = state

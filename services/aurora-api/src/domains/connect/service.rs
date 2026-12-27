@@ -416,6 +416,20 @@ enum Kind {
 }
 
 impl Ctx<'_> {
+    /// What a probe's templates can name: the gathered values and where the app lives.
+    fn vars<'v>(&'v self, g: &'v Gathered) -> Vars<'v> {
+        Vars {
+            credentials: &g.credentials,
+            metadata: &g.metadata,
+            tenant_host: g.tenant_host.as_deref(),
+            fields: &g.fields,
+            instance_host: self.instance_host(),
+            instance_base_path: self.instance_base_path(),
+            instance_registered: self.instance.is_some(),
+            app_host: self.app_host(),
+        }
+    }
+
     /// (FIX-136) The declared read scopes whose probe a pasted token passes (write scopes are never
     /// probed; a probe that fails or errors just leaves its scope off).
     async fn probe_declared_scopes(&self, f: &FieldsConnect, g: &Gathered) -> Vec<String> {
@@ -424,23 +438,7 @@ impl Ctx<'_> {
             let Some(p) = f.probe_scopes.get(&s.scope) else {
                 continue;
             };
-            let r = probe::run(
-                &self.state.connect,
-                self.snap,
-                self.app,
-                p,
-                &Vars {
-                    credentials: &g.credentials,
-                    metadata: &g.metadata,
-                    tenant_host: g.tenant_host.as_deref(),
-                    fields: &g.fields,
-                    instance_host: self.instance_host(),
-                    instance_base_path: self.instance_base_path(),
-                    instance_registered: self.instance.is_some(),
-                    app_host: self.app_host(),
-                },
-            )
-            .await;
+            let r = probe::run(&self.state.connect, self.snap, self.app, p, &self.vars(g)).await;
             if r.is_ok() {
                 out.push(s.scope.clone());
             }
@@ -465,17 +463,15 @@ impl Ctx<'_> {
         if matches!(method, Connect::Oauth2(_)) {
             return Ok(());
         }
-        let vars = Vars {
-            credentials: &g.credentials,
-            metadata: &g.metadata,
-            tenant_host: g.tenant_host.as_deref(),
-            fields: &g.fields,
-            instance_host: self.instance_host(),
-            instance_base_path: self.instance_base_path(),
-            instance_registered: self.instance.is_some(),
-            app_host: self.app_host(),
-        };
-        match token_scopes::read(&self.state.connect, self.snap, self.app, rule, &vars).await {
+        match token_scopes::read(
+            &self.state.connect,
+            self.snap,
+            self.app,
+            rule,
+            &self.vars(g),
+        )
+        .await
+        {
             token_scopes::Verdict::Allowed => Ok(()),
             token_scopes::Verdict::Refused => Err(refused()),
             token_scopes::Verdict::Unread(f) => Err(ConnectErr::Probe(f)),
@@ -617,24 +613,9 @@ impl Ctx<'_> {
             Connect::Hook(_) => None,
         };
         if let Some(p) = pr {
-            let out = probe::run(
-                &self.state.connect,
-                self.snap,
-                self.app,
-                p,
-                &Vars {
-                    credentials: &g.credentials,
-                    metadata: &g.metadata,
-                    tenant_host: g.tenant_host.as_deref(),
-                    fields: &g.fields,
-                    instance_host: self.instance_host(),
-                    instance_base_path: self.instance_base_path(),
-                    instance_registered: self.instance.is_some(),
-                    app_host: self.app_host(),
-                },
-            )
-            .await
-            .map_err(ConnectErr::Probe)?;
+            let out = probe::run(&self.state.connect, self.snap, self.app, p, &self.vars(&g))
+                .await
+                .map_err(ConnectErr::Probe)?;
             metadata.extend(out.metadata);
             label = out.label.or(label);
         }
@@ -1545,24 +1526,9 @@ pub async fn prepare_token_connection(
     let mut metadata = g.metadata.clone();
     let mut probe_label = None;
     if let Some(p) = &method.probe {
-        let out = probe::run(
-            &state.connect,
-            &snap,
-            app,
-            p,
-            &Vars {
-                credentials: &g.credentials,
-                metadata: &g.metadata,
-                tenant_host: g.tenant_host.as_deref(),
-                fields: &g.fields,
-                instance_host: ctx.instance_host(),
-                instance_base_path: ctx.instance_base_path(),
-                instance_registered: ctx.instance.is_some(),
-                app_host: ctx.app_host(),
-            },
-        )
-        .await
-        .map_err(|_| rejected())?;
+        let out = probe::run(&state.connect, &snap, app, p, &ctx.vars(&g))
+            .await
+            .map_err(|_| rejected())?;
         metadata.extend(out.metadata);
         probe_label = out.label;
     }
