@@ -3,14 +3,12 @@
 import { useId, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Field, inputClass } from "@/components/ui/field";
 import { ErrorNotice } from "@/components/ui/notice";
-import { SecretInput } from "@/components/ui/secret-input";
 import { usePatchSkillLibrary, type LibraryOwner, type PatchSkillLibraryRequest, type SkillLibrary } from "@/lib/api/skill-libraries";
 import { RepositoryAddressFields } from "@/components/ui/repository-address";
-import { formatDay } from "@/lib/format-date";
+import { RemoveTokenDialog, RepositoryTokenFields, useTokenEdit } from "@/components/ui/repository-token";
 
 import { addressError } from "./words";
 
@@ -30,10 +28,7 @@ function EditFlow({ library: l, orgId, onOpenChange }: { library: SkillLibrary; 
   const [ref, setRef] = useState(l.ref ?? "");
   const [path, setPath] = useState(l.path ?? "");
   const [url, setUrl] = useState("");
-  const [replacing, setReplacing] = useState(false);
-  const [token, setToken] = useState("");
-  const [username, setUsername] = useState("");
-  const [removing, setRemoving] = useState(false);
+  const tokenEdit = useTokenEdit();
   const noAddress = l.url === null;
 
   function save(e: FormEvent) {
@@ -43,10 +38,7 @@ function EditFlow({ library: l, orgId, onOpenChange }: { library: SkillLibrary; 
     if (ref.trim() !== (l.ref ?? "")) body.ref = ref.trim();
     if (path.trim() !== (l.path ?? "")) body.path = path.trim();
     if (noAddress && url.trim()) body.url = url.trim();
-    if (replacing && token.trim()) {
-      body.token = token.trim();
-      if (username.trim()) body.token_username = username.trim();
-    }
+    Object.assign(body, tokenEdit.body());
     if (Object.keys(body).length === 0) return onOpenChange(false);
     patch.mutate({ id: l.id, body }, { onSuccess: () => onOpenChange(false) });
   }
@@ -91,59 +83,15 @@ function EditFlow({ library: l, orgId, onOpenChange }: { library: SkillLibrary; 
               </div>
             )}
             <RepositoryAddressFields idPrefix="edit" branch={ref} onBranch={setRef} path={path} onPath={setPath} pathHint="The folder that holds the skill folders. Default: the repository root" />
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-ink">Access token</p>
-              {l.token_set ? (
-                <p className="text-sm text-ink-2">A token is saved{l.token_updated_at ? ` (since ${formatDay(l.token_updated_at)})` : ""}.</p>
-              ) : (
-                <p className="text-sm text-ink-2">No token.</p>
-              )}
-              {replacing ? (
-                <div className="space-y-3">
-                  <Field id="edit-token" label="New access token" hint="Use a token that can only read this repository. Aurora only reads.">
-                    <SecretInput id="edit-token" value={token} onChange={setToken} aria-label="New access token" />
-                  </Field>
-                  <Field id="edit-user" label="User name" hint="Most hosts accept any name. Bitbucket: x-token-auth">
-                    <input id="edit-user" className={inputClass} value={username} autoComplete="off" spellCheck={false} onChange={(e) => setUsername(e.target.value)} />
-                  </Field>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setReplacing(false);
-                      setToken("");
-                      setUsername("");
-                    }}
-                  >
-                    Keep the current token
-                  </Button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={() => setReplacing(true)}>
-                    {l.token_set ? "Replace" : "Add a token"}
-                  </Button>
-                  {l.token_set ? (
-                    <Button type="button" variant="outline" size="sm" onClick={() => setRemoving(true)}>
-                      Remove
-                    </Button>
-                  ) : null}
-                </div>
-              )}
-            </div>
+            <RepositoryTokenFields idPrefix="edit" set={!!l.token_set} updatedAt={l.token_updated_at} edit={tokenEdit} />
           </form>
         </DialogContent>
       </Dialog>
-      <ConfirmDialog
-        open={removing}
-        onOpenChange={setRemoving}
-        title="Remove the access token?"
+      <RemoveTokenDialog
+        edit={tokenEdit}
         description="Aurora can no longer read this repository if it is private. The library's skills keep their content."
-        confirmLabel="Remove token"
-        danger
         busy={patch.isPending}
-        onConfirm={() => patch.mutate({ id: l.id, body: { token: null } }, { onSuccess: () => setRemoving(false), onError: () => setRemoving(false) })}
+        onConfirm={() => patch.mutate({ id: l.id, body: { token: null } }, { onSettled: () => tokenEdit.setRemoving(false) })}
       />
     </>
   );

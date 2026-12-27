@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { inputClass } from "@/components/ui/field";
 import { ShieldIcon } from "@/components/ui/icons";
 import { type RequestSubject, useAskRequest, useMyRequests, useWithdrawRequest } from "@/lib/api/app-setup-requests";
-import type { WhoCanValue } from "@/lib/who-can";
 
 /**
  * (P5-APIGAP-2, D-399, C-1047, D-407) **Ask an admin** for something only an organization admin can provide: a chat
@@ -22,6 +21,48 @@ export const REASON_MAX = 500;
 export function nameList(names: string[]): string {
   if (names.length <= 1) return names.join("");
   return `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+}
+
+/** The person's open request for this subject: theirs from the server, or what they just asked or withdrew. */
+function useAsked(workspaceId: string | undefined, subject: RequestSubject, connectorType?: string) {
+  const mine = useMyRequests(workspaceId);
+  const ask = useAskRequest(workspaceId ?? "");
+  const withdraw = useWithdrawRequest(workspaceId ?? "");
+  const [local, setLocal] = useState<string | null | undefined>(undefined);
+  const found = mine.data?.find((r) => r.subject === subject && (r.connector_type ?? null) === (connectorType ?? null));
+  const requestId = local === undefined ? found?.id : local;
+  return { ask, withdraw, requestId, setLocal };
+}
+
+/** "Asked · Undo". */
+function AskedRow({
+  text,
+  subject,
+  requestId,
+  withdraw,
+  setLocal,
+}: {
+  text: string;
+  subject: RequestSubject;
+  requestId: string;
+  withdraw: ReturnType<typeof useWithdrawRequest>;
+  setLocal: (id: null) => void;
+}) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2 text-sm text-ink-2" data-testid={`asked-${subject}`}>
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
+      <span>{text}</span>
+      <span aria-hidden="true">·</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={withdraw.isPending}
+        onClick={() => withdraw.mutate(requestId, { onSuccess: () => setLocal(null) })}>
+        Undo
+      </Button>
+    </span>
+  );
 }
 
 /**
@@ -42,31 +83,10 @@ export function AskAdminForm({
   platforms?: string;
   placeholder?: string;
 }) {
-  const mine = useMyRequests(workspaceId);
-  const ask = useAskRequest(workspaceId ?? "");
-  const withdraw = useWithdrawRequest(workspaceId ?? "");
-  const [local, setLocal] = useState<string | null | undefined>(undefined);
+  const { ask, withdraw, requestId, setLocal } = useAsked(workspaceId, subject, connectorType);
   const [reason, setReason] = useState("");
   if (!workspaceId) return null;
-  const found = mine.data?.find((r) => r.subject === subject && (r.connector_type ?? null) === (connectorType ?? null));
-  const requestId = local === undefined ? found?.id : local;
-  if (requestId) {
-    return (
-      <span className="inline-flex flex-wrap items-center gap-2 text-sm text-ink-2" data-testid={`asked-${subject}`}>
-        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
-        <span>Asked an admin</span>
-        <span aria-hidden="true">·</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={withdraw.isPending}
-          onClick={() => withdraw.mutate(requestId, { onSuccess: () => setLocal(null) })}>
-          Undo
-        </Button>
-      </span>
-    );
-  }
+  if (requestId) return <AskedRow text="Asked an admin" subject={subject} requestId={requestId} withdraw={withdraw} setLocal={setLocal} />;
   const what = subject === "ai_key" ? "an AI key" : "a chat platform";
   return (
     <form
@@ -113,32 +133,11 @@ export function AskAdmin({
   workspaceId: string | undefined;
   subject: RequestSubject;
   connectorType?: string;
-  /** Kept for callers; admins are never named (D-407), so it is not read. */
-  who?: WhoCanValue | null;
 }) {
-  const mine = useMyRequests(workspaceId);
-  const ask = useAskRequest(workspaceId ?? "");
-  const withdraw = useWithdrawRequest(workspaceId ?? "");
-  const [local, setLocal] = useState<string | null | undefined>(undefined);
+  const { ask, withdraw, requestId, setLocal } = useAsked(workspaceId, subject, connectorType);
   if (!workspaceId) return null;
-  const found = mine.data?.find((r) => r.subject === subject && (r.connector_type ?? null) === (connectorType ?? null));
-  const requestId = local === undefined ? found?.id : local;
   if (requestId) {
-    return (
-      <span className="inline-flex flex-wrap items-center gap-2 text-sm text-ink-2" data-testid={`asked-${subject}`}>
-        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
-        <span>Asked the admins. You&apos;ll see it here when it&apos;s done.</span>
-        <span aria-hidden="true">·</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={withdraw.isPending}
-          onClick={() => withdraw.mutate(requestId, { onSuccess: () => setLocal(null) })}>
-          Undo
-        </Button>
-      </span>
-    );
+    return <AskedRow text="Asked the admins. You'll see it here when it's done." subject={subject} requestId={requestId} withdraw={withdraw} setLocal={setLocal} />;
   }
   return (
     <span className="inline-flex flex-col items-start gap-1">

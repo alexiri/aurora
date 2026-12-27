@@ -273,7 +273,7 @@ function MemberChatPlatforms({ org }: { org: Org }) {
       <div className="flex flex-wrap items-center gap-3 rounded-control bg-subtle px-3 py-2">
         {/* (D-407, channels-3) The role says who can; the button asks them. Nobody is named. */}
         <p className="text-sm text-ink-2">{onlySentence(who)}</p>
-        <AskAdmin workspaceId={workspaces.data?.items[0]?.id} subject="chat_platform" who={who} />
+        <AskAdmin workspaceId={workspaces.data?.items[0]?.id} subject="chat_platform" />
       </div>
       <MemberChatPlatformRows orgId={org.id} />
     </div>

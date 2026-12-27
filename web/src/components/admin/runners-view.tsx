@@ -14,8 +14,9 @@ import { Field } from "@/components/ui/field";
 import { ErrorNotice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { Select } from "@/components/ui/select";
-import { api, ApiError } from "@/lib/api/client";
+import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
+import { unwrap } from "@/lib/api/unwrap";
 import { label, START_PHASE } from "@/lib/labels";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clockTime } from "@/lib/chat/layout";
@@ -26,34 +27,6 @@ import { TechnicalDetails } from "@/components/ui/technical-details";
 // FIX-029 (C-614/C-615): a failure row names the agent; clicking it opens the **Start
 // diagnostics** drawer with that agent's full failure history (the C-614 route).
 
-/** The generated schema types; imported lazily via `unwrap`-style handling below. */
-type RunnerList = { items: Array<Record<string, unknown>> };
-type StartFailures = {
-  items: {
-    id: string;
-    sandbox_id: string;
-    agent_id: string;
-    /** (C-614) The admin route names the runner; absent for a legacy row whose runner was deleted. */
-    runner_id?: string | null;
-    code: string;
-    message: string;
-    phase: string | null;
-    events: string[];
-    elapsed_secs: number | null;
-    created_at: string;
-  }[];
-};
-
-async function get<T>(path: string): Promise<T> {
-  const { data, error, response } = await api.GET(path as never);
-  if (error !== undefined) throw ApiError.fromBody(error, (response as Response).status);
-  return data as T;
-}
-
-const UNWRAP = (v: unknown) => (typeof v === "string" ? v : "");
-
-type Replica = { version?: string; last_seen_at?: string; live?: boolean };
-
 /** Rotation grace choices (seconds); the server default is 10 minutes (C-695). */
 const GRACES: { secs: number; label: string }[] = [
   { secs: 0, label: "No grace: the old token stops working now" },
@@ -62,39 +35,30 @@ const GRACES: { secs: number; label: string }[] = [
   { secs: 86400, label: "24 hours" },
 ];
 
-async function rotateToken(id: string, graceSecs: number) {
-  const { data, error, response } = await api.POST(
-    `/v1/admin/runners/${id}/token?grace_secs=${graceSecs}` as never,
-    {} as never,
-  );
-  if (error !== undefined) throw ApiError.fromBody(error, (response as Response).status);
-  return data as { token: string; runner: Record<string, unknown> };
-}
-
 /** Newest `last_seen_at` of the runner's replicas, the versions of its live replicas. */
-function replicaFacts(r: Record<string, unknown>) {
-  const reps = (Array.isArray(r.replicas) ? r.replicas : []) as Replica[];
-  const seen = reps.map((p) => p.last_seen_at ?? "").filter(Boolean).sort().at(-1);
-  const versions = [...new Set(reps.filter((p) => p.live).map((p) => p.version ?? "").filter(Boolean))];
+function replicaFacts(r: components["schemas"]["RunnerSummary"]) {
+  const reps = r.replicas ?? [];
+  const seen = reps.map((p) => p.last_seen_at).filter(Boolean).sort().at(-1);
+  const versions = [...new Set(reps.filter((p) => p.live).map((p) => p.version).filter(Boolean))];
   return { seen, versions };
 }
 
 export function AdminRunnersView() {
   const qc = useQueryClient();
-  const runners = useQuery({ queryKey: ["admin", "runners"], queryFn: () => get<RunnerList>("/v1/admin/runners") });
+  const runners = useQuery({ queryKey: ["admin", "runners"], queryFn: () => unwrap(api.GET("/v1/admin/runners")) });
   const [open, setOpen] = useState<string | null>(null);
   const [rotating, setRotating] = useState<{ id: string; name: string } | null>(null);
   const [grace, setGrace] = useState(600);
   const [issued, setIssued] = useState<{ name: string; token: string; until: string | null; grace: number } | null>(null);
   const rotate = useMutation({
     gcTime: 0,
-    mutationFn: (v: { id: string; graceSecs: number }) => rotateToken(v.id, v.graceSecs),
+    mutationFn: (v: { id: string; graceSecs: number }) =>
+      unwrap(api.POST("/v1/admin/runners/{id}/token", { params: { path: { id: v.id }, query: { grace_secs: v.graceSecs } } })),
     onSuccess: (out, v) => {
-      const until = out.runner.previous_token_expires_at;
       setIssued({
         name: rotating?.name ?? "",
         token: out.token,
-        until: typeof until === "string" ? until : null,
+        until: out.runner.previous_token_expires_at ?? null,
         grace: v.graceSecs,
       });
       setRotating(null);
@@ -128,14 +92,14 @@ export function AdminRunnersView() {
             <tbody>
               {items.map((r) => {
                 const f = replicaFacts(r);
-                const max = typeof r.max_sandboxes === "number" ? r.max_sandboxes : null;
-                const running = Number(r.running_sandboxes ?? 0);
+                const max = r.max_sandboxes ?? null;
+                const running = r.running_sandboxes ?? 0;
                 return (
-                  <tr key={UNWRAP(r.id)}>
-                    <Td>{UNWRAP(r.name)}</Td>
-                    <Td>{r.backend ? UNWRAP(r.backend) : "not registered"}</Td>
+                  <tr key={r.id}>
+                    <Td>{r.name}</Td>
+                    <Td>{r.backend || "not registered"}</Td>
                     <Td className="whitespace-nowrap">{max !== null ? `${running} of ${max} running` : `${running} running (no limit declared)`}</Td>
-                    <Td>{Number(r.live_replicas ?? 0)} live</Td>
+                    <Td>{r.live_replicas ?? 0} live</Td>
                     <Td>{f.versions.join(", ")}</Td>
                     <Td className="whitespace-nowrap">{f.seen ? clockTime(f.seen) : "never"}</Td>
                   </tr>
@@ -145,11 +109,8 @@ export function AdminRunnersView() {
           </DataTable>
           <ul className="space-y-3">
             {items.map((r) => {
-              const id = UNWRAP(r.id);
-              const name = UNWRAP(r.name);
-              const live = Number(r.live_replicas ?? 0);
-              const backend = r.backend ? UNWRAP(r.backend) : null;
-              const until = typeof r.previous_token_expires_at === "string" ? r.previous_token_expires_at : null;
+              const { id, name, backend, previous_token_expires_at: until } = r;
+              const live = r.live_replicas ?? 0;
               return (
                 <li key={id}>
                   <Card>
@@ -235,7 +196,7 @@ function startLine(t: RunnerStartTimes): string {
 function StartTimes({ runnerId }: { runnerId: string }) {
   const q = useQuery({
     queryKey: ["admin", "runners", runnerId, "start-times"],
-    queryFn: () => get<RunnerStartTimes>(`/v1/admin/runners/${runnerId}/start-times`),
+    queryFn: () => unwrap(api.GET("/v1/admin/runners/{id}/start-times", { params: { path: { id: runnerId } } })),
     retry: false,
   });
   const [open, setOpen] = useState(false);
@@ -285,7 +246,7 @@ function StartTimes({ runnerId }: { runnerId: string }) {
 function StartDiagnostics({ agentId, open, onOpenChange }: { agentId: string; open: boolean; onOpenChange: (v: boolean) => void }) {
   const q = useQuery({
     queryKey: ["admin", "agents", agentId, "start-failures"],
-    queryFn: () => get<StartFailures>(`/v1/admin/agents/${agentId}/start-failures`),
+    queryFn: () => unwrap(api.GET("/v1/admin/agents/{agent}/start-failures", { params: { path: { agent: agentId } } })),
     // Only for the drawer that is open on a real agent: never `/agents//start-failures`.
     enabled: open && agentId !== "",
     retry: false,
@@ -323,7 +284,7 @@ function StartDiagnostics({ agentId, open, onOpenChange }: { agentId: string; op
                   <Td className="max-w-40 truncate font-mono text-xs">{f.runner_id ?? ""}</Td>
                   <Td className="max-w-sm break-words">{f.message}</Td>
                   <Td>{f.phase ?? ""}</Td>
-                  <Td className="whitespace-nowrap">{f.elapsed_secs !== null ? `${f.elapsed_secs} s` : ""}</Td>
+                  <Td className="whitespace-nowrap">{f.elapsed_secs != null ? `${f.elapsed_secs} s` : ""}</Td>
                 </tr>
               ))}
             </tbody>
@@ -337,7 +298,7 @@ function StartDiagnostics({ agentId, open, onOpenChange }: { agentId: string; op
 function StartFailures({ runnerId }: { runnerId: string }) {
   const q = useQuery({
     queryKey: ["admin", "runners", runnerId, "start-failures"],
-    queryFn: () => get<StartFailures>(`/v1/admin/runners/${runnerId}/start-failures`),
+    queryFn: () => unwrap(api.GET("/v1/admin/runners/{id}/start-failures", { params: { path: { id: runnerId } } })),
     retry: false,
   });
   const [agent, setAgent] = useState<string | null>(null);
@@ -384,7 +345,7 @@ function StartFailures({ runnerId }: { runnerId: string }) {
               </Td>
               <Td className="max-w-md break-words">{f.message}</Td>
               <Td>{f.phase ?? ""}</Td>
-              <Td className="whitespace-nowrap">{f.elapsed_secs !== null ? `${f.elapsed_secs} s` : ""}</Td>
+              <Td className="whitespace-nowrap">{f.elapsed_secs != null ? `${f.elapsed_secs} s` : ""}</Td>
             </tr>
           ))}
         </tbody>

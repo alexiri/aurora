@@ -1,25 +1,13 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-
+import { GrantFormEnd, useGrantDraft } from "@/components/agents/grant-editor";
 import { GrantForm } from "@/components/grants/grant-form";
 import { ErrorState, Loading } from "@/components/states";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
-import { Notice } from "@/components/ui/notice";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { appDisplayName } from "@/lib/api/app-name";
 import { appRestrictions, useApp, type AppSummary } from "@/lib/api/apps";
 import { useGrantApp } from "@/lib/api/credential-grants";
-import {
-  grantValueBody,
-  grantValueProblem,
-  initialDecisions,
-  initialGrantValue,
-  mapGrantError,
-  type GrantErrors,
-  type GrantValue,
-  type Tool,
-} from "@/lib/grant-editor";
+import type { Tool } from "@/lib/grant-editor";
 
 /**
  * (FIX-154, C-897) The grant editor for a credential-free app that has no connection yet: the same `GrantForm`, saved
@@ -78,44 +66,14 @@ function Form({
   onClose: () => void;
 }) {
   const put = useGrantApp(agentId);
-  // `custom_only` from `app_restrictions`, or learned from a 422 `full_grant_forbidden` on save.
-  const [learnedCustomOnly, setLearnedCustomOnly] = useState(false);
-  const customOnly = restrictions.custom_only || learnedCustomOnly;
-  // Full is preselected unless the app is custom-only (`initialGrantValue`).
-  const [value, setValue] = useState<GrantValue>(() => initialGrantValue(tools, null, restrictions.custom_only));
-  const [errors, setErrors] = useState<GrantErrors>({ tools: {} });
-  const problem = grantValueProblem(value, customOnly);
-
-  const change = (next: GrantValue) => {
-    setErrors((e) => {
-      const rows = { ...e.tools };
-      for (const id of Object.keys(next.decisions)) if (next.decisions[id] !== value.decisions[id]) rows[id] = "";
-      return { ...e, tools: rows, timeout: next.timeout !== value.timeout ? undefined : e.timeout };
-    });
-    setValue(next);
-  };
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    setErrors({ tools: {} });
-    put.mutate(
-      { appId: app.app_id, body: grantValueBody(value, customOnly) },
-      {
-        onSuccess: onClose,
-        onError: (err) => {
-          const mapped = mapGrantError(err, tools, value.decisions);
-          if (mapped.customOnly) {
-            setLearnedCustomOnly(true);
-            setValue({ mode: "custom", decisions: initialDecisions(tools, null), timeout: "" });
-          }
-          setErrors(mapped);
-        },
-      },
-    );
-  }
+  const { value, change, errors, customOnly, problem, submit } = useGrantDraft(tools, null, restrictions.custom_only);
 
   return (
-    <form onSubmit={submit} className="space-y-4" aria-label={`Access to ${appName}`}>
+    <form
+      onSubmit={(e) => submit(e, (body, handlers) => put.mutate({ appId: app.app_id, body }, { onSuccess: onClose, ...handlers }))}
+      className="space-y-4"
+      aria-label={`Access to ${appName}`}
+    >
       <GrantForm
         appName={appName}
         tools={tools}
@@ -127,24 +85,7 @@ function Form({
         errors={errors}
         disabled={put.isPending}
       />
-      {errors.general ? (
-        <Notice tone="danger" role="alert">
-          {errors.general}
-        </Notice>
-      ) : null}
-      {put.isError && !errors.general && !errors.timeout && !errors.customOnly && Object.values(errors.tools).every((v) => !v) ? (
-        <ErrorState error={put.error} />
-      ) : null}
-      <div className="flex flex-wrap justify-end gap-2">
-        <DialogClose asChild>
-          <Button type="button" variant="outline">
-            Cancel
-          </Button>
-        </DialogClose>
-        <Button type="submit" disabled={put.isPending || problem !== null}>
-          {put.isPending ? "Saving…" : "Save access"}
-        </Button>
-      </div>
+      <GrantFormEnd errors={errors} error={put.error} isError={put.isError} pending={put.isPending} problem={problem} />
     </form>
   );
 }

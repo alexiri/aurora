@@ -346,7 +346,7 @@ function MemberAiModels({ org }: { org: Org }) {
         org={org}
         ask={
           keys.length === 0 || endpoints.length === 0 ? (
-            <AskAdmin workspaceId={firstWorkspace} subject="ai_key" who={whoCanFromContacts("org_admin", org.contacts, "add_ai_key")} />
+            <AskAdmin workspaceId={firstWorkspace} subject="ai_key" />
           ) : undefined
         }
       />

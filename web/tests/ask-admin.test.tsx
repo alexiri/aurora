@@ -13,10 +13,8 @@ import { AskAdmin, AskAdminForm } from "@/components/ask-admin";
 import { NoChatYet } from "@/components/channels/agent-channels-tab";
 import { OrgChatPlatformsPage } from "@/components/org/org-topics";
 import { SetupRequestItem } from "@/components/overview/setup-request-row";
-import type { WhoCanValue } from "@/lib/who-can";
 
 const ana = { user_id: "u-ana", name: "Ana Admin" };
-const who = { role: "org_admin", action: "connect_chat", people: [ana] } as unknown as WhoCanValue;
 const contacts = { owners: [ana], admins: [ana] };
 const asker = (name: string, id: string) => ({ user_id: id, display_name: name, workspace_id: "ws1", asked_at: "2026-11-19T10:00:00Z" });
 const mineRow = (subject: string, over: Record<string, unknown> = {}) => ({
@@ -76,7 +74,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("Ask <Name> for a chat platform or an AI key (P5-APIGAP-2, C-1047)", () => {
   it("asks with the subject only, then says Asked <Name> and Undo withdraws it", async () => {
     const calls = mockApi();
-    wrap(<AskAdmin workspaceId="ws1" subject="ai_key" who={who} />);
+    wrap(<AskAdmin workspaceId="ws1" subject="ai_key" />);
     fireEvent.click(await screen.findByRole("button", { name: "Ask an admin for an AI key" }));
     expect(await screen.findByText("Asked the admins. You'll see it here when it's done.")).toBeTruthy();
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ subject: "ai_key" });
@@ -87,14 +85,14 @@ describe("Ask <Name> for a chat platform or an AI key (P5-APIGAP-2, C-1047)", ()
 
   it("starts in the asked state when the person has asked already", async () => {
     mockApi({ mine: [mineRow("chat_platform")] });
-    wrap(<AskAdmin workspaceId="ws1" subject="chat_platform" who={who} />);
+    wrap(<AskAdmin workspaceId="ws1" subject="chat_platform" />);
     expect(await screen.findByText("Asked the admins. You'll see it here when it's done.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   });
 
   it("says why when the thing exists already", async () => {
     mockApi({ conflict: true });
-    wrap(<AskAdmin workspaceId="ws1" subject="chat_platform" who={who} />);
+    wrap(<AskAdmin workspaceId="ws1" subject="chat_platform" />);
     fireEvent.click(await screen.findByRole("button", { name: "Ask an admin for a chat platform" }));
     expect(await screen.findByText(/already set up/i)).toBeTruthy();
   });

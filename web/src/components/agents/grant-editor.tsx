@@ -112,46 +112,15 @@ function EditorForm({
   onClose: () => void;
 }) {
   const put = usePutAgentConnectionGrant(agentId);
-  // `custom_only` from `app_restrictions`, or learned from a 422 `full_grant_forbidden` on save.
-  const [learnedCustomOnly, setLearnedCustomOnly] = useState(false);
-  const customOnly = restrictions.custom_only || learnedCustomOnly;
-  const [value, setValue] = useState<GrantValue>(() => initialGrantValue(tools, grant, restrictions.custom_only));
-  const [errors, setErrors] = useState<GrantErrors>({ tools: {} });
-
+  const { value, change, errors, customOnly, problem, submit } = useGrantDraft(tools, grant, restrictions.custom_only);
   const inert = inertToolIds(tools, grant);
-  const problem = grantValueProblem(value, customOnly);
-
-  // An edit clears the error of what it touched (a row, the timeout field).
-  const change = (next: GrantValue) => {
-    setErrors((e) => {
-      const rows = { ...e.tools };
-      for (const id of Object.keys(next.decisions)) if (next.decisions[id] !== value.decisions[id]) rows[id] = "";
-      return { ...e, tools: rows, timeout: next.timeout !== value.timeout ? undefined : e.timeout };
-    });
-    setValue(next);
-  };
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    setErrors({ tools: {} });
-    put.mutate(
-      { connectionId: connection.id, body: grantValueBody(value, customOnly) },
-      {
-        onSuccess: onClose,
-        onError: (err) => {
-          const mapped = mapGrantError(err, tools, value.decisions);
-          if (mapped.customOnly) {
-            setLearnedCustomOnly(true);
-            setValue({ mode: "custom", decisions: initialDecisions(tools, null), timeout: "" });
-          }
-          setErrors(mapped);
-        },
-      },
-    );
-  }
 
   return (
-    <form onSubmit={submit} className="space-y-4" aria-label={`Access to ${connection.label}`}>
+    <form
+      onSubmit={(e) => submit(e, (body, handlers) => put.mutate({ connectionId: connection.id, body }, { onSuccess: onClose, ...handlers }))}
+      className="space-y-4"
+      aria-label={`Access to ${connection.label}`}
+    >
       {connection.access === "read" ? (
         <Notice tone="pending" role="status">
           Read-only connection: Aurora blocks every write tool through it, whatever you choose below. Change it on the
@@ -171,25 +140,85 @@ function EditorForm({
         errors={errors}
         disabled={put.isPending}
       />
+      <GrantFormEnd errors={errors} error={put.error} isError={put.isError} pending={put.isPending} problem={problem} />
+    </form>
+  );
+}
+
+type SaveHandlers = { onError: (err: unknown) => void };
+
+/** What a grant form edits before it is saved: the value, the errors of the last save and whether only Custom is open. */
+export function useGrantDraft(tools: Tool[], grant: ConnectionGrant | null, appCustomOnly: boolean) {
+  // `custom_only` from `app_restrictions`, or learned from a 422 `full_grant_forbidden` on save.
+  const [learnedCustomOnly, setLearnedCustomOnly] = useState(false);
+  const customOnly = appCustomOnly || learnedCustomOnly;
+  // Full is preselected unless the app is custom-only (`initialGrantValue`).
+  const [value, setValue] = useState<GrantValue>(() => initialGrantValue(tools, grant, appCustomOnly));
+  const [errors, setErrors] = useState<GrantErrors>({ tools: {} });
+  const problem = grantValueProblem(value, customOnly);
+
+  // An edit clears the error of what it touched (a row, the timeout field).
+  const change = (next: GrantValue) => {
+    setErrors((e) => {
+      const rows = { ...e.tools };
+      for (const id of Object.keys(next.decisions)) if (next.decisions[id] !== value.decisions[id]) rows[id] = "";
+      return { ...e, tools: rows, timeout: next.timeout !== value.timeout ? undefined : e.timeout };
+    });
+    setValue(next);
+  };
+
+  function submit(e: FormEvent, save: (body: ReturnType<typeof grantValueBody>, handlers: SaveHandlers) => void) {
+    e.preventDefault();
+    setErrors({ tools: {} });
+    save(grantValueBody(value, customOnly), {
+      onError: (err) => {
+        const mapped = mapGrantError(err, tools, value.decisions);
+        if (mapped.customOnly) {
+          setLearnedCustomOnly(true);
+          setValue({ mode: "custom", decisions: initialDecisions(tools, null), timeout: "" });
+        }
+        setErrors(mapped);
+      },
+    });
+  }
+
+  return { value, change, errors, customOnly, problem, submit };
+}
+
+/** The end of a grant form: what the save said, then Cancel and Save access. */
+export function GrantFormEnd({
+  errors,
+  error,
+  isError,
+  pending,
+  problem,
+}: {
+  errors: GrantErrors;
+  error: unknown;
+  isError: boolean;
+  pending: boolean;
+  problem: ReturnType<typeof grantValueProblem>;
+}) {
+  return (
+    <>
       {errors.general ? (
         <Notice tone="danger" role="alert">
           {errors.general}
         </Notice>
       ) : null}
-      {put.isError && !errors.general && !errors.timeout && !errors.customOnly && Object.values(errors.tools).every((v) => !v) ? (
-        <ErrorState error={put.error} />
+      {isError && !errors.general && !errors.timeout && !errors.customOnly && Object.values(errors.tools).every((v) => !v) ? (
+        <ErrorState error={error} />
       ) : null}
-
       <div className="flex flex-wrap justify-end gap-2">
         <DialogClose asChild>
           <Button type="button" variant="outline">
             Cancel
           </Button>
         </DialogClose>
-        <Button type="submit" disabled={put.isPending || problem !== null}>
-          {put.isPending ? "Saving…" : "Save access"}
+        <Button type="submit" disabled={pending || problem !== null}>
+          {pending ? "Saving…" : "Save access"}
         </Button>
       </div>
-    </form>
+    </>
   );
 }

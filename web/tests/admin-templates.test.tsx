@@ -196,6 +196,23 @@ describe("Agent templates: sources", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit Acme templates" })).toBeNull());
   });
 
+  it("Keep the current token drops what was typed: nothing is sent", async () => {
+    const calls = stubFetch({ sources: [source({ token_set: true, token_updated_at: T })] });
+    wrap(<AdminTemplates />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Acme templates" }));
+    const dlg = await screen.findByRole("dialog", { name: "Edit Acme templates" });
+    fireEvent.click(within(dlg).getByRole("button", { name: "Replace" }));
+    fireEvent.change(within(dlg).getByLabelText("New access token"), { target: { value: "tok" } });
+    fireEvent.change(within(dlg).getByLabelText("User name"), { target: { value: "git" } });
+    fireEvent.click(within(dlg).getByRole("button", { name: "Keep the current token" }));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Replace" }));
+    expect((within(dlg).getByLabelText("New access token") as HTMLInputElement).value).toBe("");
+    expect((within(dlg).getByLabelText("User name") as HTMLInputElement).value).toBe("");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit Acme templates" })).toBeNull());
+    expect(calls).not.toContain("PATCH /v1/admin/agent-template-sources/s1");
+  });
+
   it("removes the token after a confirm, which sends `token: null`", async () => {
     const bodies: unknown[] = [];
     stubFetch({ sources: [source({ token_set: true, token_updated_at: T })] }, {
