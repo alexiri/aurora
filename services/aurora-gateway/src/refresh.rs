@@ -71,7 +71,6 @@ pub struct TokenManager {
     minter: Option<Arc<dyn Minter>>,
     /// The connection credential lock, shared with the API's connector write-back.
     locks: aurora_db::locks::RefreshLocks,
-    lock_wait: Duration,
     margin: Duration,
     /// (RFE-014) A refresh needs Postgres: it is refused at once while that is unreachable.
     health: Option<Arc<crate::health::Health>>,
@@ -96,7 +95,6 @@ impl TokenManager {
             refused_log: LogThrottle::default(),
             minter,
             locks: aurora_db::locks::RefreshLocks::new(),
-            lock_wait: REFRESH_LOCK_WAIT,
             margin: REFRESH_MARGIN,
             health: None,
         }
@@ -111,11 +109,6 @@ impl TokenManager {
 
     pub fn pool(&self) -> &PgPool {
         &self.pool
-    }
-
-    pub fn with_lock_wait(mut self, d: Duration) -> Self {
-        self.lock_wait = d;
-        self
     }
 
     /// Does a connection of this app made with `connect_method` refresh tokens at all? The
@@ -185,7 +178,7 @@ impl TokenManager {
     async fn run(&self, job: Job) -> Result<ConnCand, RefreshError> {
         let lock = self
             .locks
-            .acquire(&self.pool, job.conn.id, self.lock_wait)
+            .acquire(&self.pool, job.conn.id, REFRESH_LOCK_WAIT)
             .await
             .ok()
             .flatten()

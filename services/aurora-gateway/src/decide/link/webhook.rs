@@ -268,21 +268,9 @@ impl PolicyHandler {
             host_apps: Vec::new(),
         };
         let counted = released.is_none() && !dry;
-        let pk = if counted {
-            self.rate.peek(rv, identity.agent_id).await
-        } else {
-            Peeked::Local { fallback: false }
-        };
-        let d = evaluate(
-            &rv.org_policy,
-            &rv.ws_policy,
-            &facts,
-            if counted {
-                pk.counter(&self.counters)
-            } else {
-                &NoCount
-            },
-        );
+        let (pk, d) = self
+            .peek_evaluate(rv, identity.agent_id, &facts, counted)
+            .await;
         ctx.rule = d.deciding_rule().map(|r| (r.logical_id, r.name.clone()));
         let real_host = dbc
             .conn

@@ -160,6 +160,36 @@ struct Ctx {
 }
 
 impl Ctx {
+    /// A request starting now, allowed, with nothing yet known about it.
+    fn new(
+        identity: Arc<Ident>,
+        lane: &'static str,
+        method: String,
+        host: String,
+        path: String,
+    ) -> Ctx {
+        Ctx {
+            identity,
+            lane,
+            method,
+            host,
+            path,
+            started: Instant::now(),
+            secret_id: None,
+            decision: RequestDecision::Allow,
+            rule: None,
+            injected: 0,
+            app_id: None,
+            tool_id: None,
+            route_id: None,
+            llm_model: None,
+            connection_id: None,
+            counter_fallback: false,
+            approval_id: None,
+            resumed: false,
+        }
+    }
+
     fn row(&self, status: u16, upstream: Option<u16>, error_code: Option<&str>) -> Row {
         let i = &self.identity;
         Row {
@@ -639,13 +669,6 @@ impl PolicyHandler {
     #[must_use]
     pub fn link_cache(&self) -> Arc<crate::seclink::LinkCache> {
         self.link_cache.clone()
-    }
-
-    /// (P5-ICS) Replace the secret-link cache (tests use a short TTL / small bound).
-    #[must_use]
-    pub fn with_link_cache(mut self, c: Arc<crate::seclink::LinkCache>) -> Self {
-        self.link_cache = c;
-        self
     }
 
     /// (P4-LLM-2) The LLM credential mint service.
@@ -1241,6 +1264,35 @@ pub(crate) async fn expired_sentence(
     }
 }
 
+impl PolicyHandler {
+    /// The rules' verdict. A counted request reads the rate counts first (the evaluator stays
+    /// pure); what it read is settled afterwards. An uncounted one reads none.
+    async fn peek_evaluate(
+        &self,
+        rv: &ResolvedHost,
+        agent: Uuid,
+        facts: &RequestFacts,
+        counted: bool,
+    ) -> (Peeked, Decision) {
+        let pk = if counted {
+            self.rate.peek(rv, agent).await
+        } else {
+            Peeked::Local { fallback: false }
+        };
+        let d = evaluate(
+            &rv.org_policy,
+            &rv.ws_policy,
+            facts,
+            if counted {
+                pk.counter(&self.counters)
+            } else {
+                &NoCount
+            },
+        );
+        (pk, d)
+    }
+}
+
 /// The counter of a released request: its rule quotas were consumed once when the hold was
 /// created, so the second evaluation must neither be refused by that very count nor charge again.
 struct NoCount;
@@ -1282,24 +1334,14 @@ impl PolicyHandler {
         let bodyless =
             released.map_or_else(|| hyper::body::Body::is_end_stream(&body), |r| r.bodyless);
         let mut ctx = Ctx {
-            identity: identity.clone(),
-            lane: "mitm",
-            method: method.to_string(),
-            host: host.clone(),
-            path: path.clone(),
             started: released.map_or_else(Instant::now, |r| r.started),
-            secret_id: None,
-            decision: RequestDecision::Allow,
-            rule: None,
-            injected: 0,
-            app_id: None,
-            tool_id: None,
-            route_id: None,
-            llm_model: None,
-            connection_id: None,
-            counter_fallback: false,
-            approval_id: None,
-            resumed: false,
+            ..Ctx::new(
+                identity.clone(),
+                "mitm",
+                method.to_string(),
+                host.clone(),
+                path.clone(),
+            )
         };
         // (P4-011B, C-827) The second pass of a released hold logs under the hold's approval.
         ctx.approval_id = released.and_then(|r| r.approval_id);
@@ -1839,21 +1881,9 @@ impl PolicyHandler {
         };
         // (P4-CNT) With a shared backend the counts are read first (peek) and passed in; the
         // evaluator stays pure.
-        let pk = if released.is_some() {
-            Peeked::Local { fallback: false }
-        } else {
-            self.rate.peek(&rv, identity.agent_id).await
-        };
-        let d = evaluate(
-            &rv.org_policy,
-            &rv.ws_policy,
-            &facts,
-            if released.is_some() {
-                &NoCount
-            } else {
-                pk.counter(&self.counters)
-            },
-        );
+        let (pk, d) = self
+            .peek_evaluate(&rv, identity.agent_id, &facts, released.is_none())
+            .await;
         ctx.secret_id = wsec.map(|c| c.id);
         ctx.rule = d.deciding_rule().map(|r| (r.logical_id, r.name.clone()));
         // (FIX-380, C-1281) A tool's condition: reads the gateway makes with the connection the
@@ -3090,24 +3120,14 @@ impl PolicyHandler {
         decision: RequestDecision,
     ) {
         let ctx = Ctx {
-            identity: identity.clone(),
-            lane,
-            method: method.to_owned(),
-            host: host.to_owned(),
-            path: "/".into(),
-            started: Instant::now(),
-            secret_id: None,
             decision,
-            rule: None,
-            injected: 0,
-            app_id: None,
-            tool_id: None,
-            route_id: None,
-            llm_model: None,
-            connection_id: None,
-            counter_fallback: false,
-            approval_id: None,
-            resumed: false,
+            ..Ctx::new(
+                identity.clone(),
+                lane,
+                method.to_owned(),
+                host.to_owned(),
+                "/".into(),
+            )
         };
         self.log
             .record(ctx.row(err.status().as_u16(), None, Some(err.code())));
@@ -3301,24 +3321,14 @@ impl RequestHandler for PolicyHandler {
         err: &ApiError,
     ) {
         let ctx = Ctx {
-            identity: identity.clone(),
-            lane: "mitm",
-            method: method.to_owned(),
-            host: host.to_owned(),
-            path: "/".into(),
-            started: Instant::now(),
-            secret_id: None,
             decision: RequestDecision::Blocked,
-            rule: None,
-            injected: 0,
-            app_id: None,
-            tool_id: None,
-            route_id: None,
-            llm_model: None,
-            connection_id: None,
-            counter_fallback: false,
-            approval_id: None,
-            resumed: false,
+            ..Ctx::new(
+                identity.clone(),
+                "mitm",
+                method.to_owned(),
+                host.to_owned(),
+                "/".into(),
+            )
         };
         let _ = reason;
         self.log
@@ -3349,26 +3359,13 @@ impl RequestHandler for PolicyHandler {
     }
 
     async fn open_lane_check(&self, identity: &Ident, host: &str, port: u16) -> OpenLaneDecision {
-        let ctx = Ctx {
-            identity: Arc::new(identity.clone()),
-            lane: "open",
-            method: "CONNECT".into(),
-            host: host.to_owned(),
-            path: "/".into(),
-            started: Instant::now(),
-            secret_id: None,
-            decision: RequestDecision::Allow,
-            rule: None,
-            injected: 0,
-            app_id: None,
-            tool_id: None,
-            route_id: None,
-            llm_model: None,
-            connection_id: None,
-            counter_fallback: false,
-            approval_id: None,
-            resumed: false,
-        };
+        let ctx = Ctx::new(
+            Arc::new(identity.clone()),
+            "open",
+            "CONNECT".into(),
+            host.to_owned(),
+            "/".into(),
+        );
         let rv = match self.resolver.resolve(identity, host, port).await {
             Ok(r) => r,
             Err(e) => {
@@ -3520,24 +3517,8 @@ impl RequestHandler for PolicyHandler {
 
     fn tunnel_closed(&self, r: TunnelReport) {
         let ctx = Ctx {
-            identity: r.identity,
-            lane: "open",
-            method: "CONNECT".into(),
-            host: r.host,
-            path: "/".into(),
             started: Instant::now() - r.duration,
-            secret_id: None,
-            decision: RequestDecision::Allow,
-            rule: None,
-            injected: 0,
-            app_id: None,
-            tool_id: None,
-            route_id: None,
-            llm_model: None,
-            connection_id: None,
-            counter_fallback: false,
-            approval_id: None,
-            resumed: false,
+            ..Ctx::new(r.identity, "open", "CONNECT".into(), r.host, "/".into())
         };
         let mut row = ctx.row(200, None, None);
         row.bytes_up = i64::try_from(r.bytes_up).unwrap_or(i64::MAX);
@@ -3727,24 +3708,16 @@ impl DbSession {
         let h = &self.handler;
         let path = format!("/{}", class.as_str());
         let mut ctx = Ctx {
-            identity: self.identity.clone(),
-            lane: "db",
-            method: "POST".to_owned(),
-            host: self.host.clone(),
-            path: path.clone(),
             started: released.unwrap_or_else(Instant::now),
-            secret_id: None,
-            decision: RequestDecision::Allow,
-            rule: None,
-            injected: 0,
             app_id: Some(self.conn.app_id.clone()),
-            tool_id: None,
-            route_id: None,
-            llm_model: None,
             connection_id: Some(self.conn.id),
-            counter_fallback: false,
-            approval_id: None,
-            resumed: false,
+            ..Ctx::new(
+                self.identity.clone(),
+                "db",
+                "POST".to_owned(),
+                self.host.clone(),
+                path.clone(),
+            )
         };
         let rv = match h.resolver.resolve(&self.identity, &self.host, 443).await {
             Ok(r) => r,
@@ -3826,21 +3799,9 @@ impl DbSession {
             connect_time: false,
             host_apps: Vec::new(),
         };
-        let pk = if released.is_some() {
-            Peeked::Local { fallback: false }
-        } else {
-            h.rate.peek(&rv, self.identity.agent_id).await
-        };
-        let d = evaluate(
-            &rv.org_policy,
-            &rv.ws_policy,
-            &facts,
-            if released.is_some() {
-                &NoCount
-            } else {
-                pk.counter(&h.counters)
-            },
-        );
+        let (pk, d) = h
+            .peek_evaluate(&rv, self.identity.agent_id, &facts, released.is_none())
+            .await;
         ctx.rule = d.deciding_rule().map(|r| (r.logical_id, r.name.clone()));
         if released.is_none() {
             match h.rate.settle(&pk, &d, &h.counters).await {

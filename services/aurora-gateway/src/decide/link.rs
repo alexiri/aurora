@@ -259,21 +259,9 @@ impl PolicyHandler {
             connect_time: false,
             host_apps: Vec::new(),
         };
-        let pk = if released.is_some() {
-            Peeked::Local { fallback: false }
-        } else {
-            self.rate.peek(&rv, identity.agent_id).await
-        };
-        let d = evaluate(
-            &rv.org_policy,
-            &rv.ws_policy,
-            &facts,
-            if released.is_some() {
-                &NoCount
-            } else {
-                pk.counter(&self.counters)
-            },
-        );
+        let (pk, d) = self
+            .peek_evaluate(&rv, identity.agent_id, &facts, released.is_none())
+            .await;
         ctx.rule = d.deciding_rule().map(|r| (r.logical_id, r.name.clone()));
         if released.is_none() {
             match self.rate.settle(&pk, &d, &self.counters).await {

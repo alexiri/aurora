@@ -83,34 +83,7 @@ pub fn plan_entry_lookups(
     if a.lookups.is_empty() {
         return Vec::new();
     }
-    let declared: Vec<&str> = l
-        .snapshot
-        .hosts
-        .iter()
-        .filter(|h| h.app_id == m.app.app_id)
-        .map(|h| h.host.as_str())
-        .collect();
-    let injected = template::injected_header_names(&m.entry.inject);
-    template::plan_lookups(
-        a,
-        &template::Input {
-            method: r.method,
-            host: r.host,
-            base_path: r.base_path,
-            path: r.path,
-            query: r.query,
-            header: r.header,
-            body_prefix: r.body_prefix,
-            truncated: r.truncated,
-            declared_hosts: &declared,
-            web_hosts: &m.app.about.web_hosts,
-            injected_headers: &injected,
-            raw_path: r.raw_path,
-            lookups: r.lookups,
-            hints: r.hints,
-            push: r.push,
-        },
-    )
+    with_input(l, m, r, |input| template::plan_lookups(a, input))
 }
 
 /// Hook-first variant of [`build_summary`] (live holds): when the tool's approval says
@@ -500,7 +473,6 @@ pub struct Holds {
     pub(crate) min_timeout: Duration,
     /// Milliseconds; replaced live with `timeout` (SET-5).
     max_timeout: AtomicU64,
-    poll: Duration,
     shutdown: Option<tokio::sync::watch::Receiver<bool>>,
     /// (RFE-014) Outage state: no hold is recorded while the database is unreachable.
     health: Option<Arc<Health>>,
@@ -573,7 +545,6 @@ impl Holds {
             timeout: AtomicU64::new(millis(timeout)),
             min_timeout: aurora_core::limits::APPROVAL_TIMEOUT_MIN,
             max_timeout: AtomicU64::new(millis(aurora_core::limits::APPROVAL_TIMEOUT_MAX)),
-            poll: POLL_INTERVAL,
             shutdown,
             health: None,
             unexpired: Mutex::new(Vec::new()),
@@ -702,13 +673,6 @@ impl Holds {
                 max.as_secs(),
             )),
         }
-    }
-
-    /// Overrides the poll interval (tests).
-    #[must_use]
-    pub fn with_poll(mut self, poll: Duration) -> Self {
-        self.poll = poll;
-        self
     }
 
     pub fn instance_id(&self) -> Uuid {
@@ -871,7 +835,7 @@ impl Holds {
                     }
                 }
                 () = waiter.wait() => {}
-                () = tokio::time::sleep(self.poll) => {}
+                () = tokio::time::sleep(POLL_INTERVAL) => {}
             }
             // While the database is down the poll is not attempted (it cannot answer); the
             // hold keeps waiting until its deadline.

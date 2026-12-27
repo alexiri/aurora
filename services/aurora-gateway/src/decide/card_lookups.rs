@@ -557,32 +557,29 @@ impl PolicyHandler {
             Ok(()) => (RequestDecision::Allow, 200, None, true),
             Err((why, sent)) => (RequestDecision::Error, 502, Some(slug(why)), sent),
         };
+        let path = format!(
+            "{}{}",
+            c.base_path(),
+            target.split('?').next().unwrap_or_default()
+        );
         let ctx = Ctx {
-            identity: c.identity.clone(),
-            lane: "mitm",
-            method: "GET".to_owned(),
-            host: c.host.to_owned(),
-            path: format!(
-                "{}{}",
-                c.base_path(),
-                target.split('?').next().unwrap_or_default()
-            ),
             started,
-            secret_id: None,
             decision,
-            rule: None,
             injected: i16::from(sent),
             app_id: Some(c.app.entry.app_id.clone()),
             tool_id: Some(format!(
                 "{}:{name}",
                 if c.condition { "condition" } else { "lookup" }
             )),
-            route_id: None,
-            llm_model: None,
             connection_id: Some(c.conn.id),
-            counter_fallback: false,
             approval_id: c.approval_id,
-            resumed: false,
+            ..Ctx::new(
+                c.identity.clone(),
+                "mitm",
+                "GET".to_owned(),
+                c.host.to_owned(),
+                path,
+            )
         };
         self.log
             .record(ctx.row(status, (status == 200).then_some(200), code));

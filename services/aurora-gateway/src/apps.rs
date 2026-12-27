@@ -70,13 +70,6 @@ impl ConnCand {
         })
     }
 
-    /// (FIX-136, D-241) The tool needs scopes (any of) and the connection's known scopes hold
-    /// none of them. Unknown scopes (empty) never refuse: they are trusted only to refuse, never to
-    /// widen, and an undeclared token may well have them.
-    pub fn lacks_scopes_for(&self, t: &ToolItem) -> bool {
-        aurora_registry::identify::scope_missing(&t.scopes, &self.scopes)
-    }
-
     pub fn from_row(r: AppConnectionRow, org_id: Uuid) -> Result<Self, String> {
         Ok(Self {
             id: r.id,

@@ -152,13 +152,6 @@ pub fn auth_request(code: u32, extra: &[u8]) -> Vec<u8> {
     encode(b'R', &b)
 }
 
-pub fn parameter_status(name: &str, value: &str) -> Vec<u8> {
-    let mut b = Vec::new();
-    cstr(&mut b, name);
-    cstr(&mut b, value);
-    encode(b'S', &b)
-}
-
 pub fn backend_key_data(pid: u32, key: u32) -> Vec<u8> {
     let mut b = pid.to_be_bytes().to_vec();
     b.extend_from_slice(&key.to_be_bytes());
