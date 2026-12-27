@@ -1212,6 +1212,25 @@ async fn http_close(tcp: &mut TcpStream, code: u16) {
         .await;
 }
 
+/// Waits for the supervisor's `opened` on a new leg: `Ok(false)` when the listener closed the
+/// route first (refused), `Err` when nothing came within `wait`.
+async fn wait_opened(
+    rx: &mut mpsc::Receiver<LegIn>,
+    wait: Duration,
+) -> Result<bool, tokio::time::error::Elapsed> {
+    tokio::time::timeout(wait, async {
+        loop {
+            match rx.recv().await {
+                Some(LegIn::Opened { .. }) => return true,
+                None => return false,
+                // Data/credit before `opened` is out of order; drop it.
+                Some(_) => continue,
+            }
+        }
+    })
+    .await
+}
+
 /// Allocates the stream id, registers the route and sends `stream.open` unsequenced on the W6
 /// channel, then waits for `stream.opened` / `stream.refused` (5 s; an older supervisor answers
 /// nothing → timeout, which maps to `4502`).
@@ -1258,18 +1277,7 @@ async fn open_supervisor_stream(
     // (`stream.refused`) never reach the queue — the listener closes the route directly, which
     // drops this receiver's sender and ends the wait with `None`.
     let mut wait_rx = leg_rx;
-    let opened = tokio::time::timeout(PREVIEW_SUPERVISOR_WAIT, async {
-        loop {
-            match wait_rx.recv().await {
-                Some(LegIn::Opened { .. }) => return true,
-                None => return false,
-                // Data/credit before `opened` is out of order; drop it.
-                Some(_) => continue,
-            }
-        }
-    })
-    .await;
-    match opened {
+    match wait_opened(&mut wait_rx, PREVIEW_SUPERVISOR_WAIT).await {
         Ok(true) => Ok((id, wait_rx, close_rx, from_sandbox)),
         _ => {
             state
@@ -1336,18 +1344,7 @@ async fn open_supervisor_pty(
     // the queue — the listener closes the route directly, which drops this receiver's sender
     // and ends the wait with `None`.
     let mut wait_rx = leg_rx;
-    let opened = tokio::time::timeout(PTY_OPEN_WAIT, async {
-        loop {
-            match wait_rx.recv().await {
-                Some(LegIn::Opened { .. }) => return true,
-                None => return false,
-                // Data/credit before `opened` is out of order; drop it.
-                Some(_) => continue,
-            }
-        }
-    })
-    .await;
-    match opened {
+    match wait_opened(&mut wait_rx, PTY_OPEN_WAIT).await {
         Ok(true) => Ok((id, wait_rx, close_rx, from_sandbox)),
         _ => {
             state
@@ -1551,26 +1548,7 @@ async fn serve_terminal_leg(
     };
     // Every leg exit sends the WS close frame before the socket is dropped (the same closing
     // handshake as the port-stream leg).
-    if ws_send(
-        &mut ws_sink,
-        Message::Close(Some(CloseFrame {
-            code: CloseCode::from(reason),
-            reason: "".into(),
-        })),
-    )
-    .await
-    .is_ok()
-    {
-        let _ = ws_sink.flush().await;
-        let _ = tokio::time::timeout(Duration::from_secs(2), async {
-            while let Some(Ok(m)) = ws_stream.next().await {
-                if matches!(m, Message::Close(_)) {
-                    break;
-                }
-            }
-        })
-        .await;
-    }
+    close_ws(&mut ws_sink, &mut ws_stream, reason).await;
     // Tell the supervisor the PTY ended (or release the route if it ended it first). Byte
     // totals are informational (metrics only) and never logged (SEC-87).
     let close_reason = match reason {
@@ -1795,17 +1773,7 @@ async fn serve_exec_leg(
     }
     // `exec.refused` never reaches the queue: the listener removes the route and answers
     // `close_rx` (4502 / 4409), which ends this wait with `None`.
-    let opened = tokio::time::timeout(PTY_OPEN_WAIT, async {
-        loop {
-            match leg_rx.recv().await {
-                Some(LegIn::Opened { .. }) => return true,
-                None => return false,
-                Some(_) => continue,
-            }
-        }
-    })
-    .await;
-    match opened {
+    match wait_opened(&mut leg_rx, PTY_OPEN_WAIT).await {
         Ok(true) => {}
         Ok(false) => {
             let code = close_rx.try_recv().unwrap_or(CLOSE_REFUSED);
@@ -2212,26 +2180,7 @@ async fn serve_leg(
     // peer (`ResetWithoutClosingHandshake`), not a close it can interpret. The closing
     // handshake then completes by reading until the peer's close arrives (bounded): a
     // socket dropped with the reply unread resets the connection mid-handshake.
-    if ws_send(
-        &mut ws_sink,
-        Message::Close(Some(CloseFrame {
-            code: CloseCode::from(reason),
-            reason: "".into(),
-        })),
-    )
-    .await
-    .is_ok()
-    {
-        let _ = ws_sink.flush().await;
-        let _ = tokio::time::timeout(Duration::from_secs(2), async {
-            while let Some(Ok(m)) = ws_stream.next().await {
-                if matches!(m, Message::Close(_)) {
-                    break;
-                }
-            }
-        })
-        .await;
-    }
+    close_ws(&mut ws_sink, &mut ws_stream, reason).await;
     // Tell the supervisor the leg ended (or release the route if it ended it first).
     let close_reason = match reason {
         CLOSE_NORMAL => StreamCloseReason::Eof,
