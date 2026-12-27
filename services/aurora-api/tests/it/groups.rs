@@ -1105,10 +1105,7 @@ async fn every_group_route_writes_its_critical_row_and_fails_closed() {
     }
     // forced audit failure: 503 audit_unavailable and nothing changed
     let g2 = f.create("c", json!({})).await;
-    sqlx::query("CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql")
-        .execute(f.h.pool()).await.unwrap();
-    sqlx::query("CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()")
-        .execute(f.h.pool()).await.unwrap();
+    f.h.fail_critical_audits().await;
     let (s, v) = f.add(g2, f.plain.id).await;
     assert_eq!((s, code(&v)), (503, "audit_unavailable"));
     assert_eq!(f.n("SELECT count(*) FROM group_members").await, 0);

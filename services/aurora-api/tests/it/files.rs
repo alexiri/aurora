@@ -1594,10 +1594,7 @@ async fn redemption_follows_the_live_terminal_setting_not_the_boot_config() {
         .fetch_one(r.h.pool())
         .await
         .unwrap();
-    let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let user: Uuid = r.h.user_id("m@x.io").await;
     let redeem = || async {
         let g = token::generate(token::TokenPrefix::FilesStream);
         let hash = hex::encode(token::hash(g.expose()));
@@ -1665,10 +1662,7 @@ async fn redemption_of_a_frozen_agent_is_423() {
         .fetch_one(r.h.pool())
         .await
         .unwrap();
-    let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let user: Uuid = r.h.user_id("m@x.io").await;
     let g = token::generate(token::TokenPrefix::FilesStream);
     let hash = hex::encode(token::hash(g.expose()));
     sqlx::query(

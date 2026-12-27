@@ -58,10 +58,7 @@ async fn with_detail(w: &W, agent: Uuid) -> Uuid {
 
 /// The organization admin without own access (`W::admin`) becomes one of the workspace's people.
 async fn make_admin_a_member(w: &W) {
-    let admin_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'adm@x.io'")
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let admin_id: Uuid = w.h.user_id("adm@x.io").await;
     w.h.bind_ws(w.ws, admin_id, "member").await;
 }
 

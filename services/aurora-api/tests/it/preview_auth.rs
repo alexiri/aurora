@@ -686,10 +686,7 @@ async fn sign_out_and_revoke_others_end_preview_access() {
     );
 
     // Revoke-others: a second dashboard session of the same member holds the preview session.
-    let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let user: Uuid = r.h.user_id("m@x.io").await;
     let (_, keep) = r.h.good_session(user).await;
     let (_, other) = r.h.good_session(user).await;
     let other = cookie(&other);

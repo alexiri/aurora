@@ -755,13 +755,7 @@ async fn a_webhook_is_an_agent_operation_that_follows_its_edits() {
             .await
             .unwrap()
     };
-    let generation = || async {
-        sqlx::query_scalar::<_, i64>("SELECT home_sync_generation FROM agents WHERE id = $1")
-            .bind(agent)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    };
+    let generation = || l.w.h.home_generation(agent);
     let files = |parts: &[aurora_protocol::runner::HomeSync]| -> std::collections::BTreeMap<String, String> {
         parts
             .iter()

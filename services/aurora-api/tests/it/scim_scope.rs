@@ -156,13 +156,7 @@ async fn manual_groups_invisible_no_roles_no_owner_mutations() {
         .await;
     assert_eq!(s, 403, "{v}");
     // The membership is untouched.
-    let st: String =
-        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
-            .bind(fx.org)
-            .bind(owner_user)
-            .fetch_one(fx.h.pool())
-            .await
-            .unwrap();
+    let st: String = fx.member_status(owner_user).await;
     assert_eq!(st, "active");
 }
 

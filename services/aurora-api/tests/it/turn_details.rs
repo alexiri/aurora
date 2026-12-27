@@ -287,10 +287,7 @@ async fn the_readers_are_those_of_the_transcript_without_the_emergency_reader() 
     let (_, owner, owner_key) = person("wsowner@x.io", "member", Some("owner")).await;
     let (_, admin, admin_key) = person("orgadmin@x.io", "admin", None).await;
     let (_, org_owner, org_owner_key) = person("orgowner@x.io", "owner", None).await;
-    let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let me: Uuid = r.h.user_id("m@x.io").await;
     let (_, my_key) = r.h.api_key(me, r.org, Some(r.ws), false).await;
 
     let paths = [
@@ -561,10 +558,7 @@ async fn a_turn_that_reads_a_private_chat_elsewhere_stores_no_more_details() {
     for (label, read) in [("search", true), ("read", false)] {
         // Another conversation of the same person with the agent, not their direct chat.
         let (_, key) = {
-            let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-                .fetch_one(r.h.pool())
-                .await
-                .unwrap();
+            let me: Uuid = r.h.user_id("m@x.io").await;
             r.h.api_key(me, r.org, Some(r.ws), false).await
         };
         let auth = bearer(&key);
@@ -674,10 +668,7 @@ async fn the_turns_after_a_private_read_store_no_details_either() {
     .await;
     done(&r, &lv, &first).await;
 
-    let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let me: Uuid = r.h.user_id("m@x.io").await;
     let (_, key) = r.h.api_key(me, r.org, Some(r.ws), false).await;
     let auth = bearer(&key);
     let (s, _, c) =
@@ -976,10 +967,7 @@ async fn the_marks_are_found_by_an_index() {
 
 /// The next turn of the person's direct chat, running.
 async fn next_turn(r: &Rig, lv: &Live, text: &str) -> String {
-    let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let me: Uuid = r.h.user_id("m@x.io").await;
     let (_, key) = r.h.api_key(me, r.org, Some(r.ws), false).await;
     let auth = bearer(&key);
     let (s, _, m) =
@@ -1128,10 +1116,7 @@ async fn person(r: &Rig, email: &str, ws_role: &str) -> Person {
 
 /// A conversation of the agent that every member of the workspace reads.
 async fn shared_conversation(r: &Rig, lv: &Live, name: &str) -> Uuid {
-    let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let me: Uuid = r.h.user_id("m@x.io").await;
     let (_, key) = r.h.api_key(me, r.org, Some(r.ws), false).await;
     let (s, _, c) =
         r.h.send(

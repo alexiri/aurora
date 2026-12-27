@@ -29,11 +29,7 @@ async fn gw(h: &Harness, seen_off: i64) -> Uuid {
 }
 
 async fn status(h: &Harness, id: Uuid) -> String {
-    sqlx::query_scalar("SELECT status FROM approvals WHERE id=$1")
-        .bind(id)
-        .fetch_one(h.pool())
-        .await
-        .unwrap()
+    h.approval_status(id).await
 }
 
 #[tokio::test]

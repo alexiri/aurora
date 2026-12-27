@@ -85,11 +85,7 @@ impl Env {
     }
 
     async fn user(&self, email: &str) -> Uuid {
-        sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
-            .bind(email)
-            .fetch_one(self.h.pool())
-            .await
-            .unwrap()
+        self.h.user_id(email).await
     }
 
     /// `(slug, name, role)` of the user's personal workspace.

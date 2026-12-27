@@ -401,11 +401,7 @@ async fn only_owners_of_that_workspace_manage_its_pending_rows() {
     let (bob, ws) = e.bob().await;
     e.who("sub-carol", "carol@example.com", true);
     let carol = e.sign_in().await.unwrap();
-    let carol_id: Uuid =
-        sqlx::query_scalar("SELECT id FROM users WHERE email = 'carol@example.com'")
-            .fetch_one(e.h.pool())
-            .await
-            .unwrap();
+    let carol_id: Uuid = e.h.user_id("carol@example.com").await;
     sqlx::query(
         "INSERT INTO workspace_access (workspace_id, user_id, role) VALUES ($1, $2, 'member')",
     )

@@ -50,11 +50,7 @@ impl Rig {
     }
 
     async fn gen_of(&self, agent: Uuid) -> i64 {
-        sqlx::query_scalar("SELECT home_sync_generation FROM agents WHERE id = $1")
-            .bind(agent)
-            .fetch_one(self.h.pool())
-            .await
-            .unwrap()
+        self.h.home_generation(agent).await
     }
 }
 

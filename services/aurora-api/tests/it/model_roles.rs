@@ -363,13 +363,7 @@ async fn a_role_change_bumps_the_home_sync_generation() {
     let r = rig().await;
     let ck = owner(&r).await;
     let a = agent_on(&r, "bump", "listed").await;
-    let gen_of = || async {
-        sqlx::query_scalar::<_, i64>("SELECT home_sync_generation FROM agents WHERE id = $1")
-            .bind(a)
-            .fetch_one(r.h.pool())
-            .await
-            .unwrap()
-    };
+    let gen_of = || r.h.home_generation(a);
     let k = key_of(&r, a).await;
     let before = gen_of().await;
     let (s, v) = patch(

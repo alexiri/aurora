@@ -56,11 +56,7 @@ async fn org_id(h: &Harness) -> Uuid {
 }
 
 async fn user_id(h: &Harness) -> Uuid {
-    sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
-        .bind(E)
-        .fetch_one(h.pool())
-        .await
-        .unwrap()
+    h.user_id(E).await
 }
 
 async fn idp_group(h: &Harness, org: Uuid, name: &str, provider: &str, value: &str) -> Uuid {
@@ -659,10 +655,7 @@ async fn fix263_the_sync_adds_only_the_person_to_a_group_bound_to_their_personal
     as_person("bob", "bob@example.com", json!([]));
     sign_in(&h).await;
     let org = org_id(&h).await;
-    let bob: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'bob@example.com'")
-        .fetch_one(h.pool())
-        .await
-        .unwrap();
+    let bob: Uuid = h.user_id("bob@example.com").await;
     let ws = h.workspace_owned_by(org, bob).await;
     sqlx::query("UPDATE workspaces SET personal_owner_user_id = $2, personal = true WHERE id = $1")
         .bind(ws)

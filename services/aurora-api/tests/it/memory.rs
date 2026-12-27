@@ -503,17 +503,8 @@ async fn locked_memory_routes_and_the_agent_refusal() {
     let r = rig().await;
     let a = r.agent("a1").await;
     let base = format!("/v1/agents/{a}/memories");
-    let uid: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'o@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
-    let gen_of = || async {
-        sqlx::query_scalar::<_, i64>("SELECT home_sync_generation FROM agents WHERE id = $1")
-            .bind(a)
-            .fetch_one(r.h.pool())
-            .await
-            .unwrap()
-    };
+    let uid: Uuid = r.h.user_id("o@x.io").await;
+    let gen_of = || r.h.home_generation(a);
     let revs_of = |key: String| async {
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM memory_revisions mr JOIN memories m ON m.id = mr.memory_id
@@ -843,10 +834,7 @@ async fn a_lock_committing_first_wins_over_a_waiting_agent_write() {
     let r = rig().await;
     let a = r.agent("a1").await;
     assert_eq!(r.put(a, "note", "hello").await.0, 200);
-    let uid: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'o@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let uid: Uuid = r.h.user_id("o@x.io").await;
     let note_id: Uuid = sqlx::query_scalar("SELECT id FROM memories WHERE agent_id = $1")
         .bind(a)
         .fetch_one(r.h.pool())

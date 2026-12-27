@@ -492,8 +492,7 @@ async fn writes_need_an_instance_admin_session_and_no_reauthentication() {
 async fn a_failing_audit_insert_fails_the_write_and_changes_nothing() {
     let h = Harness::new().await;
     let a = admin(&h, "root@x.io").await;
-    sqlx::query("CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql").execute(h.pool()).await.unwrap();
-    sqlx::query("CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()").execute(h.pool()).await.unwrap();
+    h.fail_critical_audits().await;
     let (s, e) = put(
         &h,
         &a,

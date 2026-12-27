@@ -129,16 +129,7 @@ async fn a_decision_after_the_deadline_is_refused_and_expires_the_approval() {
             .unwrap();
         }
     };
-    let status = |id: Uuid| {
-        let pool = h.pool().clone();
-        async move {
-            sqlx::query_scalar::<_, String>("SELECT status FROM approvals WHERE id = $1")
-                .bind(id)
-                .fetch_one(&pool)
-                .await
-                .unwrap()
-        }
-    };
+    let status = |id: Uuid| h.approval_status(id);
     for decision in ["approve", "deny"] {
         let id = approval(&h, &f, f.ws, f.agent, None).await;
         overdue(id).await;
@@ -348,16 +339,7 @@ async fn batch_decides_only_agents_rows_caller_may_decide() {
     .await;
     assert_eq!((s, v["decided"].as_u64()), (200, Some(2)), "{v}");
     assert_eq!(v["not_decided"], json!([not_mine, other, unknown]), "{v}");
-    let status = |id: Uuid| {
-        let p = h.pool().clone();
-        async move {
-            sqlx::query_scalar::<_, String>("SELECT status FROM approvals WHERE id=$1")
-                .bind(id)
-                .fetch_one(&p)
-                .await
-                .unwrap()
-        }
-    };
+    let status = |id: Uuid| h.approval_status(id);
     assert_eq!(status(mine1).await, "approved");
     assert_eq!(status(mine2).await, "approved");
     assert_eq!(status(not_mine).await, "pending");
@@ -839,16 +821,7 @@ async fn member_cannot_decide_or_see_approvals_approver_can() {
         (s.as_u16(), v["items"].as_array().map(Vec::len)),
         (200, Some(0))
     );
-    let st = |id: Uuid| {
-        let p = h.pool().clone();
-        async move {
-            sqlx::query_scalar::<_, String>("SELECT status FROM approvals WHERE id=$1")
-                .bind(id)
-                .fetch_one(&p)
-                .await
-                .unwrap()
-        }
-    };
+    let st = |id: Uuid| h.approval_status(id);
     assert_eq!(st(single).await, "pending");
     assert_eq!(st(batch1).await, "pending");
 

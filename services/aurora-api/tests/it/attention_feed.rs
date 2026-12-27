@@ -861,10 +861,7 @@ async fn a_library_update_is_not_shown_to_who_cannot_decide_at_all() {
     let lib = library(&w, Some(w.org), "Anthropic skills", "active").await;
     library_update(&w, w.org, None, lib, "pdf", "pending").await;
     token_secret(&w, w.org, None, "Weather token", true).await;
-    let adam: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'adam@x.io'")
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let adam: Uuid = w.h.user_id("adam@x.io").await;
     let (_, key) = w.h.api_key(adam, w.org, None, false).await;
     let auth = bearer(&key);
     for uri in [w.org_feed("open"), w.counts_uri()] {

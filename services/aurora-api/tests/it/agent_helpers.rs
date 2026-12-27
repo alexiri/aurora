@@ -61,11 +61,7 @@ impl W {
     }
 
     async fn generation(&self, agent: Uuid) -> i64 {
-        sqlx::query_scalar("SELECT home_sync_generation FROM agents WHERE id = $1")
-            .bind(agent)
-            .fetch_one(self.h.pool())
-            .await
-            .unwrap()
+        self.h.home_generation(agent).await
     }
 
     /// A committed `replace_all` through the writer's own transaction type.

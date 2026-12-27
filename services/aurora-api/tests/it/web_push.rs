@@ -557,11 +557,7 @@ async fn the_payload_is_encrypted_fixed_and_free_of_approval_text() {
         .unwrap();
         assert!(ok);
     }
-    let status: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
-        .bind(id)
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let status: String = w.h.approval_status(id).await;
     assert_eq!(status, "pending");
     assert_eq!(sweep(&w).await, 0, "idempotent");
     // Secret scan: nothing of the endpoint or the keys reached the audit log.

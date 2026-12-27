@@ -600,6 +600,60 @@ impl Harness {
         .unwrap()
     }
 
+    /// Every audit insert of a security-critical row now fails (the database is "down" for them).
+    pub async fn fail_critical_audits(&self) {
+        sqlx::query(
+            "CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN \
+             RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql",
+        )
+        .execute(self.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW \
+             WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()",
+        )
+        .execute(self.pool())
+        .await
+        .unwrap();
+    }
+
+    /// Removes what [`Harness::fail_critical_audits`] installed.
+    pub async fn restore_audit(&self) {
+        sqlx::query("DROP TRIGGER audit_critical_fail ON audit_log")
+            .execute(self.pool())
+            .await
+            .unwrap();
+        sqlx::query("DROP FUNCTION audit_critical_fail")
+            .execute(self.pool())
+            .await
+            .unwrap();
+    }
+
+    pub async fn user_id(&self, email: &str) -> Uuid {
+        sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+            .bind(email)
+            .fetch_one(self.pool())
+            .await
+            .unwrap()
+    }
+
+    pub async fn approval_status(&self, id: Uuid) -> String {
+        sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
+            .bind(id)
+            .fetch_one(self.pool())
+            .await
+            .unwrap()
+    }
+
+    pub async fn home_generation(&self, agent: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT home_sync_generation FROM agents WHERE id = $1")
+            .bind(agent)
+            .fetch_one(self.pool())
+            .await
+            .unwrap()
+    }
+
     /// A best-effort audit row (`audit::record`) is written by a spawned task, so it can land
     /// after the answer: wait, bounded, until `n` rows exist. A security-critical row commits
     /// with its change and needs no wait.

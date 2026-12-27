@@ -581,11 +581,7 @@ async fn approval_batch_decision_skips_invisible_direct_approvals() {
         )
         .await;
     assert_eq!(s, 404);
-    let status: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
-        .bind(dm)
-        .fetch_one(f.h.pool())
-        .await
-        .unwrap();
+    let status: String = f.h.approval_status(dm).await;
     assert_eq!(status, "pending");
     let (s, v) = f
         .req(Method::POST, uri, ("cookie", &f.u.cookie), Some(body))

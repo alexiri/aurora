@@ -912,20 +912,7 @@ async fn every_content_read_is_recorded_before_the_body() {
 
     // The recording is not best-effort: a failed audit write refuses the read with 503 and
     // returns no content.
-    sqlx::query(
-        "CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN \
-         RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql",
-    )
-    .execute(w.h.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW \
-         WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()",
-    )
-    .execute(w.h.pool())
-    .await
-    .unwrap();
+    w.h.fail_critical_audits().await;
     // Move the hour window so the next read needs a fresh row (the dedupe would otherwise skip
     // the insert), then read: refused, no content.
     sqlx::query(
@@ -967,14 +954,7 @@ async fn every_content_read_is_recorded_before_the_body() {
     );
 
     // With the fault gone the same read succeeds and records.
-    sqlx::query("DROP TRIGGER audit_critical_fail ON audit_log")
-        .execute(w.h.pool())
-        .await
-        .unwrap();
-    sqlx::query("DROP FUNCTION audit_critical_fail")
-        .execute(w.h.pool())
-        .await
-        .unwrap();
+    w.h.restore_audit().await;
     let (s, v) = w.events(&w.opener_tok).await;
     assert_eq!(s, 200, "{v}");
     let n: i64 = sqlx::query_scalar(
@@ -1085,20 +1065,7 @@ async fn the_conversation_list_records_the_emergency_views_it_carries() {
         .execute(w.h.pool())
         .await
         .unwrap();
-    sqlx::query(
-        "CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN \
-         RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql",
-    )
-    .execute(w.h.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW \
-         WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()",
-    )
-    .execute(w.h.pool())
-    .await
-    .unwrap();
+    w.h.fail_critical_audits().await;
     let (s, v) =
         w.h.call_tok(
             &w.opener_tok,
@@ -1109,14 +1076,7 @@ async fn the_conversation_list_records_the_emergency_views_it_carries() {
         .await;
     assert_eq!(s, 503, "{v}");
     assert!(!v.to_string().contains(MARKER), "no content: {v}");
-    sqlx::query("DROP TRIGGER audit_critical_fail ON audit_log")
-        .execute(w.h.pool())
-        .await
-        .unwrap();
-    sqlx::query("DROP FUNCTION audit_critical_fail")
-        .execute(w.h.pool())
-        .await
-        .unwrap();
+    w.h.restore_audit().await;
 }
 
 /// (Review MEDIUM-4) The dedup is per grant: after end-and-reopen within the hour, reads under
@@ -2215,23 +2175,6 @@ async fn emergency_reads(h: &Harness) -> Vec<(String, Option<String>)> {
     .unwrap()
 }
 
-async fn fail_critical_audit(h: &Harness) {
-    sqlx::query(
-        "CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN \
-         RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql",
-    )
-    .execute(h.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW \
-         WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()",
-    )
-    .execute(h.pool())
-    .await
-    .unwrap();
-}
-
 const CONTENT: &str = "WORKSPACE-content-262";
 
 /// One content read: its URI, the row's kind, its target (`None` for a list), and whether the
@@ -2509,7 +2452,7 @@ async fn a_workspace_read_that_cannot_be_recorded_is_refused() {
     let reads = content_reads(&w).await;
     let more = more_reads(&w, &reads).await;
     w.opened("the audit is down").await;
-    fail_critical_audit(&w.h).await;
+    w.h.fail_critical_audits().await;
     for r in reads.iter().chain(&more) {
         let (s, v) = w.call(&w.opener_tok, Method::GET, &r.uri, None).await;
         assert_eq!(s, 503, "{}: {v}", r.uri);

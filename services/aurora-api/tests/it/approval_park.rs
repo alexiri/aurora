@@ -397,11 +397,7 @@ async fn dependency_events_abandon_pending_parked_rows_and_revoke_ready_grants()
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(grant(&w, ready).await.0.as_deref(), Some("revoked"));
-    let s: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
-        .bind(pending)
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let s: String = w.h.approval_status(pending).await;
     assert_eq!(s, "abandoned");
 }
 

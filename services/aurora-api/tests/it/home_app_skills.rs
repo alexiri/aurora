@@ -86,11 +86,7 @@ async fn world(h: &Harness, a: &Admin<'_>, grant: &str) -> Agent {
 }
 
 async fn generation(h: &Harness, agent: Uuid) -> i64 {
-    sqlx::query_scalar("SELECT home_sync_generation FROM agents WHERE id = $1")
-        .bind(agent)
-        .fetch_one(h.pool())
-        .await
-        .unwrap()
+    h.home_generation(agent).await
 }
 
 async fn parts(h: &Harness, agent: Uuid) -> Vec<HomeSync> {

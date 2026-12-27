@@ -114,13 +114,6 @@ async fn mint(r: &Rig, agent: Uuid, line: &str) -> String {
     v["certificate"].as_str().unwrap().to_owned()
 }
 
-async fn member_id(r: &Rig) -> Uuid {
-    sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap()
-}
-
 /// A hosted agent with a sandbox row on the rig's runner (`state`, a current boot).
 async fn sandbox_for(r: &Rig, agent: Uuid, state: &str) -> (Uuid, Uuid) {
     let sb = Uuid::now_v7();
@@ -416,7 +409,7 @@ async fn ssh_sessions_open_refusals() {
     );
 
     // A foreign CA: same fields, signed by another key.
-    let user = member_id(&s.r).await;
+    let user = s.r.h.user_id("m@x.io").await;
     let key_id = format!("aurora:u={user}:k={}:a={}:w={}", s.key, s.agent, s.r.ws);
     let build_with = |ca: u8, key_id: &str, principals: &[&str]| -> String {
         let subject = Certificate::from_openssh(&s.cert)
@@ -553,7 +546,7 @@ async fn ssh_sessions_open_refuses_lost_access_frozen_and_byo() {
         .execute(s.r.h.pool())
         .await
         .unwrap();
-    let user = member_id(&s.r).await;
+    let user = s.r.h.user_id("m@x.io").await;
     sqlx::query("DELETE FROM workspace_access WHERE workspace_id = $1 AND user_id = $2")
         .bind(s.r.ws)
         .bind(user)
@@ -861,7 +854,7 @@ async fn ssh_sessions_heartbeat_revokes_frozen_and_lost_access() {
         .await
         .unwrap();
     let b = open_ok(&s).await;
-    let user = member_id(&s.r).await;
+    let user = s.r.h.user_id("m@x.io").await;
     sqlx::query("DELETE FROM workspace_access WHERE workspace_id = $1 AND user_id = $2")
         .bind(s.r.ws)
         .bind(user)
@@ -1009,7 +1002,7 @@ async fn ssh_sessions_lists_and_disconnect_authority() {
     assert_eq!(st.as_u16(), 200, "{v}");
     assert_eq!(
         v["sessions"][0]["user"]["id"],
-        member_id(&s.r).await.to_string()
+        s.r.h.user_id("m@x.io").await.to_string()
     );
     // A stranger (not in the workspace) gets 404 on the list and the disconnect.
     let stranger = s.r.h.user("x@x.io", false).await;

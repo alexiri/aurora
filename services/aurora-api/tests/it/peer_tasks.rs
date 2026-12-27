@@ -1230,14 +1230,7 @@ async fn a_pending_approval_keeps_the_task_open_when_the_receiving_turn_ends() {
     // The requester cancels: the task closes, the approval is abandoned, no decided notice.
     peers::cancel(&mut conn, d.a, task).await.unwrap().unwrap();
     assert_eq!(d.rig.task_status(task).await, "cancelled");
-    assert_eq!(
-        sqlx::query_scalar::<_, String>("SELECT status FROM approvals WHERE id = $1")
-            .bind(id)
-            .fetch_one(d.rig.h.pool())
-            .await
-            .unwrap(),
-        "abandoned"
-    );
+    assert_eq!(d.rig.h.approval_status(id).await, "abandoned");
     assert_eq!(d.rig.notices(d.conv, "peer_task_closed").await.len(), 1);
     assert_eq!(
         d.rig.notices(d.conv, "peer_approval_decided").await.len(),
@@ -2806,11 +2799,7 @@ async fn a_failing_origin_notice_does_not_fail_the_decision() {
         )
         .await;
     assert_eq!(s, 200, "{v}");
-    let (status,): (String,) = sqlx::query_as("SELECT status FROM approvals WHERE id = $1")
-        .bind(id)
-        .fetch_one(d.rig.h.pool())
-        .await
-        .unwrap();
+    let status = d.rig.h.approval_status(id).await;
     assert_eq!(status, "approved");
     let (n,): (i64,) =
         sqlx::query_as("SELECT count(*) FROM audit_log WHERE action = 'approval.decide'")
@@ -2937,13 +2926,7 @@ async fn the_cancel_route_is_all_or_nothing() {
     ] {
         sqlx::query(sql).execute(pool).await.unwrap();
     }
-    let approval_status = || async {
-        sqlx::query_scalar::<_, String>("SELECT status FROM approvals WHERE id = $1")
-            .bind(approval)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    };
+    let approval_status = || d.rig.h.approval_status(approval);
     let uri = format!("/v1/peer-tasks/{first}/cancel");
     let (s, v) = d.rig.post(&d.rig.p, &uri, None).await;
     assert_eq!(s, 500, "{v}");

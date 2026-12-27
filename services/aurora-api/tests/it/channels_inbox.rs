@@ -3300,11 +3300,7 @@ async fn approve_by_code_refuses_what_chat_cannot_show_whole() {
         .await;
         w.run().await;
         assert_eq!(w.outcome(event).await["result"], want, "case {n}");
-        let st: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id=$1")
-            .bind(id)
-            .fetch_one(w.h.pool())
-            .await
-            .unwrap();
+        let st: String = w.h.approval_status(id).await;
         let left = if want == "approved" {
             "approved"
         } else {
@@ -3347,11 +3343,7 @@ async fn approve_by_code_finds_the_newest_of_many_pending_approvals() {
     .await;
     w.run().await;
     assert_eq!(w.outcome("ap").await["result"], "approved");
-    let st: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id=$1")
-        .bind(newest)
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let st: String = w.h.approval_status(newest).await;
     assert_eq!(st, "approved");
     // Garbage that is not a code matches nothing (and costs no scan).
     w.send(

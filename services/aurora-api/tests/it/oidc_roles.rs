@@ -89,14 +89,6 @@ async fn sign_in(h: &Harness) -> Result<String, String> {
     }
 }
 
-async fn user_id(h: &Harness, email: &str) -> Uuid {
-    sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
-        .bind(email)
-        .fetch_one(h.pool())
-        .await
-        .unwrap()
-}
-
 async fn is_admin(h: &Harness, email: &str) -> bool {
     sqlx::query_scalar("SELECT is_instance_admin FROM users WHERE email = $1")
         .bind(email)
@@ -356,7 +348,7 @@ async fn sec78_removal_drops_only_claim_sourced_rows_and_manual_roles_stay() {
     );
     let h = h(&idp, SignupMode::InviteOnly, false).await;
     sign_in(&h).await.unwrap();
-    let uid = user_id(&h, E).await;
+    let uid = h.user_id(E).await;
     // A second owner keeps `it` ownable when the claim goes away.
     let it: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = 'it'")
         .fetch_one(h.pool())
@@ -455,7 +447,7 @@ async fn fix140_a_claim_created_membership_clears_the_removal_marker() {
     set_roles(&idp, E, "s1", json!(["aurora-users", "it-ai-team"]));
     let h = h(&idp, SignupMode::InviteOnly, false).await;
     sign_in(&h).await.unwrap();
-    let uid = user_id(&h, E).await;
+    let uid = h.user_id(E).await;
     let it: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = 'it'")
         .fetch_one(h.pool())
         .await
@@ -503,7 +495,7 @@ async fn sec78_a_claim_raises_a_manual_role_and_losing_it_restores_the_manual_on
     h.member(users, keeper, "owner", "active").await;
     // Give the person a manual `member` role (as an invitation would have created it): the
     // floor's owner role is reset to the claim's role and the claim marking is detached.
-    let uid = user_id(&h, E).await;
+    let uid = h.user_id(E).await;
     sqlx::query(
         "UPDATE org_members SET role = 'member', idp_role = NULL, idp_source = NULL, \
          base_role = NULL WHERE user_id = $1",
@@ -615,7 +607,7 @@ async fn sec78_dashboard_cannot_edit_claim_roles_and_no_route_writes_mappings() 
     set_roles(&idp, E, "s1", json!(["aurora-admins", "aurora-staff"]));
     let h = h(&idp, SignupMode::InviteOnly, false).await;
     let boss = sign_in(&h).await.unwrap();
-    let boss_id = user_id(&h, E).await;
+    let boss_id = h.user_id(E).await;
     // A second instance admin (manual) and org owner of `users`.
     let owner = h.user("own@example.com", true).await;
     let users_org: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = 'users'")
@@ -999,7 +991,7 @@ async fn fix050_a_suspended_membership_is_not_promoted() {
     sign_in(&h).await.unwrap();
     // Suspend the (floor-promoted) sole owner and give the org another active owner, so the
     // suspended person's next sign-in has an ownerless org to be skipped in.
-    let uid = user_id(&h, E).await;
+    let uid = h.user_id(E).await;
     let users: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = 'users'")
         .fetch_one(h.pool())
         .await
@@ -1050,27 +1042,11 @@ async fn fix050_floor_promotion_and_audit_are_atomic() {
     let idp = MockIdp::start().await;
     set_roles(&idp, E, "s1", json!(["aurora-users"]));
     let h = h(&idp, SignupMode::InviteOnly, false).await;
-    sqlx::query(
-        "CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN \
-         RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql",
-    )
-    .execute(h.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW \
-         WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()",
-    )
-    .execute(h.pool())
-    .await
-    .unwrap();
+    h.fail_critical_audits().await;
     // The sign-in fails: the critical audit insert of the floor promotion is refused and the
     // whole transaction (user, org, membership, audit) rolls back.
     assert!(sign_in(&h).await.is_err());
-    sqlx::query("DROP TRIGGER audit_critical_fail ON audit_log")
-        .execute(h.pool())
-        .await
-        .unwrap();
+    h.restore_audit().await;
     assert_eq!(
         count(&h, "SELECT count(*) FROM users").await,
         0,
@@ -1108,7 +1084,7 @@ async fn fix050_admin_overview_lists_ownerless_orgs() {
     );
     // Suspend the sole owner and add a suspended active member: the org becomes ownerless
     // with one (non-owner) member on record.
-    let uid = user_id(&h, E).await;
+    let uid = h.user_id(E).await;
     let users: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = 'users'")
         .fetch_one(h.pool())
         .await
@@ -1331,7 +1307,7 @@ impl Claimed {
         let h = harness(&idp, SignupMode::InviteOnly, suspension_provider, &[]).await;
         set_roles(&idp, E, "s1", json!(["it-ai-team"]));
         sign_in(&h).await.unwrap();
-        let uid = user_id(&h, E).await;
+        let uid = h.user_id(E).await;
         let org: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = 'it'")
             .fetch_one(h.pool())
             .await

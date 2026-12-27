@@ -7291,15 +7291,6 @@ async fn a_failed_commit_cleans_up_the_avatar_blob_and_the_sealed_secret() {
 
 // ---- the creation (C-1111, C-1119's create list) ------------------------------------------------
 
-/// The user id of a test user (by email).
-async fn user_id(w: &W, email: &str) -> Uuid {
-    sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
-        .bind(email)
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap()
-}
-
 impl W {
     /// The create call without status assertions (the refusals read the error).
     async fn create_body(&self, ws: Uuid, who: &str, body: Value) -> (u16, Value) {
@@ -7411,7 +7402,7 @@ fn big_skill_md(n: usize) -> Vec<u8> {
 async fn a_full_creation_writes_every_kind_with_its_provenance() {
     let w = world().await;
     let (org, ws, owner) = w.ws_owner().await;
-    let owner_id = user_id(&w, "owner@x.io").await;
+    let owner_id = w.h.user_id("owner@x.io").await;
     let admin = crate::plugins_lifecycle::Admin::trust(&w.h, w.root.clone()).await;
     admin.install(APP_PKG_YAML).await;
     let lib = seed_library(&w, org, &owner).await;

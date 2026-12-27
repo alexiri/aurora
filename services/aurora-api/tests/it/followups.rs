@@ -58,10 +58,7 @@ fn ev(n: u64, kind: &str, data: Value) -> Value {
 async fn world(shared: bool) -> W {
     let r = rig().await;
     let lv = r.boot("fup").await;
-    let a_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let a_id: Uuid = r.h.user_id("m@x.io").await;
     let a = Who {
         id: a_id,
         cookie: r.cookie.clone(),

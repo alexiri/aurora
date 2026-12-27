@@ -182,31 +182,6 @@ impl W {
             .await
             .unwrap()
     }
-
-    /// Every audit insert of a security-critical row now fails (the database is "down" for them).
-    async fn fail_critical_audit(&self) {
-        sqlx::query(
-            "CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN \
-             RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql",
-        )
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-        sqlx::query(
-            "CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW \
-             WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()",
-        )
-        .execute(self.h.pool())
-        .await
-        .unwrap();
-    }
-
-    async fn restore_audit(&self) {
-        sqlx::query("DROP TRIGGER audit_critical_fail ON audit_log")
-            .execute(self.h.pool())
-            .await
-            .unwrap();
-    }
 }
 
 struct Case {
@@ -340,7 +315,7 @@ async fn failed_audit_write_fails_the_action_and_changes_nothing() {
             c.action
         );
     }
-    w.fail_critical_audit().await;
+    w.h.fail_critical_audits().await;
     let mut before = Vec::new();
     for c in &cases {
         before.push(w.probe(&c.probe).await);
@@ -362,7 +337,7 @@ async fn failed_audit_write_fails_the_action_and_changes_nothing() {
     assert_eq!(n, 0, "no critical row may exist for a refused action");
 
     // The database is back: the same calls succeed and write critical rows in the same step.
-    w.restore_audit().await;
+    w.h.restore_audit().await;
     for (c, b) in cases.iter().zip(&before) {
         let (s, v) = w.call(c.method.clone(), &c.uri, c.body.clone()).await;
         assert!(matches!(s, 200 | 201 | 204), "{}: {s} {v}", c.action);
@@ -416,20 +391,7 @@ async fn scim_writes_fail_with_the_audit_write_and_change_nothing() {
     assert_eq!(s, 201, "{v}");
     let second: Uuid = v["id"].as_str().unwrap().parse().unwrap();
     let pool = fx.h.pool().clone();
-    sqlx::query(
-        "CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN \
-         RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW \
-         WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    fx.h.fail_critical_audits().await;
     let n = |sql: &'static str| {
         let pool = pool.clone();
         async move {
@@ -494,10 +456,7 @@ async fn scim_writes_fail_with_the_audit_write_and_change_nothing() {
     );
     assert_eq!(state().await, before, "nothing was applied");
     // ---- the fault is gone: the same calls succeed and write critical rows.
-    sqlx::query("DROP TRIGGER audit_critical_fail ON audit_log")
-        .execute(&pool)
-        .await
-        .unwrap();
+    fx.h.restore_audit().await;
     let (s, _, v) = fx
         .scim(
             Method::POST,
@@ -546,7 +505,7 @@ async fn scim_writes_fail_with_the_audit_write_and_change_nothing() {
 #[tokio::test]
 async fn best_effort_actions_still_succeed_while_critical_audit_fails() {
     let w = world().await;
-    w.fail_critical_audit().await;
+    w.h.fail_critical_audits().await;
     // Workspace rename is best-effort (`workspace.update` is not in the set).
     assert!(!is_critical("workspace.update"));
     let (s, v) = w

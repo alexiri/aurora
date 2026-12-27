@@ -147,11 +147,7 @@ async fn pend(w: &W<'_>, gw: Uuid, agent: Uuid, ws: Uuid, conn: Option<Uuid>) ->
 }
 
 async fn status_of(h: &Harness, approval: Uuid) -> String {
-    sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
-        .bind(approval)
-        .fetch_one(h.pool())
-        .await
-        .unwrap()
+    h.approval_status(approval).await
 }
 
 async fn install(a: &Admin<'_>, version: &str, grants: &str, host: &str) -> Value {

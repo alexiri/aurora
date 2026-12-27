@@ -1102,11 +1102,7 @@ async fn rendered_shares(r: &Rig, agent: Uuid) -> Option<Vec<Value>> {
 }
 
 async fn home_generation(r: &Rig, agent: Uuid) -> i64 {
-    sqlx::query_scalar("SELECT home_sync_generation FROM agents WHERE id = $1")
-        .bind(agent)
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap()
+    r.h.home_generation(agent).await
 }
 
 /// A hosted agent with a running sandbox (the rig's real runner) and one active share with a

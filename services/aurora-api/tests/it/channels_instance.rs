@@ -1003,10 +1003,7 @@ async fn only_the_instance_admins_link_list_names_each_persons_served_organizati
     assert!(v["items"][0].get("orgs").is_none(), "{v}");
     let own = w.integration(&w.fake, "T2").await;
     link(&w, own, w.users.plain, "UA2").await;
-    let root_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'root@x.io'")
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let root_id: Uuid = w.h.user_id("root@x.io").await;
     w.h.member(w.org, root_id, "admin", "active").await;
     let (s, v) = w
         .call(

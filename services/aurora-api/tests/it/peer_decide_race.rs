@@ -161,11 +161,7 @@ async fn a_batch_over_two_tasks_waits_for_a_cancel_of_one() {
     assert_eq!((status, &body["decided"]), (200, &json!(1)), "{body}");
     let mut statuses = Vec::new();
     for (_, _, approval) in &tasks {
-        let s: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
-            .bind(approval)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+        let s: String = rig.h.approval_status(*approval).await;
         statuses.push(s);
     }
     assert_eq!(statuses, ["abandoned", "denied"]);
@@ -210,11 +206,7 @@ async fn decide(h: &Held) -> (u16, serde_json::Value) {
 }
 
 async fn approval_status(h: &Held) -> String {
-    sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
-        .bind(h.approval)
-        .fetch_one(h.rig.h.pool())
-        .await
-        .unwrap()
+    h.rig.h.approval_status(h.approval).await
 }
 
 /// The requester's cancel holds the task conversation (its first lock) when the decision
@@ -866,11 +858,7 @@ async fn a_batch_decides_only_in_the_conversations_it_locked() {
     };
     let ((status, body), late) = tokio::join!(decide, finish);
     assert_eq!((status, &body["decided"]), (200, &json!(1)), "{body}");
-    let s: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
-        .bind(late)
-        .fetch_one(pool)
-        .await
-        .unwrap();
+    let s: String = h.rig.h.approval_status(late).await;
     assert_eq!(s, "pending");
 }
 

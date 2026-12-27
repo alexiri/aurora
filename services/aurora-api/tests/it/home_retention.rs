@@ -48,10 +48,7 @@ async fn world() -> W {
     r.h.member(r.org, owner, "member", "active").await;
     r.h.bind_ws(r.ws, owner, "owner").await;
     r.h.member(r.org, org_admin, "admin", "active").await;
-    let member: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let member: Uuid = r.h.user_id("m@x.io").await;
     W {
         r,
         owner,
@@ -1174,20 +1171,7 @@ async fn the_removal_fails_closed_when_the_audit_row_cannot_be_written() {
         .unwrap()
         .to_owned();
     // The database refuses every critical audit row.
-    sqlx::query(
-        "CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN \
-         RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql",
-    )
-    .execute(w.r.h.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW \
-         WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()",
-    )
-    .execute(w.r.h.pool())
-    .await
-    .unwrap();
+    w.r.h.fail_critical_audits().await;
     let before = w.cycle(&lv).await;
     let (s, v) =
         w.r.runner(
@@ -1222,10 +1206,7 @@ async fn the_removal_fails_closed_when_the_audit_row_cannot_be_written() {
             .unwrap();
     assert_eq!(epoch, conv_epoch);
     // The database is back: the same report (the runner sends it again) lands.
-    sqlx::query("DROP TRIGGER audit_critical_fail ON audit_log")
-        .execute(w.r.h.pool())
-        .await
-        .unwrap();
+    w.r.h.restore_audit().await;
     assert_eq!(w.result(&lv, &order, "deleted", None).await, "applied");
     assert_eq!(w.critical_rows(lv.agent).await, 1);
     assert!(w.cycle(&lv).await.deleted_at.is_some());
@@ -1881,11 +1862,7 @@ async fn parked_approvals_end_with_a_notice_when_the_files_are_removed() {
         .unwrap()
         .to_owned();
     assert_eq!(w.result(&lv, &order, "deleted", None).await, "applied");
-    let status: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
-        .bind(approval)
-        .fetch_one(w.r.h.pool())
-        .await
-        .unwrap();
+    let status: String = w.r.h.approval_status(approval).await;
     assert_eq!(status, "abandoned");
     let notice: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM transcript_events WHERE conversation_id = $1
@@ -1996,10 +1973,7 @@ async fn the_personal_workspace_notice_respects_the_email_switch() {
     r.h.member(r.org, owner, "member", "active").await;
     r.h.bind_ws(r.ws, owner, "owner").await;
     r.h.member(r.org, admin, "admin", "active").await;
-    let member: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let member: Uuid = r.h.user_id("m@x.io").await;
     let w = W {
         r,
         owner,

@@ -10,24 +10,10 @@ use crate::scim_common::*;
 use aurora_core::token;
 use chrono::{DateTime, Utc};
 use http::Method;
-use serde_json::{Value, json};
+use serde_json::json;
 use uuid::Uuid;
 
 const USERS: &str = "/scim/v2/Users";
-
-async fn deactivate(fx: &ScimFx, id: &str) -> (u16, Value) {
-    let (s, _, v) = fx
-        .scim(
-            Method::PATCH,
-            &format!("{USERS}/{id}"),
-            Some(json!({
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-                "Operations": [{"op": "replace", "path": "active", "value": false}],
-            })),
-        )
-        .await;
-    (s.as_u16(), v)
-}
 
 #[tokio::test]
 async fn put_to_tombstoned_email_then_post_sequence() {
@@ -111,7 +97,7 @@ async fn suspend_cancels_pending_invitations() {
     .await
     .unwrap();
     // Suspend (the deprovisioning matrix names the invitation row for both columns).
-    let (s, v) = deactivate(&fx, &sid).await;
+    let (s, v) = fx.set_active(&sid, false).await;
     assert_eq!(s, 200, "{v}");
     let inv: String = sqlx::query_scalar(
         "SELECT status FROM invitations WHERE org_id = $1 AND email = 'sus-inv@x.io'",
@@ -181,13 +167,7 @@ async fn post_after_delete_revives_the_link() {
             .unwrap();
     assert_eq!(removed_at, None, "the tombstone is cleared");
     assert_eq!(created2, created, "the row is the same one");
-    let st: String =
-        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
-            .bind(fx.org)
-            .bind(user)
-            .fetch_one(fx.h.pool())
-            .await
-            .unwrap();
+    let st: String = fx.member_status(user).await;
     assert_eq!(st, "active", "membership re-created");
     // Seat-capped like a fresh provision: with the cap full again, the revival itself is
     // 403 member_limit_reached and the tombstone is untouched.
@@ -301,16 +281,10 @@ async fn suspend_matrix_membership_keys_sessions() {
     let (_, sess) = fx.h.good_session(user).await;
     let _ = &sess;
     // Suspend.
-    let (s, v) = deactivate(&fx, &sid).await;
+    let (s, v) = fx.set_active(&sid, false).await;
     assert_eq!(s, 200, "{v}");
     // Membership suspended, link suspended with `suspended_by_scim`.
-    let st: String =
-        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
-            .bind(fx.org)
-            .bind(user)
-            .fetch_one(fx.h.pool())
-            .await
-            .unwrap();
+    let st: String = fx.member_status(user).await;
     assert_eq!(st, "suspended");
     let (state, by_scim): (String, bool) = sqlx::query_as(
         "SELECT state, suspended_by_scim FROM scim_users WHERE org_id = $1 AND user_id = $2",
@@ -357,7 +331,7 @@ async fn sessions_kept_with_second_org() {
     let (_, sess) = fx.h.good_session(user).await;
     let _ = &sess;
     // Suspend in org A: the session survives (still signed in to org B).
-    let (s, v) = deactivate(&fx, &sid).await;
+    let (s, v) = fx.set_active(&sid, false).await;
     assert_eq!(s, 200, "{v}");
     let live: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM sessions WHERE user_id = $1 AND revoked_at IS NULL",
@@ -488,43 +462,19 @@ async fn reactivation_only_when_suspended_by_scim() {
     assert!(!by_scim, "a human suspension is not SCIM's");
     // FIX-080: an IdP deactivation of that member does not turn the human suspension into
     // SCIM's (`suspended_by_scim` stays false), so the reactivation is refused too.
-    let (s, v) = deactivate(&fx, &sid).await;
+    let (s, v) = fx.set_active(&sid, false).await;
     assert_eq!(s, 200, "{v}");
-    let (s, _, v) = fx
-        .scim(
-            Method::PATCH,
-            &format!("{USERS}/{sid}"),
-            Some(json!({
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-                "Operations": [{"op": "replace", "path": "active", "value": true}],
-            })),
-        )
-        .await;
+    let (s, v) = fx.set_active(&sid, true).await;
     assert_eq!(s, 403, "{v}");
-    let st: String =
-        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
-            .bind(fx.org)
-            .bind(human)
-            .fetch_one(fx.h.pool())
-            .await
-            .unwrap();
+    let st: String = fx.member_status(human).await;
     assert_eq!(st, "suspended", "the human suspension stays");
     // A member SCIM itself suspended is reactivated by the IdP.
     let u = fx.provision_ok("scim-sus@x.io").await;
     let sid = u["id"].as_str().unwrap().to_owned();
     let user = fx.aurora_user(&sid).await;
-    let (s, v) = deactivate(&fx, &sid).await;
+    let (s, v) = fx.set_active(&sid, false).await;
     assert_eq!(s, 200, "{v}");
-    let (s, _, v) = fx
-        .scim(
-            Method::PATCH,
-            &format!("{USERS}/{sid}"),
-            Some(json!({
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-                "Operations": [{"op": "replace", "path": "active", "value": true}],
-            })),
-        )
-        .await;
+    let (s, v) = fx.set_active(&sid, true).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(membership(&fx, user).await.as_deref(), Some("active"));
 }
@@ -550,13 +500,7 @@ async fn adopted_active_member_suspended_on_post_inactive() {
     assert_eq!(s, 201, "{v}");
     let sid = v["id"].as_str().unwrap().to_owned();
     // Membership suspended, link suspended with `suspended_by_scim`.
-    let st: String =
-        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
-            .bind(fx.org)
-            .bind(user)
-            .fetch_one(fx.h.pool())
-            .await
-            .unwrap();
+    let st: String = fx.member_status(user).await;
     assert_eq!(st, "suspended", "the adopted membership is suspended");
     let (state, by_scim): (String, bool) =
         sqlx::query_as("SELECT state, suspended_by_scim FROM scim_users WHERE id = $1")
@@ -599,24 +543,9 @@ async fn adopted_active_member_suspended_on_post_inactive() {
     .await;
     assert!(n >= 1, "the suspension audited alongside the member.add");
     // The suspension is SCIM's own: the IdP may lift it again.
-    let (s, _, v) = fx
-        .scim(
-            Method::PATCH,
-            &format!("{USERS}/{sid}"),
-            Some(json!({
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-                "Operations": [{"op": "replace", "path": "active", "value": true}],
-            })),
-        )
-        .await;
+    let (s, v) = fx.set_active(&sid, true).await;
     assert_eq!(s, 200, "{v}");
-    let st: String =
-        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
-            .bind(fx.org)
-            .bind(user)
-            .fetch_one(fx.h.pool())
-            .await
-            .unwrap();
+    let st: String = fx.member_status(user).await;
     assert_eq!(st, "active", "reactivated");
 }
 
@@ -641,13 +570,7 @@ async fn adopted_suspended_member_stays_human_owned() {
     assert_eq!(s, 201, "{v}");
     let sid = v["id"].as_str().unwrap().to_owned();
     // Link suspended, membership still suspended, and the flag stays SCIM-false.
-    let st: String =
-        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
-            .bind(fx.org)
-            .bind(user)
-            .fetch_one(fx.h.pool())
-            .await
-            .unwrap();
+    let st: String = fx.member_status(user).await;
     assert_eq!(st, "suspended");
     let (state, by_scim): (String, bool) =
         sqlx::query_as("SELECT state, suspended_by_scim FROM scim_users WHERE id = $1")
@@ -667,24 +590,9 @@ async fn adopted_suspended_member_stays_human_owned() {
     .unwrap();
     assert_eq!(live, 1, "keys untouched for a human suspension");
     // The human suspension is not SCIM's: the IdP cannot lift it.
-    let (s, _, v) = fx
-        .scim(
-            Method::PATCH,
-            &format!("{USERS}/{sid}"),
-            Some(json!({
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-                "Operations": [{"op": "replace", "path": "active", "value": true}],
-            })),
-        )
-        .await;
+    let (s, v) = fx.set_active(&sid, true).await;
     assert_eq!(s, 403, "{v}");
-    let st: String =
-        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
-            .bind(fx.org)
-            .bind(user)
-            .fetch_one(fx.h.pool())
-            .await
-            .unwrap();
+    let st: String = fx.member_status(user).await;
     assert_eq!(st, "suspended", "still suspended");
 }
 
@@ -791,18 +699,9 @@ async fn scim_delete_keeps_a_suspension_an_admin_made() {
     let again = fx.provision("kept@x.io", json!({"active": true})).await;
     assert_eq!(again["id"], u["id"]);
     assert_eq!(standing(&fx, user).await.0.as_deref(), Some("suspended"));
-    let (s, v) = deactivate(&fx, &sid).await;
+    let (s, v) = fx.set_active(&sid, false).await;
     assert_eq!(s, 200, "{v}");
-    let (s, _, v) = fx
-        .scim(
-            Method::PATCH,
-            &format!("{USERS}/{sid}"),
-            Some(json!({
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-                "Operations": [{"op": "replace", "path": "active", "value": true}],
-            })),
-        )
-        .await;
+    let (s, v) = fx.set_active(&sid, true).await;
     assert_eq!(s, 403, "{v}");
     assert_eq!(standing(&fx, user).await.0.as_deref(), Some("suspended"));
 }
@@ -815,7 +714,7 @@ async fn scim_delete_removes_a_suspension_scim_made() {
     let u = fx.provision_ok("theirs@x.io").await;
     let sid = u["id"].as_str().unwrap().to_owned();
     let user = fx.aurora_user(&sid).await;
-    let (s, v) = deactivate(&fx, &sid).await;
+    let (s, v) = fx.set_active(&sid, false).await;
     assert_eq!(s, 200, "{v}");
     let (s, _, _) = fx
         .scim(Method::DELETE, &format!("{USERS}/{sid}"), None)
@@ -913,7 +812,7 @@ async fn moving_a_link_drops_a_suspension_scim_made() {
     let sid = u["id"].as_str().unwrap().to_owned();
     let one = fx.aurora_user(&sid).await;
     fx.h.user("two@x.io", false).await;
-    let (s, v) = deactivate(&fx, &sid).await;
+    let (s, v) = fx.set_active(&sid, false).await;
     assert_eq!(s, 200, "{v}");
     rename(&fx, &sid, "two@x.io").await;
     assert_eq!(standing(&fx, one).await.0, None);
@@ -1030,25 +929,10 @@ async fn admin_suspend_reconciles_link_and_idp_cannot_lift_it() {
     .unwrap();
     assert_eq!((state.as_str(), by_scim), ("suspended", false));
     // The IdP's later `active=true` push is refused (a human suspension is never lifted).
-    let (s, _, v) = fx
-        .scim(
-            Method::PATCH,
-            &format!("{USERS}/{sid}"),
-            Some(json!({
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-                "Operations": [{"op": "replace", "path": "active", "value": true}],
-            })),
-        )
-        .await;
+    let (s, v) = fx.set_active(&sid, true).await;
     assert_eq!(s, 403, "{v}");
     assert_scim_error(403, &v);
-    let st: String =
-        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
-            .bind(fx.org)
-            .bind(user)
-            .fetch_one(fx.h.pool())
-            .await
-            .unwrap();
+    let st: String = fx.member_status(user).await;
     assert_eq!(st, "suspended", "still suspended after the IdP's push");
     // The admin re-activates by hand: the link goes active and the gate admits again.
     let (s, v) = fx
@@ -1252,7 +1136,7 @@ async fn fix080_role_claim_sync_does_not_readmit_removed_or_suspended_people() {
     let u = fx.provision_ok("paused@x.io").await;
     let sid = u["id"].as_str().unwrap().to_owned();
     let user = fx.aurora_user(&sid).await;
-    let (s, _) = deactivate(&fx, &sid).await;
+    let (s, _) = fx.set_active(&sid, false).await;
     assert_eq!(s, 200);
     carries_claim(&fx, "paused@x.io");
     fx.h.try_sign_in("dev", "paused@x.io").await.unwrap();
@@ -1321,7 +1205,7 @@ async fn fix080_scim_never_claims_a_human_suspension() {
     assert_eq!(s, 201, "{v}");
     let sid = v["id"].as_str().unwrap().to_owned();
     // The IdP deactivates and reactivates: the human suspension must survive both.
-    let (s, v) = deactivate(&fx, &sid).await;
+    let (s, v) = fx.set_active(&sid, false).await;
     assert_eq!(s, 200, "{v}");
     let (state, by_scim): (String, bool) =
         sqlx::query_as("SELECT state, suspended_by_scim FROM scim_users WHERE id = $1")
@@ -1334,16 +1218,7 @@ async fn fix080_scim_never_claims_a_human_suspension() {
         ("suspended", false),
         "the suspension was not SCIM's to claim"
     );
-    let (s, _, v) = fx
-        .scim(
-            Method::PATCH,
-            &format!("{USERS}/{sid}"),
-            Some(json!({
-                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-                "Operations": [{"op": "replace", "path": "active", "value": true}],
-            })),
-        )
-        .await;
+    let (s, v) = fx.set_active(&sid, true).await;
     assert_eq!(s, 403, "{v}");
     assert_eq!(membership(&fx, user).await.as_deref(), Some("suspended"));
 }

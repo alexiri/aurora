@@ -259,11 +259,7 @@ impl T {
     }
 
     async fn approval_status(&self, id: Uuid) -> String {
-        sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
-            .bind(id)
-            .fetch_one(self.w.h.pool())
-            .await
-            .unwrap()
+        self.w.h.approval_status(id).await
     }
 
     /// A click of `clicker` on a button that carries `action` on `subject`.
@@ -1386,10 +1382,7 @@ async fn reports_count_the_instance_integrations_that_serve() {
 
     // A binding by someone with no access of their own to the agent's workspace is a tie of the
     // agent's organization.
-    let adm: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'adm@x.io'")
-        .fetch_one(t.w.h.pool())
-        .await
-        .unwrap();
+    let adm: Uuid = t.w.h.user_id("adm@x.io").await;
     binding(&t.w, t.a1, t.id, "TIE").await;
     sqlx::query("UPDATE space_bindings SET bound_by_user_id = $1")
         .bind(adm)

@@ -1025,20 +1025,7 @@ async fn the_stream_records_emergency_views_before_the_content() {
     let two = Duration::from_secs(2);
 
     // The recording is not best-effort: a failed audit write must not let the content through.
-    sqlx::query(
-        "CREATE FUNCTION audit_critical_fail() RETURNS trigger AS $$ BEGIN \
-         RAISE EXCEPTION 'audit down'; END $$ LANGUAGE plpgsql",
-    )
-    .execute(h.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "CREATE TRIGGER audit_critical_fail BEFORE INSERT ON audit_log FOR EACH ROW \
-         WHEN (NEW.critical) EXECUTE FUNCTION audit_critical_fail()",
-    )
-    .execute(h.pool())
-    .await
-    .unwrap();
+    h.fail_critical_audits().await;
 
     // A held approval in Bob's direct chat (the gateway's NOTIFY): the stream may not push it.
     let a = approval(h, &f, Some(f.direct), None, "docs.example.org", 0.0).await;
@@ -1068,14 +1055,7 @@ async fn the_stream_records_emergency_views_before_the_content() {
     assert_eq!(n, 0, "nothing was recorded, so nothing was shown");
 
     // With the fault gone the next change rebuilds: the row arrives, the view is recorded first.
-    sqlx::query("DROP TRIGGER audit_critical_fail ON audit_log")
-        .execute(h.pool())
-        .await
-        .unwrap();
-    sqlx::query("DROP FUNCTION audit_critical_fail")
-        .execute(h.pool())
-        .await
-        .unwrap();
+    h.restore_audit().await;
     sqlx::query("UPDATE approvals SET status = 'denied', decided_at = now() WHERE id = $1")
         .bind(a)
         .execute(h.pool())

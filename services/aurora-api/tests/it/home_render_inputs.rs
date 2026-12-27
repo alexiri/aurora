@@ -130,11 +130,7 @@ async fn world() -> W {
 
 impl W {
     async fn generation(&self) -> i64 {
-        sqlx::query_scalar("SELECT home_sync_generation FROM agents WHERE id = $1")
-            .bind(self.agent)
-            .fetch_one(self.h.pool())
-            .await
-            .unwrap()
+        self.h.home_generation(self.agent).await
     }
 
     async fn sql(&self, q: &str, binds: &[Uuid]) {

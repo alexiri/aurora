@@ -872,13 +872,7 @@ async fn the_terminal_carries_only_default_key_sizes() {
 async fn an_llm_key_granted_removed_or_changing_status_renders_the_home_again() {
     let r = rig().await;
     let a = agent(&r, "bumps", "claude-code").await;
-    let generation = || async {
-        sqlx::query_scalar::<_, i64>("SELECT home_sync_generation FROM agents WHERE id = $1")
-            .bind(a)
-            .fetch_one(r.h.pool())
-            .await
-            .unwrap()
-    };
+    let generation = || r.h.home_generation(a);
     let moved = async |what: &str, from: i64| {
         let now = generation().await;
         assert!(now > from, "{what}: {from} -> {now}");

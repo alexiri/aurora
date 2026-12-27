@@ -1229,13 +1229,6 @@ fn hex(h: &[u8]) -> String {
 
 // ------------------------------------------------ shell preference (FIX-218, D-459, C-1145)
 
-async fn member_user(r: &Rig) -> Uuid {
-    sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap()
-}
-
 /// GET answers bash `stored: false` until a PUT; the PUT stores exactly `bash`/`zsh`; anything
 /// else (a path, another shell, a case variant, extra words) is 422 `invalid_shell` and
 /// changes nothing; a frozen agent's preference is still readable and writable.
@@ -1430,7 +1423,7 @@ async fn shell_preference_rows_cascade_and_the_table_checks_the_value() {
     let bad = sqlx::query(
         "INSERT INTO terminal_shell_preferences (user_id, agent_id, shell) VALUES ($1,$2,'/bin/sh')",
     )
-    .bind(member_user(&r).await)
+    .bind(r.h.user_id("m@x.io").await)
     .bind(a2)
     .execute(r.h.pool())
     .await;

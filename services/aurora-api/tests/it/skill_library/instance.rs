@@ -352,10 +352,7 @@ async fn only_instance_admins_manage_an_instance_library_and_never_by_key() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["label"], "renamed");
     // an API key never manages it, not even the key of an instance admin (session only)
-    let root: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'root@x.io'")
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let root: Uuid = w.h.user_id("root@x.io").await;
     w.h.member(w.org, root, "owner", "active").await;
     let (_, key) = w.h.api_key(root, w.org, None, false).await;
     let auth = bearer(&key);
@@ -906,10 +903,7 @@ async fn added_chips_leave_out_workspaces_the_caller_cannot_use() {
     let ws2 = w.h.workspace(w.org).await;
     // (FIX-234, D-477) The add needs own `can_own`: bind the admin owner of ws2 in their own
     // right; the subject here is the browse list's `added` visibility.
-    let admin_user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'admin@x.io'")
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let admin_user: Uuid = w.h.user_id("admin@x.io").await;
     w.h.bind_ws(ws2, admin_user, "owner").await;
     let (s, v) = w
         .call(

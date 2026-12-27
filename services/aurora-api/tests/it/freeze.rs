@@ -38,10 +38,7 @@ async fn world() -> W {
     r.h.bind_ws(r.ws, ws_owner, "owner").await;
     r.h.member(r.org, org_owner, "owner", "active").await;
     r.h.member(r.org, org_admin, "admin", "active").await;
-    let member: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap();
+    let member: Uuid = r.h.user_id("m@x.io").await;
     W {
         r,
         ws_owner,
@@ -481,11 +478,7 @@ async fn running_turn_aborts_sandbox_is_parked_with_home_kept_and_nothing_dispat
     .await
     .unwrap();
     assert_eq!(live, 0, "queued and joining rows end too");
-    let st: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id = $1")
-        .bind(appr)
-        .fetch_one(w.r.h.pool())
-        .await
-        .unwrap();
+    let st: String = w.r.h.approval_status(appr).await;
     assert_eq!(st, "abandoned");
     let (st, err): (String, Option<String>) =
         sqlx::query_as("SELECT status, error FROM action_approvals WHERE id = $1")

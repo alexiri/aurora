@@ -127,11 +127,7 @@ async fn list_pending(x: &World, who: &str) -> Value {
 }
 
 async fn status(x: &World, id: Uuid) -> String {
-    sqlx::query_scalar("SELECT status FROM approvals WHERE id=$1")
-        .bind(id)
-        .fetch_one(x.w.h.pool())
-        .await
-        .unwrap()
+    x.w.h.approval_status(id).await
 }
 
 async fn grant_lists(x: &World) -> (Vec<String>, Vec<String>) {

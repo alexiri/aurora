@@ -725,10 +725,7 @@ async fn sso_jit_does_not_readmit_a_removed_member() {
     let (path, cookie) = authorize(&h, None).await;
     let (_, hd) = callback(&h, &path, &cookie).await;
     assert!(has_session(&hd));
-    let jr: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'jr@example.com'")
-        .fetch_one(h.pool())
-        .await
-        .unwrap();
+    let jr: Uuid = h.user_id("jr@example.com").await;
     let members = format!("SELECT count(*) FROM org_members WHERE user_id = '{jr}'");
     let bindings = format!("SELECT count(*) FROM workspace_access WHERE user_id = '{jr}'");
     assert_eq!(count(&h, &members).await, 1);

@@ -1048,10 +1048,7 @@ async fn add_follows_each_tiers_write_authority_and_refuses_agent_credentials() 
         .await;
     assert_eq!(s, 404, "no access to the workspace");
     // an API key of an org admin may add (session or API key)
-    let admin_user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'admin@x.io'")
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let admin_user: Uuid = w.h.user_id("admin@x.io").await;
     let (_, key) = w.h.api_key(admin_user, w.org, None, false).await;
     let b = bearer(&key);
     let (s, _, v) =
@@ -1557,10 +1554,7 @@ async fn detach_and_library_deletion_keep_the_content() {
     );
     // detach: session only, tier authority
     let url = format!("/v1/skills/{a}/library/detach");
-    let admin_user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'admin@x.io'")
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let admin_user: Uuid = w.h.user_id("admin@x.io").await;
     let (_, key) = w.h.api_key(admin_user, w.org, None, false).await;
     let bk = bearer(&key);
     let (s, _, v) =
@@ -2302,10 +2296,7 @@ async fn sec_83_approve_applies_exactly_the_quoted_hash_session_only() {
     let uid = p["update"]["id"].as_str().unwrap().to_owned();
     let hash = p["update"]["content_sha256"].as_str().unwrap().to_owned();
     let url = format!("/v1/skills/{alpha}/library/updates/{uid}/approve");
-    let admin_user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'admin@x.io'")
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let admin_user: Uuid = w.h.user_id("admin@x.io").await;
     // an API key cannot approve
     let (_, key) = w.h.api_key(admin_user, w.org, None, false).await;
     let (s, _, v) =
@@ -2391,12 +2382,7 @@ async fn sec_83_approve_applies_exactly_the_quoted_hash_session_only() {
             .fetch_all(w.h.pool())
             .await
             .unwrap();
-    let org_agent_gen: i64 =
-        sqlx::query_scalar("SELECT home_sync_generation FROM agents WHERE id = $1")
-            .bind(w.agent)
-            .fetch_one(w.h.pool())
-            .await
-            .unwrap();
+    let org_agent_gen: i64 = w.h.home_generation(w.agent).await;
     let (s, v) = w
         .call(
             &w.member,
@@ -2406,11 +2392,7 @@ async fn sec_83_approve_applies_exactly_the_quoted_hash_session_only() {
         )
         .await;
     assert_eq!(s, 200, "can_use is the agent tier's authority: {v}");
-    let g2: i64 = sqlx::query_scalar("SELECT home_sync_generation FROM agents WHERE id = $1")
-        .bind(w.agent)
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
+    let g2: i64 = w.h.home_generation(w.agent).await;
     assert_eq!(g2, org_agent_gen + 1);
     let ws_after: Vec<(String, i64)> =
         sqlx::query_as("SELECT id::text, home_sync_generation FROM workspaces")

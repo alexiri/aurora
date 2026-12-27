@@ -140,17 +140,9 @@ async fn link(w: &W, integ: Uuid, user: Uuid, platform_user: &str) {
     .unwrap();
 }
 
-async fn user_id(w: &W, email: &str) -> Uuid {
-    sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
-        .bind(email)
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap()
-}
-
 /// An organization API key of the instance administrator, made an admin of organization A.
 async fn root_org_key(w: &W) -> String {
-    let root = user_id(w, "root@x.io").await;
+    let root = w.h.user_id("root@x.io").await;
     w.h.member(w.org, root, "admin", "active").await;
     w.h.api_key(root, w.org, None, false).await.1
 }
@@ -570,7 +562,7 @@ async fn a_private_channel_can_be_listed_only_by_its_members_whatever_their_role
     assert_eq!((s, code(&v)), (409, "link_required"), "{v}");
     // A member lists theirs; a private channel they are not in reads as one that cannot be
     // listed.
-    link(&w, integ, user_id(&w, "adm@x.io").await, "U-member").await;
+    link(&w, integ, w.h.user_id("adm@x.io").await, "U-member").await;
     let (s, v) = post(&w, &w.admin, &url, entry(integ, "P2", "deny")).await;
     assert_eq!((s, code(&v)), (422, "space_not_listable"), "{v}");
     let (s, v) = post(&w, &w.admin, &url, entry(integ, "P1", "deny")).await;
@@ -585,7 +577,7 @@ async fn a_private_channel_can_be_listed_only_by_its_members_whatever_their_role
         (&w.root, "root@x.io", integ, ADMIN_RULES),
         (&w.owner, "owner@x.io", own, url.as_str()),
     ] {
-        let user = user_id(&w, email).await;
+        let user = w.h.user_id(email).await;
         let (s, v) = post(&w, who, list, entry(integration, "P2", "deny")).await;
         assert_eq!((s, code(&v)), (409, "link_required"), "{email}: {v}");
         link(&w, integration, user, &format!("U-nobody-{user}")).await;
@@ -882,7 +874,7 @@ async fn a_private_label_is_shown_only_to_who_may_see_the_channel() {
     let w = W::new().await;
     let integ = instance(&w, "T1", json!({})).await;
     let url = org_rules(w.org);
-    link(&w, integ, user_id(&w, "adm@x.io").await, "U-member").await;
+    link(&w, integ, w.h.user_id("adm@x.io").await, "U-member").await;
     for space in ["C1", "P1"] {
         let (s, v) = post(&w, &w.admin, &url, entry(integ, space, "deny")).await;
         assert_eq!(s, 201, "{v}");
@@ -915,7 +907,7 @@ async fn a_private_label_is_shown_only_to_who_may_see_the_channel() {
     assert_eq!(label_of(&v, "P1"), &Value::Null, "{v}");
     assert_eq!(label_of(&v, "P2"), &Value::Null, "{v}");
     assert!(!v.to_string().contains("label-P"), "{v}");
-    link(&w, integ, user_id(&w, "root@x.io").await, "U-other").await;
+    link(&w, integ, w.h.user_id("root@x.io").await, "U-other").await;
     let (_, v) = get(&w, &w.root, ADMIN_RULES).await;
     assert_eq!(label_of(&v, "P1"), &Value::Null, "{v}");
     assert_eq!(label_of(&v, "P2"), "label-P2", "{v}");
@@ -956,7 +948,7 @@ async fn a_private_label_is_shown_only_to_who_may_see_the_channel() {
     let (_, v) = get(&w, &other_c, &own_list).await;
     assert_eq!(label_of(&v, "P1"), &Value::Null, "{v}");
     assert_eq!(label_of(&v, "P2"), "label-P2", "{v}");
-    link(&w, own, user_id(&w, "owner@x.io").await, "U-member").await;
+    link(&w, own, w.h.user_id("owner@x.io").await, "U-member").await;
     let (_, v) = get(&w, &w.owner, &effective).await;
     let labels: Vec<(&str, &Value)> = v["entries"]
         .as_array()
@@ -985,7 +977,7 @@ async fn membership_questions(w: &W) -> i64 {
 async fn a_membership_answer_is_reused_for_the_same_person_only() {
     let w = W::new().await;
     let integ = instance(&w, "T1", json!({})).await;
-    link(&w, integ, user_id(&w, "adm@x.io").await, "U-member").await;
+    link(&w, integ, w.h.user_id("adm@x.io").await, "U-member").await;
     let (other, other_c) = org_admin_session(&w, "admin2@x.io").await;
     link(&w, integ, other, "U-nobody").await;
     row(&w, "org", Some(w.org), None, integ, "P1", "private", "deny").await;
@@ -1022,7 +1014,7 @@ async fn a_membership_answer_is_reused_for_the_same_person_only() {
 async fn membership_questions_are_bounded_and_stop_at_a_silent_platform() {
     let w = W::new().await;
     let integ = instance(&w, "T1", json!({})).await;
-    link(&w, integ, user_id(&w, "adm@x.io").await, "U-member").await;
+    link(&w, integ, w.h.user_id("adm@x.io").await, "U-member").await;
     for n in 0..20 {
         let space = format!("P{n}");
         row(
@@ -1054,7 +1046,7 @@ async fn membership_questions_are_bounded_and_stop_at_a_silent_platform() {
 async fn a_label_that_cannot_be_checked_stays_hidden() {
     let w = W::new().await;
     let integ = instance(&w, "T1", json!({})).await;
-    link(&w, integ, user_id(&w, "adm@x.io").await, "U-member").await;
+    link(&w, integ, w.h.user_id("adm@x.io").await, "U-member").await;
     row(&w, "org", Some(w.org), None, integ, "P1", "private", "deny").await;
     // Nobody answers the membership question.
     let (s, v) = w.call(&w.admin, Method::GET, &org_rules(w.org), None).await;
@@ -1516,7 +1508,7 @@ fn picker(integ: Uuid) -> String {
 async fn the_picker_shows_an_instance_admin_only_the_private_channels_they_are_in() {
     let w = W::new().await;
     let integ = instance(&w, "T1", json!({})).await;
-    let root = user_id(&w, "root@x.io").await;
+    let root = w.h.user_id("root@x.io").await;
     // Without a chat account, then with one that is in no private channel (D-539).
     for linked in [false, true] {
         if linked {
@@ -1557,7 +1549,7 @@ async fn the_picker_shows_others_public_channels_and_their_own_private_ones() {
         assert_eq!(s, 200, "{v}");
         assert_eq!(refs(&v), ["C1", "C2"], "{v}");
         assert!(!v.to_string().contains("secret"), "{v}");
-        link(&w, integ, user_id(&w, email).await, chat).await;
+        link(&w, integ, w.h.user_id(email).await, chat).await;
         let (s, v) = get(&w, who, &picker(integ)).await;
         assert_eq!(s, 200, "{v}");
         let own = if chat == "U-member" { "P1" } else { "P2" };
@@ -1573,7 +1565,7 @@ async fn the_picker_shows_others_public_channels_and_their_own_private_ones() {
         assert!(!v.to_string().contains("secret"), "{v}");
     }
     // An admin who is a member sees that channel.
-    link(&w, own, user_id(&w, "adm@x.io").await, "U-other").await;
+    link(&w, own, w.h.user_id("adm@x.io").await, "U-other").await;
     let (_, v) = get(&w, &w.admin, &picker(own)).await;
     assert_eq!(refs(&v), ["C1", "C2", "P2"], "{v}");
 }

@@ -187,6 +187,31 @@ impl ScimFx {
             .await
             .unwrap()
     }
+
+    /// The status of `user`'s membership in the fixture org.
+    pub async fn member_status(&self, user: Uuid) -> String {
+        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
+            .bind(self.org)
+            .bind(user)
+            .fetch_one(self.h.pool())
+            .await
+            .unwrap()
+    }
+
+    /// `PATCH /Users/{id}` replacing `active` (the IdP's deactivation and reactivation).
+    pub async fn set_active(&self, id: &str, active: bool) -> (u16, Value) {
+        let (s, _, v) = self
+            .scim(
+                Method::PATCH,
+                &format!("/scim/v2/Users/{id}"),
+                Some(json!({
+                    "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                    "Operations": [{"op": "replace", "path": "active", "value": active}],
+                })),
+            )
+            .await;
+        (s.as_u16(), v)
+    }
 }
 
 /// Mint a token through the management route (owner session; no re-authentication, D-317).

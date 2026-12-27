@@ -63,13 +63,6 @@ pub(crate) async fn ssh_rig() -> Rig {
     .await
 }
 
-async fn member_id(r: &Rig) -> Uuid {
-    sqlx::query_scalar("SELECT id FROM users WHERE email = 'm@x.io'")
-        .fetch_one(r.h.pool())
-        .await
-        .unwrap()
-}
-
 async fn add_key(r: &Rig, line: &str) -> (u16, Value) {
     r.term_call(
         Method::POST,
@@ -318,7 +311,7 @@ async fn ssh_keys_api_key_cannot_write() {
     let r = ssh_rig().await;
     let (_, v) = add_key(&r, ALICE).await;
     let id = v["id"].as_str().unwrap().to_owned();
-    let user = member_id(&r).await;
+    let user = r.h.user_id("m@x.io").await;
     let (_, tok) = r.h.api_key(user, r.org, Some(r.ws), false).await;
     let b = bearer(&tok);
     let hd = [("authorization", b.as_str())];
@@ -431,7 +424,7 @@ async fn ssh_facts_shape_before_any_terminator_exists() {
 async fn ssh_cert_auth_matrix() {
     let r = ssh_rig().await;
     let agent = r.agent("ssh-a", false).await;
-    let user = member_id(&r).await;
+    let user = r.h.user_id("m@x.io").await;
     let (s, _) = add_key(&r, ALICE).await;
     assert_eq!(s, 201);
 
@@ -545,7 +538,7 @@ async fn ssh_cert_has_exactly_the_specified_fields() {
     let agent = r.agent("cert-a", false).await;
     let (_, k) = add_key(&r, ALICE).await;
     let key_id = k["id"].as_str().unwrap().to_owned();
-    let user = member_id(&r).await;
+    let user = r.h.user_id("m@x.io").await;
     let t0 = chrono::Utc::now().timestamp() as u64;
     let (s, v) = mint(&r, agent, ALICE).await;
     assert_eq!(s, 201, "{v}");
@@ -765,7 +758,7 @@ async fn ssh_mint_counters_older_than_a_day_are_pruned_by_the_sweep() {
     add_key(&r, ALICE).await;
     let (s, _) = mint(&r, agent, ALICE).await;
     assert_eq!(s, 201);
-    let user = member_id(&r).await;
+    let user = r.h.user_id("m@x.io").await;
     for hours in [25, 23] {
         sqlx::query(
             "INSERT INTO ssh_mint_counters (user_id, agent_id, window_start, count) \
@@ -798,7 +791,7 @@ async fn can_ssh_answers_each_refusal() {
     use aurora_db::authz::{SshAccess, can_ssh};
     let r = ssh_rig().await;
     let agent = r.agent("pred-a", false).await;
-    let user = member_id(&r).await;
+    let user = r.h.user_id("m@x.io").await;
     let mut conn = r.h.pool().acquire().await.unwrap();
     assert!(matches!(
         can_ssh(&mut conn, true, user, agent).await.unwrap(),

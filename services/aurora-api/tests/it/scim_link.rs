@@ -31,13 +31,7 @@ async fn preprovisioned_user_cannot_act_before_signin() {
         .unwrap();
     assert_eq!(has_session, 0);
     // The membership exists and is active — the *link* is what is unverified.
-    let st: String =
-        sqlx::query_scalar("SELECT status FROM org_members WHERE org_id = $1 AND user_id = $2")
-            .bind(fx.org)
-            .bind(aurora)
-            .fetch_one(fx.h.pool())
-            .await
-            .unwrap();
+    let st: String = fx.member_status(aurora).await;
     assert_eq!(st, "active", "{st}");
 }
 
