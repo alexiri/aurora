@@ -139,3 +139,49 @@ describe("terminal pane on the alternate screen", () => {
     expect(decoded(Socket.last!)).toEqual([]);
   });
 });
+
+// wterm can move the pane while it lays out new output or a new size; only the person's own scrolling stops the pane from
+// following the output.
+describe("terminal pane that follows its output", () => {
+  /** Output arrives and, before it is laid out, the pane is somewhere above its bottom. */
+  async function movedDuringOutput(pane: HTMLElement, before?: () => void) {
+    await act(async () => {
+      Socket.last!.onmessage?.({ data: new ArrayBuffer(1) });
+      before?.();
+      pane.scrollTop = 1000;
+      pane.dispatchEvent(new Event("scroll"));
+      await new Promise((r) => setTimeout(r, 50));
+    });
+  }
+  const jump = () => screen.queryByRole("button", { name: "Jump to latest" });
+
+  it("goes back to the bottom when the layout moved it", async () => {
+    const pane = await mount();
+    await output();
+    await movedDuringOutput(pane);
+    expect(pane.scrollTop).toBe(2000);
+    expect(jump()).not.toBeInTheDocument();
+  });
+
+  it("stays where the person scrolled to, also while output arrives", async () => {
+    const pane = await mount();
+    await output();
+    await movedDuringOutput(pane, () => wheel(pane, -3));
+    expect(pane.scrollTop).toBe(1000);
+    expect(jump()).toBeInTheDocument();
+    await output();
+    expect(pane.scrollTop).toBe(1000);
+  });
+
+  it("stays where a scroll between outputs put it (scrollbar, find in page)", async () => {
+    const pane = await mount();
+    await output();
+    pane.scrollTop = 1000;
+    await act(async () => {
+      pane.dispatchEvent(new Event("scroll"));
+    });
+    await output();
+    expect(pane.scrollTop).toBe(1000);
+    expect(jump()).toBeInTheDocument();
+  });
+});

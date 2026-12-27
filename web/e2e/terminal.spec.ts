@@ -1,8 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type WebSocketRoute } from "@playwright/test";
 
 import { agent, mockApi } from "./support/mock-api";
 import { CANVAS, overflow } from "./support/open";
-import { enc, mockWithTerminal, openTab, type MockPty } from "./support/terminal";
+import { enc, mockWithTerminal, openTab, servePty, type MockPty } from "./support/terminal";
 
 // P4-TERM (docs/14 §Terminal tab, docs/18 §Web terminal): the agent Terminal tab against the
 // shared mock. Tab presence follows the instance switch (`features.terminal`, C-622) and the
@@ -97,8 +97,8 @@ test.describe("agent Terminal tab", () => {
         }
         expect(await overflow(page)).toBeLessThanOrEqual(0);
         // The last line is in view (the pane follows the cursor).
-        const last = await pane.getByText("line 200", { exact: true }).boundingBox();
-        expect(last!.y + last!.height).toBeLessThanOrEqual(box!.y + box!.height + 1);
+        const bottom = async (at: Locator) => at.boundingBox().then((b) => b!.y + b!.height);
+        await expect.poll(() => bottom(pane.getByText("line 200", { exact: true }))).toBeLessThanOrEqual(box!.y + box!.height + 1);
         await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
         // Scrolled up: it stays put and the control appears; the control brings the pane back.
         await pane.evaluate((el) => {
@@ -113,6 +113,34 @@ test.describe("agent Terminal tab", () => {
       });
     });
   }
+
+  test("a resize while output arrives does not stop the pane from following", async ({ page }) => {
+    const pty: MockPty = { output: enc("$ "), resizes: [] };
+    await mockWithTerminal(page, pty);
+    let shell: WebSocketRoute | undefined;
+    await page.routeWebSocket(/\/v1\/agents\/[^/]+\/terminal$/, (ws) => {
+      shell = ws;
+      servePty(ws, pty);
+    });
+    await openTab(page);
+    const pane = page.getByRole("group", { name: "Agent terminal" });
+    await expect(pane).toContainText("$", { timeout: 20_000 });
+    for (let n = 1; n <= 12; n++) {
+      await page.setViewportSize({ width: 1000, height: 640 });
+      shell!.send(Buffer.from(Array.from({ length: 200 }, (_, i) => `run ${n} line ${i + 1}\r\n`).join("")));
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(pane).toContainText(`run ${n} line 200`);
+      await expect.poll(() => pane.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight), `round ${n}`).toBeLessThanOrEqual(1);
+      await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
+    }
+    // A person who scrolls up stays there while more output arrives.
+    await pane.hover();
+    await page.mouse.wheel(0, -600);
+    await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+    shell!.send(Buffer.from("more\r\n"));
+    await expect(pane).toContainText("more");
+    await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  });
 
   test("Tab reaches the shell; Esc then Tab leaves the terminal (no keyboard trap)", async ({ page }) => {
     const pty: MockPty = { output: enc("$ "), resizes: [], inputs: [] };

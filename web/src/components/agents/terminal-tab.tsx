@@ -176,6 +176,9 @@ function useGhosttyCore(disabled: boolean) {
   return core;
 }
 
+/** A scroll this soon after a wheel turn or a swipe is the person's (a swipe keeps scrolling after the finger is up). */
+const PERSON_SCROLL_MS = 500;
+
 /** (FIX-138) The grid keeps this much history; older lines scroll away (the pane's own scrollback, never the page). */
 const SCROLLBACK_LINES = 5000;
 /** (FIX-138) A person who pressed Esc and then Tab within this window leaves the terminal (WCAG 2.1.2: no keyboard trap). */
@@ -261,6 +264,23 @@ export function TerminalPane({
     }
     if (el && (alt || followRef.current)) el.scrollTop = el.scrollHeight;
   }, []);
+  // While wterm lays out new output or a new size (it renders on the next frame) it can move the pane itself: after a
+  // resize it holds the old position, as if the person read there. Such a scroll is not the person's unless they are
+  // scrolling at that moment.
+  const settling = useRef(0);
+  const settle = useCallback(() => {
+    settling.current += 1;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        follow();
+        // The scroll event of wterm's last move comes with the next frame.
+        requestAnimationFrame(() => (settling.current -= 1));
+      }),
+    );
+  }, [follow]);
+  // When the person last turned the wheel or swiped, and whether the mouse button is down on the pane (its scrollbar).
+  const scrolledAt = useRef(-Infinity);
+  const pointerDown = useRef(false);
   // Wheel lines not yet sent as arrow keys (trackpads send many small deltas).
   const wheelLines = useRef(0);
   const lastEscape = useRef(0);
@@ -371,8 +391,7 @@ export function TerminalPane({
         // text control, `pty.resize`, is browser → runner) — ignore, never parse as text.
         if (typeof ev.data === "string") return;
         write(new Uint8Array(ev.data as ArrayBuffer));
-        // After wterm has laid the new output out (it renders on the next frame), keep the bottom in view.
-        requestAnimationFrame(() => requestAnimationFrame(follow));
+        settle();
       };
       ws.onclose = (ev) => {
         if (disposed || wsRef.current !== ws) return;
@@ -418,7 +437,7 @@ export function TerminalPane({
     };
     // `write` is stable (`useTerminal`'s callback is `useCallback(..., [])`); `retryNonce`
     // re-runs the effect after the pane's explicit Reconnect.
-  }, [agentId, core, paused, write, follow, retryNonce]);
+  }, [agentId, core, paused, write, settle, retryNonce]);
 
   /**
    * The wheel over a full-screen app (capture phase on the pane's wrapper, before wterm's own handler). The pane is kept
@@ -449,7 +468,7 @@ export function TerminalPane({
 
   const onResize = (cols: number, rows: number) => {
     sizeRef.current = { cols, rows };
-    requestAnimationFrame(follow);
+    settle();
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ kind: "pty.resize", pty_id: 0, cols, rows }));
     }
@@ -674,6 +693,14 @@ export function TerminalPane({
             const el = wt.element;
             // Capture on the wrapper runs before wterm's wheel handler on the pane itself.
             el.parentElement?.addEventListener("wheel", onAltWheel, { capture: true, passive: false });
+            const scrolling = () => (scrolledAt.current = performance.now());
+            el.addEventListener("wheel", scrolling, { passive: true });
+            el.addEventListener("touchmove", scrolling, { passive: true });
+            el.addEventListener("pointerdown", (e) => {
+              if (e.pointerType !== "mouse") return;
+              pointerDown.current = true;
+              window.addEventListener("pointerup", () => (pointerDown.current = false), { once: true });
+            });
             el.addEventListener(
               "scroll",
               () => {
@@ -683,6 +710,11 @@ export function TerminalPane({
                   return;
                 }
                 const up = el.scrollHeight - el.scrollTop - el.clientHeight > 40;
+                const byPerson = pointerDown.current || performance.now() - scrolledAt.current < PERSON_SCROLL_MS;
+                if (up && followRef.current && settling.current > 0 && !byPerson) {
+                  el.scrollTop = el.scrollHeight;
+                  return;
+                }
                 followRef.current = !up;
                 setScrolledUp(up);
               },
