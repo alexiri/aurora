@@ -43,6 +43,7 @@ use aurora_protocol::runner::SendNowOutcome;
 use tokio::sync::{Notify, mpsc};
 
 use crate::adapters::render;
+use crate::adapters::turn::{KillSlot, Turns, err};
 use crate::harness::{
     HarnessAdapter, HarnessCapabilities, HarnessError, HarnessEvent, HarnessEventStream,
     HarnessSession, SessionOptions, SteerAck, SteerInput, TurnInput,
@@ -145,13 +146,8 @@ impl HarnessAdapter for OpenCodeAdapter {
     ) -> Result<Box<dyn HarnessSession>, HarnessError> {
         crate::adapters::claude_code::config::check_model(&opts.model)?;
         config::provider_of(&opts.model.dialect)?;
-        if let Some(r) = &opts.resume_ref
-            && !render::safe_ref(r)
-        {
-            return Err(HarnessError::new(
-                "invalid_session_ref",
-                "unsafe session reference",
-            ));
+        if let Some(r) = &opts.resume_ref {
+            render::checked_ref(r)?;
         }
         let ref_id = opts
             .resume_ref
@@ -167,9 +163,7 @@ impl HarnessAdapter for OpenCodeAdapter {
             opts,
             root,
             launcher: self.launcher.clone(),
-            running: Arc::new(AtomicBool::new(false)),
-            abort: None,
-            kill: Arc::new(StdMutex::new(None)),
+            turns: Turns::default(),
         }))
     }
 
@@ -180,23 +174,9 @@ impl HarnessAdapter for OpenCodeAdapter {
         working_dir: &Path,
         session_ref: &str,
     ) -> Result<(), HarnessError> {
-        if !render::safe_ref(session_ref) {
-            return Err(HarnessError::new(
-                "invalid_session_ref",
-                "unsafe session reference",
-            ));
-        }
-        let home = working_dir.to_path_buf();
-        let dir = render::session_dir(working_dir, ID, session_ref);
-        tokio::task::spawn_blocking(move || render::remove_any(&home, &dir))
-            .await
-            .map_err(|e| HarnessError::new("purge_failed", e.to_string()))?
-            .map_err(|e| HarnessError::new("purge_failed", e.to_string()))
+        render::purge_session_dir(working_dir, ID, session_ref).await
     }
 }
-
-/// Stops the child of the running turn.
-type KillSwitch = Box<dyn FnOnce() + Send>;
 
 pub struct OpenCodeSession {
     opts: SessionOptions,
@@ -209,20 +189,10 @@ pub struct OpenCodeSession {
     started: Arc<AtomicBool>,
     /// OpenCode's own session id (`ses_…`), from the first event or `opencode db`.
     oc_session: Arc<StdMutex<Option<String>>>,
-    running: Arc<AtomicBool>,
-    abort: Option<Arc<Notify>>,
-    kill: Arc<StdMutex<Option<KillSwitch>>>,
+    turns: Turns,
 }
 
 impl OpenCodeSession {
-    fn kill_child(&self) {
-        if let Ok(mut k) = self.kill.lock()
-            && let Some(k) = k.take()
-        {
-            k();
-        }
-    }
-
     /// The `ses_…` id to continue, if the session exists: remembered, or read from the database of
     /// a restarted process. A resume reference whose data is gone starts a new session.
     async fn continue_id(&self) -> Option<String> {
@@ -246,13 +216,6 @@ impl OpenCodeSession {
     }
 }
 
-fn err(code: &str, message: &str) -> HarnessEvent {
-    HarnessEvent::Error {
-        code: code.into(),
-        message: message.into(),
-    }
-}
-
 /// What the child said on stderr, for a turn that ended without an OpenCode error event.
 fn stderr_message(tail: &StderrTail, what: &str) -> String {
     let t = tail.lock().map(|t| t.join(" ")).unwrap_or_default();
@@ -271,7 +234,7 @@ struct Pump {
     lines: mpsc::Receiver<String>,
     stderr: StderrTail,
     exit: tokio::sync::oneshot::Receiver<Option<i32>>,
-    kill: Arc<StdMutex<Option<KillSwitch>>>,
+    kill: KillSlot,
     mapper: StreamMapper,
     ref_id: String,
     session_ref: Arc<StdMutex<Option<String>>>,
@@ -302,7 +265,7 @@ impl Pump {
                 () = self.abort.notified() => return err("aborted", "turn aborted"),
                 () = grace => {
                     // The answer is complete but the process has not exited: stop it.
-                    if let Ok(mut k) = self.kill.lock() && let Some(k) = k.take() { k(); }
+                    self.kill.kill();
                     return self.done().await;
                 }
                 l = self.lines.recv() => l,
@@ -393,15 +356,10 @@ impl HarnessSession for OpenCodeSession {
     }
 
     async fn run_turn(&mut self, input: TurnInput) -> Result<HarnessEventStream, HarnessError> {
-        if self.running.swap(true, Ordering::SeqCst) {
-            return Err(HarnessError::new(
-                "harness_failed",
-                "a turn is already running",
-            ));
-        }
+        self.turns.begin()?;
         // The agent can write the root between turns: render it again right before the spawn.
         if let Err(e) = render_root(&self.opts, &self.root) {
-            self.running.store(false, Ordering::SeqCst);
+            self.turns.failed();
             return Err(e);
         }
         let resume = self.continue_id().await;
@@ -417,46 +375,38 @@ impl HarnessSession for OpenCodeSession {
         let io = match self.launcher.launch(spec).await {
             Ok(io) => io,
             Err(e) => {
-                self.running.store(false, Ordering::SeqCst);
+                self.turns.failed();
                 return Err(e);
             }
         };
-        if let Ok(mut k) = self.kill.lock() {
-            *k = Some(io.kill);
-        }
-        let (tx, rx) = mpsc::channel(64);
-        let abort = Arc::new(Notify::new());
-        self.abort = Some(abort.clone());
-        let pump = Pump {
-            lines: io.lines,
-            stderr: io.stderr,
-            exit: io.exit,
-            kill: self.kill.clone(),
-            mapper: StreamMapper::new(&self.opts.model.model, resume.as_deref()),
-            ref_id: self.ref_id.clone(),
-            session_ref: self.session_ref.clone(),
-            started: self.started.clone(),
-            oc_session: self.oc_session.clone(),
-            abort,
-            launcher: self.launcher.clone(),
-            opts: self.opts.clone(),
-            root: self.root.clone(),
-            since_ms,
-        };
-        let running = self.running.clone();
-        let kill = self.kill.clone();
-        tokio::spawn(async move {
-            let end = pump.drive(&tx).await;
-            // The child is done (or being abandoned): make sure nothing lingers.
-            if let Ok(mut k) = kill.lock()
-                && let Some(k) = k.take()
-            {
-                k();
-            }
-            running.store(false, Ordering::SeqCst);
-            let _ = tx.send(end).await;
-        });
-        Ok(rx)
+        let kill = self.turns.kill.clone();
+        let mapper = StreamMapper::new(&self.opts.model.model, resume.as_deref());
+        let ref_id = self.ref_id.clone();
+        let session_ref = self.session_ref.clone();
+        let started = self.started.clone();
+        let oc_session = self.oc_session.clone();
+        let launcher = self.launcher.clone();
+        let opts = self.opts.clone();
+        let root = self.root.clone();
+        Ok(self.turns.run(io.kill, move |tx, abort| async move {
+            let pump = Pump {
+                lines: io.lines,
+                stderr: io.stderr,
+                exit: io.exit,
+                kill,
+                mapper,
+                ref_id,
+                session_ref,
+                started,
+                oc_session,
+                abort,
+                launcher,
+                opts,
+                root,
+                since_ms,
+            };
+            pump.drive(&tx).await
+        }))
     }
 
     async fn steer(&mut self, _input: SteerInput) -> Result<SteerAck, HarnessError> {
@@ -468,22 +418,12 @@ impl HarnessSession for OpenCodeSession {
     }
 
     async fn abort(&mut self) -> Result<(), HarnessError> {
-        if self.running.load(Ordering::SeqCst) {
-            if let Some(a) = &self.abort {
-                a.notify_one();
-            }
-            self.kill_child();
-        }
+        self.turns.abort();
         Ok(())
     }
 
     async fn release(&mut self) -> Result<(), HarnessError> {
-        if let Some(a) = &self.abort
-            && self.running.load(Ordering::SeqCst)
-        {
-            a.notify_one();
-        }
-        self.kill_child();
+        self.turns.release();
         Ok(())
     }
 }

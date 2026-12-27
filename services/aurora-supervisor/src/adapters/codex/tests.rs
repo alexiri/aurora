@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Session behaviour against a scripted child (no CLI needed), the rendered files and the purge.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use aurora_protocol::runner::{ModelChoice, Recall};

@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::adapters::{proxied_env, set_env};
 use crate::harness::{HarnessError, McpBridgeSpec, SessionOptions};
 
 pub use crate::adapters::claude_code::config::{PLACEHOLDER, render_turn};
@@ -179,25 +180,8 @@ fn caller_owned(k: &str) -> bool {
 /// Child environment: the caller's (supervisor + app) environment minus provider variables, the
 /// per-session proxy, the placeholder credential, `CODEX_HOME` and the CA bundle. No secret.
 pub fn build_env(opts: &SessionOptions, codex_home: &Path) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = opts
-        .env
-        .iter()
-        .filter(|(k, _)| !caller_owned(k))
-        .cloned()
-        .collect();
-    let ca = opts
-        .env
-        .iter()
-        .find(|(k, _)| k == "SSL_CERT_FILE")
-        .map(|(_, v)| v.clone())
-        .or_else(|| std::env::var("SSL_CERT_FILE").ok());
-    let mut set = |k: &str, v: &str| {
-        env.retain(|(ek, _)| ek != k);
-        env.push((k.to_owned(), v.to_owned()));
-    };
-    for k in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
-        set(k, &opts.proxy_url);
-    }
+    let (mut env, ca) = proxied_env(opts, caller_owned);
+    let mut set = |k: &str, v: &str| set_env(&mut env, k, v);
     set("OPENAI_API_KEY", PLACEHOLDER);
     set("CODEX_HOME", &codex_home.display().to_string());
     if let Some(ca) = ca {
@@ -241,9 +225,6 @@ pub fn launch_spec(
 
 #[cfg(test)]
 mod tests {
-    use aurora_protocol::runner::ModelChoice;
-    use uuid::Uuid;
-
     use super::*;
 
     /// (P5-GUIDE-7) The session's own variables (`AURORA_SESSION`) reach the harness process.
@@ -266,48 +247,20 @@ mod tests {
     }
 
     pub(crate) fn opts(dialect: &str, effort: &str) -> SessionOptions {
-        SessionOptions {
-            conversation_id: Uuid::nil(),
-            working_dir: "/workspace".into(),
-            resume_ref: None,
-            model: ModelChoice {
-                provider: "litellm".into(),
-                endpoint_id: "e1".into(),
-                base_url: "https://llm.example".into(),
-                dialect: dialect.into(),
-                model: "gpt-5.1-codex".into(),
-                effort: effort.into(),
-                client_env: vec![
-                    ("OPENAI_BASE_URL".into(), "https://llm.example/v1".into()),
-                    ("OPENAI_API_KEY".into(), "sk-REAL-SECRET".into()),
-                ],
-                roles: None,
-                subagent_role: None,
-                model_meta: None,
-                routes: None,
-                default_secret_id: None,
-                upstream_dialect: None,
-            },
-            proxy_url: "http://127.0.0.1:4100".into(),
-            router_url: None,
-            mcp_bridge: McpBridgeSpec {
-                command: vec![
-                    "/usr/local/bin/aurora-supervisor".into(),
-                    "mcp-bridge".into(),
-                    "--session".into(),
-                    Uuid::nil().to_string(),
-                ],
-            },
-            env: vec![
-                ("TZ".into(), "UTC".into()),
-                ("HTTPS_PROXY".into(), "http://evil".into()),
-                ("OPENAI_BASE_URL".into(), "https://llm.example/v1".into()),
-                ("OPENAI_API_KEY".into(), "sk-REAL-SECRET".into()),
-                ("ANTHROPIC_API_KEY".into(), "sk-ant-SECRET".into()),
-                ("CODEX_API_KEY".into(), "sk-codex-SECRET".into()),
-                ("SSL_CERT_FILE".into(), "/run/aurora/ca.pem".into()),
-            ],
-        }
+        let mut o = crate::adapters::test_opts(dialect, effort);
+        o.model.model = "gpt-5.1-codex".into();
+        o.model.client_env[1] = ("OPENAI_API_KEY".into(), "sk-REAL-SECRET".into());
+        o.model.model_meta = None;
+        o.env = vec![
+            ("TZ".into(), "UTC".into()),
+            ("HTTPS_PROXY".into(), "http://evil".into()),
+            ("OPENAI_BASE_URL".into(), "https://llm.example/v1".into()),
+            ("OPENAI_API_KEY".into(), "sk-REAL-SECRET".into()),
+            ("ANTHROPIC_API_KEY".into(), "sk-ant-SECRET".into()),
+            ("CODEX_API_KEY".into(), "sk-codex-SECRET".into()),
+            ("SSL_CERT_FILE".into(), "/run/aurora/ca.pem".into()),
+        ];
+        o
     }
 
     fn get<'a>(env: &'a [(String, String)], k: &str) -> Vec<&'a str> {

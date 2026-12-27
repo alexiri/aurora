@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use rustix::fs::{Mode, OFlags};
 
+use crate::harness::HarnessError;
 use crate::nofollow;
 
 /// `<home>/.aurora/harness/<id>`.
@@ -34,6 +35,33 @@ pub fn session_dir(home: &Path, id: &str, session_ref: &str) -> PathBuf {
 /// cannot be read as an option.
 pub fn safe_ref(r: &str) -> bool {
     crate::harness::is_safe_session_ref(r) && !r.starts_with('-')
+}
+
+/// The error of a session reference that is not [`safe_ref`].
+pub fn checked_ref(session_ref: &str) -> Result<(), HarnessError> {
+    if safe_ref(session_ref) {
+        Ok(())
+    } else {
+        Err(HarnessError::new(
+            "invalid_session_ref",
+            "unsafe session reference",
+        ))
+    }
+}
+
+/// Removes `<home>/.aurora/harness/<id>/sessions/<session ref>/`. Idempotent.
+pub async fn purge_session_dir(
+    home: &Path,
+    id: &str,
+    session_ref: &str,
+) -> Result<(), HarnessError> {
+    checked_ref(session_ref)?;
+    let dir = session_dir(home, id, session_ref);
+    let home = home.to_path_buf();
+    tokio::task::spawn_blocking(move || remove_any(&home, &dir))
+        .await
+        .map_err(|e| HarnessError::new("purge_failed", e.to_string()))?
+        .map_err(|e| HarnessError::new("purge_failed", e.to_string()))
 }
 
 /// `path` relative to `home`. Everything below the home is the agent's: the functions here work

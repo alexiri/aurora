@@ -134,13 +134,8 @@ impl HarnessAdapter for PiAdapter {
     ) -> Result<Box<dyn HarnessSession>, HarnessError> {
         crate::adapters::claude_code::config::check_model(&opts.model)?;
         config::api_of(&opts.model.dialect)?;
-        if let Some(r) = &opts.resume_ref
-            && !render::safe_ref(r)
-        {
-            return Err(HarnessError::new(
-                "invalid_session_ref",
-                "unsafe session reference",
-            ));
+        if let Some(r) = &opts.resume_ref {
+            render::checked_ref(r)?;
         }
         let ref_id = opts
             .resume_ref
@@ -170,18 +165,7 @@ impl HarnessAdapter for PiAdapter {
         working_dir: &Path,
         session_ref: &str,
     ) -> Result<(), HarnessError> {
-        if !render::safe_ref(session_ref) {
-            return Err(HarnessError::new(
-                "invalid_session_ref",
-                "unsafe session reference",
-            ));
-        }
-        let home = working_dir.to_path_buf();
-        let dir = render::session_dir(working_dir, ID, session_ref);
-        tokio::task::spawn_blocking(move || render::remove_any(&home, &dir))
-            .await
-            .map_err(|e| HarnessError::new("purge_failed", e.to_string()))?
-            .map_err(|e| HarnessError::new("purge_failed", e.to_string()))
+        render::purge_session_dir(working_dir, ID, session_ref).await
     }
 }
 

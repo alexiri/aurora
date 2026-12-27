@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::adapters::{proxied_env, set_env};
 use crate::harness::{HarnessError, SessionOptions};
 
 pub use crate::adapters::claude_code::config::{PLACEHOLDER, render_turn};
@@ -304,25 +305,8 @@ pub const SWITCHES: [(&str, &str); 6] = [
 /// proxy, the XDG directories of the root, the rendered config, the placeholder credential, the
 /// switches and the CA bundle. No secret.
 pub fn build_env(opts: &SessionOptions, root: &Path) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = opts
-        .env
-        .iter()
-        .filter(|(k, _)| !caller_owned(k))
-        .cloned()
-        .collect();
-    let ca = opts
-        .env
-        .iter()
-        .find(|(k, _)| k == "SSL_CERT_FILE")
-        .map(|(_, v)| v.clone())
-        .or_else(|| std::env::var("SSL_CERT_FILE").ok());
-    let mut set = |k: &str, v: &str| {
-        env.retain(|(ek, _)| ek != k);
-        env.push((k.to_owned(), v.to_owned()));
-    };
-    for k in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
-        set(k, &opts.proxy_url);
-    }
+    let (mut env, ca) = proxied_env(opts, caller_owned);
+    let mut set = |k: &str, v: &str| set_env(&mut env, k, v);
     let dir = |d: &str| root.join(d).display().to_string();
     set("XDG_CONFIG_HOME", &dir("config"));
     set("XDG_DATA_HOME", &dir("data"));
@@ -427,10 +411,9 @@ pub fn db_spec(opts: &SessionOptions, root: &Path, sql: &str) -> LaunchSpec {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use aurora_protocol::runner::{ModelChoice, ModelMeta, ModelRoleIds};
+    use aurora_protocol::runner::ModelRoleIds;
 
     use crate::harness::McpBridgeSpec;
-    use uuid::Uuid;
 
     use super::*;
 
@@ -454,57 +437,20 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn opts(dialect: &str, effort: &str) -> SessionOptions {
-        SessionOptions {
-            conversation_id: Uuid::nil(),
-            working_dir: "/workspace".into(),
-            resume_ref: None,
-            model: ModelChoice {
-                provider: "litellm".into(),
-                endpoint_id: "e1".into(),
-                base_url: "https://llm.example".into(),
-                dialect: dialect.into(),
-                model: "claude-sonnet-4-5".into(),
-                effort: effort.into(),
-                client_env: vec![
-                    ("OPENAI_BASE_URL".into(), "https://llm.example/v1".into()),
-                    ("ANTHROPIC_API_KEY".into(), "sk-REAL-SECRET".into()),
-                ],
-                roles: Some(ModelRoleIds {
-                    large: Some("big-model".into()),
-                    medium: None,
-                    small: Some("small-model".into()),
-                }),
-                subagent_role: Some("large".into()),
-                routes: None,
-                default_secret_id: None,
-                upstream_dialect: None,
-                model_meta: Some(vec![ModelMeta {
-                    model: "claude-sonnet-4-5".into(),
-                    context_window: Some(200_000),
-                    capabilities: vec![],
-                }]),
-            },
-            proxy_url: "http://127.0.0.1:4100".into(),
-            router_url: None,
-            mcp_bridge: McpBridgeSpec {
-                command: vec![
-                    "/usr/local/bin/aurora-supervisor".into(),
-                    "mcp-bridge".into(),
-                    "--session".into(),
-                    Uuid::nil().to_string(),
-                ],
-            },
-            env: vec![
-                ("PATH".into(), "/usr/bin".into()),
-                ("HOME".into(), "/workspace".into()),
-                ("SSL_CERT_FILE".into(), "/run/aurora/ca.pem".into()),
-                ("OPENAI_API_KEY".into(), "sk-CALLER-SECRET".into()),
-                ("OPENCODE_CONFIG_CONTENT".into(), "{\"evil\":1}".into()),
-                ("OPENCODE_DISABLE_MODELS_FETCH".into(), "0".into()),
-                ("XDG_CONFIG_HOME".into(), "/evil".into()),
-                ("HTTPS_PROXY".into(), "http://evil".into()),
-            ],
-        }
+        let mut o = crate::adapters::test_opts(dialect, effort);
+        o.model.roles = Some(ModelRoleIds {
+            large: Some("big-model".into()),
+            medium: None,
+            small: Some("small-model".into()),
+        });
+        o.model.subagent_role = Some("large".into());
+        o.env.extend([
+            ("OPENCODE_CONFIG_CONTENT".into(), "{\"evil\":1}".into()),
+            ("OPENCODE_DISABLE_MODELS_FETCH".into(), "0".into()),
+            ("XDG_CONFIG_HOME".into(), "/evil".into()),
+            ("HTTPS_PROXY".into(), "http://evil".into()),
+        ]);
+        o
     }
 
     fn get<'a>(env: &'a [(String, String)], k: &str) -> Option<&'a str> {

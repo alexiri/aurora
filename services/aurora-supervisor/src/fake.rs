@@ -103,11 +103,6 @@ impl HarnessAdapter for FakeHarness {
 
 const FAKE_SESSIONS_DIR: &str = ".fake-sessions";
 
-/// Where the fake harness keeps its session marker files (`<home>/.fake-sessions`).
-pub fn fake_session_dir(working_dir: &Path) -> Option<PathBuf> {
-    Some(working_dir.join(FAKE_SESSIONS_DIR))
-}
-
 struct ActiveTurn {
     cancel: watch::Sender<bool>,
     steer_tx: mpsc::Sender<SteerInput>,

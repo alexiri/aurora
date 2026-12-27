@@ -30,7 +30,6 @@ pub mod launcher;
 pub mod stream;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use async_trait::async_trait;
@@ -39,6 +38,7 @@ use rustix::fs::FileType;
 use tokio::sync::{Notify, mpsc};
 
 use crate::adapters::render;
+use crate::adapters::turn::{Turns, err};
 use crate::harness::{
     HarnessAdapter, HarnessCapabilities, HarnessError, HarnessEvent, HarnessEventStream,
     HarnessSession, SessionOptions, SteerAck, SteerInput, TurnInput,
@@ -84,12 +84,6 @@ impl CodexAdapter {
             .clone()
             .unwrap_or_else(|| working_dir.join(".codex"))
     }
-}
-
-/// A Codex thread id names files on disk and becomes an argv word: a short path-safe token that
-/// cannot be read as an option.
-fn safe_ref(r: &str) -> bool {
-    crate::harness::is_safe_session_ref(r) && !r.starts_with('-')
 }
 
 /// Writes `config.toml` (owned by Aurora, rewritten before **every** `codex exec`: the home lives
@@ -149,13 +143,9 @@ impl HarnessAdapter for CodexAdapter {
     ) -> Result<Box<dyn HarnessSession>, HarnessError> {
         // SEC-122: model values are re-checked even though Codex ignores roles (`model_roles = []`).
         crate::adapters::claude_code::config::check_model(&opts.model)?;
-        if let Some(r) = &opts.resume_ref
-            && !safe_ref(r)
-        {
-            return Err(HarnessError::new(
-                "invalid_session_ref",
-                "unsafe session reference",
-            ));
+        // A Codex thread id names files on disk and becomes an argv word.
+        if let Some(r) = &opts.resume_ref {
+            render::checked_ref(r)?;
         }
         let home = self.home_for(&opts.working_dir);
         let toml = config::render_config(&opts)?;
@@ -167,9 +157,7 @@ impl HarnessAdapter for CodexAdapter {
             opts,
             home,
             launcher: self.launcher.clone(),
-            running: Arc::new(AtomicBool::new(false)),
-            abort: None,
-            kill: Arc::new(StdMutex::new(None)),
+            turns: Turns::default(),
         }))
     }
 
@@ -181,12 +169,7 @@ impl HarnessAdapter for CodexAdapter {
         working_dir: &Path,
         session_ref: &str,
     ) -> Result<(), HarnessError> {
-        if !safe_ref(session_ref) {
-            return Err(HarnessError::new(
-                "invalid_session_ref",
-                "unsafe session reference",
-            ));
-        }
+        render::checked_ref(session_ref)?;
         let mut roots = vec![self.home_for(working_dir)];
         if self.codex_home.is_none()
             && let Some(h) = std::env::var_os("HOME")
@@ -260,32 +243,12 @@ pub struct CodexSession {
     home: PathBuf,
     launcher: Arc<dyn Launcher>,
     session_ref: Arc<StdMutex<Option<String>>>,
-    running: Arc<AtomicBool>,
-    abort: Option<Arc<Notify>>,
-    kill: Arc<StdMutex<Option<KillSwitch>>>,
+    turns: Turns,
 }
-
-/// Stops the child of the running turn.
-type KillSwitch = Box<dyn FnOnce() + Send>;
 
 impl CodexSession {
     fn current_ref(&self) -> Option<String> {
         self.session_ref.lock().ok().and_then(|r| r.clone())
-    }
-
-    fn kill_child(&self) {
-        if let Ok(mut k) = self.kill.lock()
-            && let Some(k) = k.take()
-        {
-            k();
-        }
-    }
-}
-
-fn err(code: &str, message: &str) -> HarnessEvent {
-    HarnessEvent::Error {
-        code: code.into(),
-        message: message.into(),
     }
 }
 
@@ -330,12 +293,7 @@ impl HarnessSession for CodexSession {
     }
 
     async fn run_turn(&mut self, input: TurnInput) -> Result<HarnessEventStream, HarnessError> {
-        if self.running.swap(true, Ordering::SeqCst) {
-            return Err(HarnessError::new(
-                "harness_failed",
-                "a turn is already running",
-            ));
-        }
+        self.turns.begin()?;
         // The agent can write the home between turns: render the file again right before the
         // spawn (SEC-66, `docs/12` §Adapter codex).
         let rendered = config::render_config(&self.opts).and_then(|toml| {
@@ -344,7 +302,7 @@ impl HarnessSession for CodexSession {
             })
         });
         if let Err(e) = rendered {
-            self.running.store(false, Ordering::SeqCst);
+            self.turns.failed();
             return Err(e);
         }
         let spec = config::launch_spec(
@@ -356,31 +314,14 @@ impl HarnessSession for CodexSession {
         let io = match self.launcher.launch(spec).await {
             Ok(io) => io,
             Err(e) => {
-                self.running.store(false, Ordering::SeqCst);
+                self.turns.failed();
                 return Err(e);
             }
         };
-        if let Ok(mut k) = self.kill.lock() {
-            *k = Some(io.kill);
-        }
-        let (tx, rx) = mpsc::channel(64);
-        let abort = Arc::new(Notify::new());
-        self.abort = Some(abort.clone());
         let session_ref = self.session_ref.clone();
-        let running = self.running.clone();
-        let kill = self.kill.clone();
-        tokio::spawn(async move {
-            let end = drive(io.lines, &tx, &session_ref, &abort).await;
-            // The child is done (or being abandoned): make sure nothing lingers.
-            if let Ok(mut k) = kill.lock()
-                && let Some(k) = k.take()
-            {
-                k();
-            }
-            running.store(false, Ordering::SeqCst);
-            let _ = tx.send(end).await;
-        });
-        Ok(rx)
+        Ok(self.turns.run(io.kill, move |tx, abort| async move {
+            drive(io.lines, &tx, &session_ref, &abort).await
+        }))
     }
 
     async fn steer(&mut self, _input: SteerInput) -> Result<SteerAck, HarnessError> {
@@ -392,22 +333,12 @@ impl HarnessSession for CodexSession {
     }
 
     async fn abort(&mut self) -> Result<(), HarnessError> {
-        if self.running.load(Ordering::SeqCst) {
-            if let Some(a) = &self.abort {
-                a.notify_one();
-            }
-            self.kill_child();
-        }
+        self.turns.abort();
         Ok(())
     }
 
     async fn release(&mut self) -> Result<(), HarnessError> {
-        if let Some(a) = &self.abort
-            && self.running.load(Ordering::SeqCst)
-        {
-            a.notify_one();
-        }
-        self.kill_child();
+        self.turns.release();
         Ok(())
     }
 }

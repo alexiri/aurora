@@ -42,6 +42,7 @@ use aurora_protocol::runner::SendNowOutcome;
 use tokio::sync::{Notify, mpsc};
 
 use crate::adapters::render;
+use crate::adapters::turn::{Turns, err};
 use crate::harness::{
     HarnessAdapter, HarnessCapabilities, HarnessError, HarnessEvent, HarnessEventStream,
     HarnessSession, SessionOptions, SteerAck, SteerInput, TurnInput,
@@ -131,13 +132,8 @@ impl HarnessAdapter for GooseAdapter {
     ) -> Result<Box<dyn HarnessSession>, HarnessError> {
         crate::adapters::claude_code::config::check_model(&opts.model)?;
         config::provider_of(&opts.model.dialect)?;
-        if let Some(r) = &opts.resume_ref
-            && !render::safe_ref(r)
-        {
-            return Err(HarnessError::new(
-                "invalid_session_ref",
-                "unsafe session reference",
-            ));
+        if let Some(r) = &opts.resume_ref {
+            render::checked_ref(r)?;
         }
         let ref_id = opts
             .resume_ref
@@ -152,9 +148,7 @@ impl HarnessAdapter for GooseAdapter {
             opts,
             root,
             launcher: self.launcher.clone(),
-            running: Arc::new(AtomicBool::new(false)),
-            abort: None,
-            kill: Arc::new(StdMutex::new(None)),
+            turns: Turns::default(),
         }))
     }
 
@@ -165,23 +159,9 @@ impl HarnessAdapter for GooseAdapter {
         working_dir: &Path,
         session_ref: &str,
     ) -> Result<(), HarnessError> {
-        if !render::safe_ref(session_ref) {
-            return Err(HarnessError::new(
-                "invalid_session_ref",
-                "unsafe session reference",
-            ));
-        }
-        let home = working_dir.to_path_buf();
-        let dir = render::session_dir(working_dir, ID, session_ref);
-        tokio::task::spawn_blocking(move || render::remove_any(&home, &dir))
-            .await
-            .map_err(|e| HarnessError::new("purge_failed", e.to_string()))?
-            .map_err(|e| HarnessError::new("purge_failed", e.to_string()))
+        render::purge_session_dir(working_dir, ID, session_ref).await
     }
 }
-
-/// Stops the child of the running turn.
-type KillSwitch = Box<dyn FnOnce() + Send>;
 
 pub struct GooseSession {
     opts: SessionOptions,
@@ -191,26 +171,7 @@ pub struct GooseSession {
     session_ref: Arc<StdMutex<Option<String>>>,
     /// goose has created the session (a previous turn produced output): the next turn resumes it.
     started: Arc<AtomicBool>,
-    running: Arc<AtomicBool>,
-    abort: Option<Arc<Notify>>,
-    kill: Arc<StdMutex<Option<KillSwitch>>>,
-}
-
-impl GooseSession {
-    fn kill_child(&self) {
-        if let Ok(mut k) = self.kill.lock()
-            && let Some(k) = k.take()
-        {
-            k();
-        }
-    }
-}
-
-fn err(code: &str, message: &str) -> HarnessEvent {
-    HarnessEvent::Error {
-        code: code.into(),
-        message: message.into(),
-    }
+    turns: Turns,
 }
 
 /// What the child said on stderr, for a turn that ended without a goose event.
@@ -287,15 +248,10 @@ impl HarnessSession for GooseSession {
     }
 
     async fn run_turn(&mut self, input: TurnInput) -> Result<HarnessEventStream, HarnessError> {
-        if self.running.swap(true, Ordering::SeqCst) {
-            return Err(HarnessError::new(
-                "harness_failed",
-                "a turn is already running",
-            ));
-        }
+        self.turns.begin()?;
         // The agent can write the root between turns: render it again right before the spawn.
         if let Err(e) = render_root(&self.opts, &self.root) {
-            self.running.store(false, Ordering::SeqCst);
+            self.turns.failed();
             return Err(e);
         }
         let spec = match config::launch_spec(
@@ -307,46 +263,33 @@ impl HarnessSession for GooseSession {
         ) {
             Ok(spec) => spec,
             Err(e) => {
-                self.running.store(false, Ordering::SeqCst);
+                self.turns.failed();
                 return Err(e);
             }
         };
         let io = match self.launcher.launch(spec).await {
             Ok(io) => io,
             Err(e) => {
-                self.running.store(false, Ordering::SeqCst);
+                self.turns.failed();
                 return Err(e);
             }
         };
-        if let Ok(mut k) = self.kill.lock() {
-            *k = Some(io.kill);
-        }
-        let (tx, rx) = mpsc::channel(64);
-        let abort = Arc::new(Notify::new());
-        self.abort = Some(abort.clone());
-        let pump = Pump {
-            lines: io.lines,
-            stderr: io.stderr,
-            model: self.opts.model.model.clone(),
-            ref_id: self.ref_id.clone(),
-            session_ref: self.session_ref.clone(),
-            started: self.started.clone(),
-            abort,
-        };
-        let running = self.running.clone();
-        let kill = self.kill.clone();
-        tokio::spawn(async move {
-            let end = pump.drive(&tx).await;
-            // The child is done (or being abandoned): make sure nothing lingers.
-            if let Ok(mut k) = kill.lock()
-                && let Some(k) = k.take()
-            {
-                k();
-            }
-            running.store(false, Ordering::SeqCst);
-            let _ = tx.send(end).await;
-        });
-        Ok(rx)
+        let model = self.opts.model.model.clone();
+        let ref_id = self.ref_id.clone();
+        let session_ref = self.session_ref.clone();
+        let started = self.started.clone();
+        Ok(self.turns.run(io.kill, move |tx, abort| async move {
+            let pump = Pump {
+                lines: io.lines,
+                stderr: io.stderr,
+                model,
+                ref_id,
+                session_ref,
+                started,
+                abort,
+            };
+            pump.drive(&tx).await
+        }))
     }
 
     async fn steer(&mut self, _input: SteerInput) -> Result<SteerAck, HarnessError> {
@@ -358,22 +301,12 @@ impl HarnessSession for GooseSession {
     }
 
     async fn abort(&mut self) -> Result<(), HarnessError> {
-        if self.running.load(Ordering::SeqCst) {
-            if let Some(a) = &self.abort {
-                a.notify_one();
-            }
-            self.kill_child();
-        }
+        self.turns.abort();
         Ok(())
     }
 
     async fn release(&mut self) -> Result<(), HarnessError> {
-        if let Some(a) = &self.abort
-            && self.running.load(Ordering::SeqCst)
-        {
-            a.notify_one();
-        }
-        self.kill_child();
+        self.turns.release();
         Ok(())
     }
 }

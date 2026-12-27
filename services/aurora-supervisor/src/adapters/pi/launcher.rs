@@ -2,16 +2,16 @@
 //! session logic is testable with scripted streams.
 
 use std::path::PathBuf;
-use std::process::Stdio;
 
 use async_trait::async_trait;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, oneshot};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::mpsc;
 
 use super::config::LaunchSpec;
+use crate::adapters::child;
 use crate::harness::HarnessError;
 
-pub use crate::adapters::codex::launcher::{MAX_LINE_BYTES, OVERLONG_LINE, forward_lines};
+pub use crate::adapters::child::{MAX_LINE_BYTES, OVERLONG_LINE, forward_lines};
 
 /// Default install location (`images/sandbox/Containerfile`): the npm tree pinned by
 /// `images/sandbox/harness/pi/package-lock.json`.
@@ -51,28 +51,11 @@ impl Default for ProcessLauncher {
 #[async_trait]
 impl Launcher for ProcessLauncher {
     async fn launch(&self, spec: LaunchSpec) -> Result<ChildIo, HarnessError> {
-        let mut cmd =
-            crate::spawn::tokio_command(&self.program, spec.env.iter().map(|(k, v)| (k, v)));
-        cmd.args(&spec.args)
-            .current_dir(&spec.cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let mut child = crate::spawn::spawn(&mut cmd).map_err(|e| {
-            HarnessError::new(
-                "harness_failed",
-                format!("cannot start {}: {e}", self.program.display()),
-            )
+        let cmd = child::command(&self.program, &spec.args, &spec.env, &spec.cwd);
+        let c = child::start(&self.program, cmd, spec.conversation_id, |l| {
+            tracing::debug!(target: "pi", "stderr: {l}");
         })?;
-        let (Some(mut stdin), Some(stdout), Some(stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            return Err(HarnessError::new(
-                "harness_failed",
-                "child pipes unavailable",
-            ));
-        };
+        let mut stdin = c.stdin;
         let (in_tx, mut in_rx) = mpsc::channel::<String>(16);
         tokio::spawn(async move {
             while let Some(mut l) = in_rx.recv().await {
@@ -82,31 +65,10 @@ impl Launcher for ProcessLauncher {
                 }
             }
         });
-        let (out_tx, out_rx) = mpsc::channel::<String>(256);
-        tokio::spawn(forward_lines(stdout, MAX_LINE_BYTES, out_tx));
-        tokio::spawn(async move {
-            let mut r = BufReader::new(stderr).lines();
-            while let Ok(Some(l)) = r.next_line().await {
-                tracing::debug!(target: "pi", "stderr: {l}");
-            }
-        });
-        let (kill_tx, kill_rx) = oneshot::channel::<()>();
-        // (FIX-151, FIX-176) Platform-tool calls from this process's descendants act for this
-        // conversation; the registration ends when the process does.
-        let registration = crate::adapters::register_harness(&child, spec.conversation_id);
-        tokio::spawn(async move {
-            let _registration = registration;
-            tokio::select! {
-                _ = child.wait() => {}
-                _ = kill_rx => { let _ = child.kill().await; }
-            }
-        });
         Ok(ChildIo {
             stdin: in_tx,
-            lines: out_rx,
-            kill: Box::new(move || {
-                let _ = kill_tx.send(());
-            }),
+            lines: c.lines,
+            kill: c.kill,
         })
     }
 }

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::adapters::{proxied_env, set_env};
 use crate::harness::{HarnessError, McpBridgeSpec, SessionOptions};
 
 pub use crate::adapters::claude_code::config::{PLACEHOLDER, render_turn};
@@ -226,25 +227,8 @@ pub fn build_env(
     root: &Path,
 ) -> Result<Vec<(String, String)>, HarnessError> {
     let host = host(opts)?;
-    let mut env: Vec<(String, String)> = opts
-        .env
-        .iter()
-        .filter(|(k, _)| !caller_owned(k))
-        .cloned()
-        .collect();
-    let ca = opts
-        .env
-        .iter()
-        .find(|(k, _)| k == "SSL_CERT_FILE")
-        .map(|(_, v)| v.clone())
-        .or_else(|| std::env::var("SSL_CERT_FILE").ok());
-    let mut set = |k: &str, v: &str| {
-        env.retain(|(ek, _)| ek != k);
-        env.push((k.to_owned(), v.to_owned()));
-    };
-    for k in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
-        set(k, &opts.proxy_url);
-    }
+    let (mut env, ca) = proxied_env(opts, caller_owned);
+    let mut set = |k: &str, v: &str| set_env(&mut env, k, v);
     set("GOOSE_PATH_ROOT", &root.display().to_string());
     for (k, v) in SWITCHES {
         set(k, v);
@@ -323,8 +307,7 @@ pub fn parse_catalog(text: &str) -> Value {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use aurora_protocol::runner::{ModelChoice, ModelMeta, ModelRoleIds};
-    use uuid::Uuid;
+    use aurora_protocol::runner::ModelRoleIds;
 
     use super::*;
 
@@ -386,56 +369,19 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn opts(dialect: &str, effort: &str) -> SessionOptions {
-        SessionOptions {
-            conversation_id: Uuid::nil(),
-            working_dir: "/workspace".into(),
-            resume_ref: None,
-            model: ModelChoice {
-                provider: "litellm".into(),
-                endpoint_id: "e1".into(),
-                base_url: "https://llm.example".into(),
-                dialect: dialect.into(),
-                model: "claude-sonnet-4-5".into(),
-                effort: effort.into(),
-                client_env: vec![
-                    ("OPENAI_BASE_URL".into(), "https://llm.example/v1".into()),
-                    ("ANTHROPIC_API_KEY".into(), "sk-REAL-SECRET".into()),
-                ],
-                roles: Some(ModelRoleIds {
-                    large: Some("big-model".into()),
-                    medium: None,
-                    small: Some("small-model".into()),
-                }),
-                subagent_role: Some("small".into()),
-                routes: None,
-                default_secret_id: None,
-                upstream_dialect: None,
-                model_meta: Some(vec![ModelMeta {
-                    model: "claude-sonnet-4-5".into(),
-                    context_window: Some(200_000),
-                    capabilities: vec![],
-                }]),
-            },
-            proxy_url: "http://127.0.0.1:4100".into(),
-            router_url: None,
-            mcp_bridge: McpBridgeSpec {
-                command: vec![
-                    "/usr/local/bin/aurora-supervisor".into(),
-                    "mcp-bridge".into(),
-                    "--session".into(),
-                    Uuid::nil().to_string(),
-                ],
-            },
-            env: vec![
-                ("PATH".into(), "/usr/bin".into()),
-                ("HOME".into(), "/workspace".into()),
-                ("SSL_CERT_FILE".into(), "/run/aurora/ca.pem".into()),
-                ("OPENAI_API_KEY".into(), "sk-CALLER-SECRET".into()),
-                ("GOOSE_PATH_ROOT".into(), "/evil".into()),
-                ("GOOSE_MODE".into(), "smart_approve".into()),
-                ("HTTPS_PROXY".into(), "http://evil".into()),
-            ],
-        }
+        let mut o = crate::adapters::test_opts(dialect, effort);
+        o.model.roles = Some(ModelRoleIds {
+            large: Some("big-model".into()),
+            medium: None,
+            small: Some("small-model".into()),
+        });
+        o.model.subagent_role = Some("small".into());
+        o.env.extend([
+            ("GOOSE_PATH_ROOT".into(), "/evil".into()),
+            ("GOOSE_MODE".into(), "smart_approve".into()),
+            ("HTTPS_PROXY".into(), "http://evil".into()),
+        ]);
+        o
     }
 
     fn get<'a>(env: &'a [(String, String)], k: &str) -> Option<&'a str> {

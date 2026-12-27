@@ -2,6 +2,7 @@
 //! compile-time registry the supervisor instantiates them from (`docs/12-supervisor-harness.md`
 //! §Harness selection and adapter contract, D-122, SEC-66).
 
+mod child;
 pub mod claude_code;
 pub mod codex;
 pub mod goose;
@@ -12,11 +13,12 @@ pub mod render;
 #[cfg(test)]
 mod router_config_tests;
 pub mod skill_use;
+pub(crate) mod turn;
 
 use std::sync::Arc;
 
 use crate::fake::FakeHarness;
-use crate::harness::{HarnessAdapter, HarnessError};
+use crate::harness::{HarnessAdapter, HarnessError, SessionOptions};
 
 /// (FIX-151, FIX-176) Registers a harness child for its conversation: platform-tool calls from the
 /// process's descendants act for that conversation, and the returned guard ends the registration
@@ -29,6 +31,88 @@ pub fn register_harness(
     child
         .id()
         .and_then(|pid| crate::proc_ancestry::HarnessRegistry::global().register(pid, conversation))
+}
+
+/// The environment every harness child starts from: the caller's without the variables the
+/// adapter owns (`caller_owned`), and the per-session proxy. The second value is the CA bundle
+/// (the session's `SSL_CERT_FILE`, else the supervisor's) for the adapter to set under its names.
+pub(crate) fn proxied_env(
+    opts: &SessionOptions,
+    caller_owned: fn(&str) -> bool,
+) -> (Vec<(String, String)>, Option<String>) {
+    let mut env: Vec<(String, String)> = opts
+        .env
+        .iter()
+        .filter(|(k, _)| !caller_owned(k))
+        .cloned()
+        .collect();
+    let ca = opts
+        .env
+        .iter()
+        .find(|(k, _)| k == "SSL_CERT_FILE")
+        .map(|(_, v)| v.clone())
+        .or_else(|| std::env::var("SSL_CERT_FILE").ok());
+    for k in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
+        set_env(&mut env, k, &opts.proxy_url);
+    }
+    (env, ca)
+}
+
+/// Sets `k` to `v`, replacing an earlier value; the variable moves to the end.
+pub(crate) fn set_env(env: &mut Vec<(String, String)>, k: &str, v: &str) {
+    env.retain(|(ek, _)| ek != k);
+    env.push((k.to_owned(), v.to_owned()));
+}
+
+/// The session options the adapters' tests start from; each sets its own roles, model and extra
+/// variables.
+#[cfg(test)]
+pub(crate) fn test_opts(dialect: &str, effort: &str) -> SessionOptions {
+    use aurora_protocol::runner::{ModelChoice, ModelMeta};
+    let var = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+    SessionOptions {
+        conversation_id: uuid::Uuid::nil(),
+        working_dir: "/workspace".into(),
+        resume_ref: None,
+        model: ModelChoice {
+            provider: "litellm".into(),
+            endpoint_id: "e1".into(),
+            base_url: "https://llm.example".into(),
+            dialect: dialect.into(),
+            model: "claude-sonnet-4-5".into(),
+            effort: effort.into(),
+            client_env: vec![
+                var("OPENAI_BASE_URL", "https://llm.example/v1"),
+                var("ANTHROPIC_API_KEY", "sk-REAL-SECRET"),
+            ],
+            roles: None,
+            subagent_role: None,
+            routes: None,
+            default_secret_id: None,
+            upstream_dialect: None,
+            model_meta: Some(vec![ModelMeta {
+                model: "claude-sonnet-4-5".into(),
+                context_window: Some(200_000),
+                capabilities: vec![],
+            }]),
+        },
+        proxy_url: "http://127.0.0.1:4100".into(),
+        router_url: None,
+        mcp_bridge: crate::harness::McpBridgeSpec {
+            command: vec![
+                "/usr/local/bin/aurora-supervisor".into(),
+                "mcp-bridge".into(),
+                "--session".into(),
+                uuid::Uuid::nil().to_string(),
+            ],
+        },
+        env: vec![
+            var("PATH", "/usr/bin"),
+            var("HOME", "/workspace"),
+            var("SSL_CERT_FILE", "/run/aurora/ca.pem"),
+            var("OPENAI_API_KEY", "sk-CALLER-SECRET"),
+        ],
+    }
 }
 
 /// Error code of a boot (or purge) that names a harness this build or image cannot run.

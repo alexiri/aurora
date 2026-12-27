@@ -2,18 +2,17 @@
 //! "run `opencode db`" so the session logic is testable with scripted streams.
 
 use std::path::PathBuf;
-use std::process::Stdio;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, oneshot};
 
 use super::config::LaunchSpec;
+use crate::adapters::child;
 use crate::harness::HarnessError;
 
-pub use crate::adapters::codex::launcher::{MAX_LINE_BYTES, OVERLONG_LINE, forward_lines};
+pub use crate::adapters::child::{MAX_LINE_BYTES, OVERLONG_LINE, StderrTail, forward_lines};
 
 /// Default install location (`images/sandbox/Containerfile`).
 pub const DEFAULT_BIN: &str = "/opt/aurora/harness/opencode/opencode";
@@ -23,12 +22,6 @@ pub const DEFAULT_BIN: &str = "/opt/aurora/harness/opencode/opencode";
 pub fn opencode_bin() -> PathBuf {
     DEFAULT_BIN.into()
 }
-
-/// The last stderr lines of a child (what OpenCode says when it refuses to start).
-pub type StderrTail = Arc<Mutex<Vec<String>>>;
-
-/// How many stderr lines are kept.
-const TAIL_LINES: usize = 8;
 
 /// How long a database query may take.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -67,75 +60,23 @@ impl Default for ProcessLauncher {
 
 impl ProcessLauncher {
     fn command(&self, spec: &LaunchSpec) -> tokio::process::Command {
-        let mut cmd =
-            crate::spawn::tokio_command(&self.program, spec.env.iter().map(|(k, v)| (k, v)));
-        cmd.args(&spec.args)
-            .current_dir(&spec.cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        cmd
+        child::command(&self.program, &spec.args, &spec.env, &spec.cwd)
     }
 }
 
 #[async_trait]
 impl Launcher for ProcessLauncher {
     async fn launch(&self, spec: LaunchSpec) -> Result<ChildIo, HarnessError> {
-        let mut child = crate::spawn::spawn(&mut self.command(&spec)).map_err(|e| {
-            HarnessError::new(
-                "harness_failed",
-                format!("cannot start {}: {e}", self.program.display()),
-            )
+        let cmd = self.command(&spec);
+        let c = child::start(&self.program, cmd, spec.conversation_id, |l| {
+            tracing::debug!(target: "opencode", "stderr: {l}");
         })?;
-        let (Some(mut stdin), Some(stdout), Some(stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            return Err(HarnessError::new(
-                "harness_failed",
-                "child pipes unavailable",
-            ));
-        };
-        let prompt = spec.stdin;
-        tokio::spawn(async move {
-            let _ = stdin.write_all(prompt.as_bytes()).await;
-            let _ = stdin.shutdown().await;
-        });
-        let (out_tx, out_rx) = mpsc::channel::<String>(256);
-        tokio::spawn(forward_lines(stdout, MAX_LINE_BYTES, out_tx));
-        let tail: StderrTail = Arc::default();
-        let tail2 = tail.clone();
-        tokio::spawn(async move {
-            let mut r = BufReader::new(stderr).lines();
-            while let Ok(Some(l)) = r.next_line().await {
-                tracing::debug!(target: "opencode", "stderr: {l}");
-                if let Ok(mut t) = tail2.lock() {
-                    t.push(l);
-                    if t.len() > TAIL_LINES {
-                        t.remove(0);
-                    }
-                }
-            }
-        });
-        let (kill_tx, kill_rx) = oneshot::channel::<()>();
-        let (exit_tx, exit_rx) = oneshot::channel::<Option<i32>>();
-        // (FIX-151, FIX-176) Platform-tool calls from this process's descendants act for this
-        // conversation; the registration ends when the process does.
-        let registration = crate::adapters::register_harness(&child, spec.conversation_id);
-        tokio::spawn(async move {
-            let _registration = registration;
-            tokio::select! {
-                st = child.wait() => { let _ = exit_tx.send(st.ok().and_then(|s| s.code())); }
-                _ = kill_rx => { let _ = child.kill().await; let _ = exit_tx.send(None); }
-            }
-        });
+        child::write_prompt(c.stdin, spec.stdin);
         Ok(ChildIo {
-            lines: out_rx,
-            stderr: tail,
-            kill: Box::new(move || {
-                let _ = kill_tx.send(());
-            }),
-            exit: exit_rx,
+            lines: c.lines,
+            stderr: c.stderr,
+            kill: c.kill,
+            exit: c.exit,
         })
     }
 
