@@ -3,7 +3,7 @@
 //! the neutral error codes, and the per-account request meter.
 
 use std::collections::VecDeque;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -64,33 +64,31 @@ impl NetPolicy {
     }
 }
 
-/// Not loopback, private, link-local (the cloud metadata address included), shared (CGNAT),
-/// unspecified, multicast or broadcast.
+/// A publicly routable unicast address, judged by the one table the gateway and the API use
+/// ([`aurora_core::ranges::is_special`]).
 pub fn is_public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => {
-            let o = v.octets();
-            !(v.is_loopback()
-                || v.is_private()
-                || v.is_link_local()
-                || v.is_unspecified()
-                || v.is_broadcast()
-                || v.is_multicast()
-                || o[0] == 0
-                || (o[0] == 100 && (o[1] & 0xc0) == 64))
-        }
-        IpAddr::V6(v) => match v.to_ipv4_mapped() {
-            Some(m) => is_public(IpAddr::V4(m)),
-            None => {
-                let s = v.segments()[0];
-                !(v.is_loopback()
-                    || v.is_unspecified()
-                    || v.is_multicast()
-                    || (s & 0xfe00) == 0xfc00
-                    || (s & 0xffc0) == 0xfe80)
-            }
-        },
+    !aurora_core::ranges::is_special(ip)
+}
+
+/// The addresses of `host` that a connection may be made to under `policy`: unless private
+/// networks are allowed, only public ones. An error when there is none. A literal IPv6 `host`
+/// may carry its brackets.
+pub async fn resolve(
+    host: &str,
+    port: u16,
+    policy: &NetPolicy,
+) -> std::io::Result<Vec<SocketAddr>> {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((bare, port))
+        .await?
+        .filter(|a| policy.allow_private || is_public(a.ip()))
+        .collect();
+    if addrs.is_empty() {
+        return Err(std::io::Error::other(
+            "the server address is not a public address",
+        ));
     }
+    Ok(addrs)
 }
 
 struct PublicOnly;
@@ -99,15 +97,7 @@ impl reqwest::dns::Resolve for PublicOnly {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
         Box::pin(async move {
-            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
-                .await?
-                .filter(|a| is_public(a.ip()))
-                .collect();
-            if addrs.is_empty() {
-                let e: Box<dyn std::error::Error + Send + Sync> =
-                    "the server address is not a public address".into();
-                return Err(e);
-            }
+            let addrs = resolve(&host, 0, &NetPolicy::default()).await?;
             let it: reqwest::dns::Addrs = Box::new(addrs.into_iter());
             Ok(it)
         })
@@ -310,5 +300,44 @@ mod tests {
             vec![vec![0, 1, 2, 3], vec![4, 5, 6]]
         );
         assert!(parse_pem_bundle("").is_empty());
+    }
+
+    #[test]
+    fn only_public_addresses_pass_translated_forms_included() {
+        for p in [
+            "10.0.0.1",
+            "64:ff9b::a00:1",
+            "2002:a00:1::1",
+            "::10.0.0.1",
+            "fec0::1",
+            "198.18.0.1",
+            "192.0.0.8",
+            "192.0.2.1",
+            "203.0.113.9",
+            "240.0.0.1",
+            "100::1",
+        ] {
+            assert!(!is_public(p.parse().unwrap()), "{p}");
+        }
+        for p in ["93.184.216.34", "64:ff9b::5db8:d822"] {
+            assert!(is_public(p.parse().unwrap()), "{p}");
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_refuses_loopback_unless_private_networks_are_allowed() {
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            let e = resolve(host, 80, &NetPolicy::default()).await.unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                "the server address is not a public address",
+                "{host}"
+            );
+            let addrs = resolve(host, 80, &NetPolicy::allow_all()).await.unwrap();
+            assert!(
+                addrs.iter().all(|a| a.ip().is_loopback() && a.port() == 80),
+                "{host}"
+            );
+        }
     }
 }

@@ -9,7 +9,7 @@
 //!
 //! Refused (IPv6): `::`, `::1`, `::/96` (IPv4-compatible), `fc00::/7`, `fe80::/10`,
 //! `fec0::/10` (site-local), `ff00::/8`, `2001::/32` (Teredo), `2001:db8::/32`,
-//! `64:ff9b:1::/48` (local-use NAT64), and every translated form that **embeds** a refused IPv4
+//! `64:ff9b:1::/48` (local-use NAT64), `100::/64` (discard), and every translated form that **embeds** a refused IPv4
 //! address: IPv4-mapped `::ffff:0:0/96`, NAT64 `64:ff9b::/96` and 6to4 `2002::/16` (the embedded
 //! address is judged; one embedding a public IPv4 address is public).
 
@@ -72,6 +72,7 @@ pub fn is_special(ip: IpAddr) -> bool {
                 || s[..6] == [0, 0, 0, 0, 0, 0]
                 || (s[0] == 0x2001 && (s[1] == 0 || s[1] == 0x0db8))
                 || (s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1)
+                || s[..4] == [0x100, 0, 0, 0]
                 || embedded_ipv4(v6).is_some_and(special_v4)
         }
     }
@@ -566,6 +567,8 @@ mod tests {
             "2001:0:4136:e378:8000:63bf:3fff:fdd2",
             "2001:db8::1",
             "64:ff9b:1::1",
+            "100::1",
+            "100::ffff:ffff:ffff:ffff",
             "64:ff9b::a00:1",
             "64:ff9b::7f00:1",
             "64:ff9b::a9fe:a9fe",
@@ -588,6 +591,7 @@ mod tests {
             "192.0.1.1",
             "2001:4860:4860::8888",
             "2606:4700::1111",
+            "100:0:0:1::1",
             "64:ff9b::808:808",
             "2002:808:808::1",
             "::ffff:8.8.8.8",

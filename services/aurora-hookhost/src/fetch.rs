@@ -1,7 +1,7 @@
 //! Egress-filtered `fetch` for hooks (docs/09 §8.3): https only, host in the hook's
 //! egress list, public destinations only, no redirects, caps on size and time.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use aurora_core::limits::HOOK_FETCH_RESPONSE_MAX;
@@ -105,46 +105,9 @@ impl Cassette {
     }
 }
 
-fn v4_public(a: Ipv4Addr) -> bool {
-    let o = a.octets();
-    !(a.is_private()
-        || a.is_loopback()
-        || a.is_link_local()
-        || a.is_unspecified()
-        || a.is_broadcast()
-        || a.is_multicast()
-        || a.is_documentation()
-        || o[0] == 0
-        || (o[0] == 100 && (64..128).contains(&o[1]))
-        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
-        || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
-        || o[0] >= 240)
-}
-
-fn v6_public(a: Ipv6Addr) -> bool {
-    if let Some(v4) = a.to_ipv4_mapped() {
-        return v4_public(v4);
-    }
-    let s = a.segments();
-    if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
-        let o = a.octets();
-        return v4_public(Ipv4Addr::new(o[12], o[13], o[14], o[15]));
-    }
-    !(a.is_loopback()
-        || a.is_unspecified()
-        || a.is_multicast()
-        || (s[0] & 0xfe00) == 0xfc00
-        || (s[0] & 0xffc0) == 0xfe80
-        || (s[0] == 0x2001 && s[1] == 0x0db8)
-        || s[0] == 0x0100 && s[1..4] == [0, 0, 0])
-}
-
-/// True for globally routable addresses.
+/// True for globally routable addresses ([`aurora_core::ranges::is_special`]).
 pub fn is_public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(a) => v4_public(a),
-        IpAddr::V6(a) => v6_public(a),
-    }
+    !aurora_core::ranges::is_special(ip)
 }
 
 /// Everything one invocation may reach.

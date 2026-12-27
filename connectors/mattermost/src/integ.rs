@@ -1486,7 +1486,7 @@ impl Integ {
                 },
             };
             let conn = tokio::select! {
-                c = WsConn::connect(&url, &token) => c,
+                c = WsConn::connect(&url, &token, &self.settings.net) => c,
                 () = self.handle.closed() => return,
             };
             match conn {

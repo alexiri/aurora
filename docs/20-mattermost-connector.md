@@ -175,10 +175,13 @@ channel.
   message) followed by "posted" with the original text. Events that name no
   channel share one queue.
 - **Platform URL** (`server_url` is supplied by the tenant): the connector connects
-  only to public addresses. A literal loopback, private (RFC 1918, ULA),
-  link-local (including the cloud metadata address), CGNAT, unspecified or
-  multicast address, `localhost`, and a name that resolves only to such addresses
-  are refused when the integration is validated and again when it is opened; the
+  only to public addresses, for the REST client and the WebSocket alike, judged by
+  the same table as the gateway's destination guard (`06` §Destination guard:
+  loopback, private, link-local including the cloud metadata address, CGNAT,
+  multicast, reserved and documentation ranges, and the IPv6 forms that embed one
+  of those IPv4 addresses). Such a literal address, `localhost`, and a name that
+  resolves only to such addresses are refused when the integration is validated,
+  when it is opened and at every connection; the
   operator whose Mattermost lives on a private network sets
   `AURORA_MM_ALLOW_PRIVATE_NETWORKS=true`. What the target answers is never
   echoed into validation errors (they say "mattermost answered <status>"; the

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use aurora_connector_sdk::net::{self, NetPolicy};
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
@@ -50,7 +51,7 @@ fn tls_config() -> Result<Arc<rustls::ClientConfig>, WsError> {
         let _ = roots.add(cert);
     }
     // `tls.extra_ca_bundle` (docs/15): trusted by the socket as well as by the REST client.
-    for der in aurora_connector_sdk::net::extra_root_ders() {
+    for der in net::extra_root_ders() {
         let _ = roots.add(rustls::pki_types::CertificateDer::from(der.clone()));
     }
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -64,13 +65,14 @@ fn tls_config() -> Result<Arc<rustls::ClientConfig>, WsError> {
 
 impl WsConn {
     /// Connects and authenticates. `url` is `ws(s)://…/api/v4/websocket`.
-    pub async fn connect(url: &str, token: &str) -> Result<Self, WsError> {
-        tokio::time::timeout(CONNECT_TIMEOUT, Self::connect_inner(url, token))
+    /// The server's addresses must be ones `policy` allows.
+    pub async fn connect(url: &str, token: &str, policy: &NetPolicy) -> Result<Self, WsError> {
+        tokio::time::timeout(CONNECT_TIMEOUT, Self::connect_inner(url, token, policy))
             .await
             .map_err(|_| WsError::Io("connect timed out".into()))?
     }
 
-    async fn connect_inner(url: &str, token: &str) -> Result<Self, WsError> {
+    async fn connect_inner(url: &str, token: &str, policy: &NetPolicy) -> Result<Self, WsError> {
         let parsed = reqwest::Url::parse(url).map_err(|e| WsError::Io(e.to_string()))?;
         let host = parsed
             .host_str()
@@ -78,7 +80,10 @@ impl WsConn {
             .to_owned();
         let tls = parsed.scheme() == "wss";
         let port = parsed.port().unwrap_or(if tls { 443 } else { 80 });
-        let tcp = TcpStream::connect((host.as_str(), port))
+        let addrs = net::resolve(&host, port, policy)
+            .await
+            .map_err(|e| WsError::Io(e.to_string()))?;
+        let tcp = TcpStream::connect(&addrs[..])
             .await
             .map_err(|e| WsError::Io(e.to_string()))?;
         let io: Box<dyn Io> = if tls {
@@ -185,5 +190,31 @@ impl WsConn {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_private_address_is_not_connected_to() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("ws://{}/api/v4/websocket", listener.local_addr().unwrap());
+        let got = WsConn::connect(&url, "token", &NetPolicy::default()).await;
+        let Err(WsError::Io(message)) = got else {
+            panic!("the connection was not refused");
+        };
+        assert!(
+            message.contains("the server address is not a public address"),
+            "{message}"
+        );
+        let seen = listener.accept();
+        assert_eq!(
+            seen.map(|_| ()).map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::WouldBlock)
+        );
     }
 }
