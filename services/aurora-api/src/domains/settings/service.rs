@@ -2314,4 +2314,40 @@ mod tests {
             "How long a question waits for an answer"
         );
     }
+
+    /// What the rewrites and searches do with a stored secret, a submitted marker, a plain field
+    /// and a marker inside a marker: a walker stops at a marker it answers for, and the searches
+    /// stop at any marker.
+    #[test]
+    fn secret_walkers_answer_per_marker_kind() {
+        let stored = json!({ "$secret": { "ref": "r", "owner": "o", "updated_at": "t" } });
+        let nested = json!({ "$secret": { "inner": { "$secret": "keep" } } });
+        let v = json!({ "list": [{ "stored": stored, "sent": { "$secret": "new" } }],
+            "nested": nested, "plain": "x" });
+        let walked = |stored: Value, sent: Value, nested: Value| json!({ "list": [{ "stored": stored, "sent": sent }], "nested": nested, "plain": "x" });
+        let sent = json!({ "$secret": "new" });
+        assert_eq!(
+            without_secrets(&v),
+            walked(Value::Null, Value::Null, Value::Null)
+        );
+        assert_eq!(
+            redact(&v, "(secret)"),
+            walked(json!("(secret)"), json!("(secret)"), json!("(secret)"))
+        );
+        assert_eq!(
+            public_secrets(&v),
+            walked(
+                json!({ "$secret": { "set": true, "updated_at": "t" } }),
+                sent.clone(),
+                nested.clone()
+            )
+        );
+        assert_eq!(
+            secrets_as(&v, "set"),
+            walked(json!({ "$secret": "set" }), sent, nested.clone())
+        );
+        assert!(has_marker(&v) && has_marker(&nested) && !has_marker(&json!({ "plain": "x" })));
+        assert!(has_keep(&json!([{ "a": { "$secret": "keep" } }])));
+        assert!(!has_keep(&v) && !has_keep(&nested));
+    }
 }
