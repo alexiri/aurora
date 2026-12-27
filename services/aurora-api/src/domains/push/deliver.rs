@@ -266,69 +266,56 @@ pub fn schedule_answer_message(
     )
 }
 
-/// (FIX-234, C-1161) The push of a self-grant notice to a workspace's owners: the workspace's
-/// People page and, only on a device that turned names on, the fixed sentence (names and the
-/// role, never content).
-pub fn self_grant_message(sub: &SubRow, title: &str, href: &str) -> Result<Message, String> {
-    let mut v = json!({ "v": 1, "type": Kind::SelfGrant.type_str(), "url": href });
+/// The payload of one notice push: the type, a dashboard path and, only on a device that turned
+/// names on, the fixed sentence (names, never content).
+fn notice_message(sub: &SubRow, kind: Kind, title: &str, href: &str) -> Result<Message, String> {
+    let mut v = json!({ "v": 1, "type": kind.type_str(), "url": href });
     if sub.show_details {
         v["title"] = json!(sanitize::one_line(title, 2 * NAME_MAX));
     }
+    // Elsewhere the kind is part of the subject: a deleted organization and a changed default
+    // store both open "/", and one must not replace the other while it waits at the push service.
+    let subject = match kind {
+        Kind::SelfGrant | Kind::EmergencyAccess => href.to_owned(),
+        _ => format!("{}\n{href}", kind.type_str()),
+    };
     finish_message(
         v,
         PUSH_TTL_MAX.as_secs(),
         "normal",
-        topic(sub.id, href.as_bytes()),
+        topic(sub.id, subject.as_bytes()),
     )
 }
 
-/// (FIX-234, C-1161) One push per device of `user` for a self-grant notice. Returns the pushes
-/// attempted; does nothing with push off.
-pub async fn notify_self_grant(state: &AppState, user: Uuid, title: &str, href: &str) -> usize {
+/// One notice push per device of `user`. Returns the pushes attempted; does nothing with push
+/// off.
+async fn notify(state: &AppState, kind: Kind, user: Uuid, title: &str, href: &str) -> usize {
     if !state.push.enabled {
         return 0;
     }
     let Ok(devices) = deliverable(state, user).await else {
         return 0;
     };
-    send_all(state, &devices, |s| self_grant_message(s, title, href)).await
+    send_all(state, &devices, |s| notice_message(s, kind, title, href)).await
 }
 
-/// (FIX-236, D-478(c), C-1165) One push per device of `user` for an emergency-access notice.
+/// (FIX-234, C-1161) A self-grant notice to a workspace's owners, opening its People page.
+pub async fn notify_self_grant(state: &AppState, user: Uuid, title: &str, href: &str) -> usize {
+    notify(state, Kind::SelfGrant, user, title, href).await
+}
+
+/// (FIX-236, D-478(c), C-1165) An emergency-access notice.
 pub async fn notify_emergency_access(
     state: &AppState,
     user: Uuid,
     title: &str,
     href: &str,
 ) -> usize {
-    if !state.push.enabled {
-        return 0;
-    }
-    let Ok(devices) = deliverable(state, user).await else {
-        return 0;
-    };
-    send_all(state, &devices, |s| {
-        emergency_access_message(s, title, href)
-    })
-    .await
+    notify(state, Kind::EmergencyAccess, user, title, href).await
 }
 
-/// (FIX-236) The payload of one emergency-access notice push.
-pub fn emergency_access_message(sub: &SubRow, title: &str, href: &str) -> Result<Message, String> {
-    let mut v = json!({ "v": 1, "type": Kind::EmergencyAccess.type_str(), "url": href });
-    if sub.show_details {
-        v["title"] = json!(sanitize::one_line(title, 2 * NAME_MAX));
-    }
-    finish_message(
-        v,
-        PUSH_TTL_MAX.as_secs(),
-        "normal",
-        topic(sub.id, href.as_bytes()),
-    )
-}
-
-/// (FIX-244, D-486) One push per device of `user` for a lifecycle notice (a workspace or
-/// organization was deleted, frozen or unfrozen).
+/// (FIX-244, D-486) A lifecycle notice (a workspace or organization was deleted, frozen or
+/// unfrozen).
 pub async fn notify_lifecycle(
     state: &AppState,
     kind: Kind,
@@ -336,67 +323,22 @@ pub async fn notify_lifecycle(
     title: &str,
     href: &str,
 ) -> usize {
-    if !state.push.enabled {
-        return 0;
-    }
-    let Ok(devices) = deliverable(state, user).await else {
-        return 0;
-    };
-    send_all(state, &devices, |s| lifecycle_message(s, kind, title, href)).await
+    notify(state, kind, user, title, href).await
 }
 
-/// (FIX-244, D-486) The payload of one lifecycle notice push.
-pub fn lifecycle_message(
-    sub: &SubRow,
-    kind: Kind,
-    title: &str,
-    href: &str,
-) -> Result<Message, String> {
-    let mut v = json!({ "v": 1, "type": kind.type_str(), "url": href });
-    if sub.show_details {
-        v["title"] = json!(sanitize::one_line(title, 2 * NAME_MAX));
-    }
-    // The kind is part of the subject: a deleted organization and a changed default store both
-    // open "/", and one must not replace the other while it waits at the push service.
-    finish_message(
-        v,
-        PUSH_TTL_MAX.as_secs(),
-        "normal",
-        topic(sub.id, format!("{}\n{href}", kind.type_str()).as_bytes()),
-    )
-}
-
-/// (FIX-251, D-488(a)) One push per device of `user` for a template update notice.
+/// (FIX-251, D-488(a)) A template update notice.
 pub async fn notify_template_update(
     state: &AppState,
     user: Uuid,
     title: &str,
     href: &str,
 ) -> usize {
-    if !state.push.enabled {
-        return 0;
-    }
-    let Ok(devices) = deliverable(state, user).await else {
-        return 0;
-    };
-    send_all(state, &devices, |s| {
-        lifecycle_message(s, Kind::TemplateUpdate, title, href)
-    })
-    .await
+    notify(state, Kind::TemplateUpdate, user, title, href).await
 }
 
-/// (P6-PINGS, D-495(c)) One push per device of `user` for a reach request.
+/// (P6-PINGS, D-495(c)) A reach request.
 pub async fn notify_reach_request(state: &AppState, user: Uuid, title: &str, href: &str) -> usize {
-    if !state.push.enabled {
-        return 0;
-    }
-    let Ok(devices) = deliverable(state, user).await else {
-        return 0;
-    };
-    send_all(state, &devices, |s| {
-        lifecycle_message(s, Kind::ReachRequest, title, href)
-    })
-    .await
+    notify(state, Kind::ReachRequest, user, title, href).await
 }
 
 /// The dashboard path of a conversation: the agent page with `?c=` (D-102).
@@ -1270,33 +1212,19 @@ mod tests {
     /// opted into names. Its topic decides which waiting push it replaces.
     #[test]
     fn notice_pushes_keep_their_payload_and_topic() {
-        type Build = fn(&SubRow, &str) -> Result<Message, String>;
         let path = "/o/acme";
-        let kinds: [(&str, bool, Build); 7] = [
-            ("self_grant", false, |s, p| self_grant_message(s, "T", p)),
-            ("emergency_access", false, |s, p| {
-                emergency_access_message(s, "T", p)
-            }),
-            ("workspace_lifecycle", true, |s, p| {
-                lifecycle_message(s, Kind::WorkspaceLifecycle, "T", p)
-            }),
-            ("org_lifecycle", true, |s, p| {
-                lifecycle_message(s, Kind::OrgLifecycle, "T", p)
-            }),
-            ("default_store", true, |s, p| {
-                lifecycle_message(s, Kind::DefaultStore, "T", p)
-            }),
-            ("template_update", true, |s, p| {
-                lifecycle_message(s, Kind::TemplateUpdate, "T", p)
-            }),
-            ("reach_request", true, |s, p| {
-                lifecycle_message(s, Kind::ReachRequest, "T", p)
-            }),
-        ];
-        for (ty, typed_topic, build) in kinds {
+        for (kind, ty, typed_topic) in [
+            (Kind::SelfGrant, "self_grant", false),
+            (Kind::EmergencyAccess, "emergency_access", false),
+            (Kind::WorkspaceLifecycle, "workspace_lifecycle", true),
+            (Kind::OrgLifecycle, "org_lifecycle", true),
+            (Kind::DefaultStore, "default_store", true),
+            (Kind::TemplateUpdate, "template_update", true),
+            (Kind::ReachRequest, "reach_request", true),
+        ] {
             for show_details in [false, true] {
                 let device = sub(show_details);
-                let m = build(&device, path).unwrap();
+                let m = notice_message(&device, kind, "T", path).unwrap();
                 let mut expected = json!({"v": 1, "type": ty, "url": path});
                 if show_details {
                     expected["title"] = json!("T");

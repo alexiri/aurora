@@ -17,7 +17,7 @@ use aurora_db::DbError;
 use aurora_db::authz::WorkspaceAuth;
 use aurora_db::repo::agent_links::{self as repo, AgentLinkRow, NewPersonLink};
 use aurora_db::repo::agents::{self, AgentRow};
-use aurora_db::repo::cross_org;
+use aurora_db::repo::cross_org::{self, OrgFacts};
 use aurora_db::repo::orgs;
 use aurora_db::repo::peer_tasks;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -116,8 +116,14 @@ async fn pause_view(
     let (Some(fa), Some(fb)) = (facts.get(&org_a), facts.get(&org_b)) else {
         return Ok(None);
     };
-    let (ab, ba) = repo::flows(&link.direction);
-    Ok(cross_org::pause_of(fa, fb, ab, ba).map(|p| {
+    Ok(paused_of(fa, fb, &link.direction))
+}
+
+/// The pause of a link with this `direction` between agents of organizations `fa` (the lower
+/// id) and `fb`, naming who paused it and the other one.
+fn paused_of(fa: &OrgFacts, fb: &OrgFacts, direction: &str) -> Option<LinkPaused> {
+    let (ab, ba) = repo::flows(direction);
+    cross_org::pause_of(fa, fb, ab, ba).map(|p| {
         let (by, other) = if p.org == fa.id {
             (&fa.name, &fb.name)
         } else {
@@ -128,7 +134,7 @@ async fn pause_view(
             organization_name: by.clone(),
             line: pause_line(p.reason, by, other),
         }
-    }))
+    })
 }
 
 pub async fn list(s: &AppState, c: &Caller, agent: Uuid) -> Result<Vec<AgentLink>, ApiError> {
@@ -269,21 +275,7 @@ pub async fn org_links(s: &AppState, c: &Caller, org: Uuid) -> Result<Vec<CrossO
             _ => LinkDirection::Both,
         };
         let paused = match (facts.get(&r.a_org_id), facts.get(&r.b_org_id)) {
-            (Some(fa), Some(fb)) => {
-                let (ab, ba) = repo::flows(&r.direction);
-                cross_org::pause_of(fa, fb, ab, ba).map(|p| {
-                    let (by, other) = if p.org == fa.id {
-                        (&fa.name, &fb.name)
-                    } else {
-                        (&fb.name, &fa.name)
-                    };
-                    LinkPaused {
-                        reason: p.reason.to_owned(),
-                        organization_name: by.clone(),
-                        line: pause_line(p.reason, by, other),
-                    }
-                })
-            }
+            (Some(fa), Some(fb)) => paused_of(fa, fb, &r.direction),
             _ => None,
         };
         let created_by = if r.created_by_kind == "person" {

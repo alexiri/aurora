@@ -2,7 +2,7 @@ use super::dto::{
     Conversation, EventsPage, MessageAccepted, PurgedAttachment, TranscriptEvent, Turn,
 };
 use crate::app::AppState;
-use crate::audit::{AuditActor, AuditEvent, Outcome};
+use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::schedules::once;
 use crate::http::auth::Caller;
 use aurora_core::ApiError;
@@ -11,7 +11,6 @@ use aurora_db::DbError;
 use aurora_db::authz::{self, EmergencyGrant, ReadAuth, WorkspaceAuth};
 use aurora_db::bus::{self, Channel};
 use aurora_db::repo::agents::{self, AgentRow};
-use aurora_db::repo::audit::{self as audit_repo, NewAudit};
 use aurora_db::repo::conversations::{self as convs, ConversationRow, NewConversation};
 use aurora_db::repo::lifecycle;
 use aurora_db::repo::transcript;
@@ -326,23 +325,13 @@ async fn try_note_owner_view(
     let org = workspaces::get(&mut *tx, row.workspace_id)
         .await?
         .map(|w| w.org_id);
-    let actor = AuditActor::from_caller(c);
-    audit_repo::insert(
-        &mut *tx,
-        &NewAudit {
-            org_id: org,
-            workspace_id: Some(row.workspace_id),
-            actor_kind: actor.kind,
-            actor_id: actor.id,
-            actor_label: &actor.label,
-            action: "conversation.owner_view",
-            target_kind: Some("conversation"),
-            target_id: Some(&row.id.to_string()),
-            outcome: Outcome::Success.as_str(),
-            source: actor.source,
-            ip: actor.ip,
-            metadata: &json!({"agent_id": row.agent_id, "direct_user_id": row.direct_user_id}),
-        },
+    audit::insert_tx(
+        &mut tx,
+        &AuditEvent::by(c, "conversation.owner_view")
+            .org_opt(org)
+            .workspace(row.workspace_id)
+            .target("conversation", row.id)
+            .metadata(json!({"agent_id": row.agent_id, "direct_user_id": row.direct_user_id})),
     )
     .await?;
     tx.commit().await?;
@@ -596,24 +585,14 @@ pub async fn rename(
     let org = workspaces::get(&mut *tx, row.workspace_id)
         .await?
         .map(|w| w.org_id);
-    let actor = AuditActor::from_caller(c);
-    audit_repo::insert(
-        &mut *tx,
-        &NewAudit {
-            org_id: org,
-            workspace_id: Some(row.workspace_id),
-            actor_kind: actor.kind,
-            actor_id: actor.id,
-            actor_label: &actor.label,
-            action: "conversation.rename",
-            target_kind: Some("conversation"),
-            target_id: Some(&id.to_string()),
-            outcome: Outcome::Success.as_str(),
-            source: actor.source,
-            ip: actor.ip,
+    audit::insert_tx(
+        &mut tx,
+        &AuditEvent::by(c, "conversation.rename")
+            .org_opt(org)
+            .workspace(row.workspace_id)
+            .target("conversation", id)
             // Ids only: never the title (C-1073).
-            metadata: &json!({"agent_id": row.agent_id, "cleared": title.is_none()}),
-        },
+            .metadata(json!({"agent_id": row.agent_id, "cleared": title.is_none()})),
     )
     .await?;
     let active = turns::active_turn(&mut *tx, id).await?;
