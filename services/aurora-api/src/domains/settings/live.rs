@@ -69,7 +69,7 @@ impl Mailer for LiveMailer {
 }
 
 /// The context a dashboard-sealed value is opened under (D-236(g)).
-fn seal_context(owner: uuid::Uuid) -> SealContext {
+pub(crate) fn seal_context(owner: uuid::Uuid) -> SealContext {
     SealContext {
         purpose: Purpose::InstanceSetting,
         owner_id: owner,

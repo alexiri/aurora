@@ -14,7 +14,7 @@
 
 use super::dto::{LooseningItem, SettingWarning};
 use super::rules::EntryProblem;
-use super::service::{field, invalid};
+use super::service::{field, has_marker, invalid};
 use crate::app::AppState;
 use aurora_config::{Effective, OidcProvider, Source};
 use aurora_core::ApiError;
@@ -60,11 +60,6 @@ fn credential_like(k: &str) -> bool {
         || k.ends_with("_path")
 }
 
-fn is_marker(v: &Value) -> bool {
-    v.as_object()
-        .is_some_and(|m| m.len() == 1 && m.contains_key("$secret"))
-}
-
 /// Shape checks of a provider entry that must run on the JSON, before it is deserialized: a key
 /// that is not part of a provider is refused by name, and the only field that may carry a secret
 /// marker is `client_secret`.
@@ -90,7 +85,7 @@ pub fn entry_problems(entry: &Value) -> Vec<EntryProblem> {
                 code,
                 message,
             });
-        } else if k != "client_secret" && contains_marker(v) {
+        } else if k != "client_secret" && has_marker(v) {
             out.push(EntryProblem {
                 field: k.clone(),
                 code: "invalid_value",
@@ -99,17 +94,6 @@ pub fn entry_problems(entry: &Value) -> Vec<EntryProblem> {
         }
     }
     out
-}
-
-fn contains_marker(v: &Value) -> bool {
-    if is_marker(v) {
-        return true;
-    }
-    match v {
-        Value::Object(m) => m.values().any(contains_marker),
-        Value::Array(a) => a.iter().any(contains_marker),
-        _ => false,
-    }
 }
 
 fn id_of(e: &Value) -> &str {

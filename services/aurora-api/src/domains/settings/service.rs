@@ -5,6 +5,7 @@
 
 use super::dto::*;
 use super::handle::{Problem, RowMeta, SettingsHandle, stored_from_rows};
+use super::live::seal_context;
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::auth::mail::Mail;
@@ -14,7 +15,7 @@ use aurora_config::{
 };
 use aurora_core::{ApiError, Secret, limits};
 use aurora_db::repo::instance_settings as repo;
-use aurora_secrets::{Purpose, SealContext, SecretRef, ValueSource};
+use aurora_secrets::{SecretRef, ValueSource};
 use chrono::Utc;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -258,7 +259,7 @@ fn is_stored_secret(v: &Value) -> bool {
         .is_some_and(|s| s.contains_key("ref"))
 }
 
-fn is_secret_marker(v: &Value) -> bool {
+pub(super) fn is_secret_marker(v: &Value) -> bool {
     v.as_object()
         .is_some_and(|m| m.len() == 1 && m.contains_key("$secret"))
 }
@@ -272,30 +273,44 @@ const KEEP_EXEMPT_FIELDS: &[&str] = &[
     "managed_prefix",
 ];
 
-fn without_secrets(v: &Value) -> Value {
-    if is_secret_marker(v) {
-        return Value::Null;
+/// A copy of `v` with every node `f` answers for replaced by its answer; the others are walked.
+fn map_values(v: &Value, f: &dyn Fn(&Value) -> Option<Value>) -> Value {
+    if let Some(replaced) = f(v) {
+        return replaced;
     }
     match v {
         Value::Object(m) => Value::Object(
             m.iter()
-                .map(|(k, c)| (k.clone(), without_secrets(c)))
+                .map(|(k, c)| (k.clone(), map_values(c, f)))
                 .collect(),
         ),
-        Value::Array(a) => Value::Array(a.iter().map(without_secrets).collect()),
+        Value::Array(a) => Value::Array(a.iter().map(|c| map_values(c, f)).collect()),
         other => other.clone(),
     }
 }
 
-fn has_keep(v: &Value) -> bool {
+/// True when `pred` holds for a secret marker in `v`. It does not look inside a marker.
+fn any_marker(v: &Value, pred: &dyn Fn(&Value) -> bool) -> bool {
     if is_secret_marker(v) {
-        return v["$secret"].as_str() == Some("keep");
+        return pred(v);
     }
     match v {
-        Value::Object(m) => m.values().any(has_keep),
-        Value::Array(a) => a.iter().any(has_keep),
+        Value::Object(m) => m.values().any(|c| any_marker(c, pred)),
+        Value::Array(a) => a.iter().any(|c| any_marker(c, pred)),
         _ => false,
     }
+}
+
+pub(super) fn has_marker(v: &Value) -> bool {
+    any_marker(v, &|_| true)
+}
+
+fn has_keep(v: &Value) -> bool {
+    any_marker(v, &|m| m["$secret"] == "keep")
+}
+
+fn without_secrets(v: &Value) -> Value {
+    map_values(v, &|v| is_secret_marker(v).then_some(Value::Null))
 }
 
 /// SEC-90: `{ "$secret": "keep" }` may not carry a stored secret to a different destination. True
@@ -351,54 +366,30 @@ fn collect_secrets(v: &Value, out: &mut Vec<(Uuid, String)>) {
 
 /// Replace every stored secret in `v` by `label` (what responses, exports and audit rows show).
 fn redact(v: &Value, label: &str) -> Value {
-    if is_stored_secret(v) || is_secret_marker(v) {
-        return Value::String(label.to_string());
-    }
-    match v {
-        Value::Object(m) => Value::Object(
-            m.iter()
-                .map(|(k, c)| (k.clone(), redact(c, label)))
-                .collect(),
-        ),
-        Value::Array(a) => Value::Array(a.iter().map(|c| redact(c, label)).collect()),
-        other => other.clone(),
-    }
+    // A stored secret is a marker too.
+    map_values(v, &|v| {
+        is_secret_marker(v).then(|| Value::String(label.to_string()))
+    })
 }
 
 /// A stored secret as the C-772 shape `{ "$secret": { set, updated_at } }`.
 fn public_secrets(v: &Value) -> Value {
-    if is_stored_secret(v) {
-        let at = v["$secret"]
-            .get("updated_at")
-            .cloned()
-            .unwrap_or(Value::Null);
-        return json!({ "$secret": { "set": true, "updated_at": at } });
-    }
-    match v {
-        Value::Object(m) => Value::Object(
-            m.iter()
-                .map(|(k, c)| (k.clone(), public_secrets(c)))
-                .collect(),
-        ),
-        Value::Array(a) => Value::Array(a.iter().map(public_secrets).collect()),
-        other => other.clone(),
-    }
+    map_values(v, &|v| {
+        is_stored_secret(v).then(|| {
+            let at = v["$secret"]
+                .get("updated_at")
+                .cloned()
+                .unwrap_or(Value::Null);
+            json!({ "$secret": { "set": true, "updated_at": at } })
+        })
+    })
 }
 
 /// Stored secrets as `{ "$secret": <word> }` (`keep` for round trips, `set` for exports).
 fn secrets_as(v: &Value, word: &str) -> Value {
-    if is_stored_secret(v) {
-        return json!({ "$secret": word });
-    }
-    match v {
-        Value::Object(m) => Value::Object(
-            m.iter()
-                .map(|(k, c)| (k.clone(), secrets_as(c, word)))
-                .collect(),
-        ),
-        Value::Array(a) => Value::Array(a.iter().map(|c| secrets_as(c, word)).collect()),
-        other => other.clone(),
-    }
+    map_values(v, &|v| {
+        is_stored_secret(v).then(|| json!({ "$secret": word }))
+    })
 }
 
 fn store_unavailable() -> ApiError {
@@ -448,12 +439,7 @@ async fn resolve_secrets(
                     *v = json!({ "$secret": { "ref": "preview", "owner": Uuid::nil(), "updated_at": Utc::now() } });
                 } else {
                     let owner = Uuid::now_v7();
-                    let ctx = SealContext {
-                        purpose: Purpose::InstanceSetting,
-                        owner_id: owner,
-                        org_id: Uuid::nil(),
-                        workspace_id: None,
-                    };
+                    let ctx = seal_context(owner);
                     let r = state
                         .vault
                         .seal_inline(&ctx, Secret::from(plain.as_bytes().to_vec()))
@@ -530,6 +516,42 @@ fn id_field_of(d: &SettingDef) -> Option<&'static str> {
     }
 }
 
+/// The setting `key` of `section`, else `setting_unknown`.
+fn def_in(section: &str, key: &str) -> Result<&'static SettingDef, ApiError> {
+    registry()
+        .get(key)
+        .filter(|d| d.section == section)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "setting_unknown",
+                format!("`{key}` is not a setting of section `{section}`."),
+            )
+            .with_details(json!({ "key": key }))
+        })
+}
+
+/// The stored values of a section, empty when it has none.
+fn stored_section(stored: &Stored, section: &str) -> Map<String, Value> {
+    stored
+        .sections
+        .get(section)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+/// A secret written out in an imported document.
+fn secret_in_import(key: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::BAD_REQUEST,
+        "secret_in_import",
+        "Secrets are entered on the page, not imported.",
+    )
+    .with_details(json!({ "key": key }))
+}
+
 fn helm_entry_ids(h: &SettingsHandle, d: &SettingDef) -> Vec<String> {
     let Some(f) = id_field_of(d) else {
         return Vec::new();
@@ -551,19 +573,11 @@ fn normalize(
     values: &Map<String, Value>,
     import: bool,
 ) -> Result<(Map<String, Value>, Vec<SettingWarning>), ApiError> {
-    let reg = registry();
     let mut out = Map::new();
     let mut warnings = Vec::new();
     let mut fields = Vec::new();
     for (key, val) in values {
-        let Some(d) = reg.get(key).filter(|d| d.section == section) else {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "setting_unknown",
-                format!("`{key}` is not a setting of section `{section}`."),
-            )
-            .with_details(json!({ "key": key })));
-        };
+        let d = def_in(section, key)?;
         if d.secret {
             if val.is_null() {
                 continue;
@@ -594,12 +608,7 @@ fn normalize(
                     .as_str()
                     .is_some_and(|s| s != "set" && s != "keep")
             {
-                return Err(ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "secret_in_import",
-                    "Secrets are entered on the page, not imported.",
-                )
-                .with_details(json!({ "key": key })));
+                return Err(secret_in_import(key));
             }
             out.insert(key.clone(), val.clone());
             continue;
@@ -1017,17 +1026,6 @@ fn email_password_binding(
     Ok(())
 }
 
-fn has_marker(v: &Value) -> bool {
-    if is_secret_marker(v) {
-        return true;
-    }
-    match v {
-        Value::Object(m) => m.values().any(has_marker),
-        Value::Array(a) => a.iter().any(has_marker),
-        _ => false,
-    }
-}
-
 fn overlay(stored: &mut Stored, plans: &[&Plan]) {
     for p in plans {
         stored.sections.insert(
@@ -1271,12 +1269,7 @@ async fn discard_secrets(
     }
     for (owner, r) in secrets {
         if let Ok(r) = r.parse::<SecretRef>() {
-            let ctx = SealContext {
-                purpose: Purpose::InstanceSetting,
-                owner_id: owner,
-                org_id: Uuid::nil(),
-                workspace_id: None,
-            };
+            let ctx = seal_context(owner);
             if let Err(e) = state.vault.discard(&ctx, &r, ValueSource::Managed).await {
                 tracing::warn!(error = %e, "settings secret not discarded");
             }
@@ -1983,14 +1976,7 @@ pub fn export_document(state: &AppState, only: Option<&[String]>) -> Result<Valu
         if only.is_some_and(|o| !o.iter().any(|x| x == s.id)) {
             continue;
         }
-        let stored: Map<String, Value> = snap
-            .stored
-            .sections
-            .get(s.id)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
+        let stored = stored_section(&snap.stored, s.id);
         let vals = dashboard_values(h, &stored, s.id, "set");
         if !vals.is_empty() {
             secs.insert(s.id.to_string(), Value::Object(vals));
@@ -2073,12 +2059,7 @@ pub fn import_requests(
     };
     // Secrets are entered on the page: a plaintext one anywhere in a document refuses it (C-776).
     if let Some(key) = plaintext_secret(&Value::Object(secs.clone()), "") {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "secret_in_import",
-            "Secrets are entered on the page, not imported.",
-        )
-        .with_details(json!({ "key": key })));
+        return Err(secret_in_import(&key));
     }
     for (section, vals) in secs {
         section_def(section).map_err(|_| bad_doc(&format!("unknown section `{section}`")))?;
@@ -2086,14 +2067,7 @@ pub fn import_requests(
             return Err(bad_doc(&format!("section `{section}` must be an object")));
         };
         let mut values = if merge {
-            let stored: Map<String, Value> = snap
-                .stored
-                .sections
-                .get(section.as_str())
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
+            let stored = stored_section(&snap.stored, section);
             dashboard_values(h, &stored, section, "keep")
         } else {
             Map::new()
@@ -2189,45 +2163,19 @@ pub async fn reset(
     let h = &state.settings;
     let rows = repo::list_all_named(&state.pool).await.map_err(dberr)?;
     let stored_all = stored_from_rows(&rows).0;
-    let stored: Map<String, Value> = stored_all
-        .sections
-        .get(section)
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
+    let stored = stored_section(&stored_all, section);
     let mut values = dashboard_values(h, &stored, section, "keep");
     match (key, entry) {
         (None, None) => values.clear(),
         (Some(k), None) => {
-            let d = registry()
-                .get(k)
-                .filter(|d| d.section == section)
-                .ok_or_else(|| {
-                    ApiError::new(
-                        StatusCode::BAD_REQUEST,
-                        "setting_unknown",
-                        format!("`{k}` is not a setting of section `{section}`."),
-                    )
-                    .with_details(json!({ "key": k }))
-                })?;
+            let d = def_in(section, k)?;
             if !d.secret && id_field_of(d).is_none() && h.source.sets(k) {
                 return Err(locked(k, &d.helm_key));
             }
             values.remove(k);
         }
         (Some(k), Some(id)) => {
-            let d = registry()
-                .get(k)
-                .filter(|d| d.section == section)
-                .ok_or_else(|| {
-                    ApiError::new(
-                        StatusCode::BAD_REQUEST,
-                        "setting_unknown",
-                        format!("`{k}` is not a setting of section `{section}`."),
-                    )
-                    .with_details(json!({ "key": k }))
-                })?;
+            let d = def_in(section, k)?;
             let f = id_field_of(d).ok_or_else(|| {
                 ApiError::invalid_request(
                     "`--entry` needs a keyed list.",

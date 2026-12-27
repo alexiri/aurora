@@ -6,6 +6,7 @@
 
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
+use crate::domains::settings::live::seal_context;
 use crate::domains::settings::service::{self, Kind, SectionRequest, Via};
 use crate::http::auth::InstanceAdmin;
 use crate::http::error::ErrorEnvelope;
@@ -13,7 +14,7 @@ use crate::http::json::{Json, Path, Query};
 use crate::secrets_migrate::{self, Counts, Options};
 use aurora_config::{Source, VaultSettings};
 use aurora_core::{ApiError, limits};
-use aurora_secrets::{Purpose, SealContext, StoreHealth};
+use aurora_secrets::StoreHealth;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -816,12 +817,7 @@ fn resolve_for_test(
                 }
                 Some(plain) if !plain.is_empty() => {
                     let owner = Uuid::now_v7();
-                    let ctx = SealContext {
-                        purpose: Purpose::InstanceSetting,
-                        owner_id: owner,
-                        org_id: Uuid::nil(),
-                        workspace_id: None,
-                    };
+                    let ctx = seal_context(owner);
                     let sealed = aurora_crypto::Aad {
                         purpose: ctx.purpose.as_str(),
                         org_id: ctx.org_id,
@@ -951,12 +947,7 @@ async fn test_store(
         Ok(st) => st,
         Err(e) => return Ok(fail("configuration", error_code(&e))),
     };
-    let ctx = SealContext {
-        purpose: Purpose::InstanceSetting,
-        owner_id: Uuid::now_v7(),
-        org_id: Uuid::nil(),
-        workspace_id: None,
-    };
+    let ctx = seal_context(Uuid::now_v7());
     let probe = aurora_core::Secret::new(b"aurora-connection-test".to_vec());
     let mut steps = vec![TestStep {
         name: "configuration".into(),
