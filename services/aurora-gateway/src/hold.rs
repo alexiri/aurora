@@ -25,6 +25,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 /// Request facts for [`build_summary`].
+#[derive(Clone, Copy)]
 pub struct SummaryRequest<'a> {
     pub method: &'a str,
     pub host: &'a str,

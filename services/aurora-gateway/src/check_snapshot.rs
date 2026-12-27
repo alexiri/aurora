@@ -12,6 +12,7 @@ use crate::mechanisms::template::Vars;
 use crate::pipeline::Scheme;
 use crate::snapshot::Loaded;
 use aurora_registry::index::Snapshot;
+use aurora_registry::snapshot::AppEntry;
 use aurora_summary::template;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use serde::Deserialize;
@@ -377,7 +378,7 @@ fn execute(
     }
 
     // (P5-ICS) A secret-link request: the synthetic request of the secret-link lane.
-    if let Some(mut obs) = link_case(l, &host, &path, method.as_str()) {
+    if let Some(mut obs) = link_case(l, &host, method.as_str()) {
         link_summary(l, &mut obs, method.as_str(), &host, body);
         return Ok(obs);
     }
@@ -508,14 +509,11 @@ fn execute(
     )
     .is_some()
     {
-        if let Some(o) = obs.as_object_mut() {
-            o.insert(
-                "refused".into(),
-                json!({ "code": "app_path_refused",
-                        "message": "The app does not allow agents to use this address." }),
-            );
-        }
-        return Ok(obs);
+        return refuse(
+            obs,
+            json!({ "code": "app_path_refused",
+                    "message": "The app does not allow agents to use this address." }),
+        );
     }
     // (FIX-339) What the app is never sent, the gateway's own functions. (FIX-385) Before the
     // untooled refusals below, as in the live gateway, which checks the app's `refuse` rules
@@ -535,13 +533,7 @@ fn execute(
                     .flatten()
             })
     {
-        if let Some(o) = obs.as_object_mut() {
-            o.insert(
-                "refused".into(),
-                json!({ "code": err.code(), "message": err.message() }),
-            );
-        }
-        return Ok(obs);
+        return refuse(obs, json!({ "code": err.code(), "message": err.message() }));
     }
     // A request two tools could be, or a named route nearly takes, is refused under every grant
     // (the evaluator's own rule).
@@ -561,28 +553,22 @@ fn execute(
         .tags
         .ambiguous
     {
-        if let Some(o) = obs.as_object_mut() {
-            o.insert(
-                "refused".into(),
-                json!({ "code": "app_untooled_blocked",
-                        "message": "This address could be a git operation or another of the app's tools, so it is refused." }),
-            );
-        }
-        return Ok(obs);
+        return refuse(
+            obs,
+            json!({ "code": "app_untooled_blocked",
+                    "message": "This address could be a git operation or another of the app's tools, so it is refused." }),
+        );
     }
     // (FIX-382, C-1283; FIX-385) A request no tool takes whose method the app's
     // `grants.block_untooled` blocks (`true`: every method; `writes`: all but `GET`, `HEAD` and
     // `OPTIONS`) is refused under every grant, as the live gateway does. The method is the request
     // line's.
     if tool.is_none() && m.app.grants.block_untooled.blocks_method(method.as_str()) {
-        if let Some(o) = obs.as_object_mut() {
-            o.insert(
-                "refused".into(),
-                json!({ "code": "app_untooled_blocked",
-                        "message": format!("This app only allows the operations in its tool list, and this {} request matches none of them.", method.as_str()) }),
-            );
-        }
-        return Ok(obs);
+        return refuse(
+            obs,
+            json!({ "code": "app_untooled_blocked",
+                    "message": format!("This app only allows the operations in its tool list, and this {} request matches none of them.", method.as_str()) }),
+        );
     }
     // A tool's declared body shape is enforced before any rule, approval or injection
     // (fail closed: a body the gateway cannot check in full is refused too).
@@ -601,13 +587,7 @@ fn execute(
         .flatten()
         .find_map(|bc| bc.request_violation(body, c.request.body_truncated, &content_types))
     {
-        if let Some(o) = obs.as_object_mut() {
-            o.insert(
-                "refused".into(),
-                json!({ "code": "tool_body_refused", "message": msg }),
-            );
-        }
-        return Ok(obs);
+        return refuse(obs, json!({ "code": "tool_body_refused", "message": msg }));
     }
     // A tool that declares no query parameters refuses any query string before any rule,
     // approval or injection: a parameter could make the answer carry what the tool's
@@ -615,37 +595,26 @@ fn execute(
     if (tool.is_some_and(|t| t.refuse_query) || route.is_some_and(|r| r.refuse_query))
         && query.as_deref().is_some_and(|q| !q.is_empty())
     {
-        if let Some(o) = obs.as_object_mut() {
-            o.insert(
-                "refused".into(),
-                json!({ "code": "tool_query_refused",
-                        "message":
-                            "This tool sends no query parameters: repeat the request without the query string." }),
-            );
-        }
-        return Ok(obs);
+        return refuse(
+            obs,
+            json!({ "code": "tool_query_refused",
+                    "message":
+                        "This tool sends no query parameters: repeat the request without the query string." }),
+        );
     }
     // The instance guard refused: nothing is injected (compared against `expect.refused`).
     if let Some(r) = refusal {
-        if let Some(o) = obs.as_object_mut() {
-            o.insert("refused".into(), r);
-        }
-        return Ok(obs);
+        return refuse(obs, r);
     }
 
     // (FIX-136, D-241) The token cannot serve the tool: refused before injection.
     if let Some(t) = tool
-        && !t.scopes.is_empty()
-        && !c.connection.scopes.is_empty()
-        && !t.scopes.iter().any(|s| c.connection.scopes.contains(s))
+        && aurora_registry::identify::scope_missing(&t.scopes, &c.connection.scopes)
     {
-        if let Some(o) = obs.as_object_mut() {
-            o.insert(
-                "refused".into(),
-                json!({ "code": "tool_scope_missing", "needs": t.scopes }),
-            );
-        }
-        return Ok(obs);
+        return refuse(
+            obs,
+            json!({ "code": "tool_scope_missing", "needs": t.scopes }),
+        );
     }
 
     // (FIX-104, D-180) The transport rule the gateway applies: a claimed host's credential leaves
@@ -660,14 +629,11 @@ fn execute(
         scheme == Scheme::Https,
         port,
     ) {
-        if let Some(o) = obs.as_object_mut() {
-            o.insert(
-                "refused".into(),
-                json!({ "code": "uncredentialed_transport",
-                        "detail": "credentials are injected only over TLS to the claimed port" }),
-            );
-        }
-        return Ok(obs);
+        return refuse(
+            obs,
+            json!({ "code": "uncredentialed_transport",
+                    "detail": "credentials are injected only over TLS to the claimed port" }),
+        );
     }
 
     if let Some(t) = &m.entry.tenant {
@@ -733,28 +699,8 @@ fn execute(
         failures.push("credentials unavailable: finalize failed".into());
         return Ok(obs);
     }
-    let authority = if port == scheme.default_port() {
-        up_host
-    } else {
-        format!("{up_host}:{port}")
-    };
-    let url = format!(
-        "{}://{authority}{up_path}{}",
-        scheme.as_str(),
-        up_query
-            .as_deref()
-            .map(|q| format!("?{q}"))
-            .unwrap_or_default()
-    );
-    let hdrs: BTreeMap<String, String> = headers
-        .iter()
-        .map(|(k, v)| {
-            (
-                k.as_str().to_owned(),
-                String::from_utf8_lossy(v.as_bytes()).into_owned(),
-            )
-        })
-        .collect();
+    let url = request_url(scheme, up_host, port, &up_path, up_query.as_deref());
+    let hdrs = header_map(&headers);
 
     // (P6-GL2-3) The update list of a push route, read as the live gateway reads it.
     let push_list = identified
@@ -784,6 +730,23 @@ fn execute(
     // (D-467) `{request.host}` in a link carries the registration's base path; `{path.N}` counts
     // from the app path (D-231).
     let none = template::LookupResults::new();
+    // What the card reads of the whole request; the calls below say where they differ.
+    let facts = SummaryRequest {
+        method: method.as_str(),
+        host: &host,
+        base_path: base.filter(|_| m.instance),
+        path: &app_path,
+        query: query.as_deref(),
+        content_type,
+        header: &hdr,
+        body_prefix: body,
+        truncated: false,
+        headers: &[],
+        raw_path: &app_path,
+        lookups: &none,
+        hints: &hints,
+        push: push_list.as_ref(),
+    };
     // (FIX-380, C-1281) The tool's condition comes before the card: a failed one asks nobody.
     if let Some(cond) = tool.and_then(|t| m.app.conditions.get(&t.id)) {
         let entry = cond.entry();
@@ -793,20 +756,12 @@ fn execute(
             &m,
             &entry,
             &SummaryRequest {
-                method: method.as_str(),
-                host: &host,
-                base_path: base.filter(|_| m.instance),
-                path: &app_path,
-                query: query.as_deref(),
                 content_type: None,
                 header: &no_header,
                 body_prefix: &[],
-                truncated: false,
-                headers: &[],
-                raw_path: &app_path,
-                lookups: &none,
                 hints: template::no_hints(),
                 push: None,
+                ..facts
             },
         );
         let (results, cond_obs) = read_lookups(
@@ -839,36 +794,16 @@ fn execute(
         if let Some(o) = obs.as_object_mut() {
             o.insert("condition".into(), json!(said));
             o.insert("condition_lookups".into(), Value::Object(cond_obs));
-            if said != "passed" {
-                o.insert(
-                    "refused".into(),
-                    json!({ "code": "tool_condition_failed", "message": said }),
-                );
-                return Ok(obs);
-            }
+        }
+        if said != "passed" {
+            return refuse(
+                obs,
+                json!({ "code": "tool_condition_failed", "message": said }),
+            );
         }
     }
-    let planned = crate::hold::plan_card_lookups(
-        Some(l),
-        Some(&m),
-        identified.map(|i| i.route_id),
-        &SummaryRequest {
-            method: method.as_str(),
-            host: &host,
-            base_path: base.filter(|_| m.instance),
-            path: &app_path,
-            query: query.as_deref(),
-            content_type,
-            header: &hdr,
-            body_prefix: body,
-            truncated: false,
-            headers: &[],
-            raw_path: &app_path,
-            lookups: &none,
-            hints: &hints,
-            push: push_list.as_ref(),
-        },
-    );
+    let planned =
+        crate::hold::plan_card_lookups(Some(l), Some(&m), identified.map(|i| i.route_id), &facts);
     let (card_results, lookup_obs) = fixture_lookups(
         l,
         c,
@@ -893,12 +828,11 @@ fn execute(
         && let Some(o) = obs.as_object_mut()
     {
         o.insert("lookups".into(), Value::Object(lookup_obs));
-        o.insert(
-            "refused".into(),
+        return refuse(
+            obs,
             json!({ "code": "card_lookup_unverified",
                     "message": crate::decide::card_refusal(a, &card_results) }),
         );
-        return Ok(obs);
     }
     // (FIX-331) Nor is a request asked about whose card cannot show a `whole` value; read as
     // much of the body as the live gateway reads for that card.
@@ -908,50 +842,27 @@ fn execute(
         Some(&m),
         identified.map(|i| i.route_id),
         &SummaryRequest {
-            method: method.as_str(),
-            host: &host,
-            base_path: base.filter(|_| m.instance),
-            path: &app_path,
-            query: query.as_deref(),
-            content_type,
-            header: &hdr,
             body_prefix: &body[..body.len().min(peek_max)],
             truncated: body.len() > peek_max,
-            headers: &[],
-            raw_path: &app_path,
             lookups: &card_results,
-            hints: &hints,
-            push: push_list.as_ref(),
+            ..facts
         },
     ) && let Some(o) = obs.as_object_mut()
     {
         o.insert("lookups".into(), Value::Object(lookup_obs));
-        o.insert(
-            "refused".into(),
+        return refuse(
+            obs,
             json!({ "code": crate::decide::unshown_code(&why),
                     "message": crate::decide::unshown_refusal(&why) }),
         );
-        return Ok(obs);
     }
     let summary = build_summary(
         Some(l),
         Some(&m),
         identified.map(|i| i.route_id),
         &SummaryRequest {
-            method: method.as_str(),
-            host: &host,
-            base_path: base.filter(|_| m.instance),
-            path: &app_path,
-            query: query.as_deref(),
-            content_type,
-            header: &hdr,
-            body_prefix: body,
-            truncated: false,
-            headers: &[],
-            raw_path: &app_path,
             lookups: &card_results,
-            hints: &hints,
-            push: push_list.as_ref(),
+            ..facts
         },
     );
     if let Some(o) = obs.as_object_mut() {
@@ -965,6 +876,37 @@ fn execute(
         );
     }
     Ok(obs)
+}
+
+/// Ends a case with what was observed up to here and why the request is refused.
+fn refuse(mut obs: Value, refused: Value) -> Result<Value, String> {
+    if let Some(o) = obs.as_object_mut() {
+        o.insert("refused".into(), refused);
+    }
+    Ok(obs)
+}
+
+/// The URL of the request as it leaves, the port left out when it is the scheme's own.
+fn request_url(scheme: Scheme, host: String, port: u16, path: &str, query: Option<&str>) -> String {
+    let authority = if port == scheme.default_port() {
+        host
+    } else {
+        format!("{host}:{port}")
+    };
+    let query = query.map(|q| format!("?{q}")).unwrap_or_default();
+    format!("{}://{authority}{path}{query}", scheme.as_str())
+}
+
+fn header_map(headers: &HeaderMap) -> BTreeMap<String, String> {
+    headers
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.as_str().to_owned(),
+                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+            )
+        })
+        .collect()
 }
 
 /// What the lookups of one card need from the case.
@@ -1011,7 +953,6 @@ fn read_lookups(
     use template::{LookupResult, NotVerified};
     let mut results = template::LookupResults::new();
     let mut obs = serde_json::Map::new();
-    let _ = l;
     let answer = |r: &LookupResult| match r {
         LookupResult::Verified(_) => "verified".to_owned(),
         LookupResult::NotVerified(w) => w.text().to_owned(),
@@ -1133,28 +1074,8 @@ fn read_lookups(
             failures.push(format!("lookup `{}`: finalize failed", p.name));
             continue;
         }
-        let authority = if s.port == s.scheme.default_port() {
-            up_host
-        } else {
-            format!("{up_host}:{}", s.port)
-        };
-        let url = format!(
-            "{}://{authority}{up_path}{}",
-            s.scheme.as_str(),
-            up_query
-                .as_deref()
-                .map(|q| format!("?{q}"))
-                .unwrap_or_default()
-        );
-        let hdrs: BTreeMap<String, String> = headers
-            .iter()
-            .map(|(k, v)| {
-                (
-                    k.as_str().to_owned(),
-                    String::from_utf8_lossy(v.as_bytes()).into_owned(),
-                )
-            })
-            .collect();
+        let url = request_url(s.scheme, up_host, s.port, &up_path, up_query.as_deref());
+        let hdrs = header_map(&headers);
         let mut pages_read = 1;
         let r = match answers.get(&p.name) {
             None => {
@@ -1227,6 +1148,31 @@ fn recorded(a: &MockAnswer, max: usize) -> Result<&[u8], template::NotVerified> 
     }
 }
 
+/// The first of `apps` with a tool for a database or secret-link request, as `(app, tool)`.
+fn lane_tool<'a>(
+    mut apps: impl Iterator<Item = &'a AppEntry>,
+    host: &str,
+    path: &str,
+    method: &str,
+) -> Option<(&'a str, &'a str)> {
+    apps.find_map(|a| {
+        crate::apps::identify_tool_in(
+            a,
+            false,
+            host,
+            443,
+            path,
+            None,
+            method,
+            &[],
+            false,
+            &[],
+            None,
+        )
+        .map(|t| (a.app_id.as_str(), t.id.as_str()))
+    })
+}
+
 /// (P2-DBL-2, docs/06 §Database lane) A request to `<connection id>.db.aurora.internal`. A path
 /// of `/` with a body is a SQL statement: it is classified by `aurora-sqlclass` (the gateway's own
 /// classifier) and the case then continues as `POST /<class>`. The tool is the app's tool for that
@@ -1268,26 +1214,11 @@ fn database_case(
             }
         }
     }
-    let transaction = class == Some("transaction");
-    let found = apps.iter().find_map(|a| {
-        if transaction {
-            return None;
-        }
-        crate::apps::identify_tool_in(
-            a,
-            false,
-            host,
-            443,
-            &path,
-            None,
-            method,
-            &[],
-            false,
-            &[],
-            None,
-        )
-        .map(|t| (a.app_id.as_str(), t.id.as_str()))
-    });
+    let found = if class == Some("transaction") {
+        None
+    } else {
+        lane_tool(apps.iter().copied(), host, &path, method)
+    };
     Some(json!({
         "app": found.map_or(first.app_id.as_str(), |(a, _)| a),
         "tool": found.map(|(_, t)| t),
@@ -1316,7 +1247,7 @@ fn own_server_pin(l: &Loaded, metadata: &Value, host: &str, port: u16) -> Option
 /// request stands for; the tool is the app's tool for that host and path, exactly as the lane
 /// identifies it. Nothing is injected (the stored URL is the lane's own business). `None` when the
 /// host is not a synthetic link host or the snapshot has no secret-link app.
-fn link_case(l: &Loaded, host: &str, path: &str, method: &str) -> Option<Value> {
+fn link_case(l: &Loaded, host: &str, method: &str) -> Option<Value> {
     let id = aurora_registry::manifest::SecretLink::id_label(host)?;
     uuid::Uuid::parse_str(id).ok()?;
     let first = l.snapshot.apps.iter().find(|a| a.secret_link.is_some())?;
@@ -1347,29 +1278,14 @@ fn link_case(l: &Loaded, host: &str, path: &str, method: &str) -> Option<Value> 
         }));
     }
     // The agent's path is ignored by the lane: the request is always `<method> /`.
-    let _ = path;
     let id_method = if sending { method } else { "GET" };
-    let found = l
-        .snapshot
-        .apps
-        .iter()
-        .filter(|a| a.secret_link.is_some() && send(a) == sending)
-        .find_map(|a| {
-            crate::apps::identify_tool_in(
-                a,
-                false,
-                host,
-                443,
-                "/",
-                None,
-                id_method,
-                &[],
-                false,
-                &[],
-                None,
-            )
-            .map(|t| (a.app_id.as_str(), t.id.as_str()))
-        });
+    let apps = l.snapshot.apps.iter();
+    let found = lane_tool(
+        apps.filter(|a| a.secret_link.is_some() && send(a) == sending),
+        host,
+        "/",
+        id_method,
+    );
     Some(json!({
         "app": found.map_or(first.app_id.as_str(), |(a, _)| a),
         "tool": found.map(|(_, t)| t),
