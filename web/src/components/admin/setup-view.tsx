@@ -21,7 +21,7 @@ import { Avatar } from "@/components/agent-avatar";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useAnswerReadiness } from "@/lib/api/answer-readiness";
 import { useAttentionFeed } from "@/lib/api/attention";
-import { onboardingKeys,useAdminSetup, type SetupCheck, type SetupStatus, type SetupStep } from "@/lib/api/onboarding";
+import { onboardingKeys, useAdminSetup, type SetupCheck, type SetupStatus, type SetupStep } from "@/lib/api/onboarding";
 import { formatBytes } from "@/lib/api/attachments";
 import { useAdminStorage } from "@/lib/api/org";
 import { usePlugins } from "@/lib/api/plugins";

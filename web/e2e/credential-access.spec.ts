@@ -7,7 +7,7 @@ import { serious } from "./support/axe";
 import { chooseService } from "./support/llm";
 
 // FIX-021 (D-136, D-137; docs/14 §Credentials, §Agent page › Access): the "Give agents access" step after creating
-// an LLM key, the row Access dialog, and the Model readiness section. Both themes at 1280 px and 390 px, no
+// an LLM key, and the row Access dialog. Both themes at 1280 px and 390 px, no
 // horizontal scroll, axe with no rule disabled and nothing excluded. Screenshots stay outside the repo.
 
 const SHOTS = "/tmp/aurora-screens/fix-021";

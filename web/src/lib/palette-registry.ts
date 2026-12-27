@@ -1,5 +1,5 @@
 import type { VerbId } from "@/lib/palette-verb";
-import { accountRoutes, adminRoutes, orgRoutes,TOPIC_LABEL, topicHref, wsRoutes, type WorkspaceTopic } from "@/lib/routes";
+import { accountRoutes, adminRoutes, orgRoutes, TOPIC_LABEL, topicHref, wsRoutes, type WorkspaceTopic } from "@/lib/routes";
 
 /**
  * (P5-REFINE-19, D-406) What the command palette lists. Pure: the component gathers the viewer's data and passes it in,

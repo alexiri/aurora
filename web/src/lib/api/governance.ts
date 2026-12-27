@@ -21,7 +21,8 @@ export type GovEndpointDoc = S["OrgEndpoint"];
 export const govKeys = {
   doc: (org: string) => ["governance", org, "doc"] as const,
   effective: (org: string) => ["governance", org, "effective"] as const,
-  instance: ["governance", "instance"] as const,};
+  instance: ["governance", "instance"] as const,
+};
 
 export function useGovernanceDoc(orgId: string, enabled: boolean) {
   return useQuery({

@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { AUDIT_ACTION, AUDIT_SENTENCE, auditWords, COVERED, GATEWAY_DECISION, HARNESS, harnessVisible, label, LIBRARY_STATUS, PEER_TASK_STATUS,SKILL_INVALID_REASON, skillInvalidWords } from "@/lib/labels";
+import { AUDIT_ACTION, AUDIT_SENTENCE, auditWords, COVERED, GATEWAY_DECISION, HARNESS, harnessVisible, label, LIBRARY_STATUS, PEER_TASK_STATUS, SKILL_INVALID_REASON, skillInvalidWords } from "@/lib/labels";
 
 const SCHEMA = readFileSync(join(__dirname, "..", "src", "lib", "api", "schema.d.ts"), "utf8");
 
@@ -34,7 +34,7 @@ describe("labels (rec 13)", () => {
     expect(label(GATEWAY_DECISION, "default_denied")).toBe("Not allowed");
   });
 
-  it("names decisions,harnesses and audit actions in words", () => {
+  it("names decisions, harnesses and audit actions in words", () => {
     expect(label(HARNESS, "claude_code")).toBe("Claude Code");
     expect(label(AUDIT_ACTION, "api_key.revoke")).toBe("Revoked an API key");
     expect(GATEWAY_DECISION.default_denied.sentence()).toMatch(/no rule/);

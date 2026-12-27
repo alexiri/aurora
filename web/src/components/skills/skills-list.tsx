@@ -13,7 +13,7 @@ import { HeaderActions, ListDetail, SubScreenHeader, useNarrowScreen } from "@/c
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { ErrorNotice } from "@/components/ui/notice";
 import { SaveBar, useSaveBar } from "@/components/ui/save-bar";
-import { useAgentSkills,useEffectiveSkills, useOrgSkills, useSetAgentSkillOff, useSetSkillEnabled, useWorkspaceSkills } from "@/lib/api/skills";
+import { useAgentSkills, useEffectiveSkills, useOrgSkills, useSetAgentSkillOff, useSetSkillEnabled, useWorkspaceSkills } from "@/lib/api/skills";
 import { writeUrl } from "@/lib/url-state";
 
 import { SkillEditor } from "./editor";

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { KeyTable } from "@/components/account/key-table";
 import { UndoToastHost } from "@/components/ui/undo-toast";
-import { apiKeyCurl }from "@/lib/copy-as-curl";
+import { apiKeyCurl } from "@/lib/copy-as-curl";
 import { webhookSnippet } from "@/lib/webhook-snippets";
 import { wrap } from "./support/render";
 

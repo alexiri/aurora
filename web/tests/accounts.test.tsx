@@ -7,7 +7,7 @@ import { startingDecisions } from "@/components/accounts/actions-table";
 import { AccountsList } from "@/components/accounts/accounts-list";
 import { SavedKeyCheck } from "@/components/accounts/key-check";
 import { GiveAccessPanel } from "@/components/credentials/give-access";
-import { entryText,preselectAgents, splitGiven } from "@/lib/accounts";
+import { entryText, preselectAgents, splitGiven } from "@/lib/accounts";
 import type { Account, AgentAccess } from "@/lib/api/accounts";
 import { wrap } from "./support/render";
 import { json } from "./support/api";
