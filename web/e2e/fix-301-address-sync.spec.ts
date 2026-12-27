@@ -294,14 +294,15 @@ test.describe("a link followed after the page wrote the same parameter", () => {
   });
 
   test("a file link opens its folder again after the Files page moved on (?path=)", async ({ page }) => {
-    await setUp(page, `?c=${MINE.id}`);
+    await setUp(page, `?c=${MINE.id}`, async () => void (await recordWrites(page)));
     const folders = page.getByRole("navigation", { name: "Folder path" });
     const open = async () => (await railLink(page, /Daneel wrote src/)).click();
     await open();
     await expect(page.getByRole("link", { name: "main.rs" }).or(page.getByRole("button", { name: "main.rs", exact: true })).first()).toBeVisible();
     await folders.getByRole("link", { name: "Your files with Daneel" }).click();
     await expect(page.getByText("notes.md")).toBeVisible();
-    await toChat(page);
+    // The same link as before: the router must hold the Chat address first.
+    await toChat(page, true);
     await open();
     await expect(page.getByText("main.rs")).toBeVisible();
     await expect(page.getByText("notes.md")).toHaveCount(0);
