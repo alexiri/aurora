@@ -33,6 +33,68 @@ pub struct Instance {
     pub agent_token_max_age_days: Option<u32>,
 }
 
+/// The configured endpoints of `registry`, as the ceiling lists them.
+fn endpoints_of(registry: &ProviderRegistry) -> Vec<InstanceEndpoint> {
+    registry
+        .endpoints()
+        .iter()
+        .map(|ep| {
+            let provider = registry.provider_for(ep);
+            InstanceEndpoint {
+                id: ep.id.clone(),
+                allowed_models: ep.allowed_models.clone(),
+                key_origin: ep.key_origin.clone(),
+                hosts: provider.map(|p| p.hosts(ep)).unwrap_or_default(),
+                origin_methods: provider
+                    .map(|p| p.origin_methods().to_vec())
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
+/// The instance ceiling from the validated configuration.
+#[must_use]
+pub fn instance_from_config(
+    g: &aurora_config::Governance,
+    registry: &ProviderRegistry,
+) -> Instance {
+    instance_from_governance(g, endpoints_of(registry))
+}
+
+/// The instance ceiling from the resolved governance settings and the endpoints in force.
+#[must_use]
+pub fn instance_from_governance(
+    g: &aurora_config::Governance,
+    endpoints: Vec<InstanceEndpoint>,
+) -> Instance {
+    Instance {
+        allowed_key_scopes: g.allowed_key_scopes.clone(),
+        llm_minimum_posture: match g.llm_minimum_posture {
+            aurora_config::LlmPosture::Open => LlmPosture::Open,
+            aurora_config::LlmPosture::SanctionedOnly => LlmPosture::SanctionedOnly,
+        },
+        egress_minimum_posture: match g.egress_minimum_posture {
+            aurora_config::EgressPosture::Open => EgressPosture::Open,
+            aurora_config::EgressPosture::CredentialedOnly => EgressPosture::CredentialedOnly,
+        },
+        open_lane_minimum: g.open_lane_minimum.into(),
+        byo: ByoInstance::from_config(&g.byo),
+        require_key_origin: g.require_key_origin,
+        endpoints,
+        known_llm_hosts: g.known_llm_hosts.clone(),
+        baseline_allowlist: g
+            .baseline_allowlist
+            .iter()
+            .map(|e| AllowEntry {
+                host: e.host.clone(),
+                path: e.path.clone(),
+            })
+            .collect(),
+        agent_token_max_age_days: g.agent_token_max_age_days,
+    }
+}
+
 impl Instance {
     /// Build from the `llm` and `governance` sections of the raw configuration.
     pub fn from_config(cfg: &RawConfig, registry: &ProviderRegistry) -> Result<Self> {
@@ -50,22 +112,7 @@ impl Instance {
             })?;
         let byo = ByoInstance::from_raw(&cfg.byo)
             .ok_or_else(|| LlmError::Config("byo: invalid value".into()))?;
-        let endpoints = registry
-            .endpoints()
-            .iter()
-            .map(|ep| {
-                let provider = registry.provider_for(ep);
-                InstanceEndpoint {
-                    id: ep.id.clone(),
-                    allowed_models: ep.allowed_models.clone(),
-                    key_origin: ep.key_origin.clone(),
-                    hosts: provider.map(|p| p.hosts(ep)).unwrap_or_default(),
-                    origin_methods: provider
-                        .map(|p| p.origin_methods().to_vec())
-                        .unwrap_or_default(),
-                }
-            })
-            .collect();
+        let endpoints = endpoints_of(registry);
         Ok(Self {
             allowed_key_scopes: g.llm.allowed_key_scopes.clone(),
             llm_minimum_posture,

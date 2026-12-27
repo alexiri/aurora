@@ -1,66 +1,10 @@
 //! Governance helpers: instance ceiling from config, effective view, governed-host overlap.
 use crate::app::AppState;
 use aurora_core::ApiError;
-use aurora_llm::ProviderRegistry;
-use aurora_llm::governance::{
-    AllowEntry, EffectiveGovernance, EgressPosture, Instance, InstanceEndpoint, LlmPosture,
-    OrgGovernance, effective,
-};
+use aurora_llm::governance::{EffectiveGovernance, Instance, OrgGovernance, effective};
 use uuid::Uuid;
 
-pub fn instance_from_config(
-    g: &aurora_config::Governance,
-    registry: &ProviderRegistry,
-) -> Instance {
-    let endpoints = registry
-        .endpoints()
-        .iter()
-        .map(|ep| {
-            let p = registry.provider_for(ep);
-            InstanceEndpoint {
-                id: ep.id.clone(),
-                allowed_models: ep.allowed_models.clone(),
-                key_origin: ep.key_origin.clone(),
-                hosts: p.map(|p| p.hosts(ep)).unwrap_or_default(),
-                origin_methods: p.map(|p| p.origin_methods().to_vec()).unwrap_or_default(),
-            }
-        })
-        .collect();
-    instance_from_governance(g, endpoints)
-}
-
-/// The instance ceiling from the resolved governance settings and the endpoints in force
-/// (SET-2: rebuilt on a swap of the `governance` section, endpoints kept).
-pub fn instance_from_governance(
-    g: &aurora_config::Governance,
-    endpoints: Vec<InstanceEndpoint>,
-) -> Instance {
-    Instance {
-        allowed_key_scopes: g.allowed_key_scopes.clone(),
-        llm_minimum_posture: match g.llm_minimum_posture {
-            aurora_config::LlmPosture::Open => LlmPosture::Open,
-            aurora_config::LlmPosture::SanctionedOnly => LlmPosture::SanctionedOnly,
-        },
-        egress_minimum_posture: match g.egress_minimum_posture {
-            aurora_config::EgressPosture::Open => EgressPosture::Open,
-            aurora_config::EgressPosture::CredentialedOnly => EgressPosture::CredentialedOnly,
-        },
-        open_lane_minimum: g.open_lane_minimum.into(),
-        byo: aurora_llm::governance::ByoInstance::from_config(&g.byo),
-        require_key_origin: g.require_key_origin,
-        endpoints,
-        known_llm_hosts: g.known_llm_hosts.clone(),
-        baseline_allowlist: g
-            .baseline_allowlist
-            .iter()
-            .map(|e| AllowEntry {
-                host: e.host.clone(),
-                path: e.path.clone(),
-            })
-            .collect(),
-        agent_token_max_age_days: g.agent_token_max_age_days,
-    }
-}
+pub use aurora_llm::governance::{instance_from_config, instance_from_governance};
 
 /// Effective governance of an org; a malformed stored document fails closed (500).
 pub async fn effective_for(state: &AppState, org: Uuid) -> Result<EffectiveGovernance, ApiError> {

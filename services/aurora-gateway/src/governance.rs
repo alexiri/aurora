@@ -625,48 +625,4 @@ pub fn apply_egress_posture(p: &mut ScopePolicy, gov: &EffectiveGovernance) {
     }
 }
 
-/// Instance ceiling from the validated gateway configuration.
-pub fn instance_from_config(
-    g: &aurora_config::Governance,
-    registry: &ProviderRegistry,
-) -> aurora_llm::governance::Instance {
-    use aurora_llm::governance::{AllowEntry as Entry, InstanceEndpoint};
-    Instance {
-        allowed_key_scopes: g.allowed_key_scopes.clone(),
-        llm_minimum_posture: match g.llm_minimum_posture {
-            aurora_config::LlmPosture::Open => LlmPosture::Open,
-            aurora_config::LlmPosture::SanctionedOnly => LlmPosture::SanctionedOnly,
-        },
-        egress_minimum_posture: match g.egress_minimum_posture {
-            aurora_config::EgressPosture::Open => EgressPosture::Open,
-            aurora_config::EgressPosture::CredentialedOnly => EgressPosture::CredentialedOnly,
-        },
-        open_lane_minimum: g.open_lane_minimum.into(),
-        byo: aurora_llm::governance::ByoInstance::from_config(&g.byo),
-        require_key_origin: g.require_key_origin,
-        endpoints: registry
-            .endpoints()
-            .iter()
-            .map(|ep| {
-                let p = registry.provider_for(ep);
-                InstanceEndpoint {
-                    id: ep.id.clone(),
-                    allowed_models: ep.allowed_models.clone(),
-                    key_origin: ep.key_origin.clone(),
-                    hosts: p.map(|p| p.hosts(ep)).unwrap_or_default(),
-                    origin_methods: p.map(|p| p.origin_methods().to_vec()).unwrap_or_default(),
-                }
-            })
-            .collect(),
-        known_llm_hosts: g.known_llm_hosts.clone(),
-        baseline_allowlist: g
-            .baseline_allowlist
-            .iter()
-            .map(|e| Entry {
-                host: e.host.clone(),
-                path: e.path.clone(),
-            })
-            .collect(),
-        agent_token_max_age_days: g.agent_token_max_age_days,
-    }
-}
+pub use aurora_llm::governance::instance_from_config;

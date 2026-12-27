@@ -12,7 +12,7 @@ pub use byo::{
 pub use effective::{
     EffectiveEndpoint, EffectiveGovernance, EgressAllow, OpenLaneAdmission, Source, effective,
 };
-pub use instance::{Instance, InstanceEndpoint};
+pub use instance::{Instance, InstanceEndpoint, instance_from_config, instance_from_governance};
 pub use model::{
     AllowEntry, BELOW_MIN, EgressPosture, GovernanceError, INVALID, LlmPosture, OpenLanePosture,
     OrgAgentTokens, OrgEgress, OrgEndpoint, OrgGovernance, OrgLlm, OrgOrigin, OriginStatus,
