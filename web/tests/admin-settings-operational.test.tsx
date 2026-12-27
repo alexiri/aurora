@@ -11,6 +11,9 @@ vi.mock("next/navigation", () => ({
 }));
 
 import {
+  AgentsDefaultsView,
+  ComputersView,
+  SkillsSettingsView,
   AGENTS_PAGE,
   UNUSED_COMPUTERS_PAGE,
   APPROVALS_PAGE,
@@ -34,6 +37,14 @@ const bodyOf = async (req: Request) => (await req.clone().json()) as Json;
 function section(id: string, title: string, settings: Json[], extra: unknown = null): Json {
   return withFields({ section: id, title, description: `${title} description.`, generation: 3, updated_at: null, updated_by_label: null, extra, settings });
 }
+
+const noApprovals = () => json(200, section("approvals", "Approvals", []));
+/** What the Computers page reads beside the terminal. */
+const computersPage = {
+  "GET /v1/admin/settings/agents": () => json(200, section("agents", "Agents & sandboxes", [], { runners: [] })),
+  "GET /v1/admin/settings/previews": () => json(200, section("previews", "Previews", [])),
+  "GET /v1/admin/computers": () => json(200, { items: [], next_cursor: null, retention_days: 30, totals: { computers: 0, running: 0, removals_this_week: 0, used_bytes: null, measured: 0 } }),
+};
 
 describe("Admin › Settings › the operational pages (SET-5)", () => {
   it("lays every registry key out once per page", () => {
@@ -73,6 +84,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
 
   it("shows a Helm-locked deadline read-only and the runners' sizes in a read-only table", async () => {
     mockFetch({
+      "GET /v1/admin/settings/approvals": noApprovals,
       "GET /v1/admin/settings/agents": () =>
         json(
           200,
@@ -92,13 +104,12 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
           ),
         ),
     });
-    wrapBare(<SettingsSectionView slug="agents" />);
-    expect(await screen.findByRole("heading", { name: "Agents & sandboxes", level: 1 })).toBeTruthy();
+    wrapBare(<AgentsDefaultsView />);
+    const table = await screen.findByRole("region", { name: "Runners and sandbox sizes" });
     expect(screen.getByTestId("hosted.idle_stop_secs-locked-value").textContent).toBe("1800");
     expect(screen.getByText("config.hosted.idle_stop_secs")).toBeTruthy();
     expect(document.getElementById("hosted.idle_stop_secs-c")).toBeNull();
     expect((document.getElementById("hosted.turn_ceiling_secs-c") as HTMLInputElement).value).toBe("21600");
-    const table = screen.getByRole("region", { name: "Runners and sandbox sizes" });
     const row = within(table).getByRole("row", { name: /main/ });
     expect(row.textContent).toContain("4096");
     expect(row.textContent).toContain("claude-code, codex");
@@ -111,14 +122,17 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
     const settings = [{ ...base, key: "hosted.enabled", value: true, source: "default", default: true, schema: schema("bool") }];
     const warm = { ...base, key: "hosted.warm_on_intent", value: true, source: "default", default: true, schema: schema("bool") };
     let served = [...settings, warm];
-    mockFetch({ "GET /v1/admin/settings/agents": () => json(200, section("agents", "Agents & sandboxes", served, { runners: [] })) });
-    const first = wrapBare(<SettingsSectionView slug="agents" />);
+    mockFetch({
+      "GET /v1/admin/settings/approvals": noApprovals,
+      "GET /v1/admin/settings/agents": () => json(200, section("agents", "Agents & sandboxes", served, { runners: [] })),
+    });
+    const first = wrapBare(<AgentsDefaultsView />);
     // The words are the server's (C-972); the fixture's are "Words of <key>".
     expect(await screen.findByRole("switch", { name: "Words of hosted.warm_on_intent" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Hosted agents" })).toBeTruthy();
     first.unmount();
     served = settings;
-    wrapBare(<SettingsSectionView slug="agents" />);
+    wrapBare(<AgentsDefaultsView />);
     expect(await screen.findByRole("switch", { name: "Words of hosted.enabled" })).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Words of hosted.warm_on_intent" })).toBeNull();
   });
@@ -135,7 +149,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
           ]),
         ),
     });
-    wrapBare(<SettingsSectionView slug="skills" />);
+    wrapBare(<SkillsSettingsView />);
     const card = (await screen.findByRole("heading", { name: "Library settings", level: 3 })).closest("section") as HTMLElement;
     expect(within(card).getByText("Whether skill libraries are on, how often Aurora reads them and how much a library skill may hold.")).toBeTruthy();
     expect(card.querySelector("#skill-libraries")).toBeNull();
@@ -158,6 +172,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
         { available },
       );
     mockFetch({
+      ...computersPage,
       "GET /v1/admin/settings/terminal": () => json(200, terminal(false)),
       "POST /v1/admin/settings/terminal/preview": () => json(200, { generation: 3, diff: [], loosening: [], affected_orgs: [], affected_orgs_total: 0, warnings: [] }),
       "PUT /v1/admin/settings/terminal": async (req) => {
@@ -165,7 +180,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
         return json(200, terminal(false));
       },
     });
-    const first = wrapBare(<SettingsSectionView slug="terminal" />);
+    const first = wrapBare(<ComputersView />);
     expect(await screen.findByText(/does not provide the terminal/)).toBeTruthy();
     expect(screen.getByRole("region", { name: "The web terminal isn't available on this Aurora" })).toBeTruthy();
     expect(screen.getByText("terminal.enabled: true")).toBeTruthy();
@@ -174,6 +189,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     first.unmount();
     mockFetch({
+      ...computersPage,
       "GET /v1/admin/settings/terminal": () => json(200, terminal(true)),
       "POST /v1/admin/settings/terminal/preview": () => json(200, { generation: 3, diff: [], loosening: [], affected_orgs: [], affected_orgs_total: 0, warnings: [] }),
       "PUT /v1/admin/settings/terminal": async (req) => {
@@ -181,7 +197,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
         return json(200, terminal(true));
       },
     });
-    wrapBare(<SettingsSectionView slug="terminal" />);
+    wrapBare(<ComputersView />);
     await waitFor(() => expect(document.getElementById("terminal.wake_wait_secs-c")).not.toBeNull());
     fireEvent.change(document.getElementById("terminal.wake_wait_secs-c")!, { target: { value: "90" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

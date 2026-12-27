@@ -28,10 +28,9 @@ import { useSettingsSection, useSettingsSections, type SettingsSection } from "@
 import { personName } from "@/lib/workspace-name";
 
 /*
- * The operational Admin › Settings pages (SET-5, C-782): agents & sandboxes, approvals, retention, skill
- * libraries, directory sync, previews, terminal and limits. Each page is self-contained — it fetches its own
- * section and renders its own header — so it can stand alone or be embedded in a topic page later. There is no
- * sidebar link per section: they are reached from the Settings index.
+ * The operational Administration settings (SET-5, C-782), as the topic pages show them: the agent defaults with
+ * approvals, the computers (unused ones, terminal, previews), retention, skill libraries, directory sync and limits.
+ * Each fetches its own sections.
  */
 
 function when(iso: string | null | undefined): string {
@@ -188,9 +187,7 @@ function OperationalView({
   notice?: (s: SettingsSection) => ReactNode;
   /** A card when the deployment lacks the feature: it replaces the form (the settings cannot take effect). */
   unavailable?: (s: SettingsSection) => ReactNode;
-  controls?:
-    | Record<string, (ctx: SettingControlCtx) => ReactNode>
-    | ((s: SettingsSection) => Record<string, (ctx: SettingControlCtx) => ReactNode>);
+  controls?: Record<string, (ctx: SettingControlCtx) => ReactNode>;
   below?: (s: SettingsSection) => ReactNode;
   /** Part of a topic page's tab (P5-IA-3): no page header of its own, only the titled groups. */
   bare?: boolean;
@@ -215,7 +212,7 @@ function OperationalView({
           key={section.generation}
           section={section}
           groups={page.groups}
-          controls={typeof controls === "function" ? controls(section) : controls}
+          controls={controls}
           onReload={() => void q.refetch()}
         />
       )}
@@ -344,24 +341,6 @@ export function RunnersTable({ section }: { section: SettingsSection }) {
   );
 }
 
-/** Admin › Settings › Agents & sandboxes (SET-5). */
-export function AgentsSettingsView() {
-  const [moved, setMoved] = useMovedDefault();
-  return (
-    <OperationalView
-      sectionId="agents"
-      page={AGENTS_PAGE}
-      controls={(s) => harnessControls(s, moved, setMoved)}
-      below={(s) => <RunnersTable section={s} />}
-    />
-  );
-}
-
-/** Admin › Settings › Approvals (SET-5). */
-export function ApprovalsSettingsView() {
-  return <OperationalView sectionId="approvals" page={APPROVALS_PAGE} />;
-}
-
 /** Administration › What agents may do › Defaults (C-967): the agents and approvals sections as one run of titled groups. */
 export function AgentsDefaultsView() {
   const [moved, setMoved] = useMovedDefault();
@@ -385,21 +364,16 @@ export function RetentionSettingsView() {
   return <OperationalView sectionId="retention" page={RETENTION_PAGE} />;
 }
 
-/** Admin › Settings › Skill libraries (SET-5). */
-export function SkillsSettingsView({ bare = false }: { bare?: boolean }) {
-  return <OperationalView bare={bare} sectionId="skills" page={SKILLS_PAGE} />;
+/** Administration › Skills: the library settings, under the page's own header (SET-5). */
+export function SkillsSettingsView() {
+  return <OperationalView bare sectionId="skills" page={SKILLS_PAGE} />;
 }
 
-/** Admin › Settings › Previews (SET-5). */
-export function PreviewsSettingsView() {
-  return <OperationalView sectionId="previews" page={PREVIEWS_PAGE} notice={() => previewsNotice(false)} />;
-}
-
-function previewsNotice(bare: boolean): ReactNode {
+function previewsNotice(): ReactNode {
   return (
     <Notice tone="neutral" role="status">
       Whether previews are on and their domain are set in Helm (<code className="font-mono">relay.enabled</code>,{" "}
-      <code className="font-mono">relay.domain</code>); {bare ? "these are" : "this page sets"} their limits.
+      <code className="font-mono">relay.domain</code>); these are their limits.
     </Notice>
   );
 }
@@ -440,11 +414,6 @@ export function ScimSettingsView() {
   );
 }
 
-/** Admin › Settings › Terminal (SET-5). */
-export function TerminalSettingsView() {
-  return <OperationalView sectionId="terminal" page={TERMINAL_PAGE} unavailable={terminalUnavailable} />;
-}
-
 /** Administration › Health & runners › Computers (C-967): the terminal and the previews as one run of titled groups, one Save. */
 export function ComputersView() {
   return (
@@ -453,7 +422,7 @@ export function ComputersView() {
       parts={[
         { sectionId: "agents", page: UNUSED_COMPUTERS_PAGE },
         { sectionId: "terminal", page: TERMINAL_PAGE, unavailable: terminalUnavailable },
-        { sectionId: "previews", page: PREVIEWS_PAGE, notice: () => previewsNotice(true) },
+        { sectionId: "previews", page: PREVIEWS_PAGE, notice: previewsNotice },
       ]}
     />
   );

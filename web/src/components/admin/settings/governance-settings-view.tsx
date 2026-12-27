@@ -4,19 +4,17 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { SettingsSectionFields } from "@/components/admin/settings/settings-section-fields";
-import { SettingsSectionForm, type SettingsGroup } from "@/components/admin/settings/settings-section-form";
+import type { SettingsGroup } from "@/components/admin/settings/settings-section-form";
 import { ErrorState, Loading } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable, Td, Th } from "@/components/ui/data-table";
 import { FormSection } from "@/components/ui/form";
-import { Notice } from "@/components/ui/notice";
-import { PageHeader } from "@/components/ui/page-header";
-import { useGovernanceOrgs, useSettingsSection, type GovernanceOrgRow } from "@/lib/api/settings";
+import { useGovernanceOrgs, type GovernanceOrgRow } from "@/lib/api/settings";
 import { orgRoutes } from "@/lib/routes";
 
-/** The four groups of the page (`08 §11`); every key of the registry's `governance` section appears once. */
-export const GOVERNANCE_GROUPS: SettingsGroup[] = [
+/** The four groups of the section (`08 §11`); every key of the registry's `governance` section appears once. */
+const GOVERNANCE_GROUPS: SettingsGroup[] = [
   {
     title: "AI keys",
     description:
@@ -81,34 +79,6 @@ export function GovernanceRulesFields() {
 
 function label(v: string): string {
   return v.replace(/_/g, " ");
-}
-
-/** Admin › Settings › Governance (SET-2, C-778): the generic form in four sections, then where organizations stand. */
-export function GovernanceSettingsView() {
-  const q = useSettingsSection("governance");
-  if (q.isPending) return <Loading />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
-  const section = q.data;
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        breadcrumb={[{ label: "Settings", href: "/admin/settings" }, { label: section.title }]}
-        title={section.title}
-        description={section.description}
-      />
-      <Notice tone="neutral" role="status" className="max-w-3xl">
-        Rules are set per organization and workspace. There is no instance-wide rule scope: this page sets the
-        floor those rules cannot go below. See “Gateway posture and BYO agents” in the operator guide.
-      </Notice>
-      <SettingsSectionForm
-        key={section.generation}
-        section={section}
-        groups={GOVERNANCE_GROUPS}
-        onReload={() => void q.refetch()}
-      />
-      <OrgsStanding />
-    </div>
-  );
 }
 
 /** "Where organizations stand": effective postures and where an organization is stricter or clamped. */

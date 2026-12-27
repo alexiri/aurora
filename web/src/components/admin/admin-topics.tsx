@@ -134,7 +134,7 @@ export function AdminSkillsPage() {
         <PageHeader title="Skills" description="The skill libraries this instance offers, and the settings for all skill libraries." />
         <div className="space-y-10">
           <InstanceLibraries />
-          <SkillsSettingsView bare />
+          <SkillsSettingsView />
         </div>
       </div>
     </AdminGuard>

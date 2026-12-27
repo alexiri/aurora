@@ -10,7 +10,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { ChoiceListEditor } from "@/components/admin/settings/settings-field-controls";
-import { AgentsSettingsView } from "@/components/admin/settings/operational-settings-views";
+import { AgentsDefaultsView } from "@/components/admin/settings/operational-settings-views";
 
 // FIX-172 (D-374, C-1028): harnesses are ticked and picked by name, never typed.
 
@@ -66,12 +66,13 @@ function show(s: Json) {
       const req = typeof input === "string" ? new Request(new URL(input, "http://localhost")) : (input as Request);
       const url = new URL(req.url, "http://localhost");
       if (req.method === "GET" && url.pathname === "/v1/admin/settings/agents") return json(200, s);
+      if (req.method === "GET" && url.pathname === "/v1/admin/settings/approvals") return json(200, { ...s, section: "approvals", title: "Approvals", fields: [], settings: [] });
       return json(404, { error: { code: "not_found", message: "nf" } });
     }),
   );
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <AgentsSettingsView />
+      <AgentsDefaultsView />
     </QueryClientProvider>,
   );
 }

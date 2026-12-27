@@ -10,7 +10,7 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({}),
 }));
 
-import { SettingsSectionView } from "@/components/admin/settings/settings-section-view";
+import { GovernanceFields, GovernanceRulesFields } from "@/components/admin/settings/governance-settings-view";
 import { Locked } from "@/components/governance/controls";
 import { withFields } from "./support/settings-fields";
 
@@ -97,16 +97,21 @@ const orgs = {
 };
 
 describe("Admin › Settings › Governance (SET-2)", () => {
-  it("renders the four sections, the policy notice, a locked key read-only and where organizations stand", async () => {
+  it("renders the four sections, a locked key read-only and where organizations stand", async () => {
     mockFetch({
       "GET /v1/admin/settings/governance": () => json(200, governance()),
       "GET /v1/admin/settings/governance/orgs": () => json(200, orgs),
     });
-    wrap(<SettingsSectionView slug="governance" />);
+    wrap(
+      <>
+        <GovernanceRulesFields />
+        <GovernanceFields part="internet" />
+        <GovernanceFields part="byo" />
+      </>,
+    );
     for (const t of ["AI keys", "Internet access", "BYO agents", "Agent tokens", "Where organizations stand"]) {
       await screen.findByText(t, { selector: "legend, h3" });
     }
-    expect(screen.getByText(/Rules are set per organization and workspace/)).toBeTruthy();
     // The Helm key is locked: read-only, with the "Managed by Helm" marker.
     const locked = document.getElementById("governance.llm.minimum_posture") as HTMLSelectElement | null;
     expect(locked?.disabled ?? true).toBe(true);
@@ -139,7 +144,7 @@ describe("Admin › Settings › Governance (SET-2)", () => {
         return json(200, governance());
       },
     });
-    wrap(<SettingsSectionView slug="governance" />);
+    wrap(<GovernanceFields part="byo" />);
     await screen.findByRole("heading", { name: "Agent tokens" });
     fireEvent.click(document.getElementById("byo.enabled-c") ?? document.getElementById("byo.enabled")!);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -180,8 +185,8 @@ describe("a failed key-origin save is not kept", () => {
         return json(200, governance());
       },
     });
-    wrap(<SettingsSectionView slug="governance" />);
-    await screen.findByRole("heading", { name: "Agent tokens" });
+    wrap(<GovernanceRulesFields />);
+    await screen.findByRole("heading", { name: "AI keys" });
     const sw = () => (document.getElementById("governance.llm.require_key_origin-c") ?? document.getElementById("governance.llm.require_key_origin")) as HTMLInputElement;
     fireEvent.click(sw());
     expect(sw().checked).toBe(true);
