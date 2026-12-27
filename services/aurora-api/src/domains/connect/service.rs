@@ -219,10 +219,7 @@ async fn authorize_scope(
         }
     };
     let available = match t.ws {
-        Some(ws) => {
-            let (restricted, ids) = gateway::app_availability(&state.pool, t.org, ws).await?;
-            !restricted || ids.iter().any(|i| i == app_id)
-        }
+        Some(ws) => available_in_workspace(state, t.org, ws, app_id).await?,
         None => repo::org_app_available(&state.pool, t.org, app_id).await?,
     };
     if !available {
@@ -657,19 +654,8 @@ impl Ctx<'_> {
     ) -> Result<(ConnectionRow, Applied), ConnectErr> {
         let state = self.state;
         let id = self.reconnect.as_ref().map_or_else(ids::new_id, |r| r.id);
-        let sctx = SealContext {
-            purpose: Purpose::ConnectionCredentials,
-            owner_id: id,
-            org_id: self.t.org,
-            workspace_id: self.t.ws,
-        };
-        let bytes = serde_json::to_vec(&g.credentials)
-            .map_err(|_| ApiError::internal("Internal error."))?;
-        let sref = state
-            .vault
-            .seal(&sctx, aurora_core::Secret::new(bytes))
-            .await
-            .map_err(secret_err)?;
+        let (sctx, sref) =
+            seal_credentials(state, id, self.t.org, self.t.ws, &g.credentials).await?;
         let col = sref.to_column();
         // Names only, never values (RFE-022): the plugin major-upgrade check reads these.
         let mut keys: Vec<String> = g.credentials.keys().cloned().collect();
@@ -677,28 +663,15 @@ impl Ctx<'_> {
         let expires: Option<DateTime<Utc>> =
             g.expires_at.and_then(|s| DateTime::from_timestamp(s, 0));
         let n = NewConnection {
-            id,
-            org_id: self.t.org,
-            workspace_id: self.t.ws,
-            app_id: &self.app.app_id,
-            package_id: &self.pkg.package_id,
-            app_version: &self.pkg.version,
-            label,
-            credentials_ref: &col,
             credentials_expires_at: expires,
             scopes,
             requested_scopes: &g.requested,
-            metadata,
             tenant_host: g.tenant_host.as_deref(),
             oauth_client_id: g.client,
-            connected_by: self.user,
-            instance_id: self.instance.as_ref().map(|i| i.id),
             credential_keys: &keys,
-            connect_method: Some(method_id),
-            access: self.access.as_deref(),
-            limit_level: self.limit.as_deref(),
             config: g.webhook.as_ref().and_then(|w| w.config_json.as_ref()),
             replace_label: g.form_label.is_some(),
+            ..self.new_connection(id, label, &col, metadata, method_id)
         };
         let (old, applied) = match self.write(caller, &n).await {
             Ok(o) => o,
@@ -714,6 +687,42 @@ impl Ctx<'_> {
             .await?
             .ok_or_else(|| ApiError::internal("Internal error."))?;
         Ok((row, applied))
+    }
+
+    /// A row of this context's scope, app, user, instance, access and limit; a caller with more
+    /// to store sets it with struct update.
+    fn new_connection<'n>(
+        &'n self,
+        id: Uuid,
+        label: &'n str,
+        credentials_ref: &'n str,
+        metadata: &'n Value,
+        method_id: &'n str,
+    ) -> NewConnection<'n> {
+        NewConnection {
+            id,
+            org_id: self.t.org,
+            workspace_id: self.t.ws,
+            app_id: &self.app.app_id,
+            package_id: &self.pkg.package_id,
+            app_version: &self.pkg.version,
+            label,
+            credentials_ref,
+            credentials_expires_at: None,
+            scopes: &[],
+            requested_scopes: &[],
+            metadata,
+            tenant_host: None,
+            oauth_client_id: None,
+            connected_by: self.user,
+            instance_id: self.instance.as_ref().map(|i| i.id),
+            credential_keys: &[],
+            connect_method: Some(method_id),
+            access: self.access.as_deref(),
+            limit_level: self.limit.as_deref(),
+            config: None,
+            replace_label: false,
+        }
     }
 
     /// Insert or CAS-update inside one transaction (with its `connection.create` /
@@ -912,6 +921,31 @@ impl Ctx<'_> {
     }
 }
 
+/// Seals a connection's credential values under its own id and scope. The caller discards the
+/// result when the row is not written.
+async fn seal_credentials(
+    state: &AppState,
+    id: Uuid,
+    org: Uuid,
+    ws: Option<Uuid>,
+    credentials: &Map<String, Value>,
+) -> Result<(SealContext, SecretRef), ApiError> {
+    let sctx = SealContext {
+        purpose: Purpose::ConnectionCredentials,
+        owner_id: id,
+        org_id: org,
+        workspace_id: ws,
+    };
+    let bytes =
+        serde_json::to_vec(credentials).map_err(|_| ApiError::internal("Internal error."))?;
+    let sref = state
+        .vault
+        .seal(&sctx, aurora_core::Secret::new(bytes))
+        .await
+        .map_err(secret_err)?;
+    Ok((sctx, sref))
+}
+
 async fn discard(state: &AppState, c: &SealContext, r: &SecretRef) {
     if let Err(e) = state.vault.discard(c, r, ValueSource::Managed).await {
         tracing::warn!(error = %e, "discarding connection credentials failed");
@@ -1002,6 +1036,25 @@ async fn resolve_instance(
         .ok_or_else(|| ConnectErr::Api(ApiError::not_found("Instance not found.")))
 }
 
+/// Whether a connect may ask for `level` on this app: (C-1067, D-419) `read` on a send-only app
+/// is refused, and so is `act` on an app that only allows custom access.
+fn offered_level(level: Level, app: &AppEntry, app_id: &str) -> Result<(), ApiError> {
+    levels::require_offered(
+        level,
+        &crate::domains::apps::service::tools(app),
+        app.grants.custom_only,
+        app_id,
+    )?;
+    if level == Level::Act && app.grants.custom_only {
+        return Err(ApiError::unprocessable(
+            "full_grant_forbidden",
+            "This app only allows custom access: choose Read only or Ask before changes.",
+        )
+        .with_details(json!({"app_id": app_id})));
+    }
+    Ok(())
+}
+
 pub async fn start(
     state: &AppState,
     caller: &Caller,
@@ -1054,22 +1107,7 @@ pub async fn start(
                 return Err(invalid("/grant", "needs workspace scope"));
             };
             grants_service::check_agents_for_new_account(state, caller, ws, &g.agent_ids).await?;
-            // (C-1067, D-419) `read` on a send-only app is refused before it is expanded.
-            levels::require_offered(
-                g.level,
-                &crate::domains::apps::service::tools(app),
-                app.grants.custom_only,
-                app_id,
-            )?;
-            if g.level == Level::Act && app.grants.custom_only {
-                return Err(ConnectErr::Api(
-                    ApiError::unprocessable(
-                        "full_grant_forbidden",
-                        "This app only allows custom access: choose Read only or Ask before changes.",
-                    )
-                    .with_details(json!({"app_id": app_id})),
-                ));
-            }
+            offered_level(g.level, app, app_id)?;
             let derived = levels::access_for_levels(&[g.level]);
             if access.as_deref().is_some_and(|a| a != derived) {
                 return Err(invalid(
@@ -1095,21 +1133,7 @@ pub async fn start(
                     "only a new organization account has a limit; change it on the account",
                 ));
             }
-            levels::require_offered(
-                l,
-                &crate::domains::apps::service::tools(app),
-                app.grants.custom_only,
-                app_id,
-            )?;
-            if l == Level::Act && app.grants.custom_only {
-                return Err(ConnectErr::Api(
-                    ApiError::unprocessable(
-                        "full_grant_forbidden",
-                        "This app only allows custom access: choose Read only or Ask before changes.",
-                    )
-                    .with_details(json!({"app_id": app_id})),
-                ));
-            }
+            offered_level(l, app, app_id)?;
             let derived = levels::access_for_limit(l);
             if access.as_deref().is_some_and(|a| a != derived) {
                 return Err(invalid(
@@ -1316,44 +1340,10 @@ pub async fn ensure_credential_free_in_tx(
         .and_then(probe::clean_label)
         .unwrap_or_else(|| app.about.name.clone());
     let id = ids::new_id();
-    let sctx = SealContext {
-        purpose: Purpose::ConnectionCredentials,
-        owner_id: id,
-        org_id,
-        workspace_id: Some(workspace_id),
-    };
-    let bytes = serde_json::to_vec(&Map::<String, Value>::new())
-        .map_err(|_| ApiError::internal("Internal error."))?;
-    let sref = state
-        .vault
-        .seal(&sctx, aurora_core::Secret::new(bytes))
-        .await
-        .map_err(secret_err)?;
+    let (sctx, sref) = seal_credentials(state, id, org_id, Some(workspace_id), &Map::new()).await?;
     let col = sref.to_column();
-    let n = NewConnection {
-        id,
-        org_id,
-        workspace_id: Some(workspace_id),
-        app_id: &app.app_id,
-        package_id: &pkg.package_id,
-        app_version: &pkg.version,
-        label: &label,
-        credentials_ref: &col,
-        credentials_expires_at: None,
-        scopes: &[],
-        requested_scopes: &[],
-        metadata: &json!({}),
-        tenant_host: None,
-        oauth_client_id: None,
-        connected_by: caller.user_id,
-        instance_id: None,
-        credential_keys: &[],
-        connect_method: Some(method.id()),
-        access: None,
-        limit_level: None,
-        config: None,
-        replace_label: false,
-    };
+    let metadata = json!({});
+    let n = ctx.new_connection(id, &label, &col, &metadata, method.id());
     let extra = json!({"via": "agent_grant", "agent_id": agent_id});
     let ev = match ctx.write_in_tx(tx, caller, &n, Some(extra)).await {
         Ok((_, ev)) => ev,
@@ -1543,19 +1533,8 @@ pub async fn prepare_token_connection(
         .and_then(|l| probe::clean_label(&l))
         .unwrap_or_else(|| app.about.name.clone());
     let id = ids::new_id();
-    let sctx = SealContext {
-        purpose: Purpose::ConnectionCredentials,
-        owner_id: id,
-        org_id,
-        workspace_id: Some(workspace_id),
-    };
-    let bytes =
-        serde_json::to_vec(&g.credentials).map_err(|_| ApiError::internal("Internal error."))?;
-    let sref = state
-        .vault
-        .seal(&sctx, aurora_core::Secret::new(bytes))
-        .await
-        .map_err(secret_err)?;
+    let (sctx, sref) =
+        seal_credentials(state, id, org_id, Some(workspace_id), &g.credentials).await?;
     let mut keys: Vec<String> = g.credentials.keys().cloned().collect();
     keys.sort_unstable();
     let instance = ctx.instance.clone();
@@ -1606,28 +1585,9 @@ pub async fn write_token_connection_in_tx(
     let col = p.sref.to_column();
     let metadata = Value::Object(p.metadata.clone());
     let n = NewConnection {
-        id: p.id,
-        org_id: p.org_id,
-        workspace_id: Some(p.workspace_id),
-        app_id: &p.app_id,
-        package_id: &pkg.package_id,
-        app_version: &pkg.version,
-        label: &p.label,
-        credentials_ref: &col,
-        credentials_expires_at: None,
         scopes: &p.scopes,
-        requested_scopes: &[],
-        metadata: &metadata,
-        tenant_host: None,
-        oauth_client_id: None,
-        connected_by: caller.user_id,
-        instance_id: p.instance.as_ref().map(|i| i.id),
         credential_keys: &p.keys,
-        connect_method: Some(&p.method_id),
-        access: p.access.as_deref(),
-        limit_level: None,
-        config: None,
-        replace_label: false,
+        ..ctx.new_connection(p.id, &p.label, &col, &metadata, &p.method_id)
     };
     let extra = json!({"via": "chat_presence"});
     let (_, ev) = ctx.write_in_tx(tx, caller, &n, Some(extra)).await?;

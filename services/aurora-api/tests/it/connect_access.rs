@@ -381,6 +381,21 @@ async fn a_forced_failure_of_the_access_part_rolls_back_the_account_too() {
 }
 
 #[tokio::test]
+async fn an_act_limit_on_a_custom_only_app_is_refused_at_connect_start() {
+    let w = world().await;
+    let admin = w.h.user("admin@x.io", false).await;
+    w.h.member(w.org, admin, "admin", "active").await;
+    let (_, token) = w.h.good_session(admin).await;
+    let body = json!({"scope": "organization", "org_id": w.org, "method_id": "api_key",
+        "fields": {"api_token": "tok"}, "limit": "act"});
+    let (s, v) = w.connect(&cookie(&token), "acc_custom", body).await;
+    assert_eq!(s, 422, "{v}");
+    assert_eq!(v["error"]["code"], "full_grant_forbidden", "{v}");
+    assert_eq!(v["error"]["details"]["app_id"], "acc_custom", "{v}");
+    assert_eq!(w.count("app_connections").await, 0, "{v}");
+}
+
+#[tokio::test]
 async fn refused_before_any_write() {
     let w = world().await;
     // act on a custom_only app: 422, nothing written.
