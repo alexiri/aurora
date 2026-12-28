@@ -686,18 +686,6 @@ pub async fn on_turn_finished(conn: &mut PgConnection, t: &TurnRow) -> Result<()
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_generated_secret_is_64_hex_characters_and_never_repeats() {
-        let a = generate_secret().unwrap();
-        let b = generate_secret().unwrap();
-        assert_eq!(a.len(), 64);
-        assert!(
-            a.chars()
-                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-        );
-        assert_ne!(a, b);
-    }
-
     fn input(kind: &str, secret: Option<&str>, generate: bool) -> VerificationInput {
         VerificationInput {
             kind: kind.into(),

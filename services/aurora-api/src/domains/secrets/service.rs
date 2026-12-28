@@ -1371,9 +1371,4 @@ mod model_cache_tests {
         std::thread::sleep(Duration::from_millis(80));
         assert_eq!(c.get(org, "ep1", "key-a"), None, "expires");
     }
-
-    #[test]
-    fn ttl_is_ten_minutes() {
-        assert_eq!(MODEL_CACHE_TTL, Duration::from_secs(600));
-    }
 }

@@ -187,19 +187,3 @@ mod webhooks;
 mod who_can;
 mod workspace_access;
 mod workspace_suspend;
-
-#[test]
-fn init_scim_logs() {
-    scim_test_logs();
-}
-
-/// SCIM debugging: surface the `tracing` output of the API code (the 500 paths log the
-/// real cause) on stderr. A no-op unless `SCIM_LOG` is set.
-fn scim_test_logs() {
-    if std::env::var("SCIM_LOG").is_ok() {
-        let _ = tracing_subscriber::fmt()
-            .with_max_level(tracing_subscriber::filter::LevelFilter::DEBUG)
-            .with_writer(std::io::stderr)
-            .try_init();
-    }
-}

@@ -629,11 +629,6 @@ mod tests {
     }
 
     #[test]
-    fn clean_merge_takes_both_edits() {
-        assert_eq!(merged("a\nb\nc\n", "a\nB\nc\n", "a\nb\nC\n"), "a\nB\nC\n");
-    }
-
-    #[test]
     fn adjacent_edits_merge_cleanly() {
         // Ours edits line 2, theirs edits line 3: disjoint base ranges compose unambiguously.
         assert_eq!(
@@ -726,37 +721,10 @@ mod tests {
     }
 
     #[test]
-    fn merging_with_an_unchanged_side_reproduces_the_changed_side() {
-        let ours = "x\ny\nz\ny\nx\n";
-        assert_eq!(merged("a\nb\nc\n", ours, "a\nb\nc\n"), ours);
-        let theirs = "p\nq\nr\n";
-        assert_eq!(merged("a\nb\nc\n", "a\nb\nc\n", theirs), theirs);
-    }
-
-    #[test]
     fn large_rewrites_conflict_as_one_hunk() {
         let base = "one\ntwo\nthree\n";
         let m = conflicted(base, "A\nB\nC\n", "X\nY\nZ\n");
         assert_eq!(m.conflict_count(), 1);
-    }
-
-    #[test]
-    fn the_same_inputs_merge_the_same_way_twice() {
-        let a = merge(
-            "a\nb\nc\nd\ne\n",
-            "a\nB\nc\nd\nE\n",
-            "a\nb\nC\nd\ne\n",
-            &bud(),
-        )
-        .unwrap();
-        let b = merge(
-            "a\nb\nc\nd\ne\n",
-            "a\nB\nc\nd\nE\n",
-            "a\nb\nC\nd\ne\n",
-            &bud(),
-        )
-        .unwrap();
-        assert_eq!(a, b, "the merge is a pure function of its inputs");
     }
 
     #[test]

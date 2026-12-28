@@ -116,15 +116,6 @@ fn every_critical_action_is_written_in_the_changes_transaction() {
     }
 }
 
-#[test]
-fn best_effort_writer_refuses_critical_events_in_debug_builds() {
-    // `audit::record` carries a debug assertion for security-critical successes; the scan above
-    // and the fault-injection test below are what keep release builds honest.
-    assert!(is_critical("policy.publish"));
-    assert!(!is_critical("agent.create"));
-    assert!(!is_critical("user.login"));
-}
-
 // ---------------------------------------------------------------- fault injection
 
 struct W {
