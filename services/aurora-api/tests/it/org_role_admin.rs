@@ -99,6 +99,12 @@ impl OwnerCase {
         self.h.call(who, m, uri, body).await
     }
 
+    /// The mail sent, once the notices that left their requests are done.
+    async fn mail(&self) -> Vec<Mail> {
+        self.h.state.notices.idle().await;
+        self.h.mail.sent()
+    }
+
     async fn req(&self, who: &str, m: Method, uri: &str, body: Option<Value>) -> (u16, Value) {
         let (s, _, v) = self
             .h
@@ -450,7 +456,7 @@ async fn self_grant_rules() {
     .unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["via"], "user", "{rows:?}");
-    let mail = f.h.mail.sent();
+    let mail = f.mail().await;
     assert!(
         mail.iter()
             .any(|m| m.to == "bob@x.io" && m.body.contains("gave themselves member access to")),
@@ -496,7 +502,7 @@ async fn self_grant_rules() {
     // Adding someone else is not a self-grant: no row, no mail.
     let carol = f.h.user("carol2@x.io", false).await;
     f.h.member(f.org, carol, "member", "active").await;
-    let before = f.h.mail.sent().len();
+    let before = f.mail().await.len();
     let (s, v) = f
         .call(
             &f.admin_cookie,
@@ -516,7 +522,7 @@ async fn self_grant_rules() {
     .await
     .unwrap();
     assert_eq!(n, 0);
-    assert_eq!(f.h.mail.sent().len(), before);
+    assert_eq!(f.mail().await.len(), before);
 }
 
 // ---- (FIX-261, D-501, SEC-161) restoring a suspended binding is a grant ----
@@ -583,7 +589,7 @@ impl OwnerCase {
 async fn restoring_oneself_needs_a_session() {
     let f = owner_case().await;
     let ws = f.admin_cut_off().await;
-    let before = f.h.mail.sent().len();
+    let before = f.mail().await.len();
     let (s, _, v) =
         f.h.send(
             Method::PATCH,
@@ -604,7 +610,7 @@ async fn restoring_oneself_needs_a_session() {
             .await
             .is_empty()
     );
-    assert_eq!(f.h.mail.sent().len(), before);
+    assert_eq!(f.mail().await.len(), before);
 }
 
 /// By session it is allowed, audited as a self-grant (`via: "restore"`) beside the restore row,
@@ -613,7 +619,7 @@ async fn restoring_oneself_needs_a_session() {
 async fn restoring_oneself_is_an_audited_and_announced_self_grant() {
     let f = owner_case().await;
     let ws = f.admin_cut_off().await;
-    let before = f.h.mail.sent().len();
+    let before = f.mail().await.len();
     let (s, v) = f.restore(&f.admin_cookie, ws, f.admin).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["status"], "active", "{v}");
@@ -624,7 +630,7 @@ async fn restoring_oneself_is_an_audited_and_announced_self_grant() {
     assert_eq!(rows[0].0, f.admin.to_string(), "{rows:?}");
     assert_eq!(rows[0].1["via"], "restore", "{rows:?}");
     assert_eq!(rows[0].1["role"], "owner", "{rows:?}");
-    let mail = f.h.mail.sent()[before..].to_vec();
+    let mail = f.mail().await[before..].to_vec();
     assert_eq!(mail.len(), 1, "only the other owner: {mail:?}");
     assert_eq!(mail[0].to, "bob@x.io", "{mail:?}");
     assert!(
@@ -697,7 +703,7 @@ async fn restoring_someone_else_in_a_shared_workspace_is_unchanged() {
     let carol = f.h.user("carol@x.io", false).await;
     f.h.member(f.org, carol, "member", "active").await;
     f.h.bind_ws(ws, carol, "member").await;
-    let before = f.h.mail.sent().len();
+    let before = f.mail().await.len();
     for who in [&f.bob_cookie, &f.admin_cookie] {
         f.suspend(&f.bob_cookie, ws, carol).await;
         let (s, v) = f.restore(who, ws, carol).await;
@@ -709,7 +715,7 @@ async fn restoring_someone_else_in_a_shared_workspace_is_unchanged() {
             .await
             .is_empty()
     );
-    assert_eq!(f.h.mail.sent().len(), before);
+    assert_eq!(f.mail().await.len(), before);
 }
 
 // ---- (FIX-261, D-501, SEC-161) removing a suspended binding lifts the suspension ----
@@ -766,7 +772,7 @@ async fn removing_ones_own_suspended_binding_needs_a_session() {
     f.h.bind_ws(ws, f.admin, "owner").await;
     f.suspend(&f.bob_cookie, ws, f.admin).await;
     assert!(!f.can_use(ws, f.admin).await);
-    let before = f.h.mail.sent().len();
+    let before = f.mail().await.len();
 
     let (s, v) = f.remove_with_org_key(ws, f.admin).await;
     assert_eq!((s, code(&v)), (403, "session_required"), "{v}");
@@ -778,7 +784,7 @@ async fn removing_ones_own_suspended_binding_needs_a_session() {
             .await
             .is_empty()
     );
-    assert_eq!(f.h.mail.sent().len(), before);
+    assert_eq!(f.mail().await.len(), before);
 }
 
 /// By session it is allowed, audited as a self-grant (`via: "remove"`) naming the access that
@@ -790,7 +796,7 @@ async fn removing_ones_own_suspended_binding_is_an_audited_and_announced_self_gr
     f.group_bound(ws, f.admin).await;
     f.h.bind_ws(ws, f.admin, "owner").await;
     f.suspend(&f.bob_cookie, ws, f.admin).await;
-    let before = f.h.mail.sent().len();
+    let before = f.mail().await.len();
 
     let (s, v) = f.remove(&f.admin_cookie, ws, f.admin).await;
     assert_eq!(s, 204, "{v}");
@@ -802,7 +808,7 @@ async fn removing_ones_own_suspended_binding_is_an_audited_and_announced_self_gr
     assert_eq!(rows[0].1["via"], "remove", "{rows:?}");
     // The group gives `member`; the removed binding said `owner`.
     assert_eq!(rows[0].1["role"], "member", "{rows:?}");
-    let mail = f.h.mail.sent()[before..].to_vec();
+    let mail = f.mail().await[before..].to_vec();
     assert_eq!(mail.len(), 1, "only the other owner: {mail:?}");
     assert_eq!(mail[0].to, "bob@x.io", "{mail:?}");
     assert!(
@@ -846,7 +852,7 @@ async fn other_removals_are_unchanged() {
     let ws = f.h.workspace_owned_by(f.org, f.bob).await;
     let carol = f.h.user("carol@x.io", false).await;
     f.h.member(f.org, carol, "member", "active").await;
-    let before = f.h.mail.sent().len();
+    let before = f.mail().await.len();
 
     f.h.bind_ws(ws, f.admin, "member").await;
     let (s, v) = f.remove_with_org_key(ws, f.admin).await;
@@ -872,7 +878,7 @@ async fn other_removals_are_unchanged() {
                 .is_empty()
         );
     }
-    assert_eq!(f.h.mail.sent().len(), before);
+    assert_eq!(f.mail().await.len(), before);
 }
 
 /// Removing a person from the organization and adding them back does not lift a suspension:
@@ -1127,7 +1133,7 @@ async fn a_failing_self_grant_notice_keeps_the_group_change() {
 
     // The admin adds themselves: a self-grant (session, critical row, notice) — and the
     // notice's mail fails.
-    let before = f.h.mail.sent().len();
+    let before = f.mail().await.len();
     let (s, v) = f.add_group_member(&f.admin_cookie, g, f.admin).await;
     assert_eq!(s, 200, "{v}");
     let n: i64 = sqlx::query_scalar(
@@ -1149,7 +1155,7 @@ async fn a_failing_self_grant_notice_keeps_the_group_change() {
     .unwrap();
     assert_eq!(n, 1, "the critical audit row stands");
     assert_eq!(
-        f.h.mail.sent().len(),
+        f.mail().await.len(),
         before,
         "the failing mailer sent nothing"
     );
@@ -1177,8 +1183,9 @@ async fn a_self_grant_notice_that_fails_after_the_commit_is_logged_as_an_error()
         ip: None,
     };
     let missing = Uuid::now_v7();
-    let before = f.h.mail.sent().len();
-    notify_committed(&f.h.state, f.org, missing, &caller, "owner").await;
+    let before = f.mail().await.len();
+    notify_committed(&f.h.state, f.org, missing, &caller, "owner");
+    f.h.state.notices.idle().await;
     let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     let line = text
         .lines()
@@ -1188,7 +1195,7 @@ async fn a_self_grant_notice_that_fails_after_the_commit_is_logged_as_an_error()
         line.contains("ERROR") && line.contains(&missing.to_string()),
         "{line}"
     );
-    assert_eq!(f.h.mail.sent().len(), before);
+    assert_eq!(f.mail().await.len(), before);
 }
 
 /// The admin's own setups stop: a creator-anchored schedule of an admin without own access is
@@ -1615,7 +1622,7 @@ async fn change_members_self_grant_rules_on_an_already_bound_group() {
     .await
     .unwrap();
     assert_eq!(rows, vec![(g.to_string(), "group".into())], "{rows:?}");
-    let mail = f.h.mail.sent();
+    let mail = f.mail().await;
     assert!(
         mail.iter()
             .any(|m| m.to == "bob@x.io" && m.body.contains("gave themselves member access to")),

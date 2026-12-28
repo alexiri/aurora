@@ -997,6 +997,10 @@ async fn put_access(
         )
         .await?;
     }
+    // Read before the commit: a committed change is not answered with an error.
+    let row = workspaces::get_access(&mut *tx, ws, user)
+        .await?
+        .ok_or_else(|| ApiError::internal("Internal error."))?;
     audit::commit_critical(tx, &ev).await?;
     if self_grant {
         // (FIX-234 review 5) The notice names the actor by their display name, never the
@@ -1007,12 +1011,8 @@ async fn put_access(
             ws,
             &c,
             req.role.as_str(),
-        )
-        .await;
+        );
     }
-    let row = workspaces::get_access(&s.pool, ws, user)
-        .await?
-        .ok_or_else(|| ApiError::internal("Internal error."))?;
     Ok(Json(row.into()))
 }
 
@@ -1044,10 +1044,7 @@ async fn patch_access(
         .workspace(ws)
         .target("user", user)
         .metadata(json!({}));
-    service::set_access_status(&s, &c, &a, user, req.status, ev).await?;
-    let row = workspaces::get_access(&s.pool, ws, user)
-        .await?
-        .ok_or_else(service::binding_not_found)?;
+    let row = service::set_access_status(&s, &c, &a, user, req.status, ev).await?;
     Ok(Json(row.into()))
 }
 
@@ -1141,7 +1138,7 @@ async fn delete_access(
     }
     audit::commit_critical(tx, &ev).await?;
     if let Some(role) = &self_grant {
-        crate::domains::tenancy::self_grant::notify_committed(&s, a.org_id, ws, &c, role).await;
+        crate::domains::tenancy::self_grant::notify_committed(&s, a.org_id, ws, &c, role);
     }
     Ok(StatusCode::NO_CONTENT)
 }

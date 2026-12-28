@@ -180,6 +180,50 @@ async fn a_default_store_change_answers_before_a_slow_mail_sender_and_still_send
     while delivered(&mut sent).await != "peer@x.io" {}
 }
 
+/// The notice of a self-grant is not the request's work: it answers while the sender is blocked,
+/// so nothing that happens to the request afterwards can cost an owner the notice.
+#[tokio::test]
+async fn a_self_grant_answers_before_a_slow_mail_sender_and_every_owner_is_told() {
+    let mut h = Harness::new().await;
+    let (tok, org, _, _) = org_with_peer(&h).await;
+    let actor: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'owner@x.io'")
+        .fetch_one(h.pool())
+        .await
+        .unwrap();
+    let peer: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'peer@x.io'")
+        .fetch_one(h.pool())
+        .await
+        .unwrap();
+    let second = h.user("second@x.io", false).await;
+    h.member(org, second, "member", "active").await;
+    let ws = h.workspace_owned_by(org, peer).await;
+    let grant = |user: Uuid| format!("/v1/workspaces/{ws}/access/{user}");
+    let (s, v) = h
+        .call_tok(
+            &tok,
+            Method::PUT,
+            &grant(second),
+            Some(json!({"role": "owner"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let (mailer, mut sent) = gate(&mut h);
+    let (s, v) = answers(
+        &h,
+        &tok,
+        Method::PUT,
+        &grant(actor),
+        json!({"role": "member"}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["role"], "member", "{v}");
+    mailer.open();
+    let mut told = [delivered(&mut sent).await, delivered(&mut sent).await];
+    told.sort();
+    assert_eq!(told, ["peer@x.io", "second@x.io"]);
+}
+
 const VAULT_DEFAULT: &str = "[secrets]\ndefault_store = \"helmvault\"\n\
      [[secrets.stores]]\nid = \"helmvault\"\nkind = \"memory\"\n";
 const INLINE_DEFAULT: &str = "[secrets]\ndefault_store = \"inline\"\n\

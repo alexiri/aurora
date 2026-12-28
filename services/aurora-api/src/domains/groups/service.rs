@@ -198,8 +198,9 @@ pub async fn create(
             "idp_provider": link.as_ref().map(|l| &l.0),
             "idp_value": link.as_ref().map(|l| &l.1),
         }));
+    // Read before the commit: a committed change is not answered with an error.
+    let row = repo::get(&mut *tx, id).await?.ok_or_else(group_not_found)?;
     audit::commit_critical(tx, &ev).await?;
-    let row = repo::get(&s.pool, id).await?.ok_or_else(group_not_found)?;
     Ok(row.into())
 }
 
@@ -291,8 +292,8 @@ pub async fn patch(
         .org(g.org_id)
         .target("group", id)
         .metadata(json!({ "change": change }));
+    let row = repo::get(&mut *tx, id).await?.ok_or_else(group_not_found)?;
     audit::commit_critical(tx, &ev).await?;
-    let row = repo::get(&s.pool, id).await?.ok_or_else(group_not_found)?;
     Ok(row.into())
 }
 
@@ -516,7 +517,7 @@ pub async fn change_members(
     audit::commit_critical_many(tx, &evs).await?;
     // The self-grant notices, after the change committed (C-1161).
     for (ws, role) in &self_grants {
-        crate::domains::tenancy::self_grant::notify_committed(s, g.org_id, *ws, c, role).await;
+        crate::domains::tenancy::self_grant::notify_committed(s, g.org_id, *ws, c, role);
     }
     Ok(result)
 }
@@ -529,7 +530,7 @@ pub async fn put_binding(
     ws: Uuid,
     group: Uuid,
     role: WorkspaceRoleStr,
-) -> Result<(), ApiError> {
+) -> Result<repo::WorkspaceGroupBinding, ApiError> {
     let a = c.administer(s, ws).await?;
     let g = repo::get(&s.pool, group)
         .await?
@@ -607,11 +608,17 @@ pub async fn put_binding(
             .metadata(json!({"role": role.0, "via": "group"}));
         audit::insert_tx(&mut tx, &ev2).await?;
     }
+    // Read before the commit: a committed change is not answered with an error.
+    let binding = repo::workspace_bindings(&mut *tx, ws)
+        .await?
+        .into_iter()
+        .find(|b| b.group_id == group)
+        .ok_or_else(|| ApiError::internal("Internal error."))?;
     audit::commit_critical(tx, &ev).await?;
     if self_grant {
-        crate::domains::tenancy::self_grant::notify_committed(s, a.org_id, ws, c, role.0).await;
+        crate::domains::tenancy::self_grant::notify_committed(s, a.org_id, ws, c, role.0);
     }
-    Ok(())
+    Ok(binding)
 }
 
 pub struct WorkspaceRoleStr(pub &'static str);

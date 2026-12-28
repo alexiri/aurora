@@ -207,7 +207,7 @@ async fn add_by_email(
         }
         audit::commit_critical(tx, &ev).await?;
         if self_grant {
-            super::self_grant::notify_committed(&s, a.org_id, ws, &c, role).await;
+            super::self_grant::notify_committed(&s, a.org_id, ws, &c, role);
         }
         return Ok(Json(AddByEmailResponse {
             result: AddResult::Added,
@@ -232,6 +232,8 @@ async fn add_by_email(
             ));
         }
     }
+    // Read before the change: nothing that can fail follows the commit.
+    let org_entry = org_entry(&s, a.org_id).await?;
     let mut tx = audit::begin(&s).await?;
     let added = repo::add(
         &mut tx,
@@ -262,7 +264,7 @@ async fn add_by_email(
     audit::commit_critical(tx, &ev).await?;
     Ok(Json(AddByEmailResponse {
         result: AddResult::Pending,
-        org_entry: org_entry(&s, a.org_id).await?,
+        org_entry,
     }))
 }
 

@@ -52,16 +52,20 @@ pub async fn audit_tx(
     Ok(())
 }
 
-/// Tells the owners after the change committed. A notice that fails is logged and the change
-/// stands: no route may answer an error for it.
-pub async fn notify_committed(state: &AppState, org: Uuid, ws: Uuid, actor: &Caller, role: &str) {
-    if let Err(e) = notify_for_user(state, org, ws, actor, role).await {
-        tracing::error!(
-            error = %e,
-            workspace = %ws,
-            "self-grant notice after the change failed; the change stands"
-        );
-    }
+/// Tells the owners after the change committed. It runs on [`AppState::notices`], not in the
+/// request: call it with no `.await` after the commit, so that a dropped request loses no
+/// notice. A notice that fails is logged and the change stands.
+pub fn notify_committed(state: &AppState, org: Uuid, ws: Uuid, actor: &Caller, role: &str) {
+    let (state, actor, role) = (state.clone(), actor.user_id, role.to_owned());
+    state.notices.clone().spawn(async move {
+        if let Err(e) = notify_for_user(&state, org, ws, actor, &role).await {
+            tracing::error!(
+                error = %e,
+                workspace = %ws,
+                "self-grant notice after the change failed; the change stands"
+            );
+        }
+    });
 }
 
 /// One person to tell.
@@ -184,7 +188,7 @@ async fn notify_for_user(
     state: &AppState,
     org: Uuid,
     ws: Uuid,
-    actor: &Caller,
+    actor: Uuid,
     role: &str,
 ) -> Result<(), ApiError> {
     let (org_slug, ws_slug, ws_name): (String, String, String) = sqlx::query_as(
@@ -196,11 +200,11 @@ async fn notify_for_user(
     .await
     .map_err(DbError::from)?;
     let (actor_name,): (String,) = sqlx::query_as("SELECT display_name FROM users WHERE id = $1")
-        .bind(actor.user_id)
+        .bind(actor)
         .fetch_one(&state.pool)
         .await
         .map_err(DbError::from)?;
-    let org_role = aurora_db::authz::effective_org_role(&state.pool, actor.user_id, org)
+    let org_role = aurora_db::authz::effective_org_role(&state.pool, actor, org)
         .await?
         .map(|r| r.as_str())
         .unwrap_or("admin")
@@ -212,7 +216,7 @@ async fn notify_for_user(
         &org_slug,
         &ws_slug,
         &ws_name,
-        actor.user_id,
+        actor,
         &actor_name,
         &org_role,
         role,

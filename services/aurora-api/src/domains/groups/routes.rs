@@ -313,12 +313,7 @@ async fn put_group_access(
     Path((ws, group)): Path<(Uuid, Uuid)>,
     Json(req): Json<PutGroupAccessRequest>,
 ) -> Result<Json<GroupAccessBinding>, ApiError> {
-    service::put_binding(&s, &c, ws, group, WorkspaceRoleStr(role_str(req.role))).await?;
-    let b = repo::workspace_bindings(&s.pool, ws)
-        .await?
-        .into_iter()
-        .find(|b| b.group_id == group)
-        .ok_or_else(|| ApiError::internal("Internal error."))?;
+    let b = service::put_binding(&s, &c, ws, group, WorkspaceRoleStr(role_str(req.role))).await?;
     Ok(Json(b.into()))
 }
 

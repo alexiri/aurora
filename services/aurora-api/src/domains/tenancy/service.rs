@@ -882,7 +882,7 @@ pub async fn set_access_status(
     target: Uuid,
     status: super::dto::AccessStatus,
     mut ev: crate::audit::AuditEvent,
-) -> Result<(), ApiError> {
+) -> Result<workspaces::AccessRow, ApiError> {
     use super::dto::AccessStatus;
     let (org, ws, personal_of, caller) = (a.org_id, a.workspace_id, a.personal_of, c.user_id);
     let mut tx = state.pool.begin().await.map_err(aurora_db::DbError::from)?;
@@ -895,7 +895,9 @@ pub async fn set_access_status(
         return Err(binding_not_found());
     }
     if cur == status.as_str() {
-        return Ok(());
+        return workspaces::get_access(&mut *tx, ws, target)
+            .await?
+            .ok_or_else(binding_not_found);
     }
     let mut self_grant = false;
     if status == AccessStatus::Active {
@@ -944,14 +946,18 @@ pub async fn set_access_status(
     if self_grant {
         super::self_grant::audit_tx(&mut tx, c, org, ws, &role, "restore").await?;
     }
+    // The answer is read before the commit: a committed change is not answered with an error.
+    let row = workspaces::get_access(&mut *tx, ws, target)
+        .await?
+        .ok_or_else(binding_not_found)?;
     crate::audit::commit_critical(tx, &ev).await?;
+    if self_grant {
+        super::self_grant::notify_committed(state, org, ws, c, &role);
+    }
     for (conv, turn) in flush {
         crate::domains::hosted::lifecycle::flush_deltas(state, conv, turn).await;
     }
-    if self_grant {
-        super::self_grant::notify_committed(state, org, ws, c, &role).await;
-    }
-    Ok(())
+    Ok(row)
 }
 
 /// The turn end of an organization suspension (FIX-185, D-401).
