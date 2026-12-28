@@ -1402,5 +1402,4 @@ mod tests {
         assert_eq!(caps["ephemeral"], false, "{caps}");
         assert!(caps.get("presence_dedicated").is_none(), "{caps}");
     }
-
 }

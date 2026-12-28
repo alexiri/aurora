@@ -300,5 +300,4 @@ mod tests {
         ]));
         assert_eq!(choose(&o).unwrap(), "1");
     }
-
 }
