@@ -695,6 +695,14 @@ async fn ssh_cert_mint_limit_is_exact_across_two_api_pools() {
     let state2 = aurora_api::app::AppState::new(pool2, (*r.h.state.config).clone());
     let app2 = test_router(state2);
 
+    // The limit counts per clock hour: all the requests have to fall into the same one.
+    let left = aurora_db::repo::ssh::seconds_to_hour_end(r.h.pool())
+        .await
+        .unwrap();
+    if left <= 30 {
+        tokio::time::sleep(std::time::Duration::from_secs(left as u64 + 1)).await;
+    }
+
     let body = json!({"public_key": ALICE}).to_string();
     let mut tasks = Vec::new();
     for i in 0..40 {
