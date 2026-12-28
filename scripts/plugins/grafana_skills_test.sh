@@ -80,11 +80,6 @@ G() { "$SCRIPT" "$@"; }
 O() { "$OSCRIPT" "$@"; }
 PR() { "$PSCRIPT" "$@"; }
 
-for s in "$SCRIPT" "$OSCRIPT" "$PSCRIPT" "$ASCRIPT"; do
-  if [ -x "$s" ]; then ok "$(basename "$s") is executable"; else bad "$(basename "$s") is not executable"; fi
-  if python3 -I -m py_compile "$s"; then ok "py_compile $(basename "$s")"; else bad "py_compile $(basename "$s")"; fi
-done
-find "$SKILLS" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 # The scripts each carry their own copy of the small helpers (there is no shared module): the
 # copies must stay identical.
 if python3 -I - "$SCRIPT" "$OSCRIPT" "$PSCRIPT" "$ASCRIPT" <<'PY'
@@ -127,7 +122,6 @@ then ok "the helper functions copied into the three scripts are identical"; else
 out=$(G datasources)
 want=$'prom-main\tprometheus\tMain Prometheus\nloki-main\tloki\tMain Loki\nos-logs\tgrafana-opensearch-datasource\tLogs?[31m'
 expect_eq "datasources: uid, type, name only; control characters replaced" "$want" "$out"
-if grep -q "prom.internal\|secureJsonFields" <<<"$out"; then bad "datasources: printed more than uid, type, name"; else ok "datasources: nothing else printed"; fi
 expect_eq "datasources: --type" $'loki-main\tloki\tMain Loki' "$(G datasources --type loki)"
 out=$(STUB_EMPTY=1 G datasources)
 expect_has "datasources: an empty list says so and suggests panels" "grafana-query panels" "$out"
@@ -464,9 +458,6 @@ reset
 PR compare --ds prom-main --from now-2h --to now --offsets 2d 'sum(up)' >/dev/null
 expect_eq "compare: --offsets 2d is two calls" 2 "$(grep -c query_datasources "$STUB_LOG")"
 
-out=$(PR compare --help)
-expect_has "grafana-prom compare --help works" "usage: grafana-prom compare" "$out"
-expect_has "grafana-os --help works" "usage: grafana-os" "$(O --help)"
 # --wide, --max-rows and --columns of grafana-os are the ones of grafana-query run
 reset
 out=$(O "${OSA[@]}" --hist 30m --wide --max-rows 1)
@@ -476,9 +467,6 @@ rc=0; O "${OSA[@]}" --hist 30m --max-rows 0 >/dev/null 2>&1 || rc=$?
 expect_eq "grafana-os --max-rows 0: the usage error of grafana-query run" 2 "$rc"
 rc=0; O "${OSA[@]}" --hist 30m --account B >/dev/null || rc=$?
 expect_has "grafana-os --account is passed through" "--account B" "$(cat "$STUB_LOG")"
-out=$(G promql --help)
-expect_has "promql --help names --wide and --max-rows" "--max-rows" "$out"
-
 # --- everything printed passes through clean() -----------------------------------------------------------------
 cat > "$WORK/esc.json" <<'JSON'
 {"results": {"A": {"status": 200, "frames": [
@@ -863,25 +851,6 @@ echo "sizes: all skill files $total (budget 85000), SKILL.md bodies $bodies (bud
 for f in "$SKILLS"/*/SKILL.md "$SCRIPT" "$OSCRIPT" "$PSCRIPT" "$ASCRIPT"; do echo "sizes: $(wc -c < "$f") ${f#"$SKILLS"/}"; done
 if [ "$total" -le 85000 ]; then ok "all skill files together are at most 85000 characters ($total)"; else bad "all skill files are $total characters, over 85000"; fi
 if [ "$bodies" -le 20000 ]; then ok "SKILL.md bodies together are at most 20000 characters ($bodies)"; else bad "SKILL.md bodies are $bodies characters, over 20000"; fi
-expect_eq "exactly four skills" "grafana-alerts grafana-opensearch grafana-prometheus grafana-query" "$(find "$SKILLS" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | paste -sd' ')"
-expect_eq "only grafana-query's description says to read it first" "grafana-query" \
-  "$(for f in "$SKILLS"/*/SKILL.md; do grep -m1 '^description:' "$f" | grep -qi 'first' && basename "$(dirname "$f")"; done | paste -sd' ')"
-if grep -rnIE 'grafana-api-notes|investigate-a-spike|sweep' "$PKG" >&2; then bad "a removed skill or subcommand is still mentioned in the package"; else ok "no mention of grafana-api-notes, investigate-a-spike or sweep in the package"; fi
-
-# --- the setup walkthrough names Grafana's settings exactly and needs no notification policy -------------------------------
-SETUP="$PKG/docs/setup.md"
-for name in 'Max Alerts' 'Authentication Header Scheme' 'Authentication Header Credentials' 'Disable resolved message' 'Configure notifications' 'truncatedAlerts' 'Contact points' 'HTTP Method'; do
-  if grep -qF "$name" "$SETUP"; then ok "setup.md names Grafana's \"$name\""; else bad "setup.md no longer says \"$name\""; fi
-done
-if grep -qF '**Max Alerts**: **10**' "$SETUP"; then ok "setup.md sets Max Alerts to 10"; else bad "setup.md does not say Max Alerts: 10"; fi
-if tr '\n' ' ' < "$SETUP" | sed 's/> / /g; s/  */ /g' | grep -qF 'You do not need a notification policy'; then ok "setup.md says no notification policy is needed"; else bad "setup.md does not say no notification policy is needed"; fi
-if grep -qiE 'older Grafana|policy whose matcher|repeat interval of at least|make a notification policy|create a notification policy' "$SETUP" "$PKG/plugin.yaml" "$SKILLS"/*/SKILL.md; then
-  bad "the setup or skill text still asks for a notification policy"
-else
-  ok "the setup and skill text ask for no notification policy"
-fi
-if grep -rqiE 'cap how many alerts' "$PKG" || grep -rqE 'Max alerts' "$PKG"; then bad "the package has a vague alert cap or a misspelt Max Alerts"; else ok "no vague alert cap wording in the package"; fi
-
 # --- hygiene -------------------------------------------------------------------------------------------------------------------------
 for s in "$SCRIPT" "$OSCRIPT" "$PSCRIPT" "$ASCRIPT"; do
   if grep -nE '\bcurl\b|\bwget\b|requests|urllib|http\.client|import socket|eval\(|exec\(|shell=True|os\.system|GRAFANA_|TOKEN|Authorization' "$s"; then

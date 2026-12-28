@@ -45,10 +45,7 @@ expect_has() { # name, needle, text
   if grep -qF -- "$2" <<<"$3"; then ok "$1"; else bad "$1: missing '$2' in:"; echo "$3" >&2; fi
 }
 
-# --- the scripts are executable and clean ---------------------------------------------------------
-for f in "$SK"/*/scripts/*; do
-  [ -x "$f" ] || bad "not executable: $f"
-done
+# --- the scripts are clean ------------------------------------------------------------------------
 if command -v shellcheck >/dev/null 2>&1; then
   if shellcheck "$SK"/indico-find-and-book-room/scripts/free-rooms "$SK"/indico-book-recurring-room/scripts/series-free; then
     ok "shellcheck"
@@ -58,22 +55,12 @@ if command -v shellcheck >/dev/null 2>&1; then
 else
   echo "skip shellcheck (not installed)"
 fi
-for f in "$SK"/indico-meeting-prep/scripts/event-brief "$SK"/indico-meeting-prep/scripts/doc2text; do
-  if python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f"; then ok "python syntax $(basename "$f")"; else bad "python syntax $f"; fi
-done
-
 # --- checking a booking: the skill's own jq examples against the answers' shape --------------------
 # The fixtures hold the fields Indico 3.3.14 serializes for an occurrence (list_my_upcoming_bookings,
 # and the same objects per room and date in get_booking_calendar): the room is the number
 # `reservation.room_id`, there is no room object and no login.
 ROOM_SKILL="$SK/indico-find-and-book-room/SKILL.md"
 mine="$FIX/list_my_upcoming_bookings.json"
-expect_eq "bookings/mine shape: occurrence fields" \
-  '["end_dt","is_valid","link_id","rejection_reason","reservation","start_dt","state"]' \
-  "$(jq -c '[.[] | keys] | unique | add' "$mine")"
-expect_eq "bookings/mine shape: reservation fields (a room number, no room object, no login)" \
-  '["booked_for_name","booking_reason","end_dt","id","is_accepted","is_repeating","recurrence_weekdays","repeat_frequency","repeat_interval","room_id","start_dt"]' \
-  "$(jq -c '[.[].reservation | keys] | unique | add' "$mine")"
 # The fenced sh block of step 5 that calls the operation, exactly as an agent would copy it.
 step5_block() {
   awk -v op="call indico $1 " '
@@ -97,18 +84,6 @@ if jq -e '.operations[] | select(.id == "get_booking_calendar") | .params[] | se
 else
   bad "operations: get_booking_calendar does not declare my_bookings"
 fi
-step4=$(awk '/^## / { four = /^## 4\./ } four' "$ROOM_SKILL" | tr '\n' ' ' | tr -s ' ')
-if grep -qE 'book_room.*create_booking.*[Aa]sk the person for their Indico login' <<<"$step4"; then
-  ok "step 4: book_room with a known login, else create_booking, else ask"
-else
-  bad "step 4: the order is not book_room, create_booking, ask"
-fi
-if grep -q "earlier bookings" "$ROOM_SKILL"; then
-  bad "step 4: still sends the agent to earlier bookings for the login"
-else
-  ok "step 4: no claim that bookings show the login"
-fi
-
 # --- free-rooms: joined with the room list, sorted, filtered by building -----------------------
 FREE="$SK/indico-find-and-book-room/scripts/free-rooms"
 out=$("$FREE" 2026-12-01 10:00 11:00 10)

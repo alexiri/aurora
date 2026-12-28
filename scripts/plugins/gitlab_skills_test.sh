@@ -44,10 +44,7 @@ expect_lacks() { # name, needle, text
 REVIEW="$SK/gitlab-review-merge-request/scripts/mr-review-pack"
 TICKET="$SK/gitlab-ticket-merge-requests/scripts/ticket-mrs"
 
-# --- the scripts are executable and clean ---------------------------------------------------------
-for f in "$REVIEW" "$TICKET"; do
-  [ -x "$f" ] || bad "not executable: $f"
-done
+# --- the scripts are clean ------------------------------------------------------------------------
 if command -v shellcheck >/dev/null 2>&1; then
   if shellcheck "$REVIEW" "$TICKET"; then ok "shellcheck"; else bad "shellcheck"; fi
 else

@@ -1,6 +1,8 @@
 # FIX-458 ledger: Rust tests outside the API
 
 ## Files reviewed
+
+- scripts/plugins: all four shell tests
 - aurora-registry: every file (src/** inline tests and tests/it/*)
 - aurora-hook-wit, aurora-plugin-sdk, aurora-sqlclass, aurora-client, aurora-crypto, aurora-channels, aurora-counters, aurora-connector-sdk, aurora-testkit, services/aurora-connector-host: every file
 - aurora-protocol, aurora-secrets, aurora-template, aurora-webhook: every file
@@ -129,3 +131,17 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 | `preview-echo tests::{sha1_known_answers, http_and_websocket_echo}` | dropped | tests of a test helper; the end-to-end tests that use it fail loudly without it |
 | `it/pty_env_probe.rs::pty_frame_encoding_is_unsequenced` | dropped | a serde round trip of a derived type |
 | `it/home.rs::a_refused_staged_skill_file_keeps_the_installed_generation` | dropped, security | `home::tests::any_swapped_staged_entry_refuses_the_generation` swaps the same staged file and asserts the same outcome; seen failing |
+
+### scripts/plugins
+
+| test | what | reason / cover |
+|---|---|---|
+| grafana, atlassian, gitlab, indico: `executable`, `py_compile` and python syntax checks | dropped | each script is run directly by the same file, which fails on either |
+| grafana_skills_test.sh `datasources: nothing else printed` (security) | dropped | the line before compares the whole output exactly (`datasources: uid, type, name only`) |
+| grafana_skills_test.sh `--help` checks (compare, grafana-os, promql) | dropped | only that the argument parser prints its own usage |
+| grafana_skills_test.sh `exactly four skills`, `only grafana-query's description says to read it first` | dropped | the package's own text against itself |
+| grafana_skills_test.sh `no mention of grafana-api-notes, investigate-a-spike or sweep`, `asks for no notification policy`, `no vague alert cap wording` | dropped | pins removed wording |
+| grafana_skills_test.sh `setup.md names Grafana's ...`, `Max Alerts to 10`, `no notification policy is needed` | dropped | repeats sentences of the setup text |
+| atlassian_skills_test.sh `no label is forced` | dropped | the exact `--issue-json` body one line above has no labels |
+| indico_skills_test.sh `bookings/mine shape` (two) | dropped | compares the test's own fixture with a list in the test |
+| indico_skills_test.sh `step 4: book_room, create_booking, ask`, `no claim that bookings show the login` | dropped | greps the skill's prose |

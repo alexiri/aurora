@@ -64,12 +64,6 @@ sys.stdout.write(m[0].decode() if m else "")' "$WORK/calls/call-$1" "$2"; }
 F() { "$FIND" "$@"; }
 rc_of() { local rc=0; "$@" >/dev/null 2>&1 || rc=$?; echo "$rc"; }
 
-for s in "$FIND" "$MD"; do
-  if [ -x "$s" ]; then ok "$(basename "$s") is executable"; else bad "$(basename "$s") is not executable"; fi
-  if python3 -I -m py_compile "$s"; then ok "py_compile $(basename "$s")"; else bad "py_compile $(basename "$s")"; fi
-done
-find "$SK" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
-
 # === jira-find-similar ===================================================================================
 OPEN=' AND statusCategory != Done'
 TAIL=' ORDER BY updated DESC'
@@ -207,7 +201,6 @@ j=$(M --issue-json --project ABC --type Task --summary 'Disk full on demo' --lab
 expect_eq "--issue-json with --type: the body" '{"fields":{"project":{"key":"ABC"},"issuetype":{"name":"Task"},"summary":"Disk full on demo","description":"Body with _italic_ and {{x}}.","labels":["ops","x_y"],"priority":{"name":"High"}}}' "$(jq -c . <<<"$j")"
 j=$(M --issue-json --project ABC --type-id 10001 --summary 'S' < "$WORK/draft.md")
 expect_eq "--issue-json with --type-id: id, no labels, no priority" '{"fields":{"project":{"key":"ABC"},"issuetype":{"id":"10001"},"summary":"S","description":"Body with _italic_ and {{x}}."}}' "$(jq -c . <<<"$j")"
-expect_eq "no label is forced" "null" "$(jq -c '.fields.labels' <<<"$j")"
 s255=$(printf 'a%.0s' $(seq 1 255))
 j=$(M --issue-json --project ABC --type Task --summary "$s255" < "$WORK/draft.md")
 expect_eq "a 255-character summary is accepted whole" 255 "$(jq -r '.fields.summary | length' <<<"$j")"
