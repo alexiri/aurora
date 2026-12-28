@@ -262,6 +262,17 @@ pub(crate) struct Resolved {
     pub(crate) dir: Option<String>,
 }
 
+impl Resolved {
+    fn unavailable(reason: &'static str) -> Self {
+        Self {
+            available: false,
+            unavailable_reason: Some(reason),
+            matched: None,
+            dir: None,
+        }
+    }
+}
+
 /// The C-1142 resolver: the candidate libraries of the organization (its own, then the
 /// instance ones, by label), the listing cache's single read per library and the
 /// organization-tier names, queried once per name.
@@ -364,36 +375,16 @@ impl<'a> Resolver<'a> {
             });
         }
         if self.libs_disabled {
-            return Ok(Resolved {
-                available: false,
-                unavailable_reason: Some("libraries_disabled"),
-                matched: None,
-                dir: None,
-            });
+            return Ok(Resolved::unavailable("libraries_disabled"));
         }
         let Some(row) = match_library(&self.libs, r).cloned() else {
-            return Ok(Resolved {
-                available: false,
-                unavailable_reason: Some("library_not_added"),
-                matched: None,
-                dir: None,
-            });
+            return Ok(Resolved::unavailable("library_not_added"));
         };
         if row.status != "active" {
-            return Ok(Resolved {
-                available: false,
-                unavailable_reason: Some("library_unreadable"),
-                matched: None,
-                dir: None,
-            });
+            return Ok(Resolved::unavailable("library_unreadable"));
         }
         let Some(listing) = self.listing(&row).await else {
-            return Ok(Resolved {
-                available: false,
-                unavailable_reason: Some("library_unreadable"),
-                matched: None,
-                dir: None,
-            });
+            return Ok(Resolved::unavailable("library_unreadable"));
         };
         match listing.items.iter().find(|i| i.name == r.name) {
             Some(i) if i.valid => {
@@ -402,12 +393,7 @@ impl<'a> Resolver<'a> {
                 // plan re-checks the loaded content.
                 let size = i.size.and_then(|s| usize::try_from(s).ok());
                 if !skills::library::agent_tier_fits(self.state, size.unwrap_or(usize::MAX)) {
-                    return Ok(Resolved {
-                        available: false,
-                        unavailable_reason: Some("over_budget"),
-                        matched: None,
-                        dir: None,
-                    });
+                    return Ok(Resolved::unavailable("over_budget"));
                 }
                 Ok(Resolved {
                     available: true,
@@ -416,12 +402,7 @@ impl<'a> Resolver<'a> {
                     dir: Some(i.path.clone()),
                 })
             }
-            _ => Ok(Resolved {
-                available: false,
-                unavailable_reason: Some("skill_not_in_library"),
-                matched: None,
-                dir: None,
-            }),
+            _ => Ok(Resolved::unavailable("skill_not_in_library")),
         }
     }
 }
@@ -685,19 +666,28 @@ pub(crate) async fn skill_ref_plans(
             _ => (None, None),
         };
         out.push(SkillRefPlan {
-            index,
-            kind: r.kind.to_owned(),
-            name: r.name.clone(),
-            required: r.required,
-            why: r.why.clone(),
-            available: x.available,
-            unavailable_reason: x.unavailable_reason.map(str::to_owned),
-            repo: ref_repo(r),
             library,
             content: content_brief,
+            ..ref_plan(index, r, &x)
         });
     }
     Ok(out)
+}
+
+/// The plan entry of one resolved reference, without the library view and the content.
+fn ref_plan(index: usize, r: &RefJson, x: &Resolved) -> SkillRefPlan {
+    SkillRefPlan {
+        index,
+        kind: r.kind.to_owned(),
+        name: r.name.clone(),
+        required: r.required,
+        why: r.why.clone(),
+        available: x.available,
+        unavailable_reason: x.unavailable_reason.map(str::to_owned),
+        repo: ref_repo(r),
+        library: None,
+        content: None,
+    }
 }
 
 /// `GET /v1/workspaces/{ws}/agent-templates` (C-1110): the available templates, by name.
@@ -726,18 +716,7 @@ pub async fn list_cards(
         let mut refs = Vec::with_capacity(parsed.refs.len());
         for (index, r) in parsed.refs.iter().enumerate() {
             let x = resolver.resolve(r).await?;
-            refs.push(SkillRefPlan {
-                index,
-                kind: r.kind.to_owned(),
-                name: r.name.clone(),
-                required: r.required,
-                why: r.why.clone(),
-                available: x.available,
-                unavailable_reason: x.unavailable_reason.map(str::to_owned),
-                repo: ref_repo(r),
-                library: None,
-                content: None,
-            });
+            refs.push(ref_plan(index, r, &x));
         }
         items.push(
             build_card(

@@ -577,6 +577,22 @@ fn compose_instructions(plans: &[UnitPlan], _: &[aurora_template::TemplateFile])
         .unwrap_or_default()
 }
 
+/// Template files as the `(path, bytes, executable)` triples the part hashes take.
+pub(super) fn raw_files(files: &[aurora_template::TemplateFile]) -> Vec<(String, Vec<u8>, bool)> {
+    files
+        .iter()
+        .map(|f| (f.path.clone(), f.bytes.clone(), f.executable))
+        .collect()
+}
+
+/// The [`skill_row`] of every file of a skill.
+fn file_meta(files: &[(String, Vec<u8>, bool)]) -> Vec<(String, usize, bool, String)> {
+    files
+        .iter()
+        .map(|(path, bytes, exec)| skill_row(path, bytes, *exec))
+        .collect()
+}
+
 /// One file of a skill text: path, size, executable, content hash.
 fn skill_row(path: &str, bytes: &[u8], exec: bool) -> (String, usize, bool, String) {
     (path.to_owned(), bytes.len(), exec, dto::sha256_hex(bytes))
@@ -937,7 +953,7 @@ fn input_needed_view(i: &aurora_template::InputDecl) -> dto::InputNeededView {
 struct Diff {
     offer: dto::TemplateUpdateOffer,
     /// `(kind, key)` → state of every listed part; the apply validates its parts against this.
-    states: BTreeMap<(String, String), &'static str>,
+    states: BTreeMap<(String, String), String>,
     /// `(kind, key)` → the server's own merge of every `merged`/`conflict` part (FIX-251):
     /// the offer's view and the plan the apply resolves against.
     plans: BTreeMap<(String, String), PartPlan>,
@@ -1189,7 +1205,6 @@ async fn build_diff_on(
     let budget = merge::Budget::new(merge::MERGE_STEPS_MAX);
 
     let mut parts_out: Vec<OfferPart> = Vec::new();
-    let mut states: BTreeMap<(String, String), &'static str> = BTreeMap::new();
     let mut plans: BTreeMap<(String, String), PartPlan> = BTreeMap::new();
 
     // ---- instructions -------------------------------------------------------------------------
@@ -1229,7 +1244,6 @@ async fn build_diff_on(
                 plans.insert(("instructions".to_owned(), String::new()), plan);
             }
         }
-        states.insert(("instructions".to_owned(), String::new()), st);
         parts_out.push(OfferPart {
             kind: "instructions".to_owned(),
             key: String::new(),
@@ -1243,55 +1257,39 @@ async fn build_diff_on(
     }
 
     // ---- skills (both versions' names, then the stored version's leftovers) -------------------
-    let live_hash = |row: &skills_repo::SkillRow| -> String {
-        let raw: Vec<(String, Vec<u8>, bool)> = live_files
-            .get(&row.id)
-            .map(|fs| {
-                fs.iter()
-                    .map(|f| (f.path.clone(), f.content.clone(), f.executable))
-                    .collect()
-            })
-            .unwrap_or_default();
-        skill_hash(&row.description, &row.body, &raw)
-    };
-    let live_text = |row: &skills_repo::SkillRow| -> String {
-        let files: Vec<_> = live_files
-            .get(&row.id)
-            .map(|fs| {
-                fs.iter()
-                    .map(|f| skill_row(&f.path, &f.content, f.executable))
-                    .collect()
-            })
-            .unwrap_or_default();
-        skill_text(&row.description, &row.body, &files)
-    };
-    let proposed_text = |s: &aurora_template::RenderedSkill| -> String {
-        let files: Vec<_> = s
-            .files
-            .iter()
-            .map(|f| skill_row(&f.path, &f.bytes, f.executable))
-            .collect();
-        skill_text(&s.use_it_when, &s.body, &files)
-    };
-
-    for s in &rendered.skills {
-        let rec = recorded.get(&("skill".to_owned(), s.name.clone()));
-        let files: Vec<(String, Vec<u8>, bool)> = s
-            .files
-            .iter()
-            .map(|f| (f.path.clone(), f.bytes.clone(), f.executable))
-            .collect();
-        let ph = skill_hash(&s.use_it_when, &s.body, &files);
-        // A library-sourced skill of the same name is not the template's part (C-1112).
+    // The agent's own skill of a name with its hash and text. A library-sourced skill of the
+    // same name is not the template's part (C-1112).
+    let own_skill = |name: &str| {
         let own = live
-            .get(&s.name)
+            .get(name)
             .cloned()
             .flatten()
             .filter(|row| row.library_id.is_none());
         let (ch, cur) = match &own {
-            Some(row) => (Some(live_hash(row)), Some(live_text(row))),
+            Some(row) => {
+                let raw: Vec<(String, Vec<u8>, bool)> = live_files
+                    .get(&row.id)
+                    .map(|fs| {
+                        fs.iter()
+                            .map(|f| (f.path.clone(), f.content.clone(), f.executable))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (
+                    Some(skill_hash(&row.description, &row.body, &raw)),
+                    Some(skill_text(&row.description, &row.body, &file_meta(&raw))),
+                )
+            }
             None => (None, None),
         };
+        (own, ch, cur)
+    };
+
+    for s in &rendered.skills {
+        let rec = recorded.get(&("skill".to_owned(), s.name.clone()));
+        let files = raw_files(&s.files);
+        let ph = skill_hash(&s.use_it_when, &s.body, &files);
+        let (own, ch, cur) = own_skill(&s.name);
         if let Some(mut st) = listed(rec, Some(&ph), ch.as_deref()) {
             let mut merge = None;
             let mut merge_note = None;
@@ -1324,13 +1322,12 @@ async fn build_diff_on(
                     _ => merge_note = Some(MERGE_NOTE.to_owned()),
                 }
             }
-            states.insert(("skill".to_owned(), s.name.clone()), st);
             parts_out.push(OfferPart {
                 kind: "skill".to_owned(),
                 key: s.name.clone(),
                 state: st.to_owned(),
                 current: cur,
-                proposed: Some(proposed_text(s)),
+                proposed: Some(skill_text(&s.use_it_when, &s.body, &file_meta(&files))),
                 merge,
                 merge_note,
                 skill_ref: None,
@@ -1343,17 +1340,8 @@ async fn build_diff_on(
                 continue;
             }
             let rec = recorded.get(&("skill".to_owned(), s.name.clone()));
-            let own = live
-                .get(&s.name)
-                .cloned()
-                .flatten()
-                .filter(|row| row.library_id.is_none());
-            let (ch, cur) = match &own {
-                Some(row) => (Some(live_hash(row)), Some(live_text(row))),
-                None => (None, None),
-            };
+            let (_, ch, cur) = own_skill(&s.name);
             if let Some(st) = listed(rec, None, ch.as_deref()) {
-                states.insert(("skill".to_owned(), s.name.clone()), st);
                 parts_out.push(OfferPart {
                     kind: "skill".to_owned(),
                     key: s.name.clone(),
@@ -1369,12 +1357,7 @@ async fn build_diff_on(
     }
 
     // ---- helpers ------------------------------------------------------------------------------
-    let proposed_helpers: Vec<(String, Vec<u8>, bool)> = rendered
-        .helpers
-        .iter()
-        .map(|f| (f.path.clone(), f.bytes.clone(), f.executable))
-        .collect();
-    let ph = helpers_hash(&proposed_helpers);
+    let ph = helpers_hash(&raw_files(&rendered.helpers));
     let proposed_helpers_text = helpers_text(
         &rendered
             .helpers
@@ -1435,7 +1418,6 @@ async fn build_diff_on(
                 None => merge_note = Some(MERGE_NOTE.to_owned()),
             }
         }
-        states.insert(("helpers".to_owned(), String::new()), st);
         parts_out.push(OfferPart {
             kind: "helpers".to_owned(),
             key: String::new(),
@@ -1462,7 +1444,6 @@ async fn build_diff_on(
             .filter(|row| row.library_id.is_some())
             .map(|_| constant.as_str());
         if let Some(st) = listed(rec, Some(&constant), ch) {
-            states.insert(("library_skill".to_owned(), key.clone()), st);
             parts_out.push(OfferPart {
                 kind: "library_skill".to_owned(),
                 key: key.clone(),
@@ -1484,7 +1465,6 @@ async fn build_diff_on(
         old_refs.push((key.clone(), r.clone(), plan.clone()));
         let rec = recorded.get(&("library_skill".to_owned(), key.clone()));
         if let Some(st) = listed(rec, None, None) {
-            states.insert(("library_skill".to_owned(), key.clone()), st);
             parts_out.push(OfferPart {
                 kind: "library_skill".to_owned(),
                 key: key.clone(),
@@ -1575,6 +1555,10 @@ async fn build_diff_on(
         .map(input_needed_view)
         .collect();
 
+    let states = parts_out
+        .iter()
+        .map(|p| ((p.kind.clone(), p.key.clone()), p.state.clone()))
+        .collect();
     let offer = dto::TemplateUpdateOffer {
         version: ctx.offered.version.clone(),
         content_sha256: ctx.offered.content_sha256.clone().unwrap_or_default(),
@@ -1774,7 +1758,7 @@ fn helper_files(
 /// written; the parts without a merge apply exactly as before.
 fn resolve_parts(
     diff: &Diff,
-    taken: &[((String, String), &'static str)],
+    taken: &[((String, String), String)],
     req_parts: &[dto::ApplyPart],
 ) -> Result<BTreeMap<(String, String), ResolvedPart>, ApiError> {
     let mut out: BTreeMap<(String, String), ResolvedPart> = BTreeMap::new();
@@ -1782,7 +1766,7 @@ fn resolve_parts(
         let Some(p) = req_parts.iter().find(|p| p.kind == k.0 && p.key == k.1) else {
             return Err(ApiError::internal("the request's merge part is missing"));
         };
-        if !matches!(*st, "merged" | "conflict") {
+        if !matches!(st.as_str(), "merged" | "conflict") {
             // A reviewed merge that is no longer one (the part grew past the merge's caps
             // while the review was open, FIX-251) is the stale review: never the wholesale
             // overwrite in its place.
@@ -2057,7 +2041,7 @@ pub async fn apply(
 
     // The taken parts, validated against the offer's states (C-1112): a part that is not in
     // the offer is 422, whatever its kind or key. A repeated part is one part.
-    let mut taken: Vec<((String, String), &'static str)> = Vec::new();
+    let mut taken: Vec<((String, String), String)> = Vec::new();
     for p in &req.parts {
         let k = (p.kind.clone(), p.key.clone());
         if taken.iter().any(|(t, _)| *t == k) {
@@ -2066,7 +2050,7 @@ pub async fn apply(
         let Some(st) = diff.states.get(&k) else {
             return Err(part_unknown(&p.kind, &p.key));
         };
-        taken.push((k, st));
+        taken.push((k, st.clone()));
     }
     // The rendered instructions follow the brief rules (as C-1111's create).
     if taken.iter().any(|((kind, _), _)| kind == "instructions")
@@ -2085,7 +2069,7 @@ pub async fn apply(
     // as C-1111): the resolution must be the offer's, the commit the person's to pin.
     let mut adds: Vec<(String, library::PreparedAdd)> = Vec::new();
     for ((kind, key), st) in &taken {
-        if kind != "library_skill" || !matches!(*st, "new" | "removed_here") {
+        if kind != "library_skill" || !matches!(st.as_str(), "new" | "removed_here") {
             continue;
         }
         let Some(part) = diff
@@ -2235,7 +2219,7 @@ async fn apply_in_tx(
     caller: &Caller,
     agent: &agents_repo::AgentRow,
     diff: &Diff,
-    taken: &[((String, String), &'static str)],
+    taken: &[((String, String), String)],
     resolved: &BTreeMap<(String, String), ResolvedPart>,
     adds: &[(String, library::PreparedAdd)],
     inputs_json: &Value,
@@ -2381,14 +2365,7 @@ async fn apply_in_tx(
                     agent_id: agent.id,
                     kind: "skill".into(),
                     key: key.clone(),
-                    content_sha256: skill_hash(
-                        &use_it_when,
-                        &body,
-                        &files
-                            .iter()
-                            .map(|f| (f.path.clone(), f.bytes.clone(), f.executable))
-                            .collect::<Vec<_>>(),
-                    ),
+                    content_sha256: skill_hash(&use_it_when, &body, &raw_files(&files)),
                 });
             }
             // ---- helpers ---------------------------------------------------------------------
@@ -2496,7 +2473,7 @@ async fn apply_in_tx(
     // row, C-1113).
     let parts_meta: Vec<Value> = taken
         .iter()
-        .map(|((kind, key), st)| json!({"kind": kind, "key": key, "state": *st}))
+        .map(|((kind, key), st)| json!({"kind": kind, "key": key, "state": st}))
         .collect();
     let ev = AuditEvent::by(caller, "agent.template_apply")
         .org(agent.org_id)

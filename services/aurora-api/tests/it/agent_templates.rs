@@ -6209,6 +6209,80 @@ async fn seed_library(w: &W, org: Uuid, owner: &str) -> Uuid {
     lib["id"].as_str().unwrap().parse().unwrap()
 }
 
+/// One apply takes a dropped library reference and the changed helpers together.
+#[tokio::test]
+async fn an_apply_takes_a_removed_reference_and_the_helpers_together() {
+    let w = world().await;
+    let (org, ws, owner) = w.ws_owner().await;
+    seed_library(&w, org, &owner).await;
+    let files = |version: &str, refs: &str, helper: &str| {
+        let mut fs = ref_files("ref1", version, refs);
+        fs.push((
+            "ref1/helpers/report.sh".to_owned(),
+            helper.as_bytes().to_vec(),
+        ));
+        fs
+    };
+    let refs = format!(
+        "skills:\n  - library: {GIT_ORIGIN}/acme/skills\n    skill: alpha\n    why: Does the work.\n"
+    );
+    let v1 = files("1.0.0", &refs, "echo one\n");
+    let id = seed_fs(&w, "acme/tpl", "ref1", "1.0.0", &v1).await;
+    let plan = w.plan(ws, &owner, "ref1").await;
+    let item = json!([{
+        "index": 0,
+        "library_id": plan["skill_refs"][0]["library"]["id"],
+        "commit_sha": plan["skill_refs"][0]["library"]["commit_sha"],
+    }]);
+    let a = w
+        .create_agent(ws, &owner, "ref1", "1.0.0", json!({"skill_refs": item}))
+        .await;
+    let agent: Uuid = a["agent"]["id"].as_str().unwrap().parse().unwrap();
+
+    // 2.0.0 drops the reference and changes the helper.
+    let v2 = files("2.0.0", "", "echo two\n");
+    advance_fs(&w, id, "acme/tpl", "ref1", "2.0.0", &v2, &[]).await;
+    let (_, v) = w.tpl_status(&owner, agent).await;
+    let dropped = v["update"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == "library_skill" && p["state"] == "removed_upstream")
+        .unwrap_or_else(|| panic!("no dropped library part: {v}"));
+    let key = dropped["key"].as_str().unwrap().to_owned();
+    assert!(part_state(&v, "helpers", "").is_some(), "{v}");
+    let sha = v["update"]["content_sha256"].as_str().unwrap().to_owned();
+
+    let (s, v) = w
+        .apply(
+            &owner,
+            agent,
+            json!({
+                "version": "2.0.0",
+                "content_sha256": sha,
+                "parts": [
+                    {"kind": "library_skill", "key": key},
+                    {"kind": "helpers", "key": ""},
+                ],
+            }),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["notes"], json!([]), "{v}");
+    assert_eq!(
+        skills_of(&w, agent).await,
+        Vec::<(String, Option<Uuid>)>::new()
+    );
+    let content: Vec<u8> = sqlx::query_scalar(
+        "SELECT content FROM agent_helper_files WHERE agent_id = $1 AND path = 'report.sh'",
+    )
+    .bind(agent)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(content, b"echo two\n");
+}
+
 #[tokio::test]
 async fn a_removed_reference_deletes_the_library_skill_only_while_sourced() {
     let w = world().await;

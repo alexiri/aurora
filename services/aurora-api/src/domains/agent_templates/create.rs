@@ -22,6 +22,7 @@ use crate::domains::agent_helpers;
 use crate::domains::agent_templates::admin;
 use crate::domains::agent_templates::dto::{self};
 use crate::domains::agent_templates::org as org_switch;
+use crate::domains::agent_templates::updates::raw_files;
 use crate::domains::agents::{self, dto::Agent};
 use crate::domains::apps::service as apps;
 use crate::domains::attachments::blob;
@@ -932,14 +933,7 @@ async fn create_in_tx(
             agent_id: agent.id,
             kind: "skill".into(),
             key: s.name.clone(),
-            content_sha256: skill_hash(
-                &s.use_it_when,
-                &s.body,
-                &s.files
-                    .iter()
-                    .map(|f| (f.path.clone(), f.bytes.clone(), f.executable))
-                    .collect::<Vec<_>>(),
-            ),
+            content_sha256: skill_hash(&s.use_it_when, &s.body, &raw_files(&s.files)),
         });
         skills_out.push(skills_domain::service::view(tx, view.row).await?.into());
     }
@@ -1133,12 +1127,7 @@ pub(crate) fn helpers_part(agent: Uuid, files: &[aurora_template::TemplateFile])
         agent_id: agent,
         kind: "helpers".into(),
         key: String::new(),
-        content_sha256: helpers_hash(
-            &files
-                .iter()
-                .map(|f| (f.path.clone(), f.bytes.clone(), f.executable))
-                .collect::<Vec<_>>(),
-        ),
+        content_sha256: helpers_hash(&raw_files(files)),
     }
 }
 
