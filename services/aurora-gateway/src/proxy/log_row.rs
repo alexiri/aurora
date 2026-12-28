@@ -3,15 +3,24 @@
 use super::tunnel::Held;
 use crate::Body;
 use crate::pipeline::{AnswerFilter, Outcome, PostHook};
+use crate::seclink::Report;
 use aurora_core::ApiError;
 use http::{HeaderMap, Response, StatusCode};
 use std::sync::Arc;
 
-/// Wraps the hook of a request the handler decided to forward. Dropped unused while the tunnel
-/// is closed, it records the refusal, so that the row (with its approval) is not lost.
+/// Wraps what writes the row of a request the handler decided to forward: its hook, or the
+/// report of a secret-link or webhook request. Dropped unused while the tunnel is closed, either
+/// records the refusal, so that the row (with its approval) is not lost.
 pub(super) fn watch(outcome: Outcome, held: &Arc<Held>) -> Outcome {
     match outcome {
         Outcome::Forward(mut p) => {
+            p.link = p.link.map(|mut link| {
+                link.report = Box::new(WatchedReport {
+                    report: Some(link.report),
+                    held: held.clone(),
+                });
+                link
+            });
             p.hook = p.hook.map(|hook| {
                 Box::new(Watched {
                     hook: Some(hook),
@@ -21,6 +30,30 @@ pub(super) fn watch(outcome: Outcome, held: &Arc<Held>) -> Outcome {
             Outcome::Forward(p)
         }
         respond => respond,
+    }
+}
+
+struct WatchedReport {
+    report: Option<Box<dyn Report>>,
+    held: Arc<Held>,
+}
+
+impl Report for WatchedReport {
+    fn finish(mut self: Box<Self>, status: u16, upstream: Option<u16>, code: Option<&str>) {
+        if let Some(r) = self.report.take() {
+            r.finish(status, upstream, code);
+        }
+    }
+}
+
+impl Drop for WatchedReport {
+    fn drop(&mut self) {
+        if let Some(r) = self.report.take()
+            && self.held.is_killed()
+        {
+            let refusal = self.held.refusal();
+            r.finish(refusal.status().as_u16(), None, Some(refusal.code()));
+        }
     }
 }
 

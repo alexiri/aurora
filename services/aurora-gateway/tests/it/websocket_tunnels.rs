@@ -8,7 +8,7 @@ use aurora_gateway::Body;
 use aurora_gateway::auth::{
     ByoAdmission, CredentialKind, CredentialResolver, RequestIdentity, ResolveError,
 };
-use aurora_gateway::byo::TunnelRegistry;
+use aurora_gateway::byo::{Refusal, TunnelRegistry};
 use aurora_gateway::ca::{self, Ca};
 use aurora_gateway::guard::Guard;
 use aurora_gateway::invalidation::{Invalidatable, Invalidate, Scope};
@@ -159,6 +159,8 @@ struct Hold {
     waiting: AtomicBool,
     /// The decision was dropped before it was made (the real handler abandons its approval).
     abandoned: AtomicBool,
+    /// Decisions returned.
+    decided: AtomicUsize,
 }
 
 struct Waiting<'a>(&'a Hold, bool);
@@ -196,7 +198,20 @@ impl RequestHandler for Handler {
             hold: self.1.clone(),
             echo_check: echo_check && prepared.path.ends_with("/held"),
         }));
+        self.1.decided.fetch_add(1, Ordering::SeqCst);
         Outcome::Forward(prepared)
+    }
+
+    fn byo_refused(
+        &self,
+        _: &Arc<RequestIdentity>,
+        _: &str,
+        _: &str,
+        _: Refusal,
+        err: &aurora_core::ApiError,
+    ) {
+        let row = format!("refused {}", err.code());
+        self.1.rows.lock().unwrap().push(row);
     }
 
     fn tunnel_closed(&self, r: TunnelReport) {
@@ -211,6 +226,8 @@ struct Seen {
     /// Body bytes of `/early` and `/late`, and whether that stream has ended.
     bytes: AtomicUsize,
     ended: AtomicBool,
+    /// `/stream` has sent its head.
+    streaming: AtomicBool,
 }
 
 async fn count<S: AsyncRead + Unpin>(mut s: S, seen: &Seen) {
@@ -264,6 +281,7 @@ async fn upstream<S: AsyncRead + AsyncWrite + Unpin>(mut s: S, seen: Arc<Seen>) 
     } else if head.contains("/stream") {
         let start = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nfirst\r\n";
         if s.write_all(start.as_bytes()).await.is_ok() && s.flush().await.is_ok() {
+            seen.streaming.store(true, Ordering::SeqCst);
             std::future::pending::<()>().await;
         }
     } else {
@@ -321,10 +339,12 @@ async fn listen() -> (TcpListener, SocketAddr) {
 /// The proxy with a tunnel registry, as the service wires it.
 async fn start(per_credential: usize) -> Env {
     let up_ca = ca::generate("up").unwrap();
-    let cfg = Ca::from_pem(&up_ca.cert_pem, &up_ca.key_pem)
+    let mut cfg = Ca::from_pem(&up_ca.cert_pem, &up_ca.key_pem)
         .unwrap()
         .server_config("127.0.0.1")
         .unwrap();
+    // The upstream below speaks HTTP/1.1 only.
+    Arc::make_mut(&mut cfg).alpn_protocols = vec![b"http/1.1".to_vec()];
     let seen = Arc::new(Seen::default());
     let (l, https) = listen().await;
     let tls_seen = seen.clone();
@@ -839,20 +859,24 @@ async fn whole_answer(s: &mut dyn Io) -> String {
     head + &String::from_utf8_lossy(&rest)
 }
 
-#[tokio::test]
-async fn a_freeze_while_the_upstream_is_dialled_sends_nothing() {
-    let env = start(64).await;
-    // A listener whose queue is full: the gateway's connect stays pending.
+/// A listener whose queue is full, so that a connect to it stays pending.
+async fn full_listener() -> (TcpListener, SocketAddr, tokio::net::TcpStream) {
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let listener = socket.listen(0).unwrap();
     let target = listener.local_addr().unwrap();
-    let _filler = tokio::net::TcpStream::connect(target).await.unwrap();
-    let mut s = open_to(&env, target, "aub_boot", "GET", "/x", "", "").await;
-    eventually("decided", || env.tunnels.len() == 1).await;
+    let filler = tokio::net::TcpStream::connect(target).await.unwrap();
+    (listener, target, filler)
+}
+
+/// Waits for the handler's decision and for the dial that follows it to be under way.
+async fn dialling(env: &Env) {
+    eventually("decided", || env.hold.decided.load(Ordering::SeqCst) == 1).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
-    close_all(&env, false);
-    // Room again: a connect that is still being tried would now get through.
+}
+
+/// Makes room in the queue: a connect still being tried gets through, and sends nothing.
+async fn nothing_arrives(listener: TcpListener) {
     let _first = listener.accept().await.unwrap();
     let mut sent = Vec::new();
     if let Ok(Ok((mut up, _))) =
@@ -861,9 +885,105 @@ async fn a_freeze_while_the_upstream_is_dialled_sends_nothing() {
         let _ = tokio::time::timeout(Duration::from_secs(1), up.read_buf(&mut sent)).await;
     }
     assert_eq!(String::from_utf8_lossy(&sent), "", "sent after the freeze");
+}
+
+#[tokio::test]
+async fn a_freeze_while_the_upstream_is_dialled_sends_nothing() {
+    let env = start(64).await;
+    let (listener, target, _filler) = full_listener().await;
+    let mut s = open_to(&env, target, "aub_boot", "GET", "/x", "", "").await;
+    dialling(&env).await;
+    close_all(&env, false);
+    nothing_arrives(listener).await;
     let got = whole_answer(&mut *s).await;
     assert!(got.contains(" 403 ") && got.contains("frozen"), "{got}");
     assert_eq!(rows(&env), ["frozen"]);
+}
+
+/// A TLS connection inside a `CONNECT` tunnel to `target`.
+async fn tunnelled(env: &Env, target: SocketAddr, alpn: &[u8]) -> Box<dyn Io> {
+    let (status, s) = connect(env, "agent", "aub_boot", target).await;
+    assert_eq!(status, 200, "CONNECT");
+    let tls = TlsConnector::from(crate::common::client_config(&env.gw_pem, &[alpn]))
+        .connect(
+            rustls::pki_types::ServerName::IpAddress(target.ip().into()),
+            s,
+        )
+        .await
+        .unwrap();
+    Box::new(tls)
+}
+
+#[tokio::test]
+async fn a_freeze_while_a_tls_tunnel_dials_its_upstream_sends_nothing() {
+    let env = start(64).await;
+    let (listener, target, _filler) = full_listener().await;
+    let mut s = tunnelled(&env, target, b"http/1.1").await;
+    let req = format!("GET /x HTTP/1.1\r\nHost: {target}\r\n\r\n");
+    s.write_all(req.as_bytes()).await.unwrap();
+    s.flush().await.unwrap();
+    dialling(&env).await;
+    close_all(&env, false);
+    nothing_arrives(listener).await;
+    let got = whole_answer(&mut *s).await;
+    assert!(got.contains(" 403 ") && got.contains("frozen"), "{got}");
+    assert_eq!(rows(&env), ["frozen"]);
+}
+
+/// A revocation gives no grace: the tunnel goes at once, whatever it had in flight.
+#[tokio::test]
+async fn a_revocation_drops_a_tls_tunnel_that_awaits_its_answer() {
+    let env = start(64).await;
+    let mut s = tunnelled(&env, env.https, b"http/1.1").await;
+    let req = format!("GET /slow HTTP/1.1\r\nHost: {}\r\n\r\n", env.https);
+    s.write_all(req.as_bytes()).await.unwrap();
+    s.flush().await.unwrap();
+    eventually("sent", || env.seen.requests.load(Ordering::SeqCst) == 1).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    close_all(&env, true);
+    let mut got = Vec::new();
+    let r = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut got)).await;
+    assert!(r.is_ok(), "still open");
+    let got = String::from_utf8_lossy(&got);
+    assert!(got.is_empty() || got.contains(" 407 "), "{got}");
+    eventually("deregistered", || env.tunnels.is_empty()).await;
+}
+
+/// One HTTP/2 tunnel with a stream that is answering and one that still waits.
+#[tokio::test]
+async fn a_freeze_refuses_the_waiting_stream_and_leaves_the_answering_one_its_grace() {
+    use http_body_util::BodyExt;
+    let env = start(64).await;
+    let s = tunnelled(&env, env.https, b"h2").await;
+    let (mut send, conn) = hyper::client::conn::http2::handshake(
+        hyper_util::rt::TokioExecutor::new(),
+        hyper_util::rt::TokioIo::new(s),
+    )
+    .await
+    .unwrap();
+    tokio::spawn(conn);
+    let get = |path: &str| {
+        http::Request::get(format!("https://{}{path}", env.https))
+            .body(http_body_util::Empty::<bytes::Bytes>::new())
+            .unwrap()
+    };
+    let answering = send.send_request(get("/stream")).await.unwrap();
+    let mut body = answering.into_body();
+    body.frame().await.unwrap().unwrap();
+    let waiting = send.send_request(get("/slow"));
+    eventually("sent", || env.seen.requests.load(Ordering::SeqCst) == 2).await;
+    close_all(&env, false);
+    let refused = tokio::time::timeout(Duration::from_secs(1), waiting)
+        .await
+        .expect("refused at once")
+        .unwrap();
+    let status = refused.status();
+    let said = refused.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(status, 403, "{}", String::from_utf8_lossy(&said));
+    let cut = tokio::time::timeout(Duration::from_millis(500), body.frame()).await;
+    assert!(cut.is_err(), "cut before its grace was over: {cut:?}");
+    let end = tokio::time::timeout(Duration::from_secs(8), body.frame()).await;
+    assert!(matches!(end, Ok(Some(Err(_)))), "{end:?}");
 }
 
 #[tokio::test]
@@ -909,34 +1029,62 @@ async fn a_freeze_cuts_a_chunked_upload() {
     assert_eq!(env.seen.bytes.load(Ordering::SeqCst), sent);
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Close {
+    Freeze,
+    Source,
+    Expiry,
+}
+
 /// An approved request that the closing drops: while the answer is awaited, while it is buffered
-/// for the echo check, and as a held push.
+/// for the echo check, and as a held push. It has exactly one row.
 #[tokio::test]
 async fn an_approved_request_the_close_drops_gets_its_log_row() {
-    for path in ["/slow/held", "/stream/held", "/slow/git-receive-pack"] {
-        let env = start(64).await;
-        let push = path.ends_with("git-receive-pack");
-        let (method, extra, body) = if push {
-            ("POST", PUSH, "0000")
-        } else {
-            ("GET", "", "")
-        };
-        let mut s = open(&env, method, path, extra, body).await;
-        eventually("held", || env.hold.waiting.load(Ordering::SeqCst)).await;
-        env.hold.approve.notify_one();
-        eventually("sent", || env.seen.requests.load(Ordering::SeqCst) == 1).await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        close_all(&env, false);
-        let got = whole_answer(&mut *s).await;
-        assert!(got.contains("paused"), "{path}: {got}");
-        eventually(&format!("{path}: a row"), || !rows(&env).is_empty()).await;
-        assert_eq!(
-            rows(&env).last().unwrap(),
-            "frozen",
-            "{path}: {:?}",
-            rows(&env)
-        );
-        eventually("deregistered", || env.tunnels.is_empty()).await;
+    for close in [Close::Freeze, Close::Source, Close::Expiry] {
+        for path in ["/slow/held", "/stream/held", "/slow/git-receive-pack"] {
+            let env = start(64).await;
+            let what = format!("{close:?} {path}");
+            let (method, extra, body) = if path.ends_with("git-receive-pack") {
+                ("POST", PUSH, "0000")
+            } else {
+                ("GET", "", "")
+            };
+            let token = if matches!(close, Close::Expiry) {
+                // Far enough off for the set-up on a loaded machine.
+                *env.creds.deadline.lock().unwrap() = Instant::now() + Duration::from_secs(3);
+                "aug_agent"
+            } else {
+                "aub_boot"
+            };
+            let mut s = open_to(&env, env.http, token, method, path, extra, body).await;
+            eventually("held", || env.hold.waiting.load(Ordering::SeqCst)).await;
+            env.hold.approve.notify_one();
+            eventually("sent", || env.seen.requests.load(Ordering::SeqCst) == 1).await;
+            if path.starts_with("/stream") {
+                eventually("the answer's head is out", || {
+                    env.seen.streaming.load(Ordering::SeqCst)
+                })
+                .await;
+            }
+            let (said, code) = match close {
+                Close::Freeze => {
+                    close_all(&env, false);
+                    ("paused", "frozen")
+                }
+                Close::Source => {
+                    *env.creds.byo.lock().unwrap() = Some(admission(Some(&["10.0.0.0/8"]), false));
+                    env.tunnels.invalidate(&Invalidate { scope: Scope::All });
+                    ("may not be used", "source_not_permitted")
+                }
+                Close::Expiry => ("expired", "proxy_auth_required"),
+            };
+            let got = whole_answer(&mut *s).await;
+            assert!(got.contains(said), "{what}: {got}");
+            eventually(&format!("{what}: a row"), || !rows(&env).is_empty()).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(rows(&env), [code], "{what}");
+            eventually("deregistered", || env.tunnels.is_empty()).await;
+        }
     }
 }
 
@@ -961,8 +1109,8 @@ fn admission(cidrs: Option<&[&str]>, require_context: bool) -> ByoAdmission {
     }
 }
 
-/// Holds a request, lets `change` alter what a re-read finds, and returns the answer.
-async fn closed_by_a_re_check(token: &str, change: impl FnOnce(&Creds)) -> String {
+/// Holds a request, lets `change` alter what a re-read finds, and returns the answer and the rows.
+async fn closed_by_a_re_check(token: &str, change: impl FnOnce(&Creds)) -> (String, Vec<String>) {
     let env = start(64).await;
     let mut s = open_to(&env, env.http, token, "GET", "/held", "", "").await;
     eventually("held", || env.hold.waiting.load(Ordering::SeqCst)).await;
@@ -970,12 +1118,13 @@ async fn closed_by_a_re_check(token: &str, change: impl FnOnce(&Creds)) -> Strin
     env.tunnels.invalidate(&Invalidate { scope: Scope::All });
     let got = whole_answer(&mut *s).await;
     assert_eq!(env.seen.requests.load(Ordering::SeqCst), 0);
-    got
+    (got, rows(&env))
 }
 
+/// Nothing was sent, so the client may try again.
 #[tokio::test]
 async fn a_re_check_that_cannot_read_the_database_answers_503() {
-    let got = closed_by_a_re_check("aub_boot", |c| {
+    let (got, _) = closed_by_a_re_check("aub_boot", |c| {
         c.unreadable.store(true, Ordering::SeqCst);
     })
     .await;
@@ -983,16 +1132,38 @@ async fn a_re_check_that_cannot_read_the_database_answers_503() {
         got.contains(" 503 ") && got.contains("gateway_degraded"),
         "{got}"
     );
+    assert!(
+        got.contains("x-should-retry: true") && got.contains("retry-after:"),
+        "{got}"
+    );
+}
+
+/// The request was sent and may have been applied: the client is told not to send it again.
+#[tokio::test]
+async fn a_refusal_after_the_request_was_sent_asks_for_no_retry() {
+    let env = start(64).await;
+    let mut s = open(&env, "GET", "/slow", "", "").await;
+    eventually("sent", || env.seen.requests.load(Ordering::SeqCst) == 1).await;
+    env.creds.unreadable.store(true, Ordering::SeqCst);
+    env.tunnels.invalidate(&Invalidate { scope: Scope::All });
+    let got = whole_answer(&mut *s).await;
+    assert!(got.contains(" 503 "), "{got}");
+    assert!(
+        got.contains("x-should-retry: false") && !got.contains("retry-after:"),
+        "{got}"
+    );
+    assert_eq!(rows(&env), ["gateway_degraded"]);
 }
 
 #[tokio::test]
 async fn a_tightened_source_list_or_context_requirement_answers_403() {
-    let got = closed_by_a_re_check("aub_boot", |c| {
+    let (got, rows) = closed_by_a_re_check("aub_boot", |c| {
         *c.byo.lock().unwrap() = Some(admission(Some(&["10.0.0.0/8"]), false));
     })
     .await;
     assert!(got.contains(" 403 ") && got.contains("source"), "{got}");
-    let got = closed_by_a_re_check("aug_agent", |c| {
+    assert_eq!(rows, ["refused source_not_permitted"]);
+    let (got, rows) = closed_by_a_re_check("aug_agent", |c| {
         *c.byo.lock().unwrap() = Some(admission(None, true));
     })
     .await;
@@ -1000,6 +1171,7 @@ async fn a_tightened_source_list_or_context_requirement_answers_403() {
         got.contains(" 403 ") && got.contains("context_credential_required"),
         "{got}"
     );
+    assert_eq!(rows, ["refused context_credential_required"]);
 }
 
 #[tokio::test]
@@ -1015,7 +1187,18 @@ async fn a_plain_request_closed_during_admission_reaches_no_handler() {
 
 #[tokio::test]
 async fn a_database_login_closed_during_admission_is_refused() {
+    database_login_closed(false, "28000", "paused").await;
+}
+
+#[tokio::test]
+async fn a_database_login_whose_credential_cannot_be_read_again_is_an_outage() {
+    database_login_closed(true, "57P03", "cannot reach its database").await;
+}
+
+/// A login closed between resolving its credential and registering the connection.
+async fn database_login_closed(unreadable: bool, sqlstate: &str, said: &str) {
     let env = start(64).await;
+    env.creds.unreadable.store(unreadable, Ordering::SeqCst);
     *env.creds.freeze_after_resolve.lock().unwrap() = Some(env.tunnels.clone());
     // The database lane starts in the clear, before the TLS the others start with.
     let mut tcp = tokio::net::TcpStream::connect(env.proxy).await.unwrap();
@@ -1044,7 +1227,7 @@ async fn a_database_login_closed_during_admission_is_refused() {
     let mut got = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(8), tls.read_to_end(&mut got)).await;
     let got = String::from_utf8_lossy(&got);
-    assert!(got.contains("28000") && got.contains("paused"), "{got:?}");
+    assert!(got.contains(sqlstate) && got.contains(said), "{got:?}");
 }
 
 /// A PostgreSQL message body behind its length.

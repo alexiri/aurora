@@ -330,8 +330,10 @@ impl TunnelRegistry {
             let mut answer: Option<ClosedBy> = None;
             // A freeze and a posture tightening let answers already going out finish; every
             // other close is at once.
+            // Counted from when the re-read answers, so a slow one does not use it up.
+            let found = resolver.resolve_credential(credential).await;
             let grace = Some(Instant::now() + CLOSE_GRACE);
-            let keep = match resolver.resolve_credential(credential).await {
+            let keep = match found {
                 // `admit` is a no-op for credentials without BYO control.
                 Ok(Some(id)) => match admit(&id, source, &external) {
                     Ok(()) if was_required || !needs_context_credential(&id) => true,

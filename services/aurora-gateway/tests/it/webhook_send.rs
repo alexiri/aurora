@@ -333,6 +333,51 @@ async fn request(env: &Env, host: &str, method: &str, extra: &str, body: &str) -
     parse_reply(&out).dechunked()
 }
 
+/// An approved send over plain `http://`, closed while the receiver's answer is awaited, is
+/// refused and still has its one row, with the approval.
+#[tokio::test]
+async fn an_approved_send_closed_while_the_receiver_answers_keeps_its_row() {
+    let db = aurora_testkit::TestDb::new().await;
+    let pool = db.pool().clone();
+    let l = Arc::new(lane("/slow", config(json!({})), None, Some(pool.clone())).await);
+    let body = json!({"text": "hi"}).to_string();
+    let host = l.host();
+    let auth = base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"));
+    let req = format!(
+        "POST http://{host}/ HTTP/1.1\r\nHost: {host}\r\nProxy-Authorization: Basic {auth}\r\n{JSON}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let proxy = l.env.proxy;
+    let client = tokio::spawn(async move {
+        let mut s = crate::common::connect(proxy).await;
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut out = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(20), s.read_to_end(&mut out)).await;
+        String::from_utf8_lossy(&out).into_owned()
+    });
+    let (id, ws, _) = super::link_lane::pending_for(&pool, l.id).await;
+    super::link_lane::decide(&pool, id, "approved", ws).await;
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while l.upstream().is_empty() {
+        assert!(std::time::Instant::now() < end, "never sent");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    l.env
+        .tunnels
+        .invalidate(&aurora_gateway::invalidation::Invalidate {
+            scope: aurora_gateway::invalidation::Scope::All,
+        });
+    let got = client.await.unwrap();
+    assert!(got.contains(" 407 "), "{got}");
+    assert!(got.contains("x-should-retry: false"), "{got}");
+    let rows = l.rows().await;
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|r| (r.status, r.error_code.as_deref(), r.approval_id))
+        .collect();
+    assert_eq!(rows, [(407, Some("proxy_auth_required"), Some(id))]);
+}
+
 fn hdr(req: &Received, name: &str) -> Option<String> {
     req.2
         .iter()

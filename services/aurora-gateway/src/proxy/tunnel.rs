@@ -411,6 +411,8 @@ pub(super) async fn stopped(rx: &mut watch::Receiver<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
+    use http_body_util::BodyExt;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[tokio::test]
@@ -427,5 +429,52 @@ mod tests {
         client.read_exact(&mut buf).await.unwrap();
         drop((client, server));
         assert_eq!(pipe.await.unwrap(), (5, 7));
+    }
+
+    /// Knows no credential on a re-read, so a tunnel that is checked again is closed.
+    struct Gone;
+
+    #[async_trait::async_trait]
+    impl CredentialResolver for Gone {
+        async fn resolve(&self, _: &str) -> Result<Option<RequestIdentity>, ResolveError> {
+            Ok(None)
+        }
+    }
+
+    /// On a tunnel closed without grace the body is cut from the start: its first read fails
+    /// although nothing else has run since.
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn a_body_made_after_the_close_starts_cut() {
+        let registry = crate::byo::TunnelRegistry::new(Arc::new(Gone), "https://aurora.test");
+        let id = Uuid::nil();
+        let identity = RequestIdentity {
+            credential_id: id,
+            kind: CredentialKind::Boot,
+            agent_id: id,
+            workspace_id: id,
+            org_id: id,
+            conversation_id: None,
+            turn_id: None,
+            trace_context: None,
+            context_label: None,
+            speaker_user_id: None,
+            speaker_group_ids: Vec::new(),
+            capabilities: Vec::new(),
+            byo: None,
+        };
+        // A generation never seen: the credential is read again at registration.
+        let stamp = crate::byo::Stamp {
+            seen: u64::MAX,
+            deadline: None,
+        };
+        let held = Arc::new(Held {
+            guard: registry
+                .register(&identity, std::net::Ipv4Addr::LOCALHOST.into(), stamp)
+                .await,
+            _slot: None,
+        });
+        let mut body = CutBody::new(crate::full_body("data"), held);
+        assert!(body.frame().await.unwrap().is_err());
     }
 }

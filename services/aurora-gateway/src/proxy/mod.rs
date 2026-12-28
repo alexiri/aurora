@@ -251,12 +251,15 @@ impl Proxy {
     /// (P2-FU-2) The answer of a request caught in the pipeline by a closed tunnel: the refusal
     /// a new request would get, counted in the same refusal counter, then the
     /// connection closes after it (`Connection: close`; a tunnel is shut by its task).
+    /// `decided`: the handler had returned its decision, so the request has its row already (or
+    /// gets it as the decision is dropped), and it may have been sent: not to be retried.
     fn answer_closed(
         &self,
         t: &Target,
         c: &crate::byo::ClosedBy,
         method: &str,
         http1: bool,
+        decided: bool,
     ) -> Response<Body> {
         match c.reason {
             None if c.error.code() == "frozen" => {
@@ -266,27 +269,27 @@ impl Proxy {
             Some(reason) => {
                 metrics::counter!("aurora_gateway_byo_refused_total", "reason" => reason.label())
                     .increment(1);
-                if self.refusals.should_log(t.identity.credential_id) {
+                if !decided && self.refusals.should_log(t.identity.credential_id) {
                     self.handler
                         .byo_refused(&t.identity, method, &t.host, reason, &c.error);
                 }
             }
         }
-        let mut res = guidance::response(&c.error);
-        closing(&mut res, http1);
-        res
+        closed_response(&c.error, http1, decided)
     }
 
     /// The answer when the tunnel was closed under a request: [`Self::answer_closed`] where the
     /// close says why; otherwise the 407 of a credential that is not accepted.
-    fn answer_killed(&self, t: &Target, method: &str, http1: bool) -> Response<Body> {
+    fn answer_killed(
+        &self,
+        t: &Target,
+        method: &str,
+        http1: bool,
+        decided: bool,
+    ) -> Response<Body> {
         match t.held.closed() {
-            Some(c) => self.answer_closed(t, &c, method, http1),
-            None => {
-                let mut res = guidance::response(&t.held.refusal());
-                closing(&mut res, http1);
-                res
-            }
+            Some(c) => self.answer_closed(t, &c, method, http1, decided),
+            None => closed_response(&t.held.refusal(), http1, decided),
         }
     }
 
@@ -530,7 +533,12 @@ impl Proxy {
             )));
             tokio::select! {
                 biased;
-                () = t.held.killed() => return self.answer_killed(t, &method_name, http1),
+                () = t.held.killed() => {
+                    // The job may have finished just before: its decision then has its row.
+                    job.0.abort();
+                    let decided = (&mut job.0).await.is_ok();
+                    return self.answer_killed(t, &method_name, http1, decided);
+                }
                 () = stall.tripped() => {
                     return self.answer_stalled(t, None, &method_name, http1);
                 }
@@ -558,7 +566,9 @@ impl Proxy {
         } else {
             tokio::select! {
                 biased;
-                () = t.held.killed() => return self.answer_killed(t, &method_name, http1),
+                () = t.held.killed() => {
+                    return self.answer_killed(t, &method_name, http1, false);
+                }
                 () = stall.tripped() => {
                     return self.answer_stalled(t, None, &method_name, http1);
                 }
@@ -570,7 +580,7 @@ impl Proxy {
         }
         // Closed just as the decision came: nothing is sent upstream.
         if t.held.is_killed() {
-            return self.answer_killed(t, &method_name, http1);
+            return self.answer_killed(t, &method_name, http1, true);
         }
         let prepared = match outcome {
             // (FIX-384) A refusal decided before any hold, to a client that asked for a
@@ -590,8 +600,9 @@ impl Proxy {
             .await
     }
 
-    /// [`Self::exchange`], given up when a plain `http://` tunnel is closed: nothing more is sent
-    /// or waited for, and the client gets the refusal. (A TLS tunnel is closed as a whole.)
+    /// [`Self::exchange`], given up when the tunnel is closed: nothing more is sent or waited
+    /// for, and the client gets the refusal. An answer already returned here is not touched: it
+    /// keeps the grace its connection has.
     #[allow(clippy::too_many_arguments)]
     async fn forward_prepared(
         &self,
@@ -604,12 +615,9 @@ impl Proxy {
         http1: bool,
     ) -> Response<Body> {
         let exchange = self.exchange(t, prepared, stall, upgrade_fut, wire, method_name, http1);
-        if t.scheme != Scheme::Http {
-            return exchange.await;
-        }
         tokio::select! {
             biased;
-            () = t.held.killed() => self.answer_killed(t, method_name, http1),
+            () = t.held.killed() => self.answer_killed(t, method_name, http1, true),
             r = exchange => r,
         }
     }
@@ -1105,6 +1113,19 @@ fn refused(hook: Option<Box<dyn crate::pipeline::PostHook>>, e: ApiError) -> Res
         h.on_error(&e);
     }
     guidance::response(&e)
+}
+
+/// The refusal of a request the closing of its tunnel caught. After the decision the request may
+/// have reached the upstream, so the client is told not to send it again, whatever the refusal.
+fn closed_response(error: &ApiError, http1: bool, decided: bool) -> Response<Body> {
+    let mut res = guidance::response(error);
+    if decided {
+        let headers = res.headers_mut();
+        headers.insert("x-should-retry", http::HeaderValue::from_static("false"));
+        headers.remove(http::header::RETRY_AFTER);
+    }
+    closing(&mut res, http1);
+    res
 }
 
 /// Marks an HTTP/1 answer as the connection's last.

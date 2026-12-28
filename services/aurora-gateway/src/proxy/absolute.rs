@@ -50,7 +50,7 @@ impl Proxy {
         // approval is opened and no grant used up.
         if t.held.is_killed() {
             let http1 = req.version() <= http::Version::HTTP_11;
-            return self.answer_killed(&t, req.method().as_str(), http1);
+            return self.answer_killed(&t, req.method().as_str(), http1, false);
         }
         self.process(&t, req).await
     }

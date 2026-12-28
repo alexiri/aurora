@@ -254,7 +254,11 @@ impl Proxy {
                 "password authentication failed: the gateway credential is unknown, revoked or expired",
                 |c| c.error.message(),
             );
-            fatal(&mut io, "28000", message).await;
+            // A credential that could not be read is an outage, as at admission.
+            let outage = closed
+                .as_ref()
+                .is_some_and(|c| c.error.status() == http::StatusCode::SERVICE_UNAVAILABLE);
+            fatal(&mut io, if outage { "57P03" } else { "28000" }, message).await;
             return;
         }
         let opened = match self.handler.clone().db_open(&identity, conn_id).await {

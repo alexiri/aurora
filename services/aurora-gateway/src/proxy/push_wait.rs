@@ -186,9 +186,9 @@ impl Proxy {
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         // A tunnel closed with an answer says it on the sideband; otherwise the stream breaks.
-        let end_killed = async || match t.held.closed_by().and_then(|c| c.borrow().clone()) {
+        let end_killed = async |decided: bool| match t.held.closed() {
             Some(c) => {
-                let r = self.answer_closed(&t, &c, &method_name, http1);
+                let r = self.answer_closed(&t, &c, &method_name, http1, decided);
                 end_with(&tx, &wire, r).await;
             }
             None => cut.store(true, Ordering::SeqCst),
@@ -197,7 +197,12 @@ impl Proxy {
             tokio::select! {
                 biased;
                 () = tx.closed() => return,
-                () = t.held.killed() => return end_killed().await,
+                () = t.held.killed() => {
+                    // The job may have finished just before: its decision then has its row.
+                    job.0.abort();
+                    let decided = (&mut job.0).await.is_ok();
+                    return end_killed(decided).await;
+                }
                 () = stall.tripped() => {
                     let r = self.answer_stalled(&t, None, &method_name, http1);
                     end_with(&tx, &wire, r).await;
@@ -234,7 +239,7 @@ impl Proxy {
         }
         // Closed just as the decision came: nothing is sent upstream.
         if t.held.is_killed() {
-            return end_killed().await;
+            return end_killed(true).await;
         }
         let mut prepared = match outcome {
             Outcome::Respond(r) => {

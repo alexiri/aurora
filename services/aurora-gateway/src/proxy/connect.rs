@@ -54,7 +54,7 @@ impl Proxy {
         };
         // Closed while the connection was being admitted: no tunnel is opened.
         if held.is_killed() {
-            return self.answer_killed(&t, "CONNECT", true);
+            return self.answer_killed(&t, "CONNECT", true, false);
         }
         let on_upgrade = hyper::upgrade::on(&mut req);
         match lane {

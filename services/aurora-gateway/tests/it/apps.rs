@@ -7,10 +7,12 @@ use crate::common::lane::{
 use async_trait::async_trait;
 use aurora_db::repo::gateway::{AppConnectionRow, InstanceHostRow, PolicyRuleRow, SecretMetaRow};
 use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
+use aurora_gateway::byo::TunnelRegistry;
 use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
 use aurora_gateway::mechanisms::finalize::{SignParams, UNSIGNED_PAYLOAD, sign};
 use aurora_gateway::plaintext::PlaintextCache;
+use aurora_gateway::proxy::{ByoParts, Proxy};
 
 use aurora_gateway::reqlog::{LogWriter, RequestLog};
 use aurora_gateway::resolve::Resolver;
@@ -157,6 +159,8 @@ struct Env {
     shutdown: Option<tokio::sync::watch::Sender<bool>>,
     /// The proxy's destination guard.
     guard: Arc<aurora_gateway::guard::Guard>,
+    /// The proxy's live connections; an invalidation closes each (no credential is re-read).
+    tunnels: Arc<TunnelRegistry>,
 }
 
 /// The contact-point answer the upstream returns: names and types, and settings a projected
@@ -544,14 +548,25 @@ async fn start_via(
     let cache = handler.link_cache();
     let handler = Arc::new(handler);
     let gw = ca::generate("gw").unwrap();
-    let (proxy, handle) = crate::common::spawn_proxy_via(
+    let (listener, proxy, mut parts) = crate::common::proxy_parts(
         &gw,
         Arc::new(Static(w)),
         handler,
         extra_ca_pem.map(String::into_bytes),
-        egress_proxy,
     )
     .await;
+    parts.egress_proxy = egress_proxy;
+    let tunnels = TunnelRegistry::new(parts.resolver.clone(), "https://aurora.test");
+    let handle = Proxy::with_byo(
+        parts,
+        ByoParts {
+            external_url: "https://aurora.test".into(),
+            tunnels: Some(tunnels.clone()),
+            ..ByoParts::default()
+        },
+    )
+    .unwrap();
+    tokio::spawn(handle.clone().run(listener, std::future::pending()));
     (
         Env {
             guard: handle.guard().clone(),
@@ -562,6 +577,7 @@ async fn start_via(
             cache,
             resolve_cache,
             shutdown: shutdown_tx,
+            tunnels,
         },
         src,
         store,
