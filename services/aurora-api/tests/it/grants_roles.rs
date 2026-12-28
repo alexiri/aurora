@@ -627,6 +627,7 @@ async fn lowering_the_limit_that_removes_a_grant_ends_its_pending_approvals() {
     assert_eq!(status().await, "abandoned");
 }
 
+/// A pending approval under the named rule, written by the function the gateway holds with.
 async fn held_under(w: &W, conn: Uuid, tool: &str, rule_name: &str) -> Uuid {
     let conv = w.h.conversation(w.agent, w.ws, "api").await;
     let gw = w.h.gateway_instance().await;
@@ -640,14 +641,36 @@ async fn held_under(w: &W, conn: Uuid, tool: &str, rule_name: &str) -> Uuid {
     .fetch_one(w.h.pool())
     .await
     .unwrap();
-    sqlx::query(
-        "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, gateway_instance_id, \
-            method, host, path, app_id, tool_id, route_id, connection_id, rule_logical_id, rule_name, summary, status, deadline) \
-         VALUES ($1,$2,$3,$4,$5,$6,'PUT','api.store.example.test','/api/v4/things/5/merge','store-demo',$7,$7,$8,$9,'Changer: asks first', \
-            '{\"title\":\"merge a thing\",\"fields\":[],\"text\":null,\"link\":null,\"group\":null,\"source\":\"template\"}', \
-            'pending', now() + interval '5 minutes')",
-    )
-    .bind(id).bind(w.org).bind(w.ws).bind(w.agent).bind(conv).bind(gw).bind(tool).bind(conn).bind(rule)    .execute(w.h.pool()).await.unwrap();
+    let row = aurora_db::repo::gateway::NewApproval {
+        id,
+        org_id: w.org,
+        workspace_id: w.ws,
+        agent_id: w.agent,
+        conversation_id: Some(conv),
+        turn_id: None,
+        gateway_instance_id: gw,
+        method: "PUT".to_owned(),
+        host: "api.store.example.test".to_owned(),
+        path: "/api/v4/things/5/merge".to_owned(),
+        connection_id: Some(conn),
+        app_id: Some("store-demo".to_owned()),
+        tool_id: Some(tool.to_owned()),
+        route_id: Some(tool.to_owned()),
+        rule_logical_id: Some(rule),
+        rule_name: Some(rule_name.to_owned()),
+        summary: json!({
+            "title": "merge a thing", "fields": [], "text": null, "link": null, "group": null,
+            "source": "template",
+        }),
+        batch_id: None,
+        batch_label: None,
+        batch_total: None,
+        context_label: None,
+        timeout_secs: 300.0,
+    };
+    aurora_db::repo::gateway::insert_approval(w.h.pool(), &row)
+        .await
+        .unwrap();
     id
 }
 
