@@ -56,6 +56,26 @@ pub fn require_or_skip(gate: &str) -> bool {
     }
 }
 
+/// The path of a program that only some machines have (a pinned harness): `var` names another one, else
+/// `default`. Without it the test prints a `SKIPPED:` line and gets `None`; with `CI=true` it **panics**, as
+/// [`require_or_skip`] does.
+pub fn program_or_skip(
+    var: &str,
+    default: impl Into<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    let program = std::env::var_os(var).map_or_else(|| default.into(), Into::into);
+    if program.exists() {
+        return Some(program);
+    }
+    let missing = format!("{} is not installed (set {var})", program.display());
+    assert!(
+        std::env::var("CI").as_deref() != Ok("true"),
+        "{missing} but CI=true: this test must run in CI, not skip (docs/18 §Skip policy)"
+    );
+    eprintln!("SKIPPED: {missing}");
+    None
+}
+
 /// The pure decision behind [`require_or_skip`]: `Ok(true)` run, `Ok(false)` skip, `Err` fail.
 pub fn gate_decision(gate: &str, value: Option<&str>, ci: Option<&str>) -> Result<bool, String> {
     if value.is_some_and(|v| !v.is_empty() && v != "0") {

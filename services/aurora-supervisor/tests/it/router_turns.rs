@@ -374,9 +374,7 @@ fn installed_harnesses() -> Vec<(&'static str, Arc<dyn HarnessAdapter>, &'static
     use aurora_supervisor::adapters::{claude_code, codex, goose, opencode, pi};
     macro_rules! adapter {
         ($var:literal, $default:expr, $m:ident, $adapter:ident) => {{
-            let program: std::path::PathBuf =
-                std::env::var_os($var).map_or_else(|| $default.into(), Into::into);
-            program.exists().then(|| {
+            aurora_testkit::program_or_skip($var, $default).map(|program| {
                 let launcher = Arc::new($m::launcher::ProcessLauncher { program });
                 Arc::new($m::$adapter::with_launcher(launcher)) as Arc<dyn HarnessAdapter>
             })

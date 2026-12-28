@@ -18,6 +18,7 @@ use aurora_supervisor::harness::{
     HarnessAdapter, HarnessEvent, HarnessEventStream, McpBridgeSpec, SessionOptions, SteerAck,
     SteerInput, TurnInput,
 };
+use aurora_testkit::program_or_skip;
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -504,16 +505,7 @@ fn claude_opts(
 }
 
 fn claude_adapter() -> Option<ClaudeCodeAdapter> {
-    let bin =
-        std::env::var_os("AURORA_CLAUDE_BIN").map_or_else(|| CLAUDE_DEFAULT_BIN.into(), Into::into);
-    let bin: std::path::PathBuf = bin;
-    if !bin.exists() {
-        eprintln!(
-            "skipped: {} not installed (set AURORA_CLAUDE_BIN)",
-            bin.display()
-        );
-        return None;
-    }
+    let bin = program_or_skip("AURORA_CLAUDE_BIN", CLAUDE_DEFAULT_BIN)?;
     Some(ClaudeCodeAdapter::with_launcher(std::sync::Arc::new(
         ClaudeLauncher { program: bin },
     )))
@@ -665,14 +657,7 @@ use aurora_supervisor::adapters::codex::launcher::{ProcessLauncher, codex_bin};
 
 /// The pinned Codex with a `CODEX_HOME` of its own, if installed.
 fn codex_adapter() -> Option<CodexAdapter> {
-    let bin = std::env::var_os("AURORA_CODEX_BIN").map_or_else(codex_bin, Into::into);
-    if !bin.exists() {
-        eprintln!(
-            "skipped: {} not installed (set AURORA_CODEX_BIN)",
-            bin.display()
-        );
-        return None;
-    }
+    let bin = program_or_skip("AURORA_CODEX_BIN", codex_bin())?;
     let home = std::env::temp_dir().join(format!("p6-mix-2-codex-home-{}", Uuid::now_v7()));
     std::fs::create_dir_all(&home).unwrap();
     Some(
@@ -733,14 +718,9 @@ fn codex_opts(base: &str, case: &str, resume: Option<String>) -> SessionOptions 
 #[tokio::test]
 async fn codex_conforms_against_the_mock_responses_upstream() {
     // The test (not the release supervisor) may point at another binary.
-    let bin = std::env::var_os("AURORA_CODEX_BIN").map_or_else(codex_bin, Into::into);
-    if !bin.exists() {
-        eprintln!(
-            "skipped: {} not installed (set AURORA_CODEX_BIN)",
-            bin.display()
-        );
+    let Some(bin) = program_or_skip("AURORA_CODEX_BIN", codex_bin()) else {
         return;
-    }
+    };
     let up = aurora_testkit::responses::MockResponses::start().await;
     let base = up.base().to_owned();
     // Resume needs the same CODEX_HOME across sessions of one conversation.
@@ -928,14 +908,7 @@ fn pi_opts(
 
 fn pi_adapter() -> Option<PiAdapter> {
     // The test (not the release supervisor) may point at another binary.
-    let bin = std::env::var_os("AURORA_PI_BIN").map_or_else(pi_bin, Into::into);
-    if !bin.exists() {
-        eprintln!(
-            "skipped: {} not installed (set AURORA_PI_BIN)",
-            bin.display()
-        );
-        return None;
-    }
+    let bin = program_or_skip("AURORA_PI_BIN", pi_bin())?;
     Some(PiAdapter::with_launcher(std::sync::Arc::new(PiLauncher {
         program: bin,
     })))
@@ -1119,14 +1092,7 @@ const GOOSE_DIALECTS: [(&str, &str); 2] = [
 
 fn goose_adapter() -> Option<GooseAdapter> {
     // The test (not the release supervisor) may point at another binary.
-    let bin = std::env::var_os("AURORA_GOOSE_BIN").map_or_else(goose_bin, Into::into);
-    if !bin.exists() {
-        eprintln!(
-            "skipped: {} not installed (set AURORA_GOOSE_BIN)",
-            bin.display()
-        );
-        return None;
-    }
+    let bin = program_or_skip("AURORA_GOOSE_BIN", goose_bin())?;
     Some(GooseAdapter::with_launcher(std::sync::Arc::new(
         GooseLauncher { program: bin },
     )))
@@ -1477,14 +1443,7 @@ const OPENCODE: Profile = Profile {
 
 fn opencode_adapter() -> Option<OpenCodeAdapter> {
     // The test (not the release supervisor) may point at another binary.
-    let bin = std::env::var_os("AURORA_OPENCODE_BIN").map_or_else(opencode_bin, Into::into);
-    if !bin.exists() {
-        eprintln!(
-            "skipped: {} not installed (set AURORA_OPENCODE_BIN)",
-            bin.display()
-        );
-        return None;
-    }
+    let bin = program_or_skip("AURORA_OPENCODE_BIN", opencode_bin())?;
     Some(OpenCodeAdapter::with_launcher(std::sync::Arc::new(
         OpenCodeLauncher { program: bin },
     )))
@@ -1941,14 +1900,9 @@ async fn a_steer_during_a_run_is_refused_and_never_reaches_the_model(
 
 #[tokio::test]
 async fn codex_cannot_take_a_steer_or_background_a_tool_in_exec_mode() {
-    let bin = std::env::var_os("AURORA_CODEX_BIN").map_or_else(codex_bin, Into::into);
-    if !bin.exists() {
-        eprintln!(
-            "skipped: {} not installed (set AURORA_CODEX_BIN)",
-            bin.display()
-        );
+    let Some(bin) = program_or_skip("AURORA_CODEX_BIN", codex_bin()) else {
         return;
-    }
+    };
     let up = aurora_testkit::responses::MockResponses::start().await;
     let base = up.base().to_owned();
     let shared = std::env::temp_dir().join(format!("fix225-codex-home-{}", Uuid::now_v7()));

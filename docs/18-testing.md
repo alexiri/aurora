@@ -1670,6 +1670,12 @@ not pass by skipping (REVIEW-5 pattern 2).
 - The tests that build a guest plugin (`aurora-hookhost` `hooks`, `aurora-plugin-sdk` `guest_components`) need the
   `wasm32-wasip2` target: without it they skip on a developer's machine and fail when `CI=true` (FIX-451). The
   `rust-test` shards install it.
+- The supervisor's tests that run the real harness programs (Claude Code, Codex, Pi, goose, OpenCode) against the mock
+  model servers (`aurora-supervisor`: the `conformance` tests except `fake_conforms`, and
+  `router_turns::every_installed_harness_…`) take the program from `aurora_testkit::program_or_skip`: without it they
+  skip on a developer's machine and fail when `CI=true` (FIX-460). The shards leave them out; the nightly job
+  `harness-programs` runs them with the programs copied out of the sandbox image it builds
+  (`scripts/images/harness-programs.sh`), so always the pinned versions.
 - The e2e scripts (`gateway.sh`, `hosted.sh`, `channels.sh`) run through `scripts/e2e/lib-skip.sh`: with `CI=true`
   a `SKIPPED:` line anywhere in the output fails the script, unless the job declares an exception in
   `AURORA_E2E_ALLOW_SKIPPED` (a regex, commented in the workflow). `scripts/guards/e2e-skip.sh` self-tests it.
