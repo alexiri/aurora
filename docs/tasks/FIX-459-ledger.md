@@ -239,3 +239,105 @@
 | tests/who-can.test.tsx | has the fixed role phrases | dropped | repeats code: a constant table; the sentence tests use the phrases |
 | tests/who-can.test.tsx | a tab strip scrolls without drawing | dropped | repeats code: class names |
 | tests/webhook-snippets.test.ts | the sentence under the panel title | dropped | repeats code: fixed sentences |
+
+## Changed specs: tests and seconds, before and after
+
+Seconds before are CI test time; seconds after are not measured, only scaled by the test count.
+
+| Spec | Tests before | CI seconds before | Tests after | Estimated seconds after |
+|---|---|---|---|---|
+| agent-header-widths.spec.ts | 114 | 494 | 57 | 247 |
+| skill-libraries.spec.ts | 82 | 374 | 28 | 128 |
+| admin-settings.spec.ts | 44 | 248 | 6 | 34 |
+| agent-tabs.spec.ts | 14 | 385 | 8 | 220 |
+| ia-navigation.spec.ts | 60 | 212 | 18 | 64 |
+| accounts.spec.ts | 36 | 171 | 7 | 33 |
+| try-it-in-chat.spec.ts | 24 | 181 | 7 | 53 |
+| workspace-pages.spec.ts | 34 | 146 | 5 | 21 |
+| skills.spec.ts | 40 | 315 | 25 | 197 |
+| usage.spec.ts | 20 | 134 | 3 | 20 |
+| chat-queued.spec.ts | 24 | 123 | 3 | 15 |
+| connect-journey.spec.ts | 32 | 146 | 9 | 41 |
+| refine-16.spec.ts | 35 | 162 | 13 | 60 |
+| stage4-routes.spec.ts | 238 | 776 | 208 | 679 |
+| chat-memory-cards.spec.ts | 16 | 140 | 5 | 44 |
+| ia-3.spec.ts | 20 | 101 | 2 | 10 |
+| agent-cards.spec.ts | 32 | 102 | 4 | 13 |
+| fix-127-mattermost.spec.ts | 45 | 168 | 22 | 82 |
+| automations.spec.ts | 28 | 149 | 12 | 64 |
+| ia-4.spec.ts | 16 | 97 | 3 | 18 |
+| agent-evals.spec.ts | 17 | 78 | 1 | 5 |
+| webhook.spec.ts | 20 | 145 | 10 | 72 |
+| agent-needs.spec.ts | 4 | 129 | 2 | 64 |
+| chat-v2.spec.ts | 50 | 238 | 37 | 176 |
+| account-health-journey.spec.ts | 16 | 106 | 7 | 46 |
+| agent-fill-pane.spec.ts | 28 | 159 | 18 | 102 |
+| chat-search.spec.ts | 15 | 105 | 7 | 49 |
+| ssh.spec.ts | 25 | 115 | 13 | 60 |
+| agent-access.spec.ts | 10 | 56 | 1 | 6 |
+| chat-several.spec.ts | 18 | 99 | 9 | 49 |
+| access-requests.spec.ts | 10 | 110 | 6 | 66 |
+| altitude.spec.ts | 24 | 83 | 12 | 42 |
+| memory.spec.ts | 14 | 96 | 8 | 55 |
+| tool-problems.spec.ts | 26 | 158 | 20 | 121 |
+| chat-reply.spec.ts | 11 | 68 | 7 | 43 |
+| fix-251-template-update-journey.spec.ts | 12 | 98 | 9 | 74 |
+| agent-config.spec.ts | 17 | 89 | 13 | 68 |
+| chat-composer.spec.ts | 16 | 109 | 13 | 88 |
+| app-setup.spec.ts | 20 | 80 | 15 | 60 |
+| fix-314-agent-chats.spec.ts | 16 | 79 | 12 | 59 |
+| welcome-summary.spec.ts | 12 | 78 | 9 | 59 |
+| terminal.spec.ts | 26 | 124 | 22 | 105 |
+| p6-xorg-2.spec.ts | 16 | 75 | 12 | 56 |
+| onboarding.spec.ts | 22 | 76 | 17 | 59 |
+| p6-chl-3-where-agents-answer.spec.ts | 20 | 69 | 15 | 52 |
+| addon-sources.spec.ts | 22 | 76 | 17 | 59 |
+| credential-access.spec.ts | 16 | 67 | 12 | 51 |
+| memory-history.spec.ts | 8 | 64 | 6 | 48 |
+| peer-approval.spec.ts | 12 | 64 | 9 | 48 |
+| give-existing-key.spec.ts | 12 | 64 | 9 | 48 |
+| add-people.spec.ts | 12 | 62 | 9 | 47 |
+| org-pages.spec.ts | 16 | 62 | 12 | 47 |
+| places.spec.ts | 22 | 68 | 17 | 53 |
+| new-agent-templates.spec.ts | 12 | 90 | 10 | 75 |
+| who-can.spec.ts | 12 | 57 | 9 | 43 |
+| connect-dialog.spec.ts | 17 | 61 | 13 | 46 |
+| fix-250-template-diff-sections.spec.ts | 12 | 56 | 9 | 42 |
+| agent-templates.spec.ts | 24 | 84 | 20 | 70 |
+| org-accounts.spec.ts | 12 | 55 | 9 | 41 |
+| account-health.spec.ts | 12 | 54 | 9 | 41 |
+| refine-19.spec.ts | 25 | 51 | 19 | 39 |
+| fix-248-webhook-secret.spec.ts | 4 | 45 | 3 | 33 |
+| model-levels.spec.ts | 4 | 44 | 3 | 33 |
+| dialogs.spec.ts | 12 | 43 | 9 | 32 |
+| no-model.spec.ts | 12 | 42 | 9 | 31 |
+| agent-template-section.spec.ts | 12 | 40 | 9 | 30 |
+| llm-key-modes.spec.ts | 8 | 39 | 6 | 29 |
+| files.spec.ts | 23 | 112 | 21 | 102 |
+| agent-content.spec.ts | 11 | 51 | 9 | 42 |
+| p5-polish-10.spec.ts | 8 | 33 | 6 | 25 |
+| fix-245-template-journey.spec.ts | 8 | 63 | 7 | 55 |
+| fix-331.spec.ts | 8 | 31 | 6 | 23 |
+| admin-secret-stores.spec.ts | 8 | 30 | 6 | 23 |
+| fix-247-template-review-diff.spec.ts | 4 | 30 | 3 | 22 |
+| send-as-me.spec.ts | 16 | 29 | 12 | 22 |
+| admin-attention.spec.ts | 12 | 43 | 10 | 36 |
+| markdown.spec.ts | 4 | 28 | 3 | 21 |
+| app-setup-requests.spec.ts | 8 | 26 | 6 | 20 |
+| tool-details.spec.ts | 4 | 25 | 3 | 19 |
+| grant-form.spec.ts | 4 | 25 | 3 | 18 |
+| p6-card-4.spec.ts | 8 | 24 | 6 | 18 |
+| connect-scopes.spec.ts | 4 | 23 | 3 | 17 |
+| audit-detail.spec.ts | 4 | 17 | 3 | 13 |
+| internet-access.spec.ts | 10 | 42 | 9 | 38 |
+| connect-access.spec.ts | 4 | 16 | 3 | 12 |
+| fix-220-link-agent.spec.ts | 4 | 12 | 3 | 9 |
+| placement.spec.ts | 4 | 12 | 3 | 9 |
+| other-agents.spec.ts | 4 | 11 | 3 | 8 |
+| previews.spec.ts | 8 | 21 | 7 | 19 |
+| save-template.spec.ts | 4 | 10 | 3 | 7 |
+| tracker-pings.spec.ts | 12 | 72 | 12 | 72 |
+| place-picker.spec.ts | 12 | 39 | 12 | 39 |
+| p6-gl2-4b.spec.ts | 8 | 25 | 8 | 25 |
+| instance-integrations.spec.ts | 14 | 75 | 14 | 75 |
+| agent-page-p5.spec.ts | 16 | 64 | 16 | 64 |
