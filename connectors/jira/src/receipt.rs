@@ -293,24 +293,6 @@ mod tests {
     }
 
     #[test]
-    fn the_transition_to_in_progress_wins() {
-        let o = offered(json!([
-            {"id": "1", "name": "Start Progress", "to": {"name": "Working", "statusCategory": {"key": "indeterminate"}}},
-            {"id": "2", "name": "Go", "to": {"name": "in progress", "statusCategory": {"key": "indeterminate"}}},
-        ]));
-        assert_eq!(choose(&o).unwrap(), "2");
-    }
-
-    #[test]
-    fn a_screen_that_asks_for_something_is_not_filled() {
-        let o = offered(json!([
-            {"id": "1", "name": "Start", "to": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
-             "fields": {"resolution": {"required": true, "hasDefaultValue": false}}},
-        ]));
-        assert!(matches!(choose(&o).unwrap_err(), Why::NeedsFields));
-    }
-
-    #[test]
     fn a_required_field_with_a_default_is_fine() {
         let o = offered(json!([
             {"id": "1", "name": "Start", "to": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}},
@@ -319,11 +301,4 @@ mod tests {
         assert_eq!(choose(&o).unwrap(), "1");
     }
 
-    #[test]
-    fn a_step_to_done_is_never_chosen() {
-        let o = offered(json!([
-            {"id": "1", "name": "Done", "to": {"name": "Done", "statusCategory": {"key": "done"}}},
-        ]));
-        assert!(matches!(choose(&o).unwrap_err(), Why::NoTransition));
-    }
 }

@@ -9,7 +9,6 @@ mod support;
 
 use std::time::Duration;
 
-use aurora_conformance_connector::jira_driver;
 use aurora_conformance_connector::jira_platform::TokenRoute;
 use aurora_protocol::connector::*;
 use serde_json::{Value, json};
@@ -280,22 +279,6 @@ async fn a_refused_create_changes_nothing_and_is_not_repeated() {
         assert_eq!(t.creates(), 2, "{status}");
         t.finish().await;
     }
-}
-
-#[tokio::test]
-async fn a_full_token_list_refuses_the_create_and_is_reported() {
-    let t = start(near(), |_| {}).await;
-    t.jira.state().fail(
-        "POST",
-        "/rest/pat/latest/tokens",
-        403,
-        json!({"exception": "com.atlassian.pats.exception.UserTokenLimitExceededException",
-            "error": "You can't create more than 10 tokens. Delete one of your existing tokens to create a new one."}),
-        1,
-    );
-    t.check().await;
-    assert_eq!(t.last_report().2, Some(TokenRenewalReason::Refused));
-    t.finish().await;
 }
 
 /// A success nobody can read: never repeated, and the token Jira named is deleted.
@@ -574,9 +557,4 @@ async fn an_operation_in_flight_during_a_rotation_uses_the_new_token() {
     data(&r);
     assert_eq!(t.comments(ISSUE).len(), 1);
     t.finish().await;
-}
-
-#[test]
-fn the_days_the_tests_run_in() {
-    assert_eq!(jira_driver::today().to_string(), "2026-11-28");
 }

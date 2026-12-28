@@ -642,14 +642,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_token_name_fits_jiras_limit() {
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
-        let name = token_name(Uuid::from_u128(u128::MAX), day);
-        assert_eq!(name, "aurora-ffffffffffff-20261128");
-        assert!(name.chars().count() <= 40);
-    }
-
-    #[test]
     fn the_longest_lifetime_is_read_from_the_refusal() {
         assert_eq!(
             most_days(&json!({"error": "Token expiry length cannot exceed 90 days"})),

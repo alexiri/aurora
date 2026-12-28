@@ -488,13 +488,11 @@ dependencies = [
  "aurora-protocol",
  "axum",
  "clap",
- "reqwest",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "uuid",
- "wiremock",
 ]
 
 [[package]]

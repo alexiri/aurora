@@ -13,6 +13,8 @@
 - services/aurora-runner: every file
 - services/aurora-supervisor: every file
 - services/aurora-gateway: every file (nothing dropped outside tests/it)
+- connectors/jira, connectors/gitlab, connectors/fake, connectors/mattermost: every test
+- tests/conformance, tests/e2e-gateway, tests/e2e-hosted: every test (nothing dropped; shared helper code not reviewed)
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.

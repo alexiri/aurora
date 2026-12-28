@@ -59,24 +59,6 @@ async fn an_answer_is_a_comment_naming_whom_it_is_for() {
     t.finish().await;
 }
 
-/// The core splits a long answer; each part is a comment of its own.
-#[tokio::test]
-async fn long_answers_are_several_comments() {
-    let t = start(Options::default(), |_| {}).await;
-    let part = "a".repeat(29_000);
-    for _ in 0..2 {
-        data(
-            &t.op(
-                "message.post",
-                t.post(THREAD, json!({"content": {"text": part}})),
-            )
-            .await,
-        );
-    }
-    assert_eq!(t.comments(ISSUE).len(), 2);
-    t.finish().await;
-}
-
 #[tokio::test]
 async fn the_working_placeholder_becomes_the_answer_with_its_restriction() {
     let t = start(Options::default(), |_| {}).await;

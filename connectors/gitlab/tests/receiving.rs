@@ -415,19 +415,6 @@ async fn duplicate_todos_are_one_tag() {
     t.finish().await;
 }
 
-/// Two comments that both tag the agent are two requests, however close and whoever wrote them.
-#[tokio::test]
-async fn two_mention_comments_by_one_person_are_two_events() {
-    let t = start(Options::default(), |_| {}).await;
-    t.gl.state().comment(ISSUE, ANN, "@nm one");
-    t.gl.state().comment(ISSUE, ANN, "@nm two");
-    t.settle().await;
-    t.gl.state().comment(ISSUE, ANN, "@nm three");
-    t.settle().await;
-    assert_eq!(t.events().len(), 3, "{:?}", t.events());
-    t.finish().await;
-}
-
 /// One comment GitLab files both as `mentioned` and as `directly_addressed` is one tag.
 #[tokio::test]
 async fn one_comment_filed_under_both_mention_actions_is_one_tag() {

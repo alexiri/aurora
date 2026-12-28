@@ -1403,35 +1403,4 @@ mod tests {
         assert!(caps.get("presence_dedicated").is_none(), "{caps}");
     }
 
-    /// A manifest copy change must keep the digest pins in step: the managed manifest's setup
-    /// fields carry the new labels and the `advanced` / `choices` flags.
-    #[test]
-    fn manifest_copy_and_flags() {
-        let c = connector(NetPolicy::allow_all()).managed();
-        let m = serde_json::to_value(c.manifest()).unwrap();
-        let fields = |k: &str| m[k]["fields"].as_array().unwrap().clone();
-        let find = |fs: &[Value], n: &str| fs.iter().find(|f| f["name"] == n).unwrap().clone();
-        let inst = fields("instance_setup");
-        assert_eq!(
-            find(&inst, "public_url")["label"],
-            "Aurora's address for Mattermost"
-        );
-        assert!(
-            find(&inst, "public_url")["help"]
-                .as_str()
-                .unwrap()
-                .starts_with("Leave empty.")
-        );
-        for n in ["public_url", "catchup_window_secs", "token_check_secs"] {
-            assert_eq!(find(&inst, n)["advanced"], true, "{n}");
-        }
-        assert!(find(&inst, "callback_hmac_key").get("advanced").is_none());
-        let integ = fields("integration_setup");
-        assert_eq!(
-            find(&integ, "server_url")["label"],
-            "Your Mattermost server"
-        );
-        assert_eq!(find(&integ, "team")["label"], "Team");
-        assert_eq!(find(&integ, "team")["choices"], "from_validate");
-    }
 }

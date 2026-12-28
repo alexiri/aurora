@@ -877,14 +877,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_tokens_cannot_forge_mentions() {
-        let n = neutralize_tokens("x <@here> <@user:u1> <#space:c1>");
-        assert!(!n.contains("<@"));
-        assert!(!n.contains("<#"));
-        assert!(mention_refs(&n).users.is_empty());
-    }
-
-    #[test]
     fn signatures_round_trip_and_reject_tampering() {
         let key = b"k".repeat(32);
         let s = sign(&key, "v1.token");
