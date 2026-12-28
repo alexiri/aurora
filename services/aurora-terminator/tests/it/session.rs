@@ -947,6 +947,9 @@ async fn closing_one_channel_does_not_delay_another() {
     r.stub.hold_grants.send_replace(true);
     let closed = command(&c, "silent").await;
     closed.data_bytes(&b"queued"[..]).await.unwrap();
+    // Four places: the other channel, the one to be closed, and two more.
+    let _third = c.channel_open_session().await.unwrap();
+    let _fourth = c.channel_open_session().await.unwrap();
     closed.close().await.unwrap();
     other.data_bytes(&b"ping"[..]).await.unwrap();
     let echo = tokio::time::timeout(Duration::from_secs(1), other.wait()).await;
@@ -954,9 +957,6 @@ async fn closing_one_channel_does_not_delay_another() {
         matches!(echo, Ok(Some(ChannelMsg::Data { ref data })) if &data[..] == b"ping"),
         "{echo:?}"
     );
-    // Four places: the other channel, the closed one, and two more.
-    let _third = c.channel_open_session().await.unwrap();
-    let _fourth = c.channel_open_session().await.unwrap();
     assert!(
         c.channel_open_session().await.is_err(),
         "the closed channel still has its place"
