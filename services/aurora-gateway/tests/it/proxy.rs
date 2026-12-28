@@ -10,7 +10,7 @@ use aurora_gateway::proxy_tls::ProxyTls;
 use base64::Engine;
 use bytes::Bytes;
 use http::{Request, Response};
-use http_body_util::{BodyExt, Empty, Full, StreamBody, combinators::BoxBody};
+use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
 use hyper::body::{Frame, Incoming};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -62,28 +62,8 @@ impl CredentialResolver for StaticResolver {
 
 type RespBody = BoxBody<Bytes, Infallible>;
 
-async fn upstream_handler(mut req: Request<Incoming>) -> Result<Response<RespBody>, Infallible> {
+async fn upstream_handler(req: Request<Incoming>) -> Result<Response<RespBody>, Infallible> {
     let path = req.uri().path().to_owned();
-    if req.headers().contains_key("upgrade") {
-        let up = hyper::upgrade::on(&mut req);
-        tokio::spawn(async move {
-            let Ok(up) = up.await else { return };
-            let mut io = TokioIo::new(up);
-            let mut buf = [0u8; 1024];
-            while let Ok(n) = io.read(&mut buf).await {
-                if n == 0 || io.write_all(&buf[..n]).await.is_err() {
-                    break;
-                }
-            }
-        });
-        let mut r = Response::new(Empty::new().boxed());
-        *r.status_mut() = http::StatusCode::SWITCHING_PROTOCOLS;
-        r.headers_mut()
-            .insert("connection", "upgrade".parse().unwrap());
-        r.headers_mut()
-            .insert("upgrade", "websocket".parse().unwrap());
-        return Ok(r);
-    }
     match path.as_str() {
         "/sse" => {
             let s = futures::stream::unfold(0u8, |i| async move {
@@ -283,13 +263,6 @@ async fn mitm(env: &Env, target: SocketAddr, h2: bool) -> Sender {
     let (head, s) = connect_raw(env.proxy, Some("agent:aug_good"), &target.to_string()).await;
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     mitm_after_connect(&env.gw_ca_pem, s, target, h2).await
-}
-
-/// MITM tunnel with an explicit trust anchor (a gateway other than `env`'s).
-async fn mitm_tls(gw_ca_pem: &str, proxy: SocketAddr, target: SocketAddr, h2: bool) -> Sender {
-    let (head, s) = connect_raw(proxy, Some("agent:aug_good"), &target.to_string()).await;
-    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
-    mitm_after_connect(gw_ca_pem, s, target, h2).await
 }
 
 async fn mitm_after_connect(
@@ -562,33 +535,6 @@ async fn open_lane_does_not_terminate_tls() {
     let env = start(&[], Duration::from_secs(10)).await;
     let (head, _) = connect_raw(env.proxy, Some("open:aub_browser"), &env.https.to_string()).await;
     assert!(head.starts_with("HTTP/1.1 403"), "{head}");
-}
-
-#[tokio::test]
-async fn websocket_upgrade_through_mitm() {
-    let env = start(&["127.0.0.0/8"], Duration::from_secs(10)).await;
-    let mut c = mitm(&env, env.https, false).await;
-    let Sender::H1(s) = &mut c else { panic!() };
-    let req = Request::builder()
-        .uri("/ws")
-        .header("host", env.https.to_string())
-        .header("connection", "Upgrade")
-        .header("upgrade", "websocket")
-        .header("sec-websocket-version", "13")
-        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
-        .body(Full::new(Bytes::new()))
-        .unwrap();
-    let mut resp = s.send_request(req).await.unwrap();
-    assert_eq!(resp.status(), 101);
-    let up = hyper::upgrade::on(&mut resp).await.unwrap();
-    let mut io = TokioIo::new(up);
-    io.write_all(b"hello").await.unwrap();
-    let mut buf = [0u8; 5];
-    tokio::time::timeout(Duration::from_secs(5), io.read_exact(&mut buf))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(&buf, b"hello");
 }
 
 #[tokio::test]
@@ -931,211 +877,6 @@ async fn connect_tunnel_carries_inner_tls_over_the_outer_session() {
         )
         .await;
     assert_eq!(resp.status(), 200);
-}
-
-// ---- (FIX-052, D-166, C-633) the upstream hop is RFC 9113-clean ------------
-//
-// The ordinary test upstreams above are hyper servers, which *accept* a `host`
-// header beside `:authority` — that is why the forbidden pair shipped unnoticed.
-// These tests use wire-strict oracles: a raw `h2::server::handshake` upstream
-// (asserting exactly what reached the wire) and, for h1, the reflected header
-// set of the existing handler.
-
-/// A raw HTTP/2 server (rust `h2` behind the same TlsAcceptor, NOT hyper):
-/// answers the first request with `200` "ok" and reports what reached the wire
-/// (method, path, `:authority`, every regular header, body) on the returned
-/// receiver once the request has been fully consumed. Errors are reported on
-/// the same channel (no panics in the spawned task).
-async fn raw_h2_oracle(
-    cfg: Arc<rustls::ServerConfig>,
-) -> (SocketAddr, tokio::sync::oneshot::Receiver<String>) {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = l.local_addr().unwrap();
-    let (seen_tx, seen_rx) = tokio::sync::oneshot::channel::<String>();
-    tokio::spawn(async move {
-        let mut seen_tx = Some(seen_tx);
-        let out = async {
-            let acc = TlsAcceptor::from(cfg);
-            let (s, _) = l.accept().await.map_err(|e| format!("accept: {e}"))?;
-            let tls = acc.accept(s).await.map_err(|e| format!("tls: {e}"))?;
-            assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
-            // The raw h2 server takes the TLS stream directly (tokio IO traits).
-            let mut conn = h2::server::handshake(tls)
-                .await
-                .map_err(|e| format!("h2 handshake: {e}"))?;
-            let (req, mut respond) = match conn.accept().await {
-                Some(Ok(x)) => x,
-                Some(Err(e)) => return Err(format!("h2 accept: {e}")),
-                None => return Err("h2 accept: connection ended".to_owned()),
-            };
-            let (parts, mut body) = req.into_parts();
-            let mut seen = format!(
-                "method={}\npath={}\nauthority={}\n",
-                parts.method,
-                parts.uri.path(),
-                parts
-                    .uri
-                    .authority()
-                    .map(|a| a.to_string())
-                    .unwrap_or_default(),
-            );
-            for (k, v) in &parts.headers {
-                seen.push_str(&format!("{}: {}\n", k, v.to_str().unwrap_or("?")));
-            }
-            while let Some(chunk) = body.data().await {
-                let chunk = chunk.map_err(|e| format!("body: {e}"))?;
-                let _ = body.flow_control().release_capacity(chunk.len());
-                seen.push_str(&format!("body={}\n", String::from_utf8_lossy(&chunk)));
-            }
-            let resp = Response::builder().status(200).body(()).unwrap();
-            let mut send = respond
-                .send_response(resp, false)
-                .map_err(|e| format!("send_response: {e}"))?;
-            let _ = send.send_data(Bytes::from_static(b"ok\n"), true);
-            let _ = seen_tx.take().unwrap().send(seen);
-            // h2 is driven by polling the connection: keep it polled so the
-            // response frames flush and the client reads them (until it goes
-            // away or the guard expires).
-            let guard = tokio::time::sleep(Duration::from_secs(5));
-            tokio::pin!(guard);
-            loop {
-                tokio::select! {
-                    _ = &mut guard => break,
-                    r = conn.accept() => match r {
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    },
-                }
-            }
-            Ok::<(), String>(())
-        }
-        .await;
-        if let Err(e) = out
-            && let Some(tx) = seen_tx.take()
-        {
-            let _ = tx.send(format!("ORACLE-ERROR: {e}"));
-        }
-    });
-    (addr, seen_rx)
-}
-
-/// POST relayed over TLS+ALPN h2 must reach the upstream as RFC 9113 §8.3.1
-/// requires: `:authority` present, **no `host` header**, method/path/body intact.
-#[tokio::test]
-async fn h2_upstream_sees_authority_and_never_a_host_header() {
-    // A dedicated raw-h2 upstream with its own CA; the gateway must trust it.
-    let up_ca = ca::generate("up-h2").unwrap();
-    let up = Ca::from_pem(&up_ca.cert_pem, &up_ca.key_pem).unwrap();
-    let cfg = up.server_config("127.0.0.1").unwrap();
-    let (target, seen) = raw_h2_oracle(cfg).await;
-    // A gateway whose `extra_ca_pem` covers the h2 oracle's CA.
-    let gw = ca::generate("gw-h2").unwrap();
-    let gw_ca = Arc::new(Ca::from_pem(&gw.cert_pem, &gw.key_pem).unwrap());
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let proxy = l.local_addr().unwrap();
-    let allow = vec!["127.0.0.0/8".to_owned()];
-    let guard = Arc::new(Guard::new(&allow, vec![proxy]).unwrap());
-    let tls = ProxyTls::from_ca_with(
-        gw_ca.clone(),
-        vec!["127.0.0.1".into(), "localhost".into()],
-        Duration::from_secs(3600),
-        Duration::from_secs(7200),
-    )
-    .unwrap();
-    crate::common::trust_anchor(proxy, &gw.cert_pem);
-    let p = Proxy::new(ProxyParts {
-        ca: gw_ca,
-        tls: tls.clone(),
-        resolver: Arc::new(StaticResolver),
-        handler: Arc::new(PassThrough),
-        guard,
-        header_timeout: Duration::from_secs(10),
-        extra_ca_pem: Some(up_ca.cert_pem.clone().into_bytes()),
-        egress_proxy: None,
-    })
-    .unwrap();
-    tokio::spawn(p.run(l, std::future::pending()));
-
-    // POST through the gateway; the inner leg negotiates h2 (h2-only ALPN).
-    let mut c = mitm_tls(&gw.cert_pem, proxy, target, true).await;
-    let (st, _, resp_body) = text(
-        c.send(
-            Request::builder()
-                .method(http::Method::POST)
-                .uri(format!("https://{target}/v1/messages"))
-                .header("host", target.to_string())
-                .header("content-type", "application/json")
-                .body(Full::new(Bytes::from_static(br#"{"model":"m"}"#)))
-                .unwrap(),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(st, 200, "{resp_body}");
-
-    let seen = seen.await.unwrap();
-    // `:authority` is the endpoint address (with the explicit default port, as
-    // the gateway builds its URIs).
-    assert!(
-        seen.contains(&format!("authority={target}\n")),
-        ":authority must carry the endpoint address: {seen}"
-    );
-    // No `host` header beside it (RFC 9113 §8.3.1) — the FIX-052 regression.
-    assert!(
-        !seen.to_lowercase().contains("\nhost:"),
-        "no host header may reach an h2 upstream: {seen}"
-    );
-    assert!(seen.starts_with("method=POST\n"), "{seen}");
-    assert!(seen.contains("path=/v1/messages\n"), "{seen}");
-    assert!(
-        seen.contains(&format!(
-            "body={}\n",
-            String::from_utf8_lossy(br#"{"model":"m"}"#)
-        )),
-        "body intact: {seen}"
-    );
-    assert!(
-        seen.to_lowercase()
-            .contains("content-type: application/json\n"),
-        "regular headers relayed: {seen}"
-    );
-}
-
-/// Plain-HTTP (h1) relay: `Host` **is** present (synthesized by hyper-util from
-/// the request URI), including the non-default-port case (`host:port`). Uses an
-/// absolute-form `http://` request on the proxy listener: the upstream hop is
-/// then genuinely HTTP/1.1 (the TLS upstreams above negotiate h2 — they
-/// advertise `h2` in ALPN).
-#[tokio::test]
-async fn h1_upstream_sees_synthesized_host_with_non_default_port() {
-    let env = start(&["127.0.0.0/8"], Duration::from_secs(10)).await;
-    // The plain-HTTP upstream listens on an ephemeral port (never 80), so the
-    // synthesized Host must carry `host:port`; the handler reflects headers.
-    let h = env.http.to_string();
-    let r = raw(
-        env.proxy,
-        &format!(
-            "GET http://{h}/host HTTP/1.1\r\nHost: {h}\r\nProxy-Authorization: {}\r\nConnection: close\r\n\r\n",
-            basic("agent:aug_good")
-        ),
-    )
-    .await;
-    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
-    assert!(
-        r.contains("version=HTTP/1.1"),
-        "the upstream hop is h1: {r}"
-    );
-    let expected = format!("host: {h}");
-    assert!(
-        r.to_lowercase().contains(&expected),
-        "synthesized Host with explicit port expected, got: {r}"
-    );
-    // Exactly one Host header.
-    assert_eq!(
-        r.to_lowercase().matches("\nhost:").count(),
-        1,
-        "exactly one Host header: {r}"
-    );
 }
 
 const TURN_TP: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";

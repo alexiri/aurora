@@ -1236,30 +1236,6 @@ async fn h1_content_length_and_chunked_conflict_is_never_relayed_with_both_frami
 // the assumption tests (load-bearing since FIX-052)
 // ---------------------------------------------------------------------------
 
-/// The hyper-util Host-synthesis assumption, pinned where production exercises
-/// it: on an h1 hop the `Host` header is synthesized by the vendored stack
-/// (`hyper_util::client::legacy` `set_host`: value = URI host, non-default
-/// ports kept as `host:port`). A future upgrade that changes the byte on the
-/// wire fails here. (Default-port dropping is covered by the same `set_host`
-/// code path; the gateway always dials explicit ports, so the non-default
-/// form is the production-reachable case.)
-#[tokio::test]
-async fn h1_host_synthesis_value_and_default_port_dropping_are_pinned() {
-    let (target, rx) = raw_h1_plain_oracle(Vec::new()).await;
-    let (proxy, _gw_ca) = gw("").await;
-    let h = target.to_string();
-    let (st, resp) = absolute_form_raw(&proxy, &h, "/synth", &[]).await;
-    assert_eq!(st, 200, "{resp}");
-    let seen = seen_err(rx.await.unwrap());
-    assert_eq!(
-        seen.get("host"),
-        Some(h.as_str()),
-        "expected `host: {h}` (synthesized from the URI authority, \
-         non-default port kept): {seen:?}"
-    );
-    assert_eq!(seen.count("host"), 1);
-}
-
 /// The RFC-forbidden `host`+`:authority` pair (the FIX-052 bug class): the
 /// snapshot-level guard refuses a `host`-targeting injection header at load,
 /// so no mechanism can re-create the pair that nginx rejects.

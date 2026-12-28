@@ -624,29 +624,3 @@ async fn rate_limit_counts_a_tunnel_as_one_request() {
     let (st, b) = tunnel(&env).await;
     assert_eq!(st, 429, "{b}");
 }
-
-#[tokio::test]
-async fn tunnel_row_is_logged_on_the_open_lane() {
-    let env = start(Opts::default()).await;
-    let mut s = crate::common::connect(env.proxy).await;
-    let auth = base64::engine::general_purpose::STANDARD.encode("open:aub_browser");
-    let t = env.up.to_string();
-    s.write_all(
-        format!("CONNECT {t} HTTP/1.1\r\nHost: {t}\r\nProxy-Authorization: Basic {auth}\r\n\r\n")
-            .as_bytes(),
-    )
-    .await
-    .unwrap();
-    let mut buf = vec![0u8; 512];
-    let n = s.read(&mut buf).await.unwrap();
-    assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"));
-    s.write_all(b"hello").await.unwrap();
-    let _ = s.read(&mut buf).await.unwrap();
-    drop(s);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    env.log.flush().await;
-    let rows = env.captured.0.lock().unwrap().clone();
-    let row = rows.iter().find(|r| r.decision == "allow").unwrap();
-    assert_eq!(row.lane, "open");
-    assert!(row.bytes_up > 0 && row.bytes_down > 0);
-}

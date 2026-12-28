@@ -12,6 +12,7 @@
 - aurora-summary: every file
 - services/aurora-runner: every file
 - services/aurora-supervisor: every file
+- services/aurora-gateway: every file (nothing dropped outside tests/it)
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.
@@ -145,3 +146,55 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 | atlassian_skills_test.sh `no label is forced` | dropped | the exact `--issue-json` body one line above has no labels |
 | indico_skills_test.sh `bookings/mine shape` (two) | dropped | compares the test's own fixture with a list in the test |
 | indico_skills_test.sh `step 4: book_room, create_booking, ask`, `no claim that bookings show the login` | dropped | greps the skill's prose |
+
+### services/aurora-gateway
+
+| test | what | reason / cover |
+|---|---|---|
+| tests/it/proxy.rs h1_upstream_sees_synthesized_host_with_non_default_port | dropped | copy of proxy_wire.rs h1_upstream_request_shape_and_host_synthesis_are_exact |
+| tests/it/proxy.rs h2_upstream_sees_authority_and_never_a_host_header (security) | dropped | copy of proxy_wire.rs h2_upstream_relayed_header_set_is_exact_and_rfc_clean; seen failing with the Host removal taken out |
+| tests/it/proxy.rs websocket_upgrade_through_mitm | dropped | copy of proxy_wire.rs h1_ws_upgrade_relay_shape_and_byte_pipe |
+| tests/it/proxy_wire.rs h1_host_synthesis_value_and_default_port_dropping_are_pinned | dropped | copy of h1_upstream_request_shape_and_host_synthesis_are_exact |
+| tests/it/open_lane.rs tunnel_row_is_logged_on_the_open_lane | dropped | copy of pipeline.rs open_lane_policy_and_tunnel_row |
+| tests/it/tool_conditions.rs a_condition_still_runs_for_every_grant_that_allows_or_asks (security) | dropped | subset of another_authors_comment_is_refused_under_every_grant_and_nothing_is_sent; seen failing with the condition refusal taken out |
+
+### connectors/jira
+
+| test | what | reason / cover |
+|---|---|---|
+| src/receipt.rs the_transition_to_in_progress_wins | dropped | copy of tests/operations.rs the_step_into_in_progress_is_chosen_among_several |
+| src/receipt.rs a_screen_that_asks_for_something_is_not_filled, a_step_to_done_is_never_chosen | dropped | copies of tests/operations.rs no_usable_step_gets_the_working_comment |
+| src/rotation.rs a_token_name_fits_jiras_limit | dropped | tests/tokens.rs the_old_token_is_deleted_only_after_the_new_one_is_stored asserts prefix, suffix and length |
+| tests/operations.rs long_answers_are_several_comments | dropped | no splitting code in the connector; another_operations_comment_is_not_taken_for_this_one asserts two posts give two comments |
+| tests/tokens.rs a_full_token_list_refuses_the_create_and_is_reported (security) | dropped | same 403 branch as a_refused_create_changes_nothing_and_is_not_repeated |
+| tests/tokens.rs the_days_the_tests_run_in | dropped | tests a constant of a test helper |
+
+### connectors/gitlab
+
+| test | what | reason / cover |
+|---|---|---|
+| src/todos.rs every_row_of_the_action_table | dropped | tests/receiving.rs each_action_becomes_its_event_or_nothing and the mention tests |
+| src/todos.rs the_note_of_a_target_url | dropped | note ids are asserted by the receiving tests |
+| tests/receiving.rs two_mention_comments_by_one_person_are_two_events | dropped | copy of duplicate_todos_are_one_tag |
+
+### connectors/fake
+
+| test | what | reason / cover |
+|---|---|---|
+| tests/fake.rs spaces_report_a_configurable_member_count | dropped | conformance s26 |
+| tests/fake.rs post_defuses_broadcasts_and_threads | dropped | conformance s11; tested the test double itself |
+| tests/fake.rs card_degrades_per_declared_capabilities | dropped | conformance s12 and s04 |
+| tests/fake.rs maybe_sent_reclaim_does_not_duplicate, lost_result_is_reclaimed_without_duplicate_post | dropped | conformance s10 reclaimed_post_is_not_duplicated |
+| tests/fake.rs neutral_errors_and_capability_gating | dropped | conformance s12 and s08; the rest is failure injection of the test double |
+| tests/fake.rs control_api_injects_events_through_sdk | dropped | every conformance scenario drives the control API |
+
+### connectors/mattermost
+
+| test | what | reason / cover |
+|---|---|---|
+| src/connector.rs manifest_copy_and_flags | dropped | labels and flags of the manifest compared with themselves |
+| src/render.rs typed_tokens_cannot_forge_mentions (security) | dropped | events.rs people_cannot_forge_neutral_tokens; seen failing with neutralize_tokens doing nothing |
+
+### tests/conformance, tests/e2e-gateway, tests/e2e-hosted
+
+Nothing dropped.

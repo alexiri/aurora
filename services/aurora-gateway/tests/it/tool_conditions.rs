@@ -784,19 +784,6 @@ async fn a_blocked_agent_reads_nothing_and_learns_nothing() {
 }
 
 #[tokio::test]
-async fn a_condition_still_runs_for_every_grant_that_allows_or_asks() {
-    // The same request under the grants that allow or ask is read (and refused for another's comment).
-    let db = TestDb::new().await;
-    for grant in ALL {
-        let env = start(db.pool().clone(), grant, false).await;
-        *env.app.author.lock().unwrap() = OTHER.into();
-        let r = send(&env, "PUT", COMMENT, Some(EDIT)).await;
-        refused_by_condition(&r);
-        assert_eq!(env.reads().len(), 2, "{grant:?}");
-    }
-}
-
-#[tokio::test]
 async fn a_write_refused_with_a_replaced_token_is_not_sent_again_without_a_condition_for_the_new_account()
  {
     let db = TestDb::new().await;
