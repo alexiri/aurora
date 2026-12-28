@@ -4,7 +4,7 @@ use aurora_registry::manifest::Approval;
 use aurora_summary::template::{
     Input, LookupResult, LookupResults, NotVerified, plan_lookups, read_takes, summarize,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::BTreeMap;
 
 fn approval() -> Approval {
