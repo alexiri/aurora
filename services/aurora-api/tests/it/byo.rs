@@ -232,6 +232,27 @@ async fn workspace_posture_is_tighten_only_audited_and_owner_only() {
 }
 
 #[tokio::test]
+async fn a_refused_posture_leaves_the_rest_of_the_change_unwritten() {
+    let w = world().await; // floor owners_only
+    let uri = format!("/v1/workspaces/{}", w.ws);
+    let name = || async {
+        sqlx::query_scalar::<_, String>("SELECT name FROM workspaces WHERE id = $1")
+            .bind(w.ws)
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap()
+    };
+    let before = name().await;
+    for (posture, status) in [("sometimes", 400), ("enabled", 422)] {
+        let body = json!({"name": "Renamed", "byo_posture": posture});
+        let (s, v) = w.call(Method::PATCH, &uri, &w.owner, Some(body)).await;
+        assert_eq!(s, status, "{v}");
+        assert_eq!(name().await, before, "posture {posture}");
+    }
+    assert_eq!(w.audit("workspace.update").await, 0);
+}
+
+#[tokio::test]
 async fn workspace_cannot_loosen_below_floor_or_org() {
     let w = world().await; // floor owners_only
     let (s, v) = w.set_ws_posture(&w.owner, json!("enabled")).await;

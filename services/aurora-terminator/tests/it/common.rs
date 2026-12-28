@@ -50,6 +50,8 @@ pub struct Stub {
     pub close_delay: Mutex<Duration>,
     /// How long the API takes to answer a new session.
     pub open_delay: Mutex<Duration>,
+    /// How long the API takes to grant a channel (a sandbox that is waking).
+    pub grant_delay: Mutex<Duration>,
 }
 
 impl Stub {
@@ -122,6 +124,8 @@ async fn channels(
         .lock()
         .unwrap()
         .push(format!("channels:{}", b["mode"]));
+    let delay = *s.grant_delay.lock().unwrap();
+    tokio::time::sleep(delay).await;
     Json(json!({"grant": "auz_stubgrant", "expires_in": 30,
                 "runner_endpoint": *s.runner_endpoint.lock().unwrap()}))
 }
@@ -175,20 +179,25 @@ pub struct Runner {
     pub addr: SocketAddr,
     pub opens: Arc<Mutex<Vec<Value>>>,
     pub grants: Arc<Mutex<Vec<String>>>,
+    /// Every stdin byte that reached the sandbox.
+    pub input: Arc<Mutex<Vec<u8>>>,
 }
 
+/// The stub runner's commands: `flood` prints without end, `deaf` never reads, `silent` reads
+/// and answers nothing.
 pub async fn runner() -> Runner {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     let opens = Arc::new(Mutex::new(Vec::new()));
     let grants = Arc::new(Mutex::new(Vec::new()));
-    let (o, g) = (opens.clone(), grants.clone());
+    let input = Arc::new(Mutex::new(Vec::new()));
+    let (o, g, i) = (opens.clone(), grants.clone(), input.clone());
     tokio::spawn(async move {
         loop {
             let Ok((tcp, _)) = l.accept().await else {
                 return;
             };
-            let (o, g) = (o.clone(), g.clone());
+            let (o, g, i) = (o.clone(), g.clone(), i.clone());
             tokio::spawn(async move {
                 let cb = |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
                           resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
@@ -203,14 +212,30 @@ pub async fn runner() -> Runner {
                 let Some(Ok(Message::Text(t))) = ws.next().await else {
                     return;
                 };
-                o.lock().unwrap().push(serde_json::from_str(&t).unwrap());
+                let open: Value = serde_json::from_str(&t).unwrap();
+                let command = open["command"].as_str().unwrap_or("").to_owned();
+                o.lock().unwrap().push(open);
                 ws.send(Message::text(r#"{"kind":"exec.opened"}"#))
                     .await
                     .unwrap();
+                if command == "deaf" {
+                    // The connection stays, unread.
+                    std::future::pending::<()>().await;
+                }
+                if command == "flood" {
+                    let chunk = [[0x02].as_slice(), &[b'x'; 32 * 1024]].concat();
+                    while ws.send(Message::binary(chunk.clone())).await.is_ok() {}
+                    return;
+                }
                 while let Some(Ok(m)) = ws.next().await {
                     match m {
                         Message::Binary(b) if b.first() == Some(&0x02) => {
-                            ws.send(Message::binary(b.to_vec())).await.unwrap();
+                            i.lock().unwrap().extend_from_slice(&b[1..]);
+                            if command != "silent"
+                                && ws.send(Message::binary(b.to_vec())).await.is_err()
+                            {
+                                return;
+                            }
                         }
                         Message::Text(t) if t.contains("exec.eof") => {
                             ws.send(Message::binary(b"\x03bye".to_vec())).await.unwrap();
@@ -231,6 +256,7 @@ pub async fn runner() -> Runner {
         addr,
         opens,
         grants,
+        input,
     }
 }
 
@@ -283,6 +309,7 @@ pub async fn rig(o: RigOpts) -> Rig {
         next: Mutex::new(None),
         close_delay: Mutex::default(),
         open_delay: Mutex::default(),
+        grant_delay: Mutex::default(),
     });
     let api = Router::new()
         .route("/v1/terminator/register", post(register))
@@ -420,6 +447,16 @@ pub type Conn = client::Handle<Client>;
 
 pub async fn connect(addr: SocketAddr) -> Conn {
     let cfg = Arc::new(client::Config::default());
+    client::connect(cfg, addr, Client).await.unwrap()
+}
+
+/// A client that never grants window: the server may answer its requests and send nothing else
+/// on any channel.
+pub async fn connect_without_window(addr: SocketAddr) -> Conn {
+    let cfg = Arc::new(client::Config {
+        window_size: 0,
+        ..client::Config::default()
+    });
     client::connect(cfg, addr, Client).await.unwrap()
 }
 

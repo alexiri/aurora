@@ -684,6 +684,11 @@ the differences. Off unless `ssh.enabled`.
   a one-line stderr notice). Notices are written to the channel's extended data (stderr) and the
   terminator waits for the client's `CHANNEL_CLOSE` (or 2 s) before `DISCONNECT`, so OpenSSH prints
   them (the banner/goodbye ordering of OneCLI `docs/11`).
+- *End limit*: once a session is to end (revoked, idle, lifetime, lease lost, shutdown, or a
+  sign-in that timed out), no command starts, no more input reaches the sandbox and every runner
+  leg is closed. The notices, the wait and `DISCONNECT` share one limit of 3 s, after which the
+  socket is closed and the close reported, whatever the client does; a client that takes no
+  output may miss the notice.
 
 **Terminator plane** (routes in `05 §Terminator plane`). `register` is repeated after any 401 or restart;
 `config` in the register and heartbeat answers carries `ca_public_keys` (the active CA key and

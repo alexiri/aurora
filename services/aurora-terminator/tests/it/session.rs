@@ -508,20 +508,192 @@ async fn a_client_signing_in_at_the_stop_gets_the_notice_and_its_close_report() 
     assert_eq!(closes[0].1["reason"], "terminator_shutdown");
 }
 
+/// A client that grants no window: a command prints on one channel, so that nothing the server
+/// queues for the client gets out, while a `silent` command and a channel with nothing started
+/// are open beside it.
+struct Stalled {
+    c: Conn,
+    silent: russh::Channel<Msg>,
+    spare: russh::Channel<Msg>,
+    _flood: russh::Channel<Msg>,
+}
+
+async fn stalled(r: &Rig) -> Stalled {
+    let mut c = connect_without_window(r.ssh).await;
+    let res = c
+        .authenticate_openssh_cert(r.agent.to_string(), r.user_key.clone(), r.good())
+        .await
+        .unwrap();
+    assert!(failure(&res).is_none());
+    let mut silent = c.channel_open_session().await.unwrap();
+    silent.exec(true, "silent").await.unwrap();
+    assert!(reply(&mut silent).await);
+    let spare = c.channel_open_session().await.unwrap();
+    let mut flood = c.channel_open_session().await.unwrap();
+    flood.exec(true, "flood").await.unwrap();
+    assert!(reply(&mut flood).await);
+    // Long enough for the output to back up.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    silent.data_bytes(&b"before"[..]).await.unwrap();
+    wait_for(
+        || *r.runner.input.lock().unwrap() == b"before",
+        "the input at the sandbox",
+    )
+    .await;
+    Stalled {
+        c,
+        silent,
+        spare,
+        _flood: flood,
+    }
+}
+
+/// The end is known: no input passes, the socket closes within the limit, and the close is
+/// reported once with `reason`.
+async fn the_stalled_session_ends(r: &Rig, s: Stalled, reason: &str) {
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let _ = s.silent.data_bytes(&b"after"[..]).await;
+    wait_for(
+        || !r.stub.closes.lock().unwrap().is_empty(),
+        "the close report",
+    )
+    .await;
+    wait_for(|| s.c.is_closed(), "the closed socket").await;
+    assert_eq!(*r.runner.input.lock().unwrap(), b"before");
+    let closes = r.stub.closes.lock().unwrap().clone();
+    assert_eq!(closes.len(), 1, "{closes:?}");
+    assert_eq!(closes[0].1["reason"], reason);
+}
+
+fn short_end() -> RigOpts {
+    let mut o = RigOpts::default();
+    o.settings.notice_wait = Duration::from_secs(1);
+    o
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revocation_ends_a_session_that_takes_no_output() {
+    let mut o = short_end();
+    o.settings.heartbeat_period = Some(Duration::from_millis(80));
+    let r = rig(o).await;
+    let id = Uuid::new_v4();
+    *r.stub.next.lock().unwrap() = Some(id);
+    let s = stalled(&r).await;
+    r.stub.revoke.lock().unwrap().push(id);
+    the_stalled_session_ends(&r, s, "revoked:user_disconnect").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lifetime_ends_a_session_that_takes_no_output() {
+    let mut o = short_end();
+    o.settings.lifetime = Some(Duration::from_secs(2));
+    let r = rig(o).await;
+    let s = stalled(&r).await;
+    wait_for(|| r.shared.sessions.lock().unwrap().len() == 1, "open").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    the_stalled_session_ends(&r, s, "lifetime").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shutdown_ends_a_session_that_takes_no_output() {
+    let r = rig(short_end()).await;
+    let s = stalled(&r).await;
+    r.stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), r.server)
+        .await
+        .expect("the server did not return")
+        .unwrap();
+    assert_eq!(r.stub.closes.lock().unwrap().len(), 1, "reported first");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let _ = s.silent.data_bytes(&b"after"[..]).await;
+    wait_for(|| s.c.is_closed(), "the closed socket").await;
+    assert_eq!(*r.runner.input.lock().unwrap(), b"before");
+    assert_eq!(
+        r.stub.closes.lock().unwrap()[0].1["reason"],
+        "terminator_shutdown"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_after_the_stop_is_not_started() {
     let mut o = RigOpts::default();
-    o.settings.notice_wait = Duration::from_secs(2);
+    o.settings.notice_wait = Duration::from_secs(1);
     let r = rig(o).await;
-    let c = signing_in_at_the_stop(&r).await;
+    let mut s = stalled(&r).await;
+    r.stop.send(true).unwrap();
+    s.spare.exec(true, "echo hi").await.unwrap();
+    assert!(!reply(&mut s.spare).await, "refused");
+    assert_eq!(r.stub.count("channels"), 2, "no grant was asked for");
+    assert_eq!(r.runner.opens.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_does_not_read_does_not_keep_the_session() {
+    let mut o = short_end();
+    o.settings.heartbeat_period = Some(Duration::from_millis(80));
+    let r = rig(o).await;
+    let id = Uuid::new_v4();
+    *r.stub.next.lock().unwrap() = Some(id);
+    let c = login(&r).await;
     let mut ch = c.channel_open_session().await.unwrap();
+    ch.exec(true, "deaf").await.unwrap();
+    assert!(reply(&mut ch).await);
+    let writing = tokio::spawn(async move { ch.data_bytes(vec![b'y'; 64 << 20]).await });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!writing.is_finished(), "the input is blocked");
+    r.stub.revoke.lock().unwrap().push(id);
+    wait_for(
+        || !r.stub.closes.lock().unwrap().is_empty(),
+        "the close report",
+    )
+    .await;
+    wait_for(|| c.is_closed(), "the closed socket").await;
+    assert_eq!(
+        r.stub.closes.lock().unwrap()[0].1["reason"],
+        "revoked:user_disconnect"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_waiting_for_the_sandbox_is_not_started_after_the_end() {
+    let mut o = short_end();
+    o.settings.heartbeat_period = Some(Duration::from_millis(80));
+    let r = rig(o).await;
+    let id = Uuid::new_v4();
+    *r.stub.next.lock().unwrap() = Some(id);
+    *r.stub.grant_delay.lock().unwrap() = Duration::from_millis(1500);
+    let c = login(&r).await;
+    let ch = c.channel_open_session().await.unwrap();
     ch.exec(true, "echo hi").await.unwrap();
-    let (_, err, _) = drain(&mut ch).await;
-    let notice = String::from_utf8_lossy(&err).into_owned();
-    assert_eq!(notice.matches("restarting").count(), 1, "{notice:?}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(r.stub.count("channels"), 0, "no grant was asked for");
-    assert!(r.runner.opens.lock().unwrap().is_empty());
+    wait_for(|| r.stub.count("channels") == 1, "the grant request").await;
+    r.stub.revoke.lock().unwrap().push(id);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(r.runner.opens.lock().unwrap().is_empty(), "no leg");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_one_after_another_each_get_a_channel() {
+    let mut o = RigOpts::default();
+    o.settings.notice_wait = Duration::from_secs(10);
+    let r = rig(o).await;
+    let c = login(&r).await;
+    for n in 0..6 {
+        let mut ch = c
+            .channel_open_session()
+            .await
+            .unwrap_or_else(|e| panic!("command {n}: {e}"));
+        ch.exec(true, "x").await.unwrap();
+        assert!(reply(&mut ch).await, "command {n}");
+        ch.eof().await.unwrap();
+        let (_, _, status) = drain(&mut ch).await;
+        assert_eq!(status, Some(7), "command {n}");
+    }
+    // The goodbye has no channel to wait for.
+    r.stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), r.server)
+        .await
+        .expect("the server waited for channels that are gone")
+        .unwrap();
 }
 
 /// A signed-in client with a shell, whose socket stays open whatever the server says.
@@ -556,12 +728,22 @@ async fn a_client_that_ignores_the_disconnect_does_not_keep_its_session() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_connection_after_the_stop_is_refused() {
-    let r = rig(RigOpts::default()).await;
+    let mut o = RigOpts::default();
+    // The client holding on keeps the shutdown under way for seconds.
+    o.settings.notice_wait = Duration::from_secs(2);
+    let r = rig(o).await;
     let _held = holding_on(&r).await;
     r.stop.send(true).unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut refused = false;
+    for _ in 0..50 {
+        if tokio::net::TcpStream::connect(r.ssh).await.is_err() {
+            refused = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(refused);
     assert!(!r.server.is_finished(), "the shutdown is still under way");
-    assert!(tokio::net::TcpStream::connect(r.ssh).await.is_err());
     tokio::time::timeout(Duration::from_secs(10), r.server)
         .await
         .expect("the server did not return")

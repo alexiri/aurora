@@ -205,9 +205,14 @@ async fn add_by_email(
                 .metadata(json!({"role": role, "via": "user"}));
             audit::insert_tx(&mut tx, &ev2).await?;
         }
+        let people = if self_grant {
+            Some(super::self_grant::recipients(&mut tx, a.org_id, ws, &c).await?)
+        } else {
+            None
+        };
         audit::commit_critical(tx, &ev).await?;
-        if self_grant {
-            super::self_grant::notify_committed(&s, a.org_id, ws, &c, role);
+        if let Some(people) = people {
+            super::self_grant::notify_committed(&s, a.org_id, ws, &c, role, people);
         }
         return Ok(Json(AddByEmailResponse {
             result: AddResult::Added,

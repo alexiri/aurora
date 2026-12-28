@@ -950,9 +950,14 @@ pub async fn set_access_status(
     let row = workspaces::get_access(&mut *tx, ws, target)
         .await?
         .ok_or_else(binding_not_found)?;
+    let people = if self_grant {
+        Some(super::self_grant::recipients(&mut tx, org, ws, c).await?)
+    } else {
+        None
+    };
     crate::audit::commit_critical(tx, &ev).await?;
-    if self_grant {
-        super::self_grant::notify_committed(state, org, ws, c, &role);
+    if let Some(people) = people {
+        super::self_grant::notify_committed(state, org, ws, c, &role, people);
     }
     for (conv, turn) in flush {
         crate::domains::hosted::lifecycle::flush_deltas(state, conv, turn).await;
@@ -1184,41 +1189,9 @@ pub async fn set_byo_posture(
     a: &aurora_db::authz::WorkspaceAuth,
     ws: Uuid,
     before: workspaces::WorkspaceRow,
-    posture: Option<&str>,
+    new: Option<aurora_llm::governance::ByoPosture>,
 ) -> Result<workspaces::WorkspaceRow, ApiError> {
     use aurora_llm::governance::ByoPosture;
-    let new = match posture {
-        None => None,
-        Some(p) => Some(ByoPosture::parse(p).ok_or_else(|| {
-            ApiError::invalid_request(
-                "Invalid workspace.",
-                vec![aurora_core::FieldError::new(
-                    "/byo_posture",
-                    "must be enabled, owners_only, disabled or null",
-                )],
-            )
-        })?),
-    };
-    if let Some(v) = new {
-        // The inherited level: instance floor, strengthened by the org posture.
-        let org = crate::domains::agents::byo::org_byo(s, a.org_id).await?;
-        let inherited = org
-            .posture
-            .unwrap_or(ByoPosture::Enabled)
-            .max(s.gov_instance().byo.minimum_posture);
-        if v < inherited {
-            return Err(ApiError::unprocessable(
-                "governance_below_instance_minimum",
-                "The workspace BYO posture cannot be looser than the instance or organization posture.",
-            )
-            .with_details(serde_json::json!({
-                "fields": [{ "path": "/byo_posture", "message": format!("minimum is {}", inherited.as_str()) }],
-                // (SET-2, C-783) The instance floor is a setting; named when it decides.
-                "instance_setting": (inherited == s.gov_instance().byo.minimum_posture)
-                    .then(|| serde_json::json!({ "section": "governance", "key": "byo.minimum_posture" })),
-            })));
-        }
-    }
     let mut tx = s.pool.begin().await.map_err(aurora_db::DbError::from)?;
     let row = workspaces::set_byo_posture(&mut *tx, ws, new.map(ByoPosture::as_str))
         .await?
@@ -1238,6 +1211,49 @@ pub async fn set_byo_posture(
     aurora_db::repo::credentials::notify_gateway_invalidate(&mut *tx, "workspace", ws).await?;
     tx.commit().await.map_err(aurora_db::DbError::from)?;
     Ok(row)
+}
+
+/// A requested workspace posture, checked against the inherited level (`None` inherits).
+/// Separate from the write, so that a refused posture leaves the rest of its request unwritten.
+pub async fn check_byo_posture(
+    s: &AppState,
+    org: Uuid,
+    posture: Option<&str>,
+) -> Result<Option<aurora_llm::governance::ByoPosture>, ApiError> {
+    use aurora_llm::governance::ByoPosture;
+    let new = match posture {
+        None => None,
+        Some(p) => Some(ByoPosture::parse(p).ok_or_else(|| {
+            ApiError::invalid_request(
+                "Invalid workspace.",
+                vec![aurora_core::FieldError::new(
+                    "/byo_posture",
+                    "must be enabled, owners_only, disabled or null",
+                )],
+            )
+        })?),
+    };
+    if let Some(v) = new {
+        // The inherited level: instance floor, strengthened by the org posture.
+        let org = crate::domains::agents::byo::org_byo(s, org).await?;
+        let inherited = org
+            .posture
+            .unwrap_or(ByoPosture::Enabled)
+            .max(s.gov_instance().byo.minimum_posture);
+        if v < inherited {
+            return Err(ApiError::unprocessable(
+                "governance_below_instance_minimum",
+                "The workspace BYO posture cannot be looser than the instance or organization posture.",
+            )
+            .with_details(serde_json::json!({
+                "fields": [{ "path": "/byo_posture", "message": format!("minimum is {}", inherited.as_str()) }],
+                // (SET-2, C-783) The instance floor is a setting; named when it decides.
+                "instance_setting": (inherited == s.gov_instance().byo.minimum_posture)
+                    .then(|| serde_json::json!({ "section": "governance", "key": "byo.minimum_posture" })),
+            })));
+        }
+    }
+    Ok(new)
 }
 
 #[cfg(test)]

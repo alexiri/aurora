@@ -143,7 +143,7 @@ impl ChannelSink {
 }
 
 /// Moves bytes until the leg or the SSH side ends.
-pub async fn bridge(mut ws: Ws, mut rx: mpsc::Receiver<ToLeg>, sink: ChannelSink) -> LegEnd {
+pub async fn bridge(ws: &mut Ws, mut rx: mpsc::Receiver<ToLeg>, sink: ChannelSink) -> LegEnd {
     let mut exit: Option<(Option<i32>, Option<String>)> = None;
     let mut pending: Option<(u16, u16)> = None;
     let mut flush = tokio::time::interval(RESIZE_FLUSH);

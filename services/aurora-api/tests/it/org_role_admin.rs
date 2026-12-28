@@ -1184,7 +1184,14 @@ async fn a_self_grant_notice_that_fails_after_the_commit_is_logged_as_an_error()
     };
     let missing = Uuid::now_v7();
     let before = f.mail().await.len();
-    notify_committed(&f.h.state, f.org, missing, &caller, "owner");
+    notify_committed(
+        &f.h.state,
+        f.org,
+        missing,
+        &caller,
+        "owner",
+        Default::default(),
+    );
     f.h.state.notices.idle().await;
     let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     let line = text

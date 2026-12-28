@@ -224,6 +224,52 @@ async fn a_self_grant_answers_before_a_slow_mail_sender_and_every_owner_is_told(
     assert_eq!(told, ["peer@x.io", "second@x.io"]);
 }
 
+#[tokio::test]
+async fn a_self_grant_tells_who_owned_the_workspace_when_it_was_made() {
+    let h = Harness::new().await;
+    let (tok, org, _, _) = org_with_peer(&h).await;
+    let actor: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'owner@x.io'")
+        .fetch_one(h.pool())
+        .await
+        .unwrap();
+    let owner = h.user("first@x.io", false).await;
+    h.member(org, owner, "member", "active").await;
+    let ws = h.workspace_owned_by(org, owner).await;
+    let second = h.user("second@x.io", false).await;
+    h.member(org, second, "member", "active").await;
+    h.bind_ws(ws, second, "owner").await;
+    // The first owner loses the workspace as the grant commits, before anything can follow it.
+    let remove = format!(
+        "CREATE FUNCTION drop_first_owner() RETURNS trigger AS $$ BEGIN \
+         DELETE FROM workspace_access WHERE workspace_id = '{ws}' AND user_id = '{owner}'; \
+         RETURN NULL; END $$ LANGUAGE plpgsql"
+    );
+    let at_commit = format!(
+        "CREATE CONSTRAINT TRIGGER drop_first_owner AFTER INSERT ON workspace_access \
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.user_id = '{actor}') \
+         EXECUTE FUNCTION drop_first_owner()"
+    );
+    for sql in [remove, at_commit] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(h.pool())
+            .await
+            .unwrap();
+    }
+    let (s, v) = h
+        .call_tok(
+            &tok,
+            Method::PUT,
+            &format!("/v1/workspaces/{ws}/access/{actor}"),
+            Some(json!({"role": "member"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    h.state.notices.idle().await;
+    let mut told: Vec<String> = h.mail.sent().into_iter().map(|m| m.to).collect();
+    told.sort();
+    assert_eq!(told, ["first@x.io", "second@x.io"]);
+}
+
 const VAULT_DEFAULT: &str = "[secrets]\ndefault_store = \"helmvault\"\n\
      [[secrets.stores]]\nid = \"helmvault\"\nkind = \"memory\"\n";
 const INLINE_DEFAULT: &str = "[secrets]\ndefault_store = \"inline\"\n\

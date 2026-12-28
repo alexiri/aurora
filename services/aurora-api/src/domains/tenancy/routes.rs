@@ -244,7 +244,11 @@ async fn patch_org(
     };
     let row = service::patch_org(&s.pool, org, c.user_id, req, &ev, &critical, ceilings).await?;
     let mut o = Org::from(row);
-    o.effective_channel_max_members = Some(org_channel_limit(&s, org).await?);
+    // The change is committed: a failing read leaves the field out, not the answer.
+    o.effective_channel_max_members = org_channel_limit(&s, org)
+        .await
+        .inspect_err(|e| tracing::warn!(error = %e, "channel member limit not read"))
+        .ok();
     Ok(Json(o))
 }
 
@@ -785,6 +789,10 @@ async fn patch_workspace(
             )?))
         }
     };
+    let posture = match &req.byo_posture {
+        None => None,
+        Some(p) => Some(service::check_byo_posture(&s, a.org_id, p.as_deref()).await?),
+    };
     let mut row =
         workspaces::update(&s.pool, ws, name.as_deref(), tz.as_deref(), lang.as_deref()).await?;
     audit::record(
@@ -793,8 +801,8 @@ async fn patch_workspace(
             json!({"name": name.is_some(), "timezone": tz.is_some(), "memory_language": lang.is_some()}),
         ),
     );
-    if let Some(p) = &req.byo_posture {
-        row = service::set_byo_posture(&s, &c, &a, ws, row, p.as_deref()).await?;
+    if let Some(posture) = posture {
+        row = service::set_byo_posture(&s, &c, &a, ws, row, posture).await?;
     }
     if let Some(limit) = channel_limit {
         row = service::set_channel_limit(&s, &c, a.org_id, &row, limit).await?;
@@ -1001,8 +1009,13 @@ async fn put_access(
     let row = workspaces::get_access(&mut *tx, ws, user)
         .await?
         .ok_or_else(|| ApiError::internal("Internal error."))?;
+    let people = if self_grant {
+        Some(crate::domains::tenancy::self_grant::recipients(&mut tx, a.org_id, ws, &c).await?)
+    } else {
+        None
+    };
     audit::commit_critical(tx, &ev).await?;
-    if self_grant {
+    if let Some(people) = people {
         // (FIX-234 review 5) The notice names the actor by their display name, never the
         // e-mail — `notify_committed` resolves it like the other notices.
         crate::domains::tenancy::self_grant::notify_committed(
@@ -1011,6 +1024,7 @@ async fn put_access(
             ws,
             &c,
             req.role.as_str(),
+            people,
         );
     }
     Ok(Json(row.into()))
@@ -1136,9 +1150,16 @@ async fn delete_access(
         crate::domains::tenancy::self_grant::audit_tx(&mut tx, &c, a.org_id, ws, role, "remove")
             .await?;
     }
+    let notice = match self_grant {
+        Some(role) => Some((
+            role,
+            crate::domains::tenancy::self_grant::recipients(&mut tx, a.org_id, ws, &c).await?,
+        )),
+        None => None,
+    };
     audit::commit_critical(tx, &ev).await?;
-    if let Some(role) = &self_grant {
-        crate::domains::tenancy::self_grant::notify_committed(&s, a.org_id, ws, &c, role);
+    if let Some((role, people)) = notice {
+        crate::domains::tenancy::self_grant::notify_committed(&s, a.org_id, ws, &c, &role, people);
     }
     Ok(StatusCode::NO_CONTENT)
 }

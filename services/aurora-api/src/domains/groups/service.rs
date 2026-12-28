@@ -514,10 +514,16 @@ pub async fn change_members(
         // Nothing changed: idempotent, nothing to audit.
         return Ok(result);
     }
+    let mut notices = Vec::new();
+    for (ws, role) in &self_grants {
+        let people =
+            crate::domains::tenancy::self_grant::recipients(&mut tx, g.org_id, *ws, c).await?;
+        notices.push((*ws, role, people));
+    }
     audit::commit_critical_many(tx, &evs).await?;
     // The self-grant notices, after the change committed (C-1161).
-    for (ws, role) in &self_grants {
-        crate::domains::tenancy::self_grant::notify_committed(s, g.org_id, *ws, c, role);
+    for (ws, role, people) in notices {
+        crate::domains::tenancy::self_grant::notify_committed(s, g.org_id, ws, c, role, people);
     }
     Ok(result)
 }
@@ -614,9 +620,14 @@ pub async fn put_binding(
         .into_iter()
         .find(|b| b.group_id == group)
         .ok_or_else(|| ApiError::internal("Internal error."))?;
+    let people = if self_grant {
+        Some(crate::domains::tenancy::self_grant::recipients(&mut tx, a.org_id, ws, c).await?)
+    } else {
+        None
+    };
     audit::commit_critical(tx, &ev).await?;
-    if self_grant {
-        crate::domains::tenancy::self_grant::notify_committed(s, a.org_id, ws, c, role.0);
+    if let Some(people) = people {
+        crate::domains::tenancy::self_grant::notify_committed(s, a.org_id, ws, c, role.0, people);
     }
     Ok(binding)
 }

@@ -27,7 +27,8 @@ pub struct Settings {
     pub auth_timeout: Duration,
     /// Overrides the registration's heartbeat period.
     pub heartbeat_period: Option<Duration>,
-    /// How long a notice may wait for the client's `CHANNEL_CLOSE` before `DISCONNECT`.
+    /// How long the notice and the wait for the client's `CHANNEL_CLOSE` may take before
+    /// `DISCONNECT`.
     pub notice_wait: Duration,
     /// Overrides the registration's idle timeout / maximum lifetime.
     pub idle: Option<Duration>,
@@ -44,6 +45,14 @@ impl Default for Settings {
             idle: None,
             lifetime: None,
         }
+    }
+}
+
+impl Settings {
+    /// The longest the end of a connection takes, from when it is known to the closed socket:
+    /// the notice and the wait for the channels (`notice_wait`), then the disconnect.
+    pub fn end_limit(&self) -> Duration {
+        self.notice_wait * 3 / 2
     }
 }
 
@@ -145,6 +154,17 @@ impl Sess {
                 false
             }
         });
+    }
+
+    /// Whether the session is to end.
+    pub fn is_over(&self) -> bool {
+        self.close_tx.borrow().is_some()
+    }
+
+    /// Completes when the session is to end (at once when it already is).
+    pub async fn ended(&self) {
+        // The sender lives in `self`, so the channel cannot close while this waits.
+        let _ = self.close_tx.subscribe().wait_for(Option::is_some).await;
     }
 
     pub fn idle_for(&self) -> Duration {
