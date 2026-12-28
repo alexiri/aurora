@@ -25,7 +25,7 @@ use crate::domains::agent_templates::org as org_switch;
 use crate::domains::agents::{self, dto::Agent};
 use crate::domains::apps::service as apps;
 use crate::domains::attachments::blob;
-use crate::domains::grants::dto::{GrantMode, PutConnectionGrant};
+use crate::domains::grants::dto::PutConnectionGrant;
 use crate::domains::grants::{self, levels};
 use crate::domains::memory;
 use crate::domains::schedules;
@@ -744,14 +744,7 @@ async fn choose_accounts(
                     });
                     continue;
                 }
-                PutConnectionGrant {
-                    role_id: None,
-                    ask_changes: None,
-                    mode: GrantMode::Custom,
-                    allow_tools: allow,
-                    ask_tools: ask,
-                    ask_timeout_secs: None,
-                }
+                PutConnectionGrant::custom(allow, ask)
             }
             None => {
                 let level = level_of(g.level.as_deref().unwrap_or(&choice.level), index)?;
@@ -765,14 +758,11 @@ async fn choose_accounts(
                 {
                     out.push(ChosenAccount {
                         connection_id: g.connection_id,
-                        grant: PutConnectionGrant {
-                            mode: GrantMode::Role,
-                            allow_tools: Vec::new(),
-                            ask_tools: Vec::new(),
-                            ask_timeout_secs: None,
-                            role_id: Some(role_id.clone()),
-                            ask_changes: Some(level != levels::Level::Act),
-                        },
+                        grant: PutConnectionGrant::role(
+                            Some(role_id.clone()),
+                            Vec::new(),
+                            Some(level != levels::Level::Act),
+                        ),
                     });
                     continue;
                 }

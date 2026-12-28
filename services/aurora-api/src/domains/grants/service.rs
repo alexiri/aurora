@@ -576,6 +576,19 @@ fn event_by(
         .metadata(meta)
 }
 
+/// What a removed grant ends, in the caller's transaction: (FIX-084) the held requests that
+/// depend on it are abandoned and told so, then the gateway drops what it cached for the agent.
+async fn end_access(
+    tx: &mut audit::Tx,
+    agent_id: Uuid,
+    dependency: approvals::Dependency<'_>,
+) -> Result<(), ApiError> {
+    let ended = approvals::abandon_pending_depending_on(tx, dependency).await?;
+    resume::notify_ended(tx, &ended, "access_removed").await?;
+    credentials::notify_gateway_invalidate(&mut **tx, "agent", agent_id).await?;
+    Ok(())
+}
+
 /// Remove the grant and its derived rules; returns the grant id (404 when absent).
 pub async fn revoke_secret(
     state: &AppState,
@@ -589,13 +602,12 @@ pub async fn revoke_secret(
         .ok_or_else(|| ApiError::not_found("Grant not found."))?;
     derived_rules::delete_for_source(&mut *tx, "grant", id).await?;
     // (FIX-084) Held requests of this agent that would use a secret end with the grant.
-    let ended = approvals::abandon_pending_depending_on(
+    end_access(
         &mut tx,
+        agent.id,
         approvals::Dependency::AgentSecrets { agent_id: agent.id },
     )
     .await?;
-    resume::notify_ended(&mut tx, &ended, "access_removed").await?;
-    credentials::notify_gateway_invalidate(&mut *tx, "agent", agent.id).await?;
     let ev = event(
         caller,
         "grant.delete",
@@ -962,14 +974,7 @@ pub async fn always_allow_tool_in_tx(
             state,
             &agent,
             connection_id,
-            PutConnectionGrant {
-                mode: GrantMode::Role,
-                allow_tools: allow,
-                ask_tools: Vec::new(),
-                ask_timeout_secs: None,
-                role_id: old.role_id.clone(),
-                ask_changes: old.ask_changes,
-            },
+            PutConnectionGrant::role(old.role_id.clone(), allow, old.ask_changes),
             Origin::Approval(approval_id),
             AuditActor::from_caller(caller),
             Some(caller.user_id),
@@ -999,12 +1004,8 @@ pub async fn always_allow_tool_in_tx(
         &agent,
         connection_id,
         PutConnectionGrant {
-            mode: GrantMode::Custom,
-            allow_tools: allow,
-            ask_tools: ask,
             ask_timeout_secs: timeout,
-            role_id: None,
-            ask_changes: None,
+            ..PutConnectionGrant::custom(allow, ask)
         },
         Origin::Approval(approval_id),
         AuditActor::from_caller(caller),
@@ -1028,14 +1029,7 @@ pub async fn grant_connection_as_system(
         state,
         agent,
         connection_id,
-        PutConnectionGrant {
-            mode: GrantMode::Full,
-            allow_tools: Vec::new(),
-            ask_tools: Vec::new(),
-            ask_timeout_secs: None,
-            role_id: None,
-            ask_changes: None,
-        },
+        PutConnectionGrant::full(),
         Origin::Credential,
         actor,
         None,
@@ -1176,12 +1170,11 @@ async fn write_connection_grant(
                 "A tool cannot be both allowed and set to ask.",
             ));
         }
-        let known: HashSet<String> = snap
-            .as_ref()
-            .and_then(|s| s.app(&conn.app_id))
-            .map(|a| apps::tools(a).into_iter().map(|t| t.id).collect())
-            .unwrap_or_default();
-        if allow.iter().chain(&ask).any(|t| !known.contains(t)) {
+        if allow
+            .iter()
+            .chain(&ask)
+            .any(|t| !app_tools.iter().any(|x| &x.id == t))
+        {
             return Err(invalid(
                 "unknown_tool",
                 "A tool is not in the app's catalogue.",
@@ -1515,16 +1508,15 @@ pub async fn revoke_connection(
         sync_connection_access(&mut tx, conn.id, &conn.app_id, &conn.access).await?;
     }
     // (FIX-084) Held requests of this agent that would use the connection end with the grant.
-    let ended = approvals::abandon_pending_depending_on(
+    end_access(
         &mut tx,
+        agent.id,
         approvals::Dependency::Connection {
             connection_id,
             agent_id: Some(agent.id),
         },
     )
     .await?;
-    resume::notify_ended(&mut tx, &ended, "access_removed").await?;
-    credentials::notify_gateway_invalidate(&mut *tx, "agent", agent.id).await?;
     let ev = event(
         caller,
         "grant.delete",
@@ -1588,14 +1580,7 @@ fn plan_lowering(
                     (
                         from.to_owned(),
                         choice_label(nf, &allow, &ask, tools).to_owned(),
-                        Some(PutConnectionGrant {
-                            mode: GrantMode::Custom,
-                            allow_tools: allow,
-                            ask_tools: ask,
-                            ask_timeout_secs: None,
-                            role_id: None,
-                            ask_changes: None,
-                        }),
+                        Some(PutConnectionGrant::custom(allow, ask)),
                     )
                 }
             };
@@ -1663,28 +1648,19 @@ fn lower_role(
         return None;
     }
     if custom {
-        let grant = (!(allow.is_empty() && ask.is_empty())).then_some(PutConnectionGrant {
-            mode: GrantMode::Custom,
-            allow_tools: allow,
-            ask_tools: ask,
-            ask_timeout_secs: None,
-            role_id: None,
-            ask_changes: None,
-        });
+        let grant =
+            (!(allow.is_empty() && ask.is_empty())).then(|| PutConnectionGrant::custom(allow, ask));
         let to = if grant.is_some() { "custom" } else { "none" };
         return Some((role.name.clone(), to.to_owned(), grant));
     }
     Some((
         role.name.clone(),
         to.name.clone(),
-        Some(PutConnectionGrant {
-            mode: GrantMode::Role,
-            allow_tools: exceptions,
-            ask_tools: Vec::new(),
-            ask_timeout_secs: None,
-            role_id: Some(to.id.clone()),
-            ask_changes: Some(ask_changes),
-        }),
+        Some(PutConnectionGrant::role(
+            Some(to.id.clone()),
+            exceptions,
+            Some(ask_changes),
+        )),
     ))
 }
 
@@ -1797,16 +1773,15 @@ pub async fn set_limit_in_tx(
                     .await?
                     .ok_or_else(|| ApiError::not_found("Grant not found."))?;
                 derived_rules::delete_for_source(&mut **tx, "grant", id).await?;
-                let ended = approvals::abandon_pending_depending_on(
+                end_access(
                     tx,
+                    agent.id,
                     approvals::Dependency::Connection {
                         connection_id: conn.id,
                         agent_id: Some(agent.id),
                     },
                 )
                 .await?;
-                resume::notify_ended(tx, &ended, "access_removed").await?;
-                credentials::notify_gateway_invalidate(&mut **tx, "agent", agent.id).await?;
                 events.push(event(
                     caller,
                     "grant.delete",

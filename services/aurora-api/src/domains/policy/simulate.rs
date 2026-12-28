@@ -688,66 +688,25 @@ pub async fn run(
 
     if kept.len() > 1 {
         let same_app = kept[0].app_id.is_some() && kept.iter().all(|c| c.app_id == kept[0].app_id);
-        return Ok(Simulation {
-            approval_timeout_secs: None,
-            approval_parks: false,
-            approval_timeout_clamped: false,
-            verdict: SimVerdict::Block,
-            reason: None,
-            guidance_code: Some(
-                if same_app {
-                    "multiple_connections"
-                } else {
-                    "multiple_providers"
-                }
-                .into(),
-            ),
-            winning_credential: None,
-            candidates,
-            app: app_dto,
-            trace,
-        });
+        let code = if same_app {
+            "multiple_connections"
+        } else {
+            "multiple_providers"
+        };
+        return Ok(blocked(code, candidates, app_dto, trace));
     }
     // The gateway refuses a request for an app the organization's app policy withholds from this
     // workspace when no credential won (`app_unavailable`).
     if winner.is_none() && app_unavailable {
-        return Ok(Simulation {
-            approval_timeout_secs: None,
-            approval_parks: false,
-            approval_timeout_clamped: false,
-            verdict: SimVerdict::Block,
-            reason: None,
-            guidance_code: Some("app_unavailable".into()),
-            winning_credential: None,
-            candidates,
-            app: app_dto,
-            trace,
-        });
+        return Ok(blocked("app_unavailable", candidates, app_dto, trace));
     }
     let (reason, guidance) = match d.verdict {
         Verdict::Allow => (None, None),
         Verdict::NeedsApproval | Verdict::RateLimited => (Some(SimReason::Rule), None),
-        Verdict::Block {
-            reason:
-                BlockReason::Rule
-                | BlockReason::AppUntooledBlocked
-                | BlockReason::ReadOnlyConnection
-                | BlockReason::ToolScopeMissing
-                | BlockReason::AppPathRefused
-                | BlockReason::ToolDefaultOff,
-        } => (Some(SimReason::Rule), Some("blocked_by_policy")),
-        Verdict::Block {
-            reason: BlockReason::DefaultDenied,
-        } => (
-            Some(SimReason::DefaultDenied),
-            Some("blocked_by_default_policy"),
-        ),
-        Verdict::Block {
-            reason: BlockReason::EgressDenied,
-        } => (
-            Some(SimReason::EgressDenied),
-            Some("blocked_by_egress_policy"),
-        ),
+        Verdict::Block { reason } => {
+            let (reason, code) = block_reason(reason);
+            (Some(reason), Some(code))
+        }
     };
     let needs = d.verdict == Verdict::NeedsApproval;
     let approval_timeout_secs =
@@ -766,6 +725,42 @@ pub async fn run(
         app: app_dto,
         trace,
     })
+}
+
+/// A block that no held request follows: zeroed timeouts, no winning credential. The caller sets
+/// `reason` where there is one.
+fn blocked(
+    code: &str,
+    candidates: Vec<SimCandidate>,
+    app: Option<SimApp>,
+    trace: SimTrace,
+) -> Simulation {
+    Simulation {
+        approval_timeout_secs: None,
+        approval_parks: false,
+        approval_timeout_clamped: false,
+        verdict: SimVerdict::Block,
+        reason: None,
+        guidance_code: Some(code.to_owned()),
+        winning_credential: None,
+        candidates,
+        app,
+        trace,
+    }
+}
+
+/// What a `Block` verdict of the evaluator reads as: the reason and the guidance code.
+fn block_reason(reason: BlockReason) -> (SimReason, &'static str) {
+    match reason {
+        BlockReason::Rule
+        | BlockReason::AppUntooledBlocked
+        | BlockReason::ReadOnlyConnection
+        | BlockReason::ToolScopeMissing
+        | BlockReason::AppPathRefused
+        | BlockReason::ToolDefaultOff => (SimReason::Rule, "blocked_by_policy"),
+        BlockReason::DefaultDenied => (SimReason::DefaultDenied, "blocked_by_default_policy"),
+        BlockReason::EgressDenied => (SimReason::EgressDenied, "blocked_by_egress_policy"),
+    }
 }
 
 struct OpenInput<'a> {
@@ -836,16 +831,8 @@ async fn open_lane(state: &AppState, i: OpenInput<'_>) -> Result<Simulation, Api
         workspace: scope_trace(&d.trace.workspace, i.derived),
     };
     let refused = |reason, code: &str| Simulation {
-        approval_timeout_secs: None,
-        approval_parks: false,
-        approval_timeout_clamped: false,
-        verdict: SimVerdict::Block,
         reason: Some(reason),
-        guidance_code: Some(code.to_owned()),
-        winning_credential: None,
-        candidates: vec![],
-        app: None,
-        trace: trace.clone(),
+        ..blocked(code, vec![], None, trace.clone())
     };
     match i
         .gov
@@ -868,33 +855,10 @@ async fn open_lane(state: &AppState, i: OpenInput<'_>) -> Result<Simulation, Api
             Some("blocked_by_policy"),
         ),
         Verdict::RateLimited => (SimVerdict::RateLimited, Some(SimReason::Rule), None),
-        Verdict::Block {
-            reason:
-                BlockReason::Rule
-                | BlockReason::AppUntooledBlocked
-                | BlockReason::ReadOnlyConnection
-                | BlockReason::ToolScopeMissing
-                | BlockReason::AppPathRefused
-                | BlockReason::ToolDefaultOff,
-        } => (
-            SimVerdict::Block,
-            Some(SimReason::Rule),
-            Some("blocked_by_policy"),
-        ),
-        Verdict::Block {
-            reason: BlockReason::DefaultDenied,
-        } => (
-            SimVerdict::Block,
-            Some(SimReason::DefaultDenied),
-            Some("blocked_by_default_policy"),
-        ),
-        Verdict::Block {
-            reason: BlockReason::EgressDenied,
-        } => (
-            SimVerdict::Block,
-            Some(SimReason::EgressDenied),
-            Some("blocked_by_egress_policy"),
-        ),
+        Verdict::Block { reason } => {
+            let (reason, code) = block_reason(reason);
+            (SimVerdict::Block, Some(reason), Some(code))
+        }
     };
     Ok(Simulation {
         approval_timeout_secs: None,

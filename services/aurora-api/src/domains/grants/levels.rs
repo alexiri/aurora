@@ -85,30 +85,9 @@ pub fn expand(level: Level, tools: &[Tool]) -> PutConnectionGrant {
         .map(|t| t.id.clone())
         .collect();
     match level {
-        Level::Act => PutConnectionGrant {
-            mode: GrantMode::Full,
-            allow_tools: Vec::new(),
-            ask_tools: Vec::new(),
-            ask_timeout_secs: None,
-            role_id: None,
-            ask_changes: None,
-        },
-        Level::Read => PutConnectionGrant {
-            mode: GrantMode::Custom,
-            allow_tools: allowed,
-            ask_tools: asked_always,
-            ask_timeout_secs: None,
-            role_id: None,
-            ask_changes: None,
-        },
-        Level::Ask => PutConnectionGrant {
-            mode: GrantMode::Custom,
-            allow_tools: allowed,
-            ask_tools: [asked_always, writes].concat(),
-            ask_timeout_secs: None,
-            role_id: None,
-            ask_changes: None,
-        },
+        Level::Act => PutConnectionGrant::full(),
+        Level::Read => PutConnectionGrant::custom(allowed, asked_always),
+        Level::Ask => PutConnectionGrant::custom(allowed, [asked_always, writes].concat()),
     }
 }
 
@@ -452,11 +431,7 @@ pub fn access_for_saved(
             } else {
                 GrantMode::Custom
             },
-            allow_tools: allow.to_vec(),
-            ask_tools: ask.to_vec(),
-            ask_timeout_secs: None,
-            role_id: None,
-            ask_changes: None,
+            ..PutConnectionGrant::custom(allow.to_vec(), ask.to_vec())
         },
         tools,
     )

@@ -365,6 +365,17 @@ async fn app_tool_inert(
     Ok(out)
 }
 
+/// Whether a rule target names credentials.
+fn grants_credentials(t: &Target) -> bool {
+    matches!(
+        t,
+        Target::Connection { .. }
+            | Target::AppConnections { .. }
+            | Target::Secret { .. }
+            | Target::Secrets { .. }
+    )
+}
+
 /// (phase 2, RFE-025) `rule_applies_to_all_agents` (07 §Injection selection): every enabled
 /// hand-written allow rule with empty identities that names credentials arms every agent of its
 /// scope, including agents created later. `byo_enabled` adds "and by members creating BYO
@@ -374,19 +385,8 @@ pub fn applies_to_all_agents(rules: &[PolicyRule], byo_enabled: bool) -> Vec<Pol
         .iter()
         .filter(|r| r.enabled && r.action == Action::Allow && r.identities.is_empty())
         .filter_map(|r| {
-            let targets: Vec<&Target> = r
-                .targets
-                .iter()
-                .filter(|t| {
-                    matches!(
-                        t,
-                        Target::Connection { .. }
-                            | Target::AppConnections { .. }
-                            | Target::Secret { .. }
-                            | Target::Secrets { .. }
-                    )
-                })
-                .collect();
+            let targets: Vec<&Target> =
+                r.targets.iter().filter(|t| grants_credentials(t)).collect();
             if targets.is_empty() {
                 return None;
             }
@@ -444,16 +444,8 @@ pub fn user_rules(rules: &[PolicyRule], name_of: &HashMap<Uuid, String>) -> Vec<
             severity: None,
             details: None,
         });
-        let grants_credentials = r.action == Action::Allow
-            && r.targets.iter().any(|t| {
-                matches!(
-                    t,
-                    Target::Connection { .. }
-                        | Target::AppConnections { .. }
-                        | Target::Secret { .. }
-                        | Target::Secrets { .. }
-                )
-            });
+        let grants_credentials =
+            r.action == Action::Allow && r.targets.iter().any(grants_credentials);
         let only_users = r.identities.len() == users.len();
         if grants_credentials && only_users {
             out.push(PolicyWarning {
@@ -532,16 +524,8 @@ pub fn group_rules(
             severity: None,
             details: None,
         });
-        let grants_credentials = r.action == Action::Allow
-            && r.targets.iter().any(|t| {
-                matches!(
-                    t,
-                    Target::Connection { .. }
-                        | Target::AppConnections { .. }
-                        | Target::Secret { .. }
-                        | Target::Secrets { .. }
-                )
-            });
+        let grants_credentials =
+            r.action == Action::Allow && r.targets.iter().any(grants_credentials);
         if grants_credentials && r.identities.len() == named.len() {
             out.push(PolicyWarning {
                 code: WarningCode::GroupRuleNoAgentFallback,

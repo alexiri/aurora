@@ -587,14 +587,56 @@ async fn the_effective_view_has_one_decision_per_tool_and_agrees_with_the_access
 
 /// A held request of the agent's for `tool`, as the gateway leaves it.
 async fn held(w: &W, conn: Uuid, tool: &str) -> Uuid {
+    held_under(w, conn, tool, "Changer: asks first").await
+}
+
+#[tokio::test]
+async fn lowering_the_limit_that_removes_a_grant_ends_its_pending_approvals() {
+    let w = world().await;
+    let c = w.conn().await;
+    let (st, v) = w
+        .put_grant(c, json!({"mode": "custom", "ask_tools": ["merge"]}))
+        .await;
+    assert_eq!(st, 200, "{v}");
+    let rule: String = sqlx::query_scalar(
+        "SELECT d.rule->>'name' FROM derived_rules d JOIN grants g ON g.id = d.source_id \
+         WHERE d.source_kind = 'grant' AND g.agent_id = $1 AND d.rule->>'name' LIKE '%(ask)'",
+    )
+    .bind(w.agent)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    let id = held_under(&w, c, "merge", &rule).await;
+    let status = || async {
+        sqlx::query_scalar::<_, String>("SELECT status FROM approvals WHERE id = $1")
+            .bind(id)
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap()
+    };
+    assert_eq!(status().await, "pending");
+    // A grant of nothing but a change has nothing left under Read only: it is removed.
+    let (st, v) = w.patch_conn(c, json!({"limit": "read"})).await;
+    assert_eq!(st, 200, "{v}");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM grants WHERE agent_id = $1")
+        .bind(w.agent)
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(status().await, "abandoned");
+}
+
+async fn held_under(w: &W, conn: Uuid, tool: &str, rule_name: &str) -> Uuid {
     let conv = w.h.conversation(w.agent, w.ws, "api").await;
     let gw = w.h.gateway_instance().await;
     let id = Uuid::now_v7();
     let rule: Uuid = sqlx::query_scalar(
         "SELECT d.logical_id FROM derived_rules d JOIN grants g ON g.id = d.source_id \
-         WHERE d.source_kind = 'grant' AND g.agent_id = $1 AND d.rule->>'name' = 'Changer: asks first'",
+         WHERE d.source_kind = 'grant' AND g.agent_id = $1 AND d.rule->>'name' = $2",
     )
     .bind(w.agent)
+    .bind(rule_name)
     .fetch_one(w.h.pool())
     .await
     .unwrap();
@@ -605,8 +647,7 @@ async fn held(w: &W, conn: Uuid, tool: &str) -> Uuid {
             '{\"title\":\"merge a thing\",\"fields\":[],\"text\":null,\"link\":null,\"group\":null,\"source\":\"template\"}', \
             'pending', now() + interval '5 minutes')",
     )
-    .bind(id).bind(w.org).bind(w.ws).bind(w.agent).bind(conv).bind(gw).bind(tool).bind(conn).bind(rule)
-    .execute(w.h.pool()).await.unwrap();
+    .bind(id).bind(w.org).bind(w.ws).bind(w.agent).bind(conv).bind(gw).bind(tool).bind(conn).bind(rule)    .execute(w.h.pool()).await.unwrap();
     id
 }
 

@@ -300,6 +300,51 @@ pub struct PutConnectionGrant {
     pub ask_changes: Option<bool>,
 }
 
+impl PutConnectionGrant {
+    /// Mode `full`: no lists, no role.
+    #[must_use]
+    pub fn full() -> Self {
+        Self {
+            mode: GrantMode::Full,
+            allow_tools: Vec::new(),
+            ask_tools: Vec::new(),
+            ask_timeout_secs: None,
+            role_id: None,
+            ask_changes: None,
+        }
+    }
+
+    /// Mode `custom` with these lists and no ask timeout.
+    #[must_use]
+    pub fn custom(allow_tools: Vec<String>, ask_tools: Vec<String>) -> Self {
+        Self {
+            mode: GrantMode::Custom,
+            allow_tools,
+            ask_tools,
+            ask_timeout_secs: None,
+            role_id: None,
+            ask_changes: None,
+        }
+    }
+
+    /// Mode `role`: `exceptions` are the changes kept allowed without asking.
+    #[must_use]
+    pub fn role(
+        role_id: Option<String>,
+        exceptions: Vec<String>,
+        ask_changes: Option<bool>,
+    ) -> Self {
+        Self {
+            mode: GrantMode::Role,
+            allow_tools: exceptions,
+            ask_tools: Vec::new(),
+            ask_timeout_secs: None,
+            role_id,
+            ask_changes,
+        }
+    }
+}
+
 /// (P5-UX-4, C-980) Body of `PUT /agents/{agent}/grants/connections/{conn}`: a `level`, or a
 /// `mode` with its tool lists (the Custom editor). Exactly one of the two; a level carries no tool
 /// list (the tools come from the app's catalogue, never from the request).
