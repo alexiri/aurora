@@ -454,15 +454,6 @@ async fn get(
 
 // ------------------------------------------------------------------ tests
 
-/// A plain request round-trips through the whole rig (edge → API grant → leg-1 WS → app).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn round_trip_reaches_the_app() {
-    let r = rig("__Host-aurora_preview=auv_test").await;
-    let (status, body, _) = get(&r, "paaaaaaaaaaaaaaaaaaaaaaaa", "/echo", &[]).await;
-    assert_eq!(status, 200, "body: {body}");
-    assert!(body.contains("path=/echo"), "body: {body}");
-}
-
 /// The app sees a clean header set: no cookies, no Aurora headers, XFF added, Host =
 /// the runner endpoint's authority; its own Set-Cookie is made host-only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -564,76 +555,6 @@ async fn cross_site_refused() {
     .await;
     assert_eq!(status, 403);
     assert_eq!(body, "preview_cross_site\n");
-}
-
-/// A WebSocket round trip through the whole relay (`docs/18` §Port previews "Relay":
-/// WebSocket echo): the upgrade request crosses the leg with its handshake headers, the
-/// app's 101 is answered to the browser (its `Upgrade`/`Connection` restored), and after
-/// the switch the two raw byte pipes echo — a masked client text frame comes back as the
-/// app's unmasked echo.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn websocket_echo_round_trip() {
-    let r = rig("__Host-aurora_preview=auv_test").await;
-    let label = "paaaaaaaaaaaaaaaaaaaaaaaa";
-    let host = format!("{label}.previews.example.org");
-    // Retry a few times: the rig's listeners come up asynchronously.
-    let mut tcp = None;
-    for _ in 0..50 {
-        if let Ok(t) = TcpStream::connect(("127.0.0.1", r.edge_port)).await {
-            tcp = Some(t);
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    let mut tcp = tcp.expect("edge listener never came up");
-    let req = format!(
-        "GET /ws HTTP/1.1\r\nhost: {host}\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\
-         sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\
-         origin: https://{host}\r\ncookie: {}\r\n\r\n",
-        r.cookie
-    );
-    tcp.write_all(req.as_bytes()).await.unwrap();
-    // The answer head: must be the app's 101 with the handshake headers restored.
-    let mut head = Vec::new();
-    let mut byte = [0u8; 1];
-    loop {
-        tcp.read_exact(&mut byte).await.unwrap();
-        head.push(byte[0]);
-        if head.ends_with(b"\r\n\r\n") {
-            break;
-        }
-    }
-    let head = String::from_utf8_lossy(&head).to_string();
-    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
-    assert!(
-        head.to_ascii_lowercase().contains("upgrade: websocket"),
-        "{head}"
-    );
-    assert!(
-        head.to_ascii_lowercase()
-            .contains("sec-websocket-accept: s3pplmbitxaq9kygzzhzrbk+xoo="),
-        "{head}"
-    );
-    // After the switch: a masked client frame, echoed unmasked by the app.
-    let mut ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
-        tcp,
-        tokio_tungstenite::tungstenite::protocol::Role::Client,
-        None,
-    )
-    .await;
-    ws.send(Message::text("ws-echo")).await.unwrap();
-    let reply = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next())
-        .await
-        .expect("no echo within 10s")
-        .map(|m| m.expect("ws error"));
-    // Either the app's echo or (if the bridge tore down first) a reset: only the echo
-    // proves the round trip, so it must arrive.
-    match reply {
-        Some(m) => assert_eq!(m, Message::text("ws-echo"), "{m:?}"),
-        None => panic!("stream ended without an echo"),
-    }
-    let _ = ws.send(Message::Close(None)).await;
-    let _ = ws.next().await; // the close answer or the reset, either way
 }
 
 /// A non-preview host gets the uniform 404, never a proxy attempt.

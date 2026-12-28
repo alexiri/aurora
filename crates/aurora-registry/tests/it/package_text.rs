@@ -2,9 +2,9 @@
 //! P5-POLISH-3 (D-387, C-1031): the text packages carry for people. Every builtin package describes each of
 //! its apps (`about.summary`, `about.first_prompt`) and, where its token screen asks the person to tick
 //! permissions, says which for each access level; changing only that text never widens permissions.
+use aurora_registry::Manifest;
 use aurora_registry::diff::widens;
 use aurora_registry::manifest::Connect;
-use aurora_registry::Manifest;
 
 fn builtin_ids() -> Vec<String> {
     let dir = format!("{}/../../plugins/builtin", env!("CARGO_MANIFEST_DIR"));

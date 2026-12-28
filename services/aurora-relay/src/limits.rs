@@ -302,10 +302,4 @@ mod tests {
         );
         assert!(n.allows(b), "another address is unaffected");
     }
-
-    #[test]
-    fn midnight_is_within_a_day() {
-        let s = secs_to_utc_midnight();
-        assert!((1..=86_400).contains(&s));
-    }
 }

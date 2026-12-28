@@ -4,6 +4,7 @@
 - aurora-registry: every file (src/** inline tests and tests/it/*)
 - aurora-hook-wit, aurora-plugin-sdk, aurora-sqlclass, aurora-client, aurora-crypto, aurora-channels, aurora-counters, aurora-connector-sdk, aurora-testkit, services/aurora-connector-host: every file
 - aurora-protocol, aurora-secrets, aurora-template, aurora-webhook: every file
+- services/aurora-cli, services/aurora-hookhost (nothing dropped), services/aurora-relay, services/aurora-terminator, aurora-config: every file
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.
@@ -55,3 +56,16 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 | aurora-template `problem::codes_are_stable_and_complete` | dropped | checks only a prefix of the constants |
 | aurora-template `archive::a_github_folder_is_refused_as_a_hidden_segment` | dropped, security | copy: second half of `validate::the_github_skip_tests_the_path_relative_to_the_template_folder` (seen failing) |
 | aurora-webhook `tests::a_valid_config_compiles` | dropped | copy: every render test compiles a valid config through the same validation |
+
+### cli, relay, terminator, config
+| test | what | reason / cover |
+|---|---|---|
+| aurora-terminator `server::tests::client_traffic_touches_once_per_second` | dropped | `>=` cannot fail when the restart is missing; `session::keepalives_alone_keep_a_session_open…` and `the_lifetime_still_ends_a_keepalive_only_session` cover it (seen failing without `touch_client`) |
+| aurora-terminator `session::shutdown_says_goodbye_to_every_session` | dropped | copy of `a_stop_signal_ends_open_and_late_sessions_with_the_notice` |
+| aurora-relay `limits::tests::midnight_is_within_a_day` | dropped | copy: `limits::share_past_its_daily_quota_answers_429_preview_quota` |
+| aurora-relay `edge::round_trip_reaches_the_app` | dropped | copy: `edge::header_hygiene_both_ways` |
+| aurora-relay `edge::websocket_echo_round_trip` | dropped | copy: `behaviour::websocket_origin_matrix` |
+| aurora-relay `listener_sanity::listener_accepts` | dropped | copy: `listener_survives_probe_and_second_connect` |
+| aurora-relay `listener_sanity::fake_app_answers` | dropped | tests the test's own app |
+| aurora-cli `examples_repo::pack_examples_templates_twice_is_byte_identical` | dropped | copy: `template::pack_default_name_and_deterministic_bytes` and the repack comparison in `publish_script` |
+| aurora-config `config::k8s_core_namespace_is_accepted` | dropped | plain deserialisation of one key; `podman_ops_bind_defaults_to_loopback_and_overlap_is_refused` loads the same key |

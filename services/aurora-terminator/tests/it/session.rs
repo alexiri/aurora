@@ -400,30 +400,6 @@ async fn the_lifetime_still_ends_a_keepalive_only_session() {
     assert_eq!(r.stub.closes.lock().unwrap()[0].1["reason"], "lifetime");
 }
 
-/// A graceful shutdown says goodbye to every session (`terminator_shutdown`).
-#[tokio::test(flavor = "multi_thread")]
-async fn shutdown_says_goodbye_to_every_session() {
-    let mut o = RigOpts::default();
-    o.settings.notice_wait = Duration::from_millis(300);
-    let r = rig(o).await;
-    let c = login(&r).await;
-    let mut ch = c.channel_open_session().await.unwrap();
-    ch.request_shell(true).await.unwrap();
-    assert!(reply(&mut ch).await);
-    r.stop.send(true).unwrap();
-    let (_, err, _) = drain(&mut ch).await;
-    assert!(String::from_utf8_lossy(&err).contains("restarting"));
-    wait_for(
-        || !r.stub.closes.lock().unwrap().is_empty(),
-        "the close report",
-    )
-    .await;
-    assert_eq!(
-        r.stub.closes.lock().unwrap()[0].1["reason"],
-        "terminator_shutdown"
-    );
-}
-
 /// The stop channel fires while one session is open and another has not signed in yet: both get
 /// the notice and end, and the server returns.
 async fn stop_with_a_session_open_and_one_signing_in(stop: impl FnOnce(watch::Sender<bool>)) {

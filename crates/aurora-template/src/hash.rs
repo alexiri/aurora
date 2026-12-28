@@ -381,5 +381,4 @@ mod tests {
         };
         assert_eq!(skill_ref_key(&org), "organization|deploy-checklist");
     }
-
 }

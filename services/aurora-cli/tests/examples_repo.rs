@@ -4,7 +4,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -45,34 +44,4 @@ fn check_examples_folder_has_no_problems() {
         "missing service-monitor in:\n{stdout}"
     );
     assert_eq!(stdout.matches("ok ").count(), 2, "{stdout}");
-}
-
-#[test]
-fn pack_examples_templates_twice_is_byte_identical() {
-    let outdir =
-        std::env::temp_dir().join(format!("aurora-examples-pack-{}", uuid::Uuid::now_v7()));
-    fs::create_dir_all(&outdir).unwrap();
-    for dir in ["schedule-manager", "service-monitor"] {
-        let first = outdir.join("first.zip");
-        let second = outdir.join("second.zip");
-        for out in [&first, &second] {
-            let r = aurora()
-                .args(["template", "pack"])
-                .arg(examples().join(dir))
-                .arg("-o")
-                .arg(out)
-                .output()
-                .expect("runs aurora template pack");
-            assert!(
-                r.status.success(),
-                "pack {dir} failed:\n{}{}",
-                String::from_utf8_lossy(&r.stdout),
-                String::from_utf8_lossy(&r.stderr)
-            );
-        }
-        let a = std::fs::read(&first).expect("first pack");
-        let b = std::fs::read(&second).expect("second pack");
-        assert_eq!(a, b, "{dir}: the two packs differ");
-    }
-    std::fs::remove_dir_all(&outdir).unwrap();
 }

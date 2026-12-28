@@ -1160,25 +1160,6 @@ fn podman_ops_bind_defaults_to_loopback_and_overlap_is_refused() {
 }
 
 #[test]
-fn k8s_core_namespace_is_accepted() {
-    let raw = load_with(
-        &format!(
-            "{BASE}[runner]\nbackend = \"kubernetes\"\napi_url = \"http://api:4101\"\n\
-             [runner.k8s]\nnamespace = \"sbx\"\ncore_namespace = \"core\"\n"
-        ),
-        &[],
-    )
-    .unwrap();
-    assert_eq!(raw.runner.k8s.core_namespace.as_deref(), Some("core"));
-    let r = raw.runner_config().unwrap();
-    assert_eq!(r.backend, RunnerBackend::Kubernetes);
-    assert_eq!(r.runner.k8s.core_namespace.as_deref(), Some("core"));
-    // Unset by default (the backend resolves the pod's own namespace).
-    let raw = load_with(BASE, &[]).unwrap();
-    assert!(raw.runner.k8s.core_namespace.is_none());
-}
-
-#[test]
 fn k8s_image_pull_secrets_are_validated() {
     let with = |list: &str| {
         load_with(

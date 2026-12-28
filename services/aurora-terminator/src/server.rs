@@ -1438,17 +1438,4 @@ mod tests {
         assert_eq!(sock.tcp_keepalive_retries().unwrap(), TCP_KEEPALIVE_PROBES);
         drop(c);
     }
-
-    /// Only reads restart the clock, and at most once a second.
-    #[test]
-    fn client_traffic_touches_once_per_second() {
-        let st = crate::state::Stats::default();
-        assert_eq!(st.last_activity.load(Ordering::Relaxed), 0);
-        st.touch_client();
-        let t = st.last_activity.load(Ordering::Relaxed);
-        assert!(t > 0);
-        st.touch_client();
-        assert!(st.last_activity.load(Ordering::Relaxed) >= t);
-        assert_eq!(st.bytes_in.load(Ordering::Relaxed), 0, "no byte is counted");
-    }
 }
