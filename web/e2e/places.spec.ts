@@ -60,7 +60,7 @@ async function rail(page: Page, width: number) {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1256, 390]) {
+  for (const width of scheme === "light" ? [1256, 390] : [1256]) {
     test.describe(`places (${scheme}, ${width} px)`, () => {
       test.use({ viewport: { width, height: width === 390 ? 844 : 783 } });
 

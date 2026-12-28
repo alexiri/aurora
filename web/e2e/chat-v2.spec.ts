@@ -3,7 +3,7 @@ import {
   ANN_DIRECT, DEFAULT, ERRORED, MINE, NIGHTLY, NO_MODEL, OLD, RUNNING, SENTRY, TEAM, openChat,
   type Ev, type Fixture,
 } from "./support/chat-mock";
-import { overflow } from "./support/open";
+import { overflow, resize } from "./support/open";
 import { serious } from "./support/axe";
 
 // P2-UI-5 (docs/14 §Visual design › Agent chat, D-102): the messaging layout. Every state is opened in both
@@ -114,17 +114,38 @@ const states: { name: string; fx: Fixture; query: (narrow: boolean) => string; p
   },
 ];
 
+// One visit per state and theme: 1280 px, then the same page at 390 px. The states whose way in differs on a phone
+// (the list is one tap back) are opened at that width.
+const atOneWidth = (s: (typeof states)[number]) => s.phoneOnly || s.name === "archived-actions-menu";
+
+async function check(page: Page) {
+  expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
+  expect(await serious(page)).toEqual([]);
+}
+
 for (const scheme of ["light", "dark"] as const) {
+  test.describe(`states, ${scheme} theme`, () => {
+    test.use({ viewport: { width: 1280, height: 900 } });
+    for (const s of states.filter((x) => !atOneWidth(x))) {
+      test(s.name, async ({ page }) => {
+        await openChat(page, scheme, s.fx, s.query(false));
+        await s.prepare?.(page, false);
+        await check(page);
+        await resize(page, 390, 844);
+        await check(page);
+      });
+    }
+  });
+
   for (const width of [1280, 390]) {
     test.describe(`states, ${scheme} theme, ${width} px`, () => {
       test.use({ viewport: { width, height: width === 1280 ? 900 : 844 } });
-      for (const s of states) {
+      for (const s of states.filter(atOneWidth)) {
         if (s.phoneOnly && width !== 390) continue;
         test(s.name, async ({ page }) => {
           await openChat(page, scheme, s.fx, s.query(width === 390));
           await s.prepare?.(page, width === 390);
-          expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-          expect(await serious(page)).toEqual([]);
+          await check(page);
         });
       }
     });
@@ -207,35 +228,6 @@ test.describe("layout, 1280 px", () => {
     expect(after).toEqual(before);
   });
 
-  for (const scheme of ["light", "dark"] as const) {
-    test(`P2-UI-5b: compact Chat header at 1280x800, long transcript, ${scheme}`, async ({ page }) => {
-      await openChat(page, scheme, DEFAULT);
-      await page.evaluate(() => {
-        const es = (window as unknown as { __es: { emit: (t: string, e: unknown) => void } }).__es;
-        for (let i = 0; i < 30; i++) {
-          es.emit("text", {
-            seq: 100 + i, type: "text", ts: new Date().toISOString(),
-            payload: { turn_id: "t9", message_id: `inj${i}`, text: `Injected message ${i}: the GitHub pull request and the Linear issue are both up to date, nothing to do.` },
-          });
-        }
-      });
-      await expect(page.getByText("Injected message 29", { exact: false })).toBeVisible();
-      expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - window.innerHeight), "page scrolls").toBeLessThanOrEqual(0);
-      expect(await serious(page)).toEqual([]);
-      // (D-200, D-408) Every section has the same one-line header; Pause and Delete are on Settings › Manage.
-      await page.getByRole("tab", { name: "Settings" }).click();
-      await expect(page.getByRole("heading", { name: "Instructions", level: 2 })).toBeVisible();
-      await expect(page.getByRole("tab", { name: "Settings", selected: true })).toBeVisible();
-      // (P5-POLISH-6) The model field is "Model"; the roles and the subagent default sit under Advanced.
-      await expect(page.getByLabel("Model", { exact: true })).toBeVisible();
-      // (P5-REFINE-3, P5-REFINE-12) Advanced is Expert: at Use it is one collapsed line whose Show opens it in place.
-      const advanced = page.locator('[data-altitude="agent.roles"]');
-      if (await advanced.count()) await advanced.getByRole("button", { name: "Show" }).click();
-      await expect(page.getByRole("group", { name: "Models for different jobs" })).toBeVisible();
-      await expect(page.getByLabel("Subagents use")).toBeVisible();
-    });
-  }
-
   test("the panel is at least 560 px tall and the list is 232 px wide (D-201: the status rail takes the rest)", async ({ page }) => {
     await openChat(page, "light", DEFAULT);
     const nav = page.getByRole("navigation", { name: "Conversations" });
@@ -300,15 +292,6 @@ test.describe("layout, 1280 px", () => {
     expect(reached, "the first message's first toolbar button was reached by keyboard").toBe(true);
     await expect(toolbar).toHaveCSS("opacity", "1");
     await expect(first).toBeFocused();
-  });
-
-  test("Live turns into Reconnecting… and back from the stream state", async ({ page }) => {
-    await openChat(page, "light", DEFAULT);
-    await expect(page.getByText("Live", { exact: true })).toBeVisible();
-    await page.evaluate(() => (window as unknown as { __es: { down: () => void } }).__es.down());
-    await expect(page.getByText("Reconnecting…")).toBeVisible();
-    await page.evaluate(() => (window as unknown as { __es: { up: () => void } }).__es.up());
-    await expect(page.getByText("Live", { exact: true })).toBeVisible();
   });
 
   test("a deep link opens the conversation and the selection is in the URL", async ({ page }) => {

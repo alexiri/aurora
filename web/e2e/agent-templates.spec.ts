@@ -14,7 +14,7 @@ import { CANVAS, overflow } from "./support/open";
 for (const width of [1280, 390]) {
   test.describe(`agent template screens (${width} px)`, () => {
     test.use({ viewport: { width, height: 900 } });
-    for (const scheme of ["light", "dark"] as const) {
+    for (const scheme of width === 390 ? (["light"] as const) : (["light", "dark"] as const)) {
       for (const s of TEMPLATE_SCREENS) {
         test(`${s}: themed, no horizontal page scroll, accessible (${scheme})`, async ({ page }) => {
           await openTemplateScreen(page, s, scheme);

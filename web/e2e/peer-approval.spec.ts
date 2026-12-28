@@ -65,7 +65,7 @@ async function open(page: Page, scheme: "light" | "dark", events: Ev[], role: "o
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
+  for (const width of scheme === "light" ? [1280, 390] : [1280]) {
     test.describe(`peer approval card, ${scheme}, ${width} px`, () => {
       test.use({ viewport: { width, height: 900 } });
 

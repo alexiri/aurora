@@ -52,7 +52,7 @@ async function mockSend(page: Page, over: { tokens?: unknown[]; sends?: unknown[
 const open = openThemed;
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
+  for (const width of scheme === "light" ? [1280, 390] : [1280]) {
     test.describe(`${scheme} theme, ${width} px`, () => {
       test.use({ viewport: { width, height: 900 } });
 

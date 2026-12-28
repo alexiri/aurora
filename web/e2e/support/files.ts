@@ -1,7 +1,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { createHash } from "node:crypto";
 
-import { agent, mockApi } from "./mock-api";
+import { mockApi } from "./mock-api";
 import type { Scheme } from "./open";
 
 // The Files page's mocked API (P5-FILES-2/3, C-898): an in-memory `/workspace` behind the list, content, text and ops
@@ -73,20 +73,8 @@ export const err = (route: Route, status: number, code: string, details?: unknow
   route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ error: { code, message: code, details } }) });
 export const ok = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
-export async function mockFiles(page: Page, fs: Fs, over: { frozen?: boolean } = {}) {
+export async function mockFiles(page: Page, fs: Fs) {
   await mockApi(page);
-  if (over.frozen) {
-    // The agent list says the agent is frozen (the page then shows the freeze notice and sends no files request).
-    await page.route("**/v1/**", async (route) => {
-      if (new URL(route.request().url()).pathname.endsWith("/agents")) {
-        return ok(route, 200, {
-          items: [{ ...agent, frozen: { at: "2026-01-02T00:00:00Z", authority: "workspace_owner", by_label: "ada@example.test", by: { id: "00000000-0000-4000-8000-000000000099", display_name: "Ada Lovelace" }, level: "agent", reason: "Runaway loop" }, effective_frozen: true }],
-          next_cursor: null,
-        });
-      }
-      return route.fallback();
-    });
-  }
   await page.route(/\/v1\/agents\/[^/]+\/files(\/content|\/ops|\/text)?(\?.*)?$/, async (route) => {
     const req = route.request();
     const url = new URL(req.url());

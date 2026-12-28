@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openChat } from "./support/chat-mock";
 import { Fs, mockFiles, openFiles, serious } from "./support/files";
 import { agent, id, mockApi } from "./support/mock-api";
-import { overflow, type Scheme } from "./support/open";
+import { overflow, resize, type Scheme } from "./support/open";
 import { enc, mockWithTerminal, openTab } from "./support/terminal";
 
 // docs/14 §Agent page: under the header and its tab rows the agent page's full-height panes (Terminal, Files, the Chat
@@ -45,7 +45,6 @@ const manyFiles = () => {
 
 for (const [width, height, scheme] of [
   [1280, 800, "light"],
-  [1280, 800, "dark"],
   [1256, 900, "light"],
 ] as [number, number, Scheme][]) {
   for (const more of [true, false]) {
@@ -102,14 +101,9 @@ for (const [width, height, scheme] of [
 }
 
 // The Connect page of a bring-your-own agent: its code boxes scroll, so the keyboard must reach them.
-for (const [width, scheme] of [
-  [390, "light"],
-  [390, "dark"],
-  [1256, "light"],
-  [1256, "dark"],
-] as [number, Scheme][]) {
-  test.describe(`Connect page, ${width} px (${scheme})`, () => {
-    test.use({ viewport: { width, height: 900 } });
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`Connect page (${scheme})`, () => {
+    test.use({ viewport: { width: 1256, height: 900 } });
 
     test("scrolling code boxes are focusable and named; axe is clean", async ({ page }) => {
       await mockApi(page);
@@ -134,11 +128,14 @@ for (const [width, scheme] of [
       await expect(page.getByTestId("container-config")).toBeVisible();
       await expect.poll(() => page.locator("html").getAttribute("data-theme"), { timeout: 20_000 }).toBe(scheme);
       await page.waitForLoadState("networkidle");
-      expect(await serious(page)).toEqual([]);
-      for (const name of ["Container config file", "aurora login", "aurora run"]) {
-        await expect(page.getByRole("region", { name, exact: true })).toHaveAttribute("tabindex", "0");
+      for (const width of [1256, 390]) {
+        await resize(page, width, 900);
+        expect(await serious(page), `@${width}`).toEqual([]);
+        for (const name of ["Container config file", "aurora login", "aurora run"]) {
+          await expect(page.getByRole("region", { name, exact: true })).toHaveAttribute("tabindex", "0");
+        }
+        expect(await overflow(page), `@${width}`).toBeLessThanOrEqual(0);
       }
-      expect(await overflow(page)).toBeLessThanOrEqual(0);
     });
   });
 }

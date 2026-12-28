@@ -1,14 +1,13 @@
 import { expect as baseExpect, test, type Page } from "@playwright/test";
 
-import { serious } from "./support/axe";
+import { expectCleanBothWidths } from "./support/axe";
 import { mockApi } from "./support/mock-api";
-import { overflow, titled } from "./support/open";
+import { titled } from "./support/open";
 
 // The first request of a route compiles it in `next dev`; on a loaded host that outlasts the default 5 s.
 const expect = baseExpect.configure({ timeout: 30_000 });
 
-// P5-IA-3 (C-966, C-967): AI models and Agents at Administration and organization level. Old addresses landing on the
-// right tabs are checked by ia-navigation.spec.ts.
+// P5-IA-3 (C-966): the organization's AI models page with its folds opened and a save, which stage4-routes does not reach.
 
 const json = (body: unknown, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
 const set = <T>(value: T, source: "instance" | "org" | "default" = "default") => ({ value, source });
@@ -68,99 +67,33 @@ async function open(page: Page, path: string, scheme: "light" | "dark") {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
-    test.describe(`${scheme} theme, ${width} px`, () => {
-      test.use({ viewport: { width, height: 900 } });
-
-      test("an organization admin narrows the allowed models and the page keeps Administration's limit visible above", async ({ page }) => {
-        await open(page, "/o/acme/ai-models", scheme);
-        // (P5-REFINE-20, org-7) What Administration set comes last, collapsed: "Set above you".
-        await page.getByTestId("models-above").locator("summary").click();
-        const above = page.getByRole("region", { name: "Set for you by an Aurora administrator" });
-        await expect(above).toContainText("Which AI keys agents may use");
-        await expect(above).toContainText("Only keys an administrator approved");
-        await expect(above).toContainText("Set for you by an Aurora administrator");
-        await expect(page.getByTestId("keys-notice")).toContainText("2 AI keys no longer follow these rules");
-        await expect(page.getByRole("link", { name: /Accounts/ }).first()).toHaveAttribute("href", /kind=ai-key/);
-        // (P5-REFINE-17, org-7) Endpoints are collapsed, one disclosure per endpoint.
-        await expect(page.getByTestId("models-summary")).toBeVisible();
-        await page.getByTestId("models-endpoints").locator("summary").first().click();
-        await page.getByTestId("models-endpoints").locator("details > summary").first().click();
-        const models = page.getByLabel("Allowed models");
-        await models.fill("claude-haiku");
-        const put = page.waitForRequest((r) => r.method() === "PUT" && /\/governance$/.test(r.url()));
-        // Save ends the page: at 390 px `next dev`'s own indicator sits over it and takes the pointer, so the click is dispatched.
-        await page.getByRole("button", { name: "Save" }).dispatchEvent("click");
-        expect((await put).postDataJSON().document.llm.endpoints.gateway.allowed_models).toEqual(["claude-haiku"]);
-        await expect(page.getByText(/Saved\./)).toBeVisible();
-        // The fold is still there after the save (the page re-reads its rules, and the fold comes back collapsed).
-        const fold = page.getByTestId("models-above");
-        await expect(fold).toBeVisible();
-        if (!(await fold.evaluate((d) => (d as HTMLDetailsElement).open))) await fold.locator("summary").click();
-        await expect(above).toContainText("Only keys an administrator approved");
-        await expect(page.getByRole("tab")).toHaveCount(0);
-        expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await serious(page)).toEqual([]);
-      });
-
-      test("the organization's Agents page: the list, then Bring your own under Administration's limits (with Previews) and Templates", async ({ page }) => {
-        await open(page, "/o/acme/agents", scheme);
-        await expect(page.getByRole("tab")).toHaveText(["Agents", "Computers", "Bring your own", "Templates"]);
-        await page.getByRole("tab", { name: "Bring your own" }).click();
-        await expect(page).toHaveURL(/\/o\/acme\/agents\?tab=byo$/);
-        const above = page.getByRole("region", { name: "Set for you by an Aurora administrator" });
-        await expect(above).toContainText("Only workspace owners may run agents outside Aurora");
-        await expect(above).toContainText("Up to 90 days");
-        await expect(page.getByLabel("Maximum token age (days)")).toBeVisible();
-        expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await serious(page)).toEqual([]);
-        await expect(page.getByRole("region", { name: "Port previews" })).toBeVisible();
-        expect(await serious(page)).toEqual([]);
-      });
-
-      // (P5-REFINE-18 #1) The old Agents topic is now What agents may do (Internet access, AI keys and rules, Bring your
-      // own, Defaults, Agent templates (P6-TPL-4)); Computers moved under Health & runners.
-      test("Administration › What agents may do has five tabs, each a coherent page", async ({ page }) => {
-        await open(page, "/admin/internet-access", scheme);
-        await expect(page.getByRole("tab")).toHaveText(["Internet access", "AI keys and rules", "Bring your own", "Defaults", "Agent templates"]);
-        // One heading for the page: the tabs' sections do not repeat it as another title.
-        await expect(page.getByRole("heading", { name: "What agents may do", level: 1 })).toHaveCount(1);
-        expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await serious(page)).toEqual([]);
-        for (const tab of ["AI keys and rules", "Bring your own", "Defaults", "Agent templates"]) {
-          await page.getByRole("tab", { name: tab }).click();
-          await expect(page.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
-          expect(await overflow(page)).toBeLessThanOrEqual(0);
-          expect(await serious(page)).toEqual([]);
-        }
-        // The loop ends on the last tab (P6-TPL-4), so go back to Defaults for its headings.
-        await page.getByRole("tab", { name: "Defaults" }).click();
-        // The agents section's groups and its runners table are one run on Defaults; the library settings moved to Administration › Skills.
-        // (P5-POLISH-2) Settings groups are SettingsCards: a section titled by its heading, no longer a named group.
-        await expect(page.getByRole("heading", { name: "Defaults for new agents" })).toBeVisible();
-        await expect(page.getByRole("heading", { name: "Runners and sandbox sizes" })).toBeVisible();
-      });
-
-      test("Administration › Health & runners lists Health, Runners and Computers", async ({ page }) => {
-        await open(page, "/admin/platform", scheme);
-        await expect(page.getByRole("tab").filter({ hasText: /^(Health|Runners|Computers)$/ })).toHaveText(["Health", "Runners", "Computers"]);
-        await page.getByRole("tab", { name: "Computers" }).click();
-        await expect(page.getByRole("tab", { name: "Computers" })).toHaveAttribute("aria-selected", "true");
-        expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await serious(page)).toEqual([]);
-      });
-
-      test("Administration › AI endpoints is the endpoints alone; the AI key rules are under What agents may do", async ({ page }) => {
-        await open(page, "/admin/ai-models", scheme);
-        await expect(page.getByRole("tab")).toHaveCount(0);
-        await expect(page.getByRole("heading", { name: "AI endpoints", level: 1 })).toHaveCount(1);
-        expect(await serious(page)).toEqual([]);
-        await open(page, "/admin/internet-access?tab=ai-keys", scheme);
-        await expect(page.getByRole("heading", { name: "AI keys" })).toBeVisible();
-        await expect(page.getByRole("region", { name: "Where organizations stand" })).toBeVisible();
-        expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await serious(page)).toEqual([]);
-      });
-    });
-  }
+  test(`${scheme}: an organization admin narrows the allowed models and the page keeps Administration's limit visible above`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await open(page, "/o/acme/ai-models", scheme);
+    // (P5-REFINE-20, org-7) What Administration set comes last, collapsed: "Set above you".
+    await page.getByTestId("models-above").locator("summary").click();
+    const above = page.getByRole("region", { name: "Set for you by an Aurora administrator" });
+    await expect(above).toContainText("Which AI keys agents may use");
+    await expect(above).toContainText("Only keys an administrator approved");
+    await expect(above).toContainText("Set for you by an Aurora administrator");
+    await expect(page.getByTestId("keys-notice")).toContainText("2 AI keys no longer follow these rules");
+    await expect(page.getByRole("link", { name: /Accounts/ }).first()).toHaveAttribute("href", /kind=ai-key/);
+    // (P5-REFINE-17, org-7) Endpoints are collapsed, one disclosure per endpoint.
+    await expect(page.getByTestId("models-summary")).toBeVisible();
+    await page.getByTestId("models-endpoints").locator("summary").first().click();
+    await page.getByTestId("models-endpoints").locator("details > summary").first().click();
+    const models = page.getByLabel("Allowed models");
+    await models.fill("claude-haiku");
+    const put = page.waitForRequest((r) => r.method() === "PUT" && /\/governance$/.test(r.url()));
+    await page.getByRole("button", { name: "Save" }).click();
+    expect((await put).postDataJSON().document.llm.endpoints.gateway.allowed_models).toEqual(["claude-haiku"]);
+    await expect(page.getByText(/Saved\./)).toBeVisible();
+    // The fold is still there after the save (the page re-reads its rules, and the fold comes back collapsed).
+    const fold = page.getByTestId("models-above");
+    await expect(fold).toBeVisible();
+    if (!(await fold.evaluate((d) => (d as HTMLDetailsElement).open))) await fold.locator("summary").click();
+    await expect(above).toContainText("Only keys an administrator approved");
+    await expect(page.getByRole("tab")).toHaveCount(0);
+    await expectCleanBothWidths(page);
+  });
 }

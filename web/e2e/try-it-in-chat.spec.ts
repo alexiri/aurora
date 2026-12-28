@@ -64,47 +64,57 @@ test.afterEach(() => {
   noFirstPrompt.on = false;
 });
 
-for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
-    test.describe(`${scheme} theme, ${width} px`, () => {
-      test.use({ viewport: { width, height: width === 1280 ? 900 : 844 } });
+async function tryIt(page: Page, entry: Entry) {
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/v1\/conversations\/[^/]+\/messages$/.test(new URL(r.url()).pathname)) sent.push(r.url());
+  });
+  await giveGithub(page, entry, "light");
+  await page.getByTestId("ws-connect-journey").getByRole("link", { name: "Try it in chat" }).click();
 
-      for (const entry of Object.keys(ENTRIES) as Entry[]) {
-        test(`Try it in chat from ${entry}: Chat opens, the box holds the prompt, nothing is sent`, async ({ page }) => {
-          const sent: string[] = [];
-          page.on("request", (r) => {
-            if (r.method() === "POST" && /\/v1\/conversations\/[^/]+\/messages$/.test(new URL(r.url()).pathname)) sent.push(r.url());
-          });
-          await giveGithub(page, entry, scheme);
-          await page.getByTestId("ws-connect-journey").getByRole("link", { name: "Try it in chat" }).click();
+  // The first visit to the agent page in a cold dev server compiles it: allow for that (the dialog itself closes at once).
+  await expect(page.getByTestId("ws-connect-journey")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Direct chat" })).toBeVisible({ timeout: 30_000 });
+  // (the composer's field is a combobox for the emoji suggestions; it is labelled "Message")
+  const box = page.getByLabel("Message", { exact: true });
+  await expect(box).toHaveValue(PROMPT);
+  await expect(box).toBeFocused();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/o/acme/w/main/agents/daneel");
+  await expect.poll(() => new URL(page.url()).searchParams.has("draft")).toBe(false);
+  expect(new URL(page.url()).searchParams.get("tab") ?? "chat").toBe("chat");
+  expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
+  expect(sent, "nothing was sent for the person").toEqual([]);
+}
 
-          // The first visit to the agent page in a cold dev server compiles it: allow for that (the dialog itself closes at once).
-          await expect(page.getByTestId("ws-connect-journey")).toHaveCount(0, { timeout: 30_000 });
-          await expect(page.getByRole("heading", { name: "Direct chat" })).toBeVisible({ timeout: 30_000 });
-          // (the composer's field is a combobox for the emoji suggestions; it is labelled "Message")
-          const box = page.getByLabel("Message", { exact: true });
-          await expect(box).toHaveValue(PROMPT);
-          await expect(box).toBeFocused();
-          await expect.poll(() => new URL(page.url()).pathname).toBe("/o/acme/w/main/agents/daneel");
-          await expect.poll(() => new URL(page.url()).searchParams.has("draft")).toBe(false);
-          expect(new URL(page.url()).searchParams.get("tab") ?? "chat").toBe("chat");
-          expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-          expect(sent, "nothing was sent for the person").toEqual([]);
-        });
-      }
+// The flow reads no colour and no width, so it runs once per place it starts from, and once on a phone, where the
+// journey is a full-screen sheet and Chat opens as one of two views.
+test.describe("1280 px", () => {
+  test.use({ viewport: { width: 1280, height: 900 } });
 
-      test("with no suggested prompt, Open chat lands on Chat with an empty box (from Access too)", async ({ page }) => {
-        const sent: string[] = [];
-        page.on("request", (r) => {
-          if (r.method() === "POST" && /\/messages$/.test(new URL(r.url()).pathname)) sent.push(r.url());
-        });
-        await giveGithub(page, "the agent's Access tab", scheme, { firstPrompt: null });
-        await page.getByTestId("ws-connect-journey").getByRole("link", { name: "Open chat" }).click();
-        await expect(page.getByTestId("ws-connect-journey")).toHaveCount(0, { timeout: 30_000 });
-        await expect(page.getByRole("heading", { name: "Direct chat" })).toBeVisible({ timeout: 30_000 });
-        await expect(page.getByLabel("Message", { exact: true })).toHaveValue("");
-        expect(sent).toEqual([]);
-      });
+  for (const entry of Object.keys(ENTRIES) as Entry[]) {
+    test(`Try it in chat from ${entry}: Chat opens, the box holds the prompt, nothing is sent`, async ({ page }) => {
+      await tryIt(page, entry);
     });
   }
-}
+
+  test("with no suggested prompt, Open chat lands on Chat with an empty box (from Access too)", async ({ page }) => {
+    const sent: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && /\/messages$/.test(new URL(r.url()).pathname)) sent.push(r.url());
+    });
+    await giveGithub(page, "the agent's Access tab", "light", { firstPrompt: null });
+    await page.getByTestId("ws-connect-journey").getByRole("link", { name: "Open chat" }).click();
+    await expect(page.getByTestId("ws-connect-journey")).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: "Direct chat" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByLabel("Message", { exact: true })).toHaveValue("");
+    expect(sent).toEqual([]);
+  });
+});
+
+test.describe("390 px", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("Try it in chat from the agent's Access tab on a phone", async ({ page }) => {
+    await tryIt(page, "the agent's Access tab");
+  });
+});

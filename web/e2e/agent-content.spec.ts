@@ -113,7 +113,7 @@ async function open(page: Page, scheme: Scheme) {
 for (const width of [1280, 390]) {
   test.describe(`For agents on a package (${width} px)`, () => {
     test.use({ viewport: { width, height: 900 } });
-    for (const scheme of ["light", "dark"] as const) {
+    for (const scheme of width === 390 ? (["light"] as const) : (["light", "dark"] as const)) {
       test(`files, change marks, plain-text viewer, no horizontal scroll, accessible (${scheme})`, async ({ page }) => {
         await open(page, scheme);
         expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(CANVAS[scheme]);
@@ -174,7 +174,7 @@ const appBody = (name: string, over: Record<string, unknown> = {}) => ({
 for (const width of [390, 768, 1280]) {
   test.describe(`agent Skills page with app skills (${width} px)`, () => {
     test.use({ viewport: { width, height: 900 } });
-    for (const scheme of ["light", "dark"] as const) {
+    for (const scheme of width === 390 ? (["light"] as const) : (["light", "dark"] as const)) {
       test(`an app's skill is read-only, no horizontal scroll, accessible (${scheme})`, async ({ page }) => {
         const errors: string[] = [];
         page.on("pageerror", (e) => errors.push(e.message));

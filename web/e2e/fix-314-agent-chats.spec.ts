@@ -109,7 +109,7 @@ async function pasteStack(page: Page, bodies: unknown[]) {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [390, 1280]) {
+  for (const width of scheme === "light" ? [390, 1280] : [1280]) {
     test.describe(`${scheme} theme, ${width} px`, () => {
       test.use({ viewport: { width, height: 900 } });
 

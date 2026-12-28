@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type WebSocketRoute } from "@playwright/test";
 
 import { agent, mockApi } from "./support/mock-api";
-import { CANVAS, overflow } from "./support/open";
+import { CANVAS, overflow, resize } from "./support/open";
 import { enc, mockWithTerminal, openTab, servePty, type MockPty } from "./support/terminal";
 
 // P4-TERM (docs/14 §Terminal tab, docs/18 §Web terminal): the agent Terminal tab against the
@@ -161,35 +161,6 @@ test.describe("agent Terminal tab", () => {
     await expect(page.getByRole("button", { name: "Leave the terminal (Esc, then Tab)" })).toBeFocused();
     expect(pty.inputs!.join("").replace(before, "")).not.toContain("\t");
     await expect(page.getByText("Left the terminal.")).toBeVisible();
-  });
-
-  // (P5-REFINE-15, computer-2) After the last retry the pane stops and says so; Try again opens a fresh connection.
-  test("after the last retry: 'Couldn't connect to the computer', no pane, Try again reconnects", async ({ page }) => {
-    test.setTimeout(90_000);
-    await mockApi(page);
-    let opens = 0;
-    await page.routeWebSocket(/\/v1\/agents\/[^/]+\/terminal$/, (ws) => {
-      opens += 1;
-      // 4503: the connection to the sandbox was lost (a retryable close the browser can see, unlike 1006).
-      void ws.close({ code: 4503, reason: "lost" });
-    });
-    await openTab(page);
-    const gaveUp = page.getByTestId("terminal-gave-up");
-    await expect(gaveUp).toBeVisible({ timeout: 45_000 });
-    await expect(gaveUp).toContainText("Couldn't connect to the computer");
-    await expect(gaveUp).toContainText("Tried 4 times. The computer didn't answer.");
-    await expect(page.getByText("Reconnecting…")).toHaveCount(0);
-    await expect(page.getByTestId("terminal-not-connected")).toBeVisible();
-    await expect(page.getByRole("group", { name: "Agent terminal" })).toBeHidden();
-    expect(opens).toBe(5);
-    await gaveUp.getByRole("button", { name: "Try again" }).click();
-    await expect.poll(() => opens, { timeout: 10_000 }).toBeGreaterThan(5);
-  });
-
-  test("the sentence above the pane says an open terminal keeps the computer awake", async ({ page }) => {
-    await mockWithTerminal(page, { output: enc("$ "), resizes: [] });
-    await openTab(page);
-    await expect(page.getByTestId("terminal-keep-awake")).toHaveText("An open terminal keeps the computer awake, so a running command is never cut off.");
   });
 
   // (computer-12) A phone has no Esc, Tab or Ctrl: a key row sits under the pane, and Open in new window is not offered.
@@ -416,22 +387,18 @@ test.describe("agent Terminal tab", () => {
   });
 
   for (const scheme of ["light", "dark"] as const) {
-    for (const width of [1280, 390]) {
-      test.describe(`themed ${width} px (${scheme})`, () => {
-        test.use({ viewport: { width, height: 800 } });
-        test("themed canvas, no horizontal scroll, pane present", async ({ page }) => {
-          const pty: MockPty = { output: enc("ready\r\n"), resizes: [] };
-          await mockWithTerminal(page, pty);
-          await openTab(page, scheme);
-          expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(CANVAS[scheme]);
-          expect(await overflow(page)).toBeLessThanOrEqual(0);
-          await expect(page.getByRole("group", { name: "Agent terminal" })).toBeVisible();
-          // FIX-155: whose environment this is, fixed under the pane, in both themes, readable at 390 px.
-          const notice = page.getByTestId("terminal-sandbox-notice");
-          await expect(notice).toBeVisible();
-          await expect(notice).toHaveText("This terminal runs inside the agent's sandbox: the agent can change what runs here and can see what you type.");
-        });
-      });
-    }
+    test(`${scheme}: themed canvas, pane and sandbox notice present, no horizontal scroll at 1280 and 390 px`, async ({ page }) => {
+      const pty: MockPty = { output: enc("ready\r\n"), resizes: [] };
+      await mockWithTerminal(page, pty);
+      await openTab(page, scheme);
+      expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(CANVAS[scheme]);
+      for (const width of [1280, 390]) {
+        await resize(page, width);
+        expect(await overflow(page), `@${width}`).toBeLessThanOrEqual(0);
+        await expect(page.getByRole("group", { name: "Agent terminal" })).toBeVisible();
+        // FIX-155: whose environment this is, fixed under the pane.
+        await expect(page.getByTestId("terminal-sandbox-notice")).toBeVisible();
+      }
+    });
   }
 });

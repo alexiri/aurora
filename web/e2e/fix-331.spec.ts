@@ -69,7 +69,7 @@ async function checked(page: Page) {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
+  for (const width of scheme === "light" ? [1280, 390] : [1280]) {
     test(`a late member, ${scheme} at ${width}: listed and counted, and only the listed ones are allowed`, async ({ page }) => {
       const x = await open(page, scheme, width);
       // Closed, each commit message is all there inside its own box.

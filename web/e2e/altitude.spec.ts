@@ -56,83 +56,84 @@ async function open(page: Page, path: string, scheme: "light" | "dark", orgRole:
 
 const agentUrl = `/o/acme/w/main/agents/${agent.handle}`;
 
-for (const scheme of ["light", "dark"] as const) {
-  for (const [width, label] of [[1256, "desktop"], [390, "phone"]] as const) {
-    test.describe(`altitudes (${scheme}, ${label})`, () => {
-      test.use({ viewport: { width, height: 900 } });
+// The layout does not depend on the theme: light at both widths, dark (colours) on the desktop.
+for (const [scheme, width, label] of [["light", 1256, "desktop"], ["light", 390, "phone"], ["dark", 1256, "desktop"]] as const) {
+  test.describe(`altitudes (${scheme}, ${label})`, () => {
+    test.use({ viewport: { width, height: 900 } });
 
-      test("a member at Use sees Overview and Agents, a collapsed line, and Show reveals the rest and is stored", async ({ page }) => {
-        const { patches, errors } = await open(page, `${agentUrl}?tab=instructions`, scheme, "member", "member", false);
-        if (width >= 768) {
-          const nav = page.getByRole("navigation", { name: "Workspace" });
-          await expect.poll(() => navLabels(nav)).toEqual(["Overview", "Agents"]);
-        }
-        await expect(page.getByLabel("Name")).toBeVisible();
-        await expect(page.getByLabel("Effort")).toHaveCount(0);
-        await expect(page.getByText("Advanced")).toBeVisible();
-        const footer = page.locator("[data-more-controls-line]");
-        await expect(footer).toContainText(/more controls? hidden/);
-        expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await serious(page)).toEqual([]);
+    test("a member at Use sees Overview and Agents, a collapsed line, and Show reveals the rest and is stored", async ({ page }) => {
+      const { patches, errors } = await open(page, `${agentUrl}?tab=instructions`, scheme, "member", "member", false);
+      if (width >= 768) {
+        const nav = page.getByRole("navigation", { name: "Workspace" });
+        await expect.poll(() => navLabels(nav)).toEqual(["Overview", "Agents"]);
+      }
+      await expect(page.getByLabel("Name")).toBeVisible();
+      await expect(page.getByLabel("Effort")).toHaveCount(0);
+      await expect(page.getByText("Advanced")).toBeVisible();
+      const footer = page.locator("[data-more-controls-line]");
+      await expect(footer).toContainText(/more controls? hidden/);
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      expect(await serious(page)).toEqual([]);
 
-        await footer.getByRole("button", { name: "Show" }).click();
-        await expect(footer).toContainText("Showing more controls");
-        await expect(page.getByLabel("Effort")).toBeVisible();
-        expect(patches).toEqual([{ more_controls: true }]);
-        // The state survives a reload (it is stored server-side).
-        await page.reload();
-        await expect(page.getByLabel("Effort")).toBeVisible();
-        expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(errors).toEqual([]);
-      });
-
-      test("a direct link to ?tab=evals still opens the Tests page at Use", async ({ page }) => {
-        await open(page, `${agentUrl}?tab=evals`, scheme, "member", "member", false);
-        await expect(page.getByRole("heading", { name: "Tests", exact: true }).first()).toBeVisible();
-      });
-
-      test("an owner of a team workspace starts at Set up and a member with the switch on never sees owner-only topics", async ({ page }) => {
-        await open(page, "/o/acme/w/main/agents", scheme, "owner", "owner", false);
-        if (width >= 768) {
-          const nav = page.getByRole("navigation", { name: "Workspace" });
-          await expect.poll(() => navLabels(nav)).toContain("Skills");
-        }
-      });
-
-      // (D-506(b)) Skills is listed to the people who own it with the switch off.
-      test("the owner of a personal workspace has Skills in the rail at Use", async ({ page }) => {
-        const personal = meAs("member", "owner");
-        personal["/v1/me"].memberships[0]!.workspaces[0]!.personal = true;
-        personal[`/v1/workspaces/${id(2)}`] = { ...personal[`/v1/workspaces/${id(2)}`]!, personal_of: { id: user.id, name: user.display_name } } as never;
-        await open(page, "/o/acme/w/main/skills", scheme, "member", "owner", false, personal);
-        await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
-        await expect(page.getByRole("button", { name: "Add skill" })).toBeVisible();
-        if (width >= 768) {
-          const nav = page.getByRole("navigation", { name: "Workspace" });
-          await expect.poll(() => navLabels(nav)).toEqual(["Overview", "Agents", "Skills", "Approvals"]);
-        }
-        expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await serious(page)).toEqual([]);
-      });
-
-      test("the organization's owner reaches Manage › Skills with the switch off", async ({ page }) => {
-        await open(page, "/o/acme/skills", scheme, "owner", "member", false);
-        await expect(page.getByRole("heading", { name: "Skills in Acme Labs", level: 1 })).toBeVisible();
-        if (width >= 768) {
-          const nav = page.getByRole("navigation", { name: "Manage Acme Labs" });
-          await expect.poll(() => navLabels(nav)).toContain("Skills");
-        }
-        expect(await overflow(page)).toBeLessThanOrEqual(0);
-        expect(await serious(page)).toEqual([]);
-      });
-
-      test("a member with the switch on does not get People or Settings", async ({ page }) => {
-        await open(page, "/o/acme/w/main/agents", scheme, "member", "member", true);
-        if (width >= 768) {
-          const nav = page.getByRole("navigation", { name: "Workspace" });
-          await expect.poll(() => navLabels(nav)).toEqual(["Overview", "Agents", "Skills", "Apps & accounts", "Internet access", "Activity"]);
-        }
-      });
+      await footer.getByRole("button", { name: "Show" }).click();
+      await expect(footer).toContainText("Showing more controls");
+      await expect(page.getByLabel("Effort")).toBeVisible();
+      expect(patches).toEqual([{ more_controls: true }]);
+      // The state survives a reload (it is stored server-side).
+      await page.reload();
+      await expect(page.getByLabel("Effort")).toBeVisible();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      expect(errors).toEqual([]);
     });
-  }
+
+    // (D-506(b)) Skills is listed to the people who own it with the switch off.
+    test("the owner of a personal workspace has Skills in the rail at Use", async ({ page }) => {
+      const personal = meAs("member", "owner");
+      personal["/v1/me"].memberships[0]!.workspaces[0]!.personal = true;
+      personal[`/v1/workspaces/${id(2)}`] = { ...personal[`/v1/workspaces/${id(2)}`]!, personal_of: { id: user.id, name: user.display_name } } as never;
+      await open(page, "/o/acme/w/main/skills", scheme, "member", "owner", false, personal);
+      await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Add skill" })).toBeVisible();
+      if (width >= 768) {
+        const nav = page.getByRole("navigation", { name: "Workspace" });
+        await expect.poll(() => navLabels(nav)).toEqual(["Overview", "Agents", "Skills", "Approvals"]);
+      }
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      expect(await serious(page)).toEqual([]);
+    });
+
+    test("the organization's owner reaches Manage › Skills with the switch off", async ({ page }) => {
+      await open(page, "/o/acme/skills", scheme, "owner", "member", false);
+      await expect(page.getByRole("heading", { name: "Skills in Acme Labs", level: 1 })).toBeVisible();
+      if (width >= 768) {
+        const nav = page.getByRole("navigation", { name: "Manage Acme Labs" });
+        await expect.poll(() => navLabels(nav)).toContain("Skills");
+      }
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      expect(await serious(page)).toEqual([]);
+    });
+
+  });
 }
+
+// Which entries and pages there are does not depend on theme or width: once.
+test.describe("altitudes, once", () => {
+  test.use({ viewport: { width: 1256, height: 900 } });
+
+  test("a direct link to ?tab=evals still opens the Tests page at Use", async ({ page }) => {
+    await open(page, `${agentUrl}?tab=evals`, "light", "member", "member", false);
+    await expect(page.getByRole("heading", { name: "Tests", exact: true }).first()).toBeVisible();
+  });
+
+  test("an owner of a team workspace starts at Set up and a member with the switch on never sees owner-only topics", async ({ page }) => {
+    await open(page, "/o/acme/w/main/agents", "light", "owner", "owner", false);
+    const nav = page.getByRole("navigation", { name: "Workspace" });
+    await expect.poll(() => navLabels(nav)).toContain("Skills");
+  });
+
+  test("a member with the switch on does not get People or Settings", async ({ page }) => {
+    await open(page, "/o/acme/w/main/agents", "light", "member", "member", true);
+    const nav = page.getByRole("navigation", { name: "Workspace" });
+    await expect.poll(() => navLabels(nav)).toEqual(["Overview", "Agents", "Skills", "Apps & accounts", "Internet access", "Activity"]);
+  });
+});

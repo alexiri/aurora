@@ -1,14 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-import { serious } from "./support/axe";
+import { expectCleanBothWidths } from "./support/axe";
 import { DEFAULT, MINE, openChat, type Ev, type Fixture } from "./support/chat-mock";
 import { id, mockApi, ws } from "./support/mock-api";
-import { overflow } from "./support/open";
 
-// P5-UX-17 (D-348, SEC-132, C-984): an agent asks for an app in the conversation (a card with one button, "Not now"),
-// the conversation says when access was given, and the Accounts page shows the open requests. The API is mocked; the
-// journey against the real stack (the agent asks, the person finishes the journey, the agent starts again by itself) is
-// the API tests' `giving_access_by_each_route_…` plus the hosted suite.
+// P5-UX-17 (D-348, SEC-132, C-984): the access-request card in a conversation, its folded form and the requests banner of the
+// Accounts page, as a browser draws them. What they do is tests/access-request-card.test.tsx; the journey against the real
+// stack is the API tests' `giving_access_by_each_route_…` plus the hosted suite.
 
 const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 const asked: Ev = {
@@ -24,40 +22,19 @@ const given: Ev = { seq: 3, type: "notice", ts: at(1), payload: { code: "app_acc
 const fx = (events: Ev[]): Fixture => ({ ...DEFAULT, events: { [MINE.id]: events } });
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
-    test.describe(`access requests, ${scheme}, ${width} px`, () => {
-      test.use({ viewport: { width, height: 900 } });
+  test(`the request card is clean (${scheme})`, async ({ page }) => {
+    await openChat(page, scheme, fx([said, asked]), `?c=${MINE.id}`);
+    await expect(page.getByTestId("access-request-card")).toContainText("Daneel needs Linear for this");
+    await expectCleanBothWidths(page);
+  });
 
-      test("the request is a card with one button that opens the journey; Not now dismisses it", async ({ page }) => {
-        const dismissed: string[] = [];
-        await openChat(page, scheme, fx([said, asked]), `?c=${MINE.id}`);
-        await page.route("**/v1/access-requests/*/dismiss", async (route) => {
-          dismissed.push(new URL(route.request().url()).pathname);
-          await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ id: id(901), status: "dismissed" }) });
-        });
-        const card = page.getByTestId("access-request-card");
-        await expect(card).toContainText("Daneel needs Linear for this");
-        await expect(card).toContainText("Daneel's words");
-        await expect(card).toContainText("to file the bug you described");
-        const give = card.getByRole("link", { name: "Give Daneel Linear" });
-        await expect(give).toHaveAttribute("href", /\/agents\/[^/]+\?tab=access&connect=linear$/);
-        expect(await overflow(page), "horizontal scroll").toBeFalsy();
-        expect(await serious(page)).toEqual([]);
-        await card.getByRole("button", { name: "Not now" }).click();
-        await expect.poll(() => dismissed).toHaveLength(1);
-      });
+  test(`the folded card after access was given is clean (${scheme})`, async ({ page }) => {
+    await openChat(page, scheme, fx([said, asked, given]), `?c=${MINE.id}`);
+    await expect(page.getByTestId("access-request-outcome")).toBeVisible();
+    await expectCleanBothWidths(page);
+  });
 
-      test("once access was given the card folds away and the conversation says so", async ({ page }) => {
-        await openChat(page, scheme, fx([said, asked, given]), `?c=${MINE.id}`);
-        await expect(page.getByTestId("access-request-card")).toHaveCount(0);
-        await expect(page.getByTestId("access-request-outcome")).toHaveText("Daneel can now read Linear, and asks you before each change.");
-        expect(await overflow(page), "horizontal scroll").toBeFalsy();
-        expect(await serious(page)).toEqual([]);
-      });
-    });
-  }
-
-  test(`the Accounts page lists open requests above the list (${scheme})`, async ({ page }) => {
+  test(`the Accounts page with open requests above the list is clean (${scheme})`, async ({ page }) => {
     await mockApi(page);
     await page.route(`**/v1/workspaces/${ws.id}/access-requests**`, (route) =>
       route.fulfill({
@@ -72,10 +49,7 @@ for (const scheme of ["light", "dark"] as const) {
     );
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/o/acme/w/main/apps?tab=accounts");
-    const banner = page.getByTestId("requests-banner");
-    await expect(banner).toContainText("Daneel asked for Linear");
-    await expect(banner.getByRole("link", { name: "Give Daneel Linear" })).toHaveAttribute("href", `/o/acme/w/main/agents/${id(11)}?tab=access&connect=linear`);
-    expect(await overflow(page), "horizontal scroll").toBeFalsy();
-    expect(await serious(page)).toEqual([]);
+    await expect(page.getByTestId("requests-banner")).toContainText("Daneel asked for Linear");
+    await expectCleanBothWidths(page);
   });
 }

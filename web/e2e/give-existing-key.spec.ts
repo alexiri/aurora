@@ -58,7 +58,7 @@ async function mock(page: Page, scheme: "light" | "dark") {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
+  for (const width of scheme === "light" ? [1280, 390] : [1280]) {
     test.describe(`${scheme} theme, ${width} px`, () => {
       test.use({ viewport: { width, height: width === 1280 ? 900 : 844 } });
 

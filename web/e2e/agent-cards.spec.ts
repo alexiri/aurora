@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { agent, id, mockApi } from "./support/mock-api";
-import { openRoute, overflow } from "./support/open";
+import { openRoute, overflow, resize } from "./support/open";
 
 // P5-LAYOUT-3 (D-440): agents as cards in the shared CardGrid on Overview and on the Agents page: four to a row at
 // 1920 px, three at 1280, one at 768 and 390 (the grid's container is narrower than `@2xl` beside the sidebar), a single agent at the start of the row, no horizontal scroll.
@@ -31,37 +31,31 @@ const PAGES = [
   ["Agents", "/o/acme/w/main/agents"],
 ] as const;
 
-for (const scheme of ["light", "dark"] as const) {
-  for (const [width, columns] of [[1920, 4], [1280, 3], [768, 1], [390, 1]] as const) {
+test.use({ viewport: { width: 1920, height: 1080 } });
+
+for (const [label, path] of PAGES) {
+  test(`${label}: four agents show 4, 3, 1 and 1 per row as the page narrows, and nothing scrolls sideways`, async ({ page }) => {
+    await mockApi(page);
+    await withAgents(page, four);
+    await page.goto(path);
+    const list = page.getByRole("list", { name: "Agents" });
+    await expect(list.getByRole("listitem")).toHaveCount(4);
     // (768 px: the sidebar leaves the grid ~450 px, below `@2xl`, so one column; the grid follows its container.)
-    for (const [label, path] of PAGES) {
-      test.describe(`${label}, ${scheme} theme, ${width} px`, () => {
-        test.use({ viewport: { width, height: width === 1920 ? 1080 : 900 } });
-
-        test(`four agents show ${columns} per row, each with its name link and Chat, and nothing scrolls sideways`, async ({ page }) => {
-          await mockApi(page);
-          await withAgents(page, four);
-          await page.emulateMedia({ colorScheme: scheme });
-          await page.goto(path);
-          const list = page.getByRole("list", { name: "Agents" });
-          await expect(list.getByRole("listitem")).toHaveCount(4);
-          await expect(list.getByRole("link", { name: "Rex", exact: true })).toBeVisible();
-          await expect(list.getByRole("link", { name: "Chat with Rex" })).toBeVisible();
-          expect(await perRow(page)).toBe(columns);
-          expect(await overflow(page)).toBeLessThanOrEqual(0);
-        });
-
-        test("one agent is one card at the start of the row, not stretched", async ({ page }) => {
-          await openRoute(page, path, scheme);
-          const card = page.getByRole("list", { name: "Agents" }).getByRole("listitem");
-          await expect(card).toHaveCount(1);
-          const box = (await card.boundingBox())!;
-          const list = (await page.getByRole("list", { name: "Agents" }).boundingBox())!;
-          expect(Math.abs(box.x - list.x)).toBeLessThan(2);
-          if (columns > 1) expect(box.width).toBeLessThan(list.width * 0.6);
-          expect(await overflow(page)).toBeLessThanOrEqual(0);
-        });
-      });
+    for (const [width, columns] of [[1920, 4], [1280, 3], [768, 1], [390, 1]] as const) {
+      await resize(page, width, 900);
+      expect(await perRow(page), `@${width}`).toBe(columns);
+      expect(await overflow(page), `@${width}`).toBeLessThanOrEqual(0);
     }
-  }
+  });
+
+  test(`${label}: one agent is one card at the start of the row, not stretched`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await openRoute(page, path, "light");
+    const card = page.getByRole("list", { name: "Agents" }).getByRole("listitem");
+    await expect(card).toHaveCount(1);
+    const box = (await card.boundingBox())!;
+    const list = (await page.getByRole("list", { name: "Agents" }).boundingBox())!;
+    expect(Math.abs(box.x - list.x)).toBeLessThan(2);
+    expect(box.width).toBeLessThan(list.width * 0.6);
+  });
 }

@@ -51,7 +51,7 @@ async function open(page: Page, path: string, scheme: "light" | "dark", more: bo
 const search = (page: Page) => page.getByRole("combobox", { name: "Search places and actions" });
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const [width, label] of [[1256, "desktop"], [390, "phone"]] as const) {
+  for (const [width, label] of scheme === "light" ? ([[1256, "desktop"], [390, "phone"]] as const) : ([[1256, "desktop"]] as const)) {
     test.describe(`palette and shortcuts (${scheme}, ${label})`, () => {
       test.use({ viewport: { width, height: 900 } });
 

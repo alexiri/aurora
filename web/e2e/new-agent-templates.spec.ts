@@ -16,7 +16,7 @@ const expect = baseExpect.configure({ timeout: 30_000 });
 for (const width of [1280, 390]) {
   test.describe(`template gallery (${width} px)`, () => {
     test.use({ viewport: { width, height: 900 } });
-    for (const scheme of ["light", "dark"] as const) {
+    for (const scheme of width === 390 ? (["light"] as const) : (["light", "dark"] as const)) {
       test(`gallery: themed, no horizontal page scroll, accessible (${scheme})`, async ({ page }) => {
         await openGallery(page, scheme);
         expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(CANVAS[scheme]);
@@ -75,7 +75,7 @@ for (const width of [1280, 390]) {
 for (const width of [1280, 390]) {
   test.describe(`the four-step page (${width} px)`, () => {
     test.use({ viewport: { width, height: 900 } });
-    for (const scheme of ["light", "dark"] as const) {
+    for (const scheme of width === 390 ? (["light"] as const) : (["light", "dark"] as const)) {
       // The whole journey (C-1116): gallery → details → About → Accounts (one existing account, one connected
       // through the account-only journey, one optional skipped) → Automations → Review → Create → the one-time
       // webhook secret → the new agent's chat. The create request is checked against the steps.

@@ -46,7 +46,7 @@ async function open(page: Page, path: string, scheme: "light" | "dark", override
 for (const width of [1280, 390]) {
   test.describe(`admin attention (${width} px)`, () => {
     test.use({ viewport: { width, height: 900 } });
-    for (const scheme of ["light", "dark"] as const) {
+    for (const scheme of width === 390 ? (["light"] as const) : (["light", "dark"] as const)) {
       test(`Overview lists what needs the admin, decisions first (${scheme})`, async ({ page }) => {
         await open(page, "/admin", scheme);
         const section = page.getByTestId("admin-attention");

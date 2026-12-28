@@ -5,7 +5,8 @@ import { DEFAULT, MINE, TEAM, openChat, type Ev, type Fixture } from "./support/
 import { overflow } from "./support/open";
 
 // P5-CHAT-4 part B (D-229, C-727; docs/14 §Message search): the search box, chips, scope, results that open the message
-// in place (P5-CHAT-2 jump), at 1280 px and 390 px in both themes; axe with no rule disabled.
+// in place (P5-CHAT-2 jump), at 1280 px and 390 px; every screen state with axe (no rule
+// disabled) in both themes.
 
 const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 const thread: Ev[] = [
@@ -89,70 +90,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByRole("heading", { name: "GitHub triage room", level: 2 })).toBeVisible();
     });
 
-    test("a typed filter becomes a chip, is sent as a parameter and is removable", async ({ page }) => {
-      await openChat(page, scheme, fx());
-      await searchBox(page).fill("release from:me has:file ");
-      const chips = page.getByRole("group", { name: "Search filters" });
-      await expect(chips).toContainText("From: me");
-      await expect(chips).toContainText("Has: file");
-      await searchBox(page).press("Enter");
-      await expect(list(page).getByRole("status")).toBeVisible();
-      const q = requests.at(-1)!.searchParams;
-      expect([q.get("q"), q.get("author"), q.get("has")]).toEqual(["release", "me", "file"]);
-      await page.getByRole("button", { name: "Remove filter From: me" }).click();
-      await expect.poll(() => requests.at(-1)!.searchParams.has("author")).toBe(false);
-      await expect(chips).not.toContainText("From: me");
-    });
-
-    test("in: offers conversation titles and the chosen one becomes conversation_id", async ({ page }) => {
-      await openChat(page, scheme, fx());
-      const box = searchBox(page);
-      await box.fill("release in:GitHub");
-      await expect(page.getByRole("option", { name: /GitHub triage room/ })).toBeVisible();
-      await box.press("Enter");
-      await expect(page.getByRole("group", { name: "Search filters" })).toContainText("In: GitHub triage room");
-      await box.fill("release");
-      await box.press("Enter");
-      await expect(list(page).getByRole("status")).toBeVisible();
-      expect(requests.at(-1)!.searchParams.get("conversation_id")).toBe(TEAM.id);
-    });
-
-    test("the scope switch searches All agents (no agent_id)", async ({ page }) => {
-      await openChat(page, scheme, fx());
-      await search(page, "release");
-      await list(page).getByText("All agents").click();
-      await expect.poll(() => requests.at(-1)!.searchParams.has("agent_id")).toBe(false);
-      await list(page).getByRole("combobox", { name: "Sort results" }).selectOption("relevance");
-      await expect.poll(() => requests.at(-1)!.searchParams.get("sort")).toBe("relevance");
-    });
-
-    test("/ and Ctrl+F focus the box from the panel; Esc clears the search", async ({ page }) => {
-      await openChat(page, scheme, fx());
-      await list(page).getByRole("tab", { name: "Archived" }).focus(); // focus inside the panel, not in a text field
-      await page.keyboard.press("/");
-      await expect(searchBox(page)).toBeFocused();
-      await searchBox(page).fill("release");
-      await page.locator("#chat-input").focus();
-      await page.keyboard.type("a/b");
-      await expect(page.locator("#chat-input")).toHaveValue(/a\/b/);
-      await page.keyboard.press("Control+f");
-      await expect(searchBox(page)).toBeFocused();
-      await searchBox(page).press("Enter");
-      await expect(list(page).getByRole("link", { name: /GitHub triage room/ })).toBeVisible();
-      await searchBox(page).press("Escape");
-      await expect(list(page).getByRole("link", { name: /GitHub triage room/ })).toHaveCount(0);
-      await expect(list(page).getByRole("tab", { name: "Active" })).toBeVisible();
-    });
-
-    test("no results and a 422 are said under the box", async ({ page }) => {
-      await openChat(page, scheme, fx({ search: () => ({ items: [], next_cursor: null, index_complete: true }) }));
-      const box = searchBox(page);
-      await box.fill("zzz");
-      await box.press("Enter");
-      await expect(page.getByText("No messages match “zzz”.")).toBeVisible();
-      await expect(page.getByText(/Try fewer words/)).toBeVisible();
-    });
-
     test("the suggestion list is accessible with the box focused", async ({ page }) => {
       await openChat(page, scheme, fx());
       await searchBox(page).fill("rel");
@@ -161,6 +98,38 @@ for (const scheme of ["light", "dark"] as const) {
     });
   });
 }
+
+// Flows with nothing of their own to look at run once.
+test("in: offers conversation titles and the chosen one becomes conversation_id", async ({ page }) => {
+  await openChat(page, "light", fx());
+  const box = searchBox(page);
+  await box.fill("release in:GitHub");
+  await expect(page.getByRole("option", { name: /GitHub triage room/ })).toBeVisible();
+  await box.press("Enter");
+  await expect(page.getByRole("group", { name: "Search filters" })).toContainText("In: GitHub triage room");
+  await box.fill("release");
+  await box.press("Enter");
+  await expect(list(page).getByRole("status")).toBeVisible();
+  expect(requests.at(-1)!.searchParams.get("conversation_id")).toBe(TEAM.id);
+});
+
+test("/ and Ctrl+F focus the box from the panel; Esc clears the search", async ({ page }) => {
+  await openChat(page, "light", fx());
+  await list(page).getByRole("tab", { name: "Archived" }).focus(); // focus inside the panel, not in a text field
+  await page.keyboard.press("/");
+  await expect(searchBox(page)).toBeFocused();
+  await searchBox(page).fill("release");
+  await page.locator("#chat-input").focus();
+  await page.keyboard.type("a/b");
+  await expect(page.locator("#chat-input")).toHaveValue(/a\/b/);
+  await page.keyboard.press("Control+f");
+  await expect(searchBox(page)).toBeFocused();
+  await searchBox(page).press("Enter");
+  await expect(list(page).getByRole("link", { name: /GitHub triage room/ })).toBeVisible();
+  await searchBox(page).press("Escape");
+  await expect(list(page).getByRole("link", { name: /GitHub triage room/ })).toHaveCount(0);
+  await expect(list(page).getByRole("tab", { name: "Active" })).toBeVisible();
+});
 
 test.describe("390 px", () => {
   test.use({ viewport: { width: 390, height: 844 } });

@@ -96,7 +96,7 @@ const longReadme = (word: string) =>
 for (const width of [1280, 390]) {
   test.describe(`the review's diffs sit inside their sections (${width} px)`, () => {
     test.use({ viewport: { width, height: 900 } });
-    for (const scheme of ["light", "dark"] as const) {
+    for (const scheme of width === 390 ? (["light"] as const) : (["light", "dark"] as const)) {
       // FIX-289: long lines wrap in every diff, so the fold buttons are always in view.
       test(`long lines wrap and the fold buttons stay inside each box (${scheme})`, async ({ page }) => {
         await mockAgentTemplates(page);

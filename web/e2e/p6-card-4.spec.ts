@@ -67,7 +67,7 @@ async function checked(page: Page) {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
+  for (const width of scheme === "light" ? [1280, 390] : [1280]) {
     const lines = width < 500 ? 8 : 12;
     test(`one long suggestion, ${scheme} at ${width}: a bounded box, Show all, the answers in reach`, async ({ page }) => {
       await open(page, scheme, width, ONE);

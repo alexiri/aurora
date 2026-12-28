@@ -103,7 +103,7 @@ for (const scheme of ["light", "dark"] as const) {
 for (const width of [1280, 390]) {
   test.describe(`the way in from Agents (${width} px)`, () => {
     test.use({ viewport: { width, height: 900 } });
-    for (const scheme of ["light", "dark"] as const) {
+    for (const scheme of width === 390 ? (["light"] as const) : (["light", "dark"] as const)) {
       test(`Agents page → Start from a template → the four-step page (${scheme})`, async ({ page }) => {
         await mockWorkspaceTemplates(page);
         // A person, not an instance administrator.

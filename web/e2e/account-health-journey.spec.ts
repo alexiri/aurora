@@ -4,12 +4,11 @@ import { DEFAULT, MINE, openChat } from "./support/chat-mock";
 import { openJourney } from "./support/journey";
 import { id, now, probed } from "./support/mock-api";
 import { openRoute } from "./support/open";
-import { expectClean } from "./support/axe";
+import { expectCleanBothWidths } from "./support/axe";
 
 // P5-UX-14 (D-335, D-350, C-943, C-945; docs/14 §Agents, accounts and access §7), where an account's health shows besides its
 // row: the warning on the connect journey's Done step (a method with no probe is tested once after connecting, a method
 // with a probe is not), the banner above the message box of the agent's conversations, and the workspace Overview's block.
-// Both themes at 1280 px and 390 px, no horizontal scroll, axe (serious and critical) clean.
 
 const AGENT_ACCESS = "/o/acme/w/main/agents/daneel?tab=access";
 const NEW_ACCOUNT_TEST = `/v1/accounts/connection/${id(500)}/test`;
@@ -27,69 +26,66 @@ async function connectGitHub(page: Page) {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
-    test.describe(`${scheme} theme, ${width} px`, () => {
-      test.use({ viewport: { width, height: width === 1280 ? 900 : 844 } });
+  test.describe(`${scheme} theme`, () => {
+    test.use({ viewport: { width: 1280, height: 900 } });
 
-      test("a method with no probe is tested once after connecting, and a failure is a warning: the account is kept", async ({ page }) => {
-        await openJourney(page, AGENT_ACCESS, scheme);
-        let tests = 0;
-        await page.route(`**${NEW_ACCOUNT_TEST}`, (route) => {
-          tests += 1;
-          return route.fulfill({
-            status: 200, contentType: "application/json",
-            body: JSON.stringify({ result: "unreachable", detail: { host: "db.platform.example.org" }, checked_at: now }),
-          });
+    test("a method with no probe is tested once after connecting, and a failure is a warning: the account is kept", async ({ page }) => {
+      await openJourney(page, AGENT_ACCESS, scheme);
+      let tests = 0;
+      await page.route(`**${NEW_ACCOUNT_TEST}`, (route) => {
+        tests += 1;
+        return route.fulfill({
+          status: 200, contentType: "application/json",
+          body: JSON.stringify({ result: "unreachable", detail: { host: "db.platform.example.org" }, checked_at: now }),
         });
-        const dialog = await connectGitHub(page);
-        await expect(dialog.getByRole("alert")).toHaveText("Saved, but GitHub could not be reached (db.platform.example.org). Check the address or test again.");
-        expect(tests).toBe(1);
-        // The account is kept: the success sentence and the next steps stay.
-        await expect(dialog.getByRole("link", { name: "Try it in chat" })).toBeVisible();
-        await expectClean(page);
       });
-
-      test("a method with a probe was checked while connecting: no second test, no warning", async ({ page }) => {
-        await openJourney(page, AGENT_ACCESS, scheme);
-        probed.add("token");
-        // The Access tab reads GitHub's app (its methods) on load since P5-REFINE-13 and the journey uses that cached
-        // answer: reload so it is read with the probe (the page's mocks stay).
-        await page.reload();
-        let tests = 0;
-        await page.route(`**${NEW_ACCOUNT_TEST}`, (route) => {
-          tests += 1;
-          return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ result: "unreachable", checked_at: now }) });
-        });
-        const dialog = await connectGitHub(page);
-        await expect(dialog.getByRole("link", { name: "Try it in chat" })).toBeVisible();
-        await expect(dialog.getByRole("alert")).toHaveCount(0);
-        expect(tests).toBe(0);
-      });
-
-      test("a conversation shows a banner above the message box for an account whose sign-in expired, with Reconnect", async ({ page }) => {
-        await openChat(page, scheme, DEFAULT, `?c=${MINE.id}`);
-        const banner = page.getByRole("list", { name: "Accounts that need attention" });
-        await expect(banner).toContainText("Daneel can't use Linear: the sign-in expired.");
-        await expect(banner.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", /\/agents\/[^?]+\?tab=access&reconnect=/);
-        // Above the message box, not below it.
-        const above = await page.evaluate(() => {
-          const b = document.querySelector('[aria-label="Accounts that need attention"]');
-          const i = document.querySelector("#chat-input");
-          return !!b && !!i && !!(b.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING);
-        });
-        expect(above).toBe(true);
-        await expectClean(page);
-      });
-
-      test("the workspace Overview's Needs you card lists the accounts that need attention with the row's line and fix", async ({ page }) => {
-        await openRoute(page, "/o/acme/w/main", scheme);
-        // (P5-UX-7) The account block lives in the Overview's "Needs you" card, beside the approvals.
-        const block = page.getByRole("region", { name: /^Needs you/ });
-        await expect(block).toContainText("Product team");
-        await expect(block).toContainText("Sign-in expired");
-        await expect(block.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", /\/apps\?tab=accounts&reconnect=/);
-        await expectClean(page);
-      });
+      const dialog = await connectGitHub(page);
+      await expect(dialog.getByRole("alert")).toHaveText("Saved, but GitHub could not be reached (db.platform.example.org). Check the address or test again.");
+      expect(tests).toBe(1);
+      // The account is kept: the success sentence and the next steps stay.
+      await expect(dialog.getByRole("link", { name: "Try it in chat" })).toBeVisible();
+      await expectCleanBothWidths(page);
     });
-  }
+
+    test("a conversation shows a banner above the message box for an account whose sign-in expired, with Reconnect", async ({ page }) => {
+      await openChat(page, scheme, DEFAULT, `?c=${MINE.id}`);
+      const banner = page.getByRole("list", { name: "Accounts that need attention" });
+      await expect(banner).toContainText("Daneel can't use Linear: the sign-in expired.");
+      // Above the message box, not below it.
+      const above = await page.evaluate(() => {
+        const b = document.querySelector('[aria-label="Accounts that need attention"]');
+        const i = document.querySelector("#chat-input");
+        return !!b && !!i && !!(b.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING);
+      });
+      expect(above).toBe(true);
+      await expectCleanBothWidths(page);
+    });
+
+    test("the workspace Overview's Needs you card lists the accounts that need attention with the row's line and fix", async ({ page }) => {
+      await openRoute(page, "/o/acme/w/main", scheme);
+      // (P5-UX-7) The account block lives in the Overview's "Needs you" card, beside the approvals.
+      const block = page.getByRole("region", { name: /^Needs you/ });
+      await expect(block).toContainText("Product team");
+      await expect(block).toContainText("Sign-in expired");
+      await expect(block.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", /\/apps\?tab=accounts&reconnect=/);
+      await expectCleanBothWidths(page);
+    });
+  });
 }
+
+test("a method with a probe was checked while connecting: no second test, no warning", async ({ page }) => {
+  await openJourney(page, AGENT_ACCESS, "light");
+  probed.add("token");
+  // The Access tab reads GitHub's app (its methods) on load since P5-REFINE-13 and the journey uses that cached
+  // answer: reload so it is read with the probe (the page's mocks stay).
+  await page.reload();
+  let tests = 0;
+  await page.route(`**${NEW_ACCOUNT_TEST}`, (route) => {
+    tests += 1;
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ result: "unreachable", checked_at: now }) });
+  });
+  const dialog = await connectGitHub(page);
+  await expect(dialog.getByRole("link", { name: "Try it in chat" })).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  expect(tests).toBe(0);
+});

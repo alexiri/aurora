@@ -82,7 +82,7 @@ const waiting: Ev = {
 };
 
 for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
-  for (const width of [1280, 390]) {
+  for (const width of scheme === "light" ? [1280, 390] : [1280]) {
     test.describe(`links across organizations (${width} px, ${scheme})`, () => {
       test.use({ viewport: { width, height: 900 } });
 

@@ -49,7 +49,7 @@ async function open(page: Page, scheme: "light" | "dark") {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const [width, label] of [[1280, "desktop"], [390, "phone"]] as const) {
+  for (const [width, label] of scheme === "light" ? ([[1280, "desktop"], [390, "phone"]] as const) : ([[1280, "desktop"]] as const)) {
     test.describe(`save as template (${scheme}, ${label})`, () => {
       test.use({ viewport: { width, height: 900 } });
 

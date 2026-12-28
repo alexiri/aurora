@@ -5,8 +5,8 @@ import { DEFAULT, MINE, openChat } from "./support/chat-mock";
 import { overflow } from "./support/open";
 
 // P5-CHAT-3 (D-228(b)-(d); docs/14 §Agent chat "Composer (phase 5)"): formatting row, shortcuts, Write/Preview,
-// fence-aware Enter, emoji, files (drop, paste, files-only send), drafts. 1280 px and 390 px, both themes, axe with
-// no rule disabled.
+// fence-aware Enter, emoji, files (drop, paste, files-only send), drafts. 1280 px and 390 px; every screen state
+// with axe (no rule disabled) in both themes.
 
 /** The mocked upload route: every POST makes the next attachment. */
 async function mockUploads(page: Page) {
@@ -41,6 +41,46 @@ async function openComposer(page: Page, scheme: "light" | "dark") {
   return box;
 }
 
+// Flows with nothing of their own to look at run once.
+test("undo after a toolbar action restores the text (Chromium)", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "execCommand undo is checked in Chromium here; Firefox/WebKit are noted in the report");
+  const box = await openComposer(page, "light");
+  await box.click();
+  await page.keyboard.type("keep this");
+  await page.keyboard.press("Control+a");
+  await page.getByRole("button", { name: "Bold (Ctrl+B)" }).click();
+  await expect(box).toHaveValue("**keep this**");
+  await box.focus();
+  await page.keyboard.press("Control+z");
+  await expect(box).toHaveValue("keep this");
+});
+
+test("Enter sends; inside a fence it is a new line and Ctrl+Enter sends; Shift+Enter continues a list", async ({ page }) => {
+  const box = await openComposer(page, "light");
+  await box.click();
+  await page.keyboard.type("```ts");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("const a = 1;");
+  await expect(page.getByTestId("composer-hint")).toContainText("Enter for a new line");
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveValue("```ts\nconst a = 1;\n");
+  const sent = page.waitForRequest((r) => r.method() === "POST" && /\/messages$/.test(r.url()));
+  await page.keyboard.press("Control+Enter");
+  expect(((await sent).postDataJSON() as { text: string }).text).toContain("const a = 1;");
+  await expect(box).toHaveValue("");
+  await page.keyboard.type("- one");
+  await page.keyboard.press("Shift+Enter");
+  await expect(box).toHaveValue("- one\n- ");
+});
+
+test("a reload keeps the draft", async ({ page }) => {
+  const box = await openComposer(page, "light");
+  await box.fill("half-written thought");
+  await expect.poll(() => page.evaluate(() => Object.keys(window.localStorage).some((k) => k.startsWith("aurora:chat-draft:")))).toBe(true);
+  await page.reload();
+  await expect(page.locator("#chat-input")).toHaveValue("half-written thought");
+});
+
 for (const scheme of ["light", "dark"] as const) {
   test.describe(`${scheme}, 1280 px`, () => {
     test.use({ viewport: { width: 1280, height: 900 } });
@@ -72,37 +112,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByRole("button", { name: "Italic (Ctrl+I)" })).toBeFocused();
       await page.keyboard.press("End");
       await expect(page.getByRole("button", { name: "Emoji" })).toBeFocused();
-    });
-
-    test("undo after a toolbar action restores the text (Chromium)", async ({ page, browserName }) => {
-      test.skip(browserName !== "chromium", "execCommand undo is checked in Chromium here; Firefox/WebKit are noted in the report");
-      const box = await openComposer(page, scheme);
-      await box.click();
-      await page.keyboard.type("keep this");
-      await page.keyboard.press("Control+a");
-      await page.getByRole("button", { name: "Bold (Ctrl+B)" }).click();
-      await expect(box).toHaveValue("**keep this**");
-      await box.focus();
-      await page.keyboard.press("Control+z");
-      await expect(box).toHaveValue("keep this");
-    });
-
-    test("Enter sends; inside a fence it is a new line and Ctrl+Enter sends; Shift+Enter continues a list", async ({ page }) => {
-      const box = await openComposer(page, scheme);
-      await box.click();
-      await page.keyboard.type("```ts");
-      await page.keyboard.press("Enter");
-      await page.keyboard.type("const a = 1;");
-      await expect(page.getByTestId("composer-hint")).toContainText("Enter for a new line");
-      await page.keyboard.press("Enter");
-      await expect(box).toHaveValue("```ts\nconst a = 1;\n");
-      const sent = page.waitForRequest((r) => r.method() === "POST" && /\/messages$/.test(r.url()));
-      await page.keyboard.press("Control+Enter");
-      expect(((await sent).postDataJSON() as { text: string }).text).toContain("const a = 1;");
-      await expect(box).toHaveValue("");
-      await page.keyboard.type("- one");
-      await page.keyboard.press("Shift+Enter");
-      await expect(box).toHaveValue("- one\n- ");
     });
 
     test("emoji: :shortcode suggestions by keyboard, and the picker from the row", async ({ page }) => {
@@ -148,14 +157,6 @@ for (const scheme of ["light", "dark"] as const) {
       const body = (await sent).postDataJSON() as { text: string; attachment_ids: string[] };
       expect(body.text).toBe("");
       expect(body.attachment_ids).toHaveLength(3);
-    });
-
-    test("a reload keeps the draft", async ({ page }) => {
-      const box = await openComposer(page, scheme);
-      await box.fill("half-written thought");
-      await expect.poll(() => page.evaluate(() => Object.keys(window.localStorage).some((k) => k.startsWith("aurora:chat-draft:")))).toBe(true);
-      await page.reload();
-      await expect(page.locator("#chat-input")).toHaveValue("half-written thought");
     });
 
     test("axe: formatting row, picker open", async ({ page }) => {

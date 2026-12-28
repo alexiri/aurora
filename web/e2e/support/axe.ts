@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
-import { overflow, titled } from "./open";
+import { overflow, resize, titled } from "./open";
 
 /**
  * The axe violations of the page that are serious or critical, one readable line each. It waits for
@@ -20,4 +20,13 @@ export const serious = async (page: Page) => {
 export async function expectClean(page: Page, label?: string) {
   expect(await overflow(page), label ? `${label}: horizontal scroll` : "horizontal page scroll").toBeLessThanOrEqual(0);
   expect(await serious(page), label ? `${label}: axe` : "axe").toEqual([]);
+}
+
+/** `expectClean` of the screen that is open at 1280 px and then at 390 px; the page is 1280 px wide again afterwards. */
+export async function expectCleanBothWidths(page: Page, label?: string) {
+  for (const width of [1280, 390]) {
+    await resize(page, width, 900);
+    await expectClean(page, label ? `${label} @${width}` : `@${width}`);
+  }
+  await resize(page, 1280, 900);
 }

@@ -2,11 +2,11 @@ import { expect, test } from "@playwright/test";
 
 import { serious } from "./support/axe";
 import { conv, DEFAULT, MINE, openChat, type Ev, type Fixture } from "./support/chat-mock";
-import { overflow } from "./support/open";
+import { overflow, resize } from "./support/open";
 
 // P5-REFINE-11 after P5-REFINE-7 (D-409, C-1073..C-1075; UX review 5 chat-3, chat-4): several chats per person (New chat, the
-// list, Rename), run threads folded under their automation, and the mark Stop leaves. Both themes at 1280 px and 390 px;
-// axe (serious and critical) clean. The API is mocked.
+// list), run threads folded under their automation, and the mark Stop leaves, as a browser draws them; what New chat,
+// Rename and Show more do is tests/refine-11-chats.test.tsx. Axe (serious and critical) in both themes. The API is mocked.
 
 const MORNING = { kind: "schedule", id: "11111111-1111-4111-8111-111111111111", name: "Morning summary", deleted: false };
 const run = (n: number, daysAgo: number) =>
@@ -47,42 +47,7 @@ for (const scheme of ["light", "dark"] as const) {
   test.describe(`${scheme}, 1280 px`, () => {
     test.use({ viewport: { width: 1280, height: 900 } });
 
-    test("New chat opens a fresh conversation with the composer focused; the others stay in the list", async ({ page }) => {
-      await openChat(page, scheme, withFolder(), `?c=${MINE.id}`);
-      const list = page.getByRole("navigation", { name: "Conversations" });
-      await expect(list.getByRole("button", { name: "New chat" })).toBeVisible();
-      await list.getByRole("button", { name: "New chat" }).click();
-      await expect(page.getByRole("heading", { name: "Say hello to Daneel" })).toBeVisible();
-      await expect(page).toHaveURL(/\?c=/);
-      await expect(page.locator("#chat-input")).toBeFocused();
-      await expect(list.getByRole("button", { name: /^Lighthouse story/ })).toBeVisible();
-      expect(await serious(page)).toEqual([]);
-    });
-
-    test("Rename edits the title in the list row: Enter saves", async ({ page }) => {
-      await openChat(page, scheme, withFolder(), `?c=${MINE.id}`);
-      const list = page.getByRole("navigation", { name: "Conversations" });
-      await list.getByRole("button", { name: "Actions for Lighthouse story" }).click();
-      await page.getByRole("menuitem", { name: "Rename" }).click();
-      const field = list.getByLabel("Conversation title");
-      await expect(field).toBeFocused();
-      await field.fill("Lighthouse chapters");
-      await field.press("Enter");
-      await expect(list.getByRole("button", { name: /^Lighthouse chapters/ })).toBeVisible();
-      await expect(list.getByText("Saved")).toBeVisible();
-    });
-
-    test("run threads sit in a folder: 'Morning summary · 3 runs' opens to the runs, each with its date", async ({ page }) => {
-      await openChat(page, scheme, withFolder(), `?c=${MINE.id}`);
-      const list = page.getByRole("navigation", { name: "Conversations" });
-      const folder = list.getByRole("button", { name: /Morning summary · 3 runs/ });
-      await expect(folder).toHaveAttribute("aria-expanded", "false");
-      await folder.click();
-      await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(3);
-      expect(await serious(page)).toEqual([]);
-    });
-
-    test("25 runs: the newest 10 show, Show more adds the rest, and the search box finds one that is not shown", async ({ page }) => {
+    test("a folder with 25 runs: one line per run, clean with Show more in view", async ({ page }) => {
       await openChat(page, scheme, withManyRuns(), `?c=${MINE.id}`);
       const list = page.getByRole("navigation", { name: "Conversations" });
       await list.getByRole("button", { name: /Morning summary · 25 runs/ }).click();
@@ -92,18 +57,6 @@ for (const scheme of ["light", "dark"] as const) {
       for (const row of await list.getByRole("button", { name: RUN_ROW }).all()) expect((await row.boundingBox())!.height).toBeLessThanOrEqual(48);
       await more.scrollIntoViewIfNeeded();
       expect(await serious(page)).toEqual([]);
-      await more.click();
-      await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(20);
-      await expect(list.getByRole("button", { name: RUN_ROW }).nth(10)).toBeFocused();
-      await list.getByRole("button", { name: "Show 5 more runs of Morning summary" }).click();
-      await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(25);
-      // The oldest run, by its date, with the folder closed again.
-      await list.getByRole("button", { name: /Morning summary · 25 runs/ }).click();
-      const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date(Date.now() - 25 * 86_400_000));
-      await list.getByRole("combobox").fill(`morning ${day}`);
-      await expect(list.getByRole("button", { name: RUN_ROW })).toHaveCount(1);
-      await expect(list.getByText("1 run matches")).toBeVisible();
-      expect(await serious(page)).toEqual([]);
     });
 
     test("Stop leaves 'You stopped this answer' under the partial answer", async ({ page }) => {
@@ -111,6 +64,8 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByText(/Chapter 1\. Mara climbed/)).toBeVisible();
       await expect(page.getByTestId("turn-stopped")).toHaveText("You stopped this answer");
       expect(await serious(page)).toEqual([]);
+      await resize(page, 390, 844);
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
     });
   });
 
@@ -128,24 +83,23 @@ for (const scheme of ["light", "dark"] as const) {
       expect(await serious(page)).toEqual([]);
     });
 
-    test("Show more fits at 390 px and is a full touch target", async ({ page }) => {
-      await openChat(page, scheme, withManyRuns());
-      await page.getByRole("button", { name: "Back to conversations" }).click();
-      const list = page.getByRole("navigation", { name: "Conversations" });
-      await list.getByRole("button", { name: /Morning summary · 25 runs/ }).click();
-      const more = list.getByRole("button", { name: "Show 10 more runs of Morning summary" });
-      await more.scrollIntoViewIfNeeded();
-      expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      expect(await overflow(page)).toBeLessThanOrEqual(0);
-    });
-
-    test("Stop's mark fits at 390 px", async ({ page }) => {
-      await openChat(page, scheme, stopped(), `?c=${MINE.id}`);
-      await expect(page.getByTestId("turn-stopped")).toBeVisible();
-      expect(await overflow(page)).toBeLessThanOrEqual(0);
-    });
   });
 }
+
+test.describe("390 px, once", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("Show more fits at 390 px and is a full touch target", async ({ page }) => {
+    await openChat(page, "light", withManyRuns());
+    await page.getByRole("button", { name: "Back to conversations" }).click();
+    const list = page.getByRole("navigation", { name: "Conversations" });
+    await list.getByRole("button", { name: /Morning summary · 25 runs/ }).click();
+    const more = list.getByRole("button", { name: "Show 10 more runs of Morning summary" });
+    await more.scrollIntoViewIfNeeded();
+    expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+  });
+});
 
 // (P5-REFINE-20 batch 7 item 4, schedules-7) The amber "Schedule deleted" chip is always visible in the list, whatever the
 // width of the page and the length of the name, and a run's row shows its time.

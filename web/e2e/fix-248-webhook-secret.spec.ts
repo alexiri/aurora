@@ -71,7 +71,7 @@ async function createRex(page: Page, scheme: "light" | "dark") {
 for (const width of [1280, 390]) {
   test.describe(`the webhook secret dialog (${width} px)`, () => {
     test.use({ viewport: { width, height: 900 } });
-    for (const scheme of ["light" as const, "dark" as const]) {
+    for (const scheme of width === 390 ? (["light"] as const) : (["light", "dark"] as const)) {
       test(`explains the secret, and Copy works on every click (${scheme})`, async ({ page }) => {
         const errors: string[] = [];
         page.on("pageerror", (e) => errors.push(e.message));

@@ -5,7 +5,7 @@ import { DEFAULT, MINE, openChat, type Ev, type Fixture } from "./support/chat-m
 import { overflow } from "./support/open";
 
 // P5-CHAT-2 (D-228, C-725; docs/14 §Agent chat): reply to a message, the quote strip and its jump, permalinks,
-// and Jump to latest. Opened at 1280 px and 390 px in both themes; axe with no rule disabled.
+// and Jump to latest. Axe (no rule disabled) on the quote strip in both themes and on the reply bar at 390 px.
 
 const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 const many: Ev[] = [
@@ -50,59 +50,61 @@ for (const scheme of ["light", "dark"] as const) {
       expect(await serious(page)).toEqual([]);
     });
 
-    test("the sent reply carries reply_to.seq", async ({ page }) => {
-      await openChat(page, scheme, fx);
-      const log = page.getByRole("log");
-      const msg = log.locator('[data-seq="2"]');
-      await msg.scrollIntoViewIfNeeded();
-      await msg.hover();
-      await msg.getByRole("button", { name: "Reply" }).click();
-      const sent = page.waitForRequest((r) => r.method() === "POST" && /\/messages$/.test(r.url()));
-      await page.locator("#chat-input").fill("Ship it");
-      await page.keyboard.press("Enter");
-      const body = (await sent).postDataJSON() as { text: string; reply_to?: { seq: number } };
-      expect(body).toMatchObject({ text: "Ship it", reply_to: { seq: 2 } });
-    });
-
-    test("a permalink opens the right message in a fresh page", async ({ page }) => {
-      // The highlight lasts 2 s and a loaded machine can outlast it before an assertion runs: record that it was
-      // applied (a MutationObserver from the first paint) instead of racing the timer.
-      await page.addInitScript(() => {
-        const w = window as unknown as { __highlighted?: boolean };
-        new MutationObserver(() => {
-          if (document.querySelector('[data-seq="2"].bg-accent-soft')) w.__highlighted = true;
-        }).observe(document, { subtree: true, attributes: true, childList: true });
-      });
-      await openChat(page, scheme, fx, `?c=${MINE.id}&m=2`);
-      const target = page.getByRole("log").locator('[data-seq="2"]');
-      await expect(target).toBeInViewport();
-      await page.waitForFunction(() => (window as unknown as { __highlighted?: boolean }).__highlighted === true);
-      await expect.poll(() => new URL(page.url()).searchParams.has("m")).toBe(false);
-    });
-
-    test("an unknown message in a permalink is a neutral notice", async ({ page }) => {
-      await openChat(page, scheme, fx, `?c=${MINE.id}&m=999`);
-      await expect(page.getByText("Message not available.")).toBeVisible();
-    });
-
-    test("scrolled up, the pill appears, counts new messages, and returns to the bottom", async ({ page }) => {
-      await openChat(page, scheme, fx);
-      const log = page.getByRole("log");
-      await log.evaluate((el) => (el.scrollTop = 0));
-      const pill = page.getByRole("button", { name: /Jump to latest/ });
-      await expect(pill).toBeVisible();
-      await page.evaluate(() =>
-        (window as unknown as { __es: { emit: (t: string, e: unknown) => void } }).__es.emit("text", {
-          seq: 29, type: "text", ts: new Date().toISOString(), payload: { turn_id: "t28", message_id: "m29", text: "A new answer." },
-        }),
-      );
-      await expect(pill).toContainText("1 new");
-      await pill.click();
-      await expect(pill).toHaveCount(0);
-      await expect(log.getByText("A new answer.")).toBeInViewport();
-    });
   });
 }
+
+// Flows with nothing of their own to look at run once.
+test("the sent reply carries reply_to.seq", async ({ page }) => {
+  await openChat(page, "light", fx);
+  const log = page.getByRole("log");
+  const msg = log.locator('[data-seq="2"]');
+  await msg.scrollIntoViewIfNeeded();
+  await msg.hover();
+  await msg.getByRole("button", { name: "Reply" }).click();
+  const sent = page.waitForRequest((r) => r.method() === "POST" && /\/messages$/.test(r.url()));
+  await page.locator("#chat-input").fill("Ship it");
+  await page.keyboard.press("Enter");
+  const body = (await sent).postDataJSON() as { text: string; reply_to?: { seq: number } };
+  expect(body).toMatchObject({ text: "Ship it", reply_to: { seq: 2 } });
+});
+
+test("a permalink opens the right message in a fresh page", async ({ page }) => {
+  // The highlight lasts 2 s and a loaded machine can outlast it before an assertion runs: record that it was
+  // applied (a MutationObserver from the first paint) instead of racing the timer.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __highlighted?: boolean };
+    new MutationObserver(() => {
+      if (document.querySelector('[data-seq="2"].bg-accent-soft')) w.__highlighted = true;
+    }).observe(document, { subtree: true, attributes: true, childList: true });
+  });
+  await openChat(page, "light", fx, `?c=${MINE.id}&m=2`);
+  const target = page.getByRole("log").locator('[data-seq="2"]');
+  await expect(target).toBeInViewport();
+  await page.waitForFunction(() => (window as unknown as { __highlighted?: boolean }).__highlighted === true);
+  await expect.poll(() => new URL(page.url()).searchParams.has("m")).toBe(false);
+});
+
+test("an unknown message in a permalink is a neutral notice", async ({ page }) => {
+  await openChat(page, "light", fx, `?c=${MINE.id}&m=999`);
+  await expect(page.getByText("Message not available.")).toBeVisible();
+});
+
+test("scrolled up, the pill appears, counts new messages, and returns to the bottom", async ({ page }) => {
+  await openChat(page, "light", fx);
+  const log = page.getByRole("log");
+  await log.evaluate((el) => (el.scrollTop = 0));
+  const pill = page.getByRole("button", { name: /Jump to latest/ });
+  await expect(pill).toBeVisible();
+  await page.evaluate(() =>
+    (window as unknown as { __es: { emit: (t: string, e: unknown) => void } }).__es.emit("text", {
+      seq: 29, type: "text", ts: new Date().toISOString(), payload: { turn_id: "t28", message_id: "m29", text: "A new answer." },
+    }),
+  );
+  await expect(pill).toContainText("1 new");
+  await pill.click();
+  await expect(pill).toHaveCount(0);
+  await expect(log.getByText("A new answer.")).toBeInViewport();
+});
 
 test.describe("390 px", () => {
   test.use({ viewport: { width: 390, height: 844 } });

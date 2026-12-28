@@ -152,7 +152,7 @@ test.describe("Internet access (mocked API)", () => {
 
   // FIX-164 (D-365): a member of the workspace reads its published rules, read-only, from the member route.
   for (const scheme of ["light", "dark"] as const) {
-    for (const width of [1280, 390]) {
+    for (const width of scheme === "light" ? [1280, 390] : [1280]) {
       test(`a workspace member reads the summary and the published rules with no controls, ${scheme} theme, ${width} px`, async ({ page }) => {
         await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
         await mockApi(page);

@@ -3,11 +3,11 @@ import { expect, test } from "@playwright/test";
 import { serious } from "./support/axe";
 import { memory, mockMemories } from "./support/memory";
 import { mockWithTerminal } from "./support/terminal";
-import { CANVAS, overflow, titled, type Scheme } from "./support/open";
+import { CANVAS, overflow, resize, titled, type Scheme } from "./support/open";
 
 // FIX-129 + P5-AGENT-2 + P5-NAV-1 (D-200, D-507, docs/14 §Agent page (phase 5)): one header with the underline tabs
 // Chat · Automations · Computer · Settings, and a quiet second row of pills under Computer and Settings. Every page id of
-// `?tab=` still opens its page, at 390, 768, 1280 and 1920 px, both themes: the page does not scroll horizontally, each
+// `?tab=` still opens its page, at 390, 768, 1280 and 1920 px: the page does not scroll horizontally, each
 // row is one line (the second row scrolls within itself when it must) and the header never moves. The API is mocked.
 
 /** Page id → the section that shows it (docs/14: the section is derived from the page). */
@@ -73,51 +73,70 @@ const headerBox = (page: import("@playwright/test").Page) =>
     return `${Math.round(b.left)},${Math.round(b.top)},${Math.round(b.width)}`;
   });
 
-for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
-  for (const width of [390, 768, 1280, 1920]) {
-    test.describe(`agent page sections (${width} px, ${scheme})`, () => {
-      test.use({ viewport: { width, height: 900 } });
+const WIDTHS = [390, 768, 1280, 1920];
+/** The pages axe checks: the frame with no second row, with Computer's and with Settings' (D-507). */
+const FRAMES = ["chat", "details", "memory"];
 
-      test("every page: its tab is selected, one line per row, the tabs never move, no horizontal scroll", async ({ page }) => {
-        const errors: string[] = [];
-        page.on("pageerror", (e) => errors.push(e.message));
-        await mockAgent(page);
-        await page.emulateMedia({ colorScheme: scheme });
-        const rows = new Map<string, string>();
-        for (const [tab, section] of PAGES) {
-          await page.goto(`/o/acme/w/main/agents/daneel?tab=${tab}`);
-          await expect.poll(() => page.locator("html").getAttribute("data-theme"), { timeout: 20_000 }).toBe(scheme);
-          const sections = page.getByRole("tablist", { name: "Agent sections" });
-          if (SETTINGS_PAGES.has(section)) {
-            // (D-507) Settings is a tab: it is selected, and the page carries its own heading and a pill in the second row.
-            await expect(page.getByRole("heading", { level: 2, name: section, exact: true }), `${tab}: its page heading`).toBeVisible();
-            await expect(sections.getByRole("tab", { selected: true }), `${tab}: Settings is selected`).toHaveText("Settings");
-            await expect(page.getByRole("tablist", { name: "Settings pages" }).getByRole("tab", { selected: true })).toBeInViewport();
-          } else {
-            await expect(sections.getByRole("tab", { selected: true }), `${tab}: its section is selected`).toHaveText(section);
-          }
-          await page.waitForLoadState("networkidle");
-          expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(CANVAS[scheme]);
-          expect(await overflow(page), `${tab} @${width}: the page scrolls sideways`).toBeLessThanOrEqual(0);
-          expect(await tablistOverflow(page), `${tab} @${width}: a tablist scrolls sideways`).toBeLessThanOrEqual(0);
-          for (const lines of await rowLines(page)) expect(lines, `${tab} @${width}: a row wrapped`).toBe(1);
-          rows.set(tab, await headerBox(page));
-          // The frame with no second row, with Computer's and with Settings' (D-507): axe, no serious or critical violation.
-          if (["chat", "details", "memory"].includes(tab)) {
-            await titled(page);
-            expect(await serious(page), `${tab} @${width}: axe`).toEqual([]);
-          }
-          // (P4-NARR, C-852) The Channels page carries the progress switch, off by default.
-          if (tab === "channels") {
-            await expect(page.getByLabel("Show progress in chat")).not.toBeChecked();
-          }
-        }
-        expect(new Set(rows.values()).size, `the tab row moved: ${JSON.stringify(Object.fromEntries(rows))}`).toBe(1);
-        expect(errors).toEqual([]);
-      });
-    });
+/** Opens one page id and resolves once its section is selected and the page has loaded. */
+async function openPage(page: import("@playwright/test").Page, tab: string, section: string, scheme: Scheme) {
+  await page.goto(`/o/acme/w/main/agents/daneel?tab=${tab}`);
+  await expect.poll(() => page.locator("html").getAttribute("data-theme"), { timeout: 20_000 }).toBe(scheme);
+  const sections = page.getByRole("tablist", { name: "Agent sections" });
+  if (SETTINGS_PAGES.has(section)) {
+    // (D-507) Settings is a tab: it is selected, and the page carries its own heading and a pill in the second row.
+    await expect(page.getByRole("heading", { level: 2, name: section, exact: true }), `${tab}: its page heading`).toBeVisible();
+    await expect(sections.getByRole("tab", { selected: true }), `${tab}: Settings is selected`).toHaveText("Settings");
+    await expect(page.getByRole("tablist", { name: "Settings pages" }).getByRole("tab", { selected: true })).toBeInViewport();
+  } else {
+    await expect(sections.getByRole("tab", { selected: true }), `${tab}: its section is selected`).toHaveText(section);
   }
+  await page.waitForLoadState("networkidle");
 }
+
+// One visit per page, narrowed and widened: layout in one colour scheme.
+test.describe("agent page sections", () => {
+  test.use({ viewport: { width: 390, height: 900 } });
+
+  test("every page: its tab is selected, one line per row, the tabs never move, no horizontal scroll", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await mockAgent(page);
+    const rows = new Map(WIDTHS.map((w) => [w, new Map<string, string>()]));
+    for (const [tab, section] of PAGES) {
+      await resize(page, WIDTHS[0]!, 900);
+      await openPage(page, tab, section, "light");
+      for (const width of WIDTHS) {
+        await resize(page, width, 900);
+        expect(await overflow(page), `${tab} @${width}: the page scrolls sideways`).toBeLessThanOrEqual(0);
+        expect(await tablistOverflow(page), `${tab} @${width}: a tablist scrolls sideways`).toBeLessThanOrEqual(0);
+        for (const lines of await rowLines(page)) expect(lines, `${tab} @${width}: a row wrapped`).toBe(1);
+        rows.get(width)!.set(tab, await headerBox(page));
+        if (FRAMES.includes(tab)) {
+          await titled(page);
+          expect(await serious(page), `${tab} @${width}: axe`).toEqual([]);
+        }
+      }
+      // (P4-NARR, C-852) The Channels page carries the progress switch, off by default.
+      if (tab === "channels") {
+        await expect(page.getByLabel("Show progress in chat")).not.toBeChecked();
+      }
+    }
+    for (const [width, seen] of rows) expect(new Set(seen.values()).size, `the tab row moved at ${width}: ${JSON.stringify(Object.fromEntries(seen))}`).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  test("dark theme: canvas colour and axe on the three frames", async ({ page }) => {
+    await mockAgent(page);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await resize(page, 1280, 900);
+    for (const [tab, section] of PAGES.filter(([t]) => FRAMES.includes(t))) {
+      await openPage(page, tab, section, "dark");
+      expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(CANVAS.dark);
+      await titled(page);
+      expect(await serious(page), `${tab}: axe`).toEqual([]);
+    }
+  });
+});
 
 test.describe("agent page width", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
@@ -203,31 +222,27 @@ async function mockOneMemory(page: import("@playwright/test").Page) {
 test.describe("locked memories", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
-  test("the lock is in the list; the button and the switch lock and unlock on their own (light and dark)", async ({ page }) => {
+  test("the lock is in the list; the button and the switch lock and unlock on their own", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    for (const scheme of ["light", "dark"] as const) {
-      await mockOneMemory(page);
-      await page.emulateMedia({ colorScheme: scheme });
-      await page.goto("/o/acme/w/main/agents/daneel?tab=memory");
-      await expect.poll(() => page.locator("html").getAttribute("data-theme"), { timeout: 20_000 }).toBe(scheme);
-      // Unlocked: no lock anywhere in the list.
-      const list = page.getByRole("list", { name: "Memories" });
-      await expect(list.getByText("Bob's tea")).toBeVisible();
-      await expect(list.getByText("Locked")).toHaveCount(0);
-      await page.getByRole("button", { name: "Lock", exact: true }).click();
-      await expect(list.getByText("Locked")).toHaveCount(1);
-      await expect(page.getByTestId("memory-meta")).toContainText("Locked by Ada Lovelace on ");
-      await page.getByRole("button", { name: "Edit" }).click();
-      const sw = page.getByRole("switch", { name: "Locked" });
-      await expect(sw).toBeChecked();
-      await expect(page.getByText(/Locked by Ada Lovelace on /)).toBeVisible();
-      // Back off: the lock is gone again.
-      await sw.click();
-      await expect(sw).not.toBeChecked();
-      await expect(list.getByText("Locked")).toHaveCount(0);
-      expect(errors).toEqual([]);
-    }
+    await mockOneMemory(page);
+    await page.goto("/o/acme/w/main/agents/daneel?tab=memory");
+    // Unlocked: no lock anywhere in the list.
+    const list = page.getByRole("list", { name: "Memories" });
+    await expect(list.getByText("Bob's tea")).toBeVisible();
+    await expect(list.getByText("Locked")).toHaveCount(0);
+    await page.getByRole("button", { name: "Lock", exact: true }).click();
+    await expect(list.getByText("Locked")).toHaveCount(1);
+    await expect(page.getByTestId("memory-meta")).toContainText("Locked by Ada Lovelace on ");
+    await page.getByRole("button", { name: "Edit" }).click();
+    const sw = page.getByRole("switch", { name: "Locked" });
+    await expect(sw).toBeChecked();
+    await expect(page.getByText(/Locked by Ada Lovelace on /)).toBeVisible();
+    // Back off: the lock is gone again.
+    await sw.click();
+    await expect(sw).not.toBeChecked();
+    await expect(list.getByText("Locked")).toHaveCount(0);
+    expect(errors).toEqual([]);
   });
 });
 

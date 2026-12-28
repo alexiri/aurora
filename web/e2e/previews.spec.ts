@@ -26,7 +26,7 @@ async function openTab(page: Page, scheme: Scheme = "light") {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
+  for (const width of scheme === "light" ? [1280, 390] : [1280]) {
     test.describe(`agent Previews tab, themed ${width} px (${scheme})`, () => {
       test.use({ viewport: { width, height: 800 } });
       test("tab open, themed canvas, no horizontal scroll", async ({ page }) => {

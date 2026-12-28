@@ -75,94 +75,93 @@ async function open(page: Page, scheme: Scheme) {
   return { errors, restored, removed };
 }
 
-for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1256, 390]) {
-    test.describe(`memory history, ${width} px, ${scheme}`, () => {
-      test.use({ viewport: { width, height: 900 } });
-      const phone = width < 768;
+// The layout does not depend on the theme: light at both widths, dark (colours) at one.
+for (const [scheme, width] of [["light", 1256], ["light", 390], ["dark", 1256]] as const) {
+  test.describe(`memory history, ${width} px, ${scheme}`, () => {
+    test.use({ viewport: { width, height: 900 } });
+    const phone = width < 768;
 
-      test("open, select a version, read the diff, restore and undo", async ({ page }) => {
-        const { errors, restored } = await open(page, scheme);
-        if (phone) await page.getByRole("button", { name: "History", exact: true }).click();
-        else {
-          await page.getByRole("button", { name: "More actions" }).click();
-          await page.getByRole("menuitem", { name: "History" }).click();
-        }
-        await expect(page).toHaveURL(/memory=aurora-migration&history=1/);
-        const panel = page.getByRole("article", { name: "History" });
-        await expect(page.getByRole("article", { name: "Aurora migration project" })).toHaveCount(0);
-        await expect(panel.getByText("Aurora migration project · 3 versions")).toBeVisible();
-        const versions = panel.getByRole("list", { name: "Versions" }).getByRole("button");
-        await expect(versions).toHaveCount(3);
-        await expect(versions.first()).toContainText("through an API key");
-        await expect(versions.nth(1)).toContainText("in “Release prep”");
-        await expect(panel).not.toContainText("@");
-        await expect(panel.getByTestId("diff-view")).toBeVisible();
-        await expect(panel.getByTestId("diff-summary")).toContainText("added");
-        // Long lines wrap: the diff never scrolls sideways, and the folded rows' buttons stay inside its box.
-        const box = panel.getByTestId("diff-box");
-        expect(await box.evaluate((el) => el.scrollWidth - el.clientWidth), "the diff scrolls sideways").toBeLessThanOrEqual(0);
-        const fold = box.getByTestId("diff-fold").getByRole("button");
-        await expect(fold).toHaveCount(3);
-        const edges = (await box.boundingBox())!;
-        for (const button of await fold.all()) {
-          const b = (await button.boundingBox())!;
-          expect(b.x, "a fold button starts left of the box").toBeGreaterThanOrEqual(edges.x);
-          expect(b.x + b.width, "a fold button ends right of the box").toBeLessThanOrEqual(edges.x + edges.width);
-        }
-        await expect(panel.getByRole("button", { name: "Restore this version" })).toHaveCount(0);
-        if (phone) {
-          await expect(page.getByRole("list", { name: "Memories" })).toHaveCount(0);
-          await expect(page.getByRole("tablist", { name: "Settings pages" })).toBeHidden();
-        } else {
-          // The list stays beside the panel.
-          const [l, a] = await Promise.all([page.getByRole("list", { name: "Memories" }).boundingBox(), panel.boundingBox()]);
-          expect(a!.x).toBeGreaterThan(l!.x + l!.width);
-        }
-        await clean(page, "history, current version");
+    test("open, select a version, read the diff, restore and undo", async ({ page }) => {
+      const { errors, restored } = await open(page, scheme);
+      if (phone) await page.getByRole("button", { name: "History", exact: true }).click();
+      else {
+        await page.getByRole("button", { name: "More actions" }).click();
+        await page.getByRole("menuitem", { name: "History" }).click();
+      }
+      await expect(page).toHaveURL(/memory=aurora-migration&history=1/);
+      const panel = page.getByRole("article", { name: "History" });
+      await expect(page.getByRole("article", { name: "Aurora migration project" })).toHaveCount(0);
+      await expect(panel.getByText("Aurora migration project · 3 versions")).toBeVisible();
+      const versions = panel.getByRole("list", { name: "Versions" }).getByRole("button");
+      await expect(versions).toHaveCount(3);
+      await expect(versions.first()).toContainText("through an API key");
+      await expect(versions.nth(1)).toContainText("in “Release prep”");
+      await expect(panel).not.toContainText("@");
+      await expect(panel.getByTestId("diff-view")).toBeVisible();
+      await expect(panel.getByTestId("diff-summary")).toContainText("added");
+      // Long lines wrap: the diff never scrolls sideways, and the folded rows' buttons stay inside its box.
+      const box = panel.getByTestId("diff-box");
+      expect(await box.evaluate((el) => el.scrollWidth - el.clientWidth), "the diff scrolls sideways").toBeLessThanOrEqual(0);
+      const fold = box.getByTestId("diff-fold").getByRole("button");
+      await expect(fold).toHaveCount(3);
+      const edges = (await box.boundingBox())!;
+      for (const button of await fold.all()) {
+        const b = (await button.boundingBox())!;
+        expect(b.x, "a fold button starts left of the box").toBeGreaterThanOrEqual(edges.x);
+        expect(b.x + b.width, "a fold button ends right of the box").toBeLessThanOrEqual(edges.x + edges.width);
+      }
+      await expect(panel.getByRole("button", { name: "Restore this version" })).toHaveCount(0);
+      if (phone) {
+        await expect(page.getByRole("list", { name: "Memories" })).toHaveCount(0);
+        await expect(page.getByRole("tablist", { name: "Settings pages" })).toBeHidden();
+      } else {
+        // The list stays beside the panel.
+        const [l, a] = await Promise.all([page.getByRole("list", { name: "Memories" }).boundingBox(), panel.boundingBox()]);
+        expect(a!.x).toBeGreaterThan(l!.x + l!.width);
+      }
+      await clean(page, "history, current version");
 
-        // The current version's text can't be removed, and the menu says why.
-        await panel.getByRole("button", { name: "More actions" }).click();
-        const disabled = page.getByRole("menuitem", { name: /Remove this version's text…/ });
-        await expect(disabled).toHaveAttribute("aria-disabled", "true");
-        await expect(disabled).toContainText("The current version can't be removed: change the memory first.");
-        await clean(page, "history menu");
-        await page.keyboard.press("Escape");
+      // The current version's text can't be removed, and the menu says why.
+      await panel.getByRole("button", { name: "More actions" }).click();
+      const disabled = page.getByRole("menuitem", { name: /Remove this version's text…/ });
+      await expect(disabled).toHaveAttribute("aria-disabled", "true");
+      await expect(disabled).toContainText("The current version can't be removed: change the memory first.");
+      await clean(page, "history menu");
+      await page.keyboard.press("Escape");
 
-        await versions.nth(1).click();
-        await expect(panel.getByText(/^Compared with the version before \(Ada Lovelace, /)).toBeVisible();
-        await clean(page, "history, an older version");
-        await panel.getByRole("button", { name: "Restore this version" }).click();
-        await expect(page.getByRole("article", { name: "Aurora migration project" })).toBeVisible();
-        const toast = page.getByTestId("undo-toast");
-        await expect(toast).toContainText("Restored version 2");
-        await toast.getByRole("button", { name: "Undo" }).click();
-        await expect.poll(() => restored).toEqual([2, 3]);
-        expect(errors).toEqual([]);
-      });
-
-      test("a version's text is removed after asking twice", async ({ page }) => {
-        const { errors, removed } = await open(page, scheme);
-        await page.goto(`${URL}&history=1`);
-        const panel = page.getByRole("article", { name: "History" });
-        const versions = panel.getByRole("list", { name: "Versions" }).getByRole("button");
-        await versions.nth(1).click();
-        await panel.getByRole("button", { name: "More actions" }).click();
-        await page.getByRole("menuitem", { name: "Remove this version's text…" }).click();
-        const dialog = page.getByRole("dialog", { name: "Remove the text of version 2?" });
-        await expect(dialog).toContainText("This can't be undone.");
-        await clean(page, "remove dialog");
-        expect(removed).toEqual([]);
-        await dialog.getByRole("button", { name: "Remove text" }).click();
-        await expect(panel.getByText("This version's text was removed")).toBeVisible();
-        await expect(versions.nth(1)).toContainText("its text was removed");
-        await expect(panel.getByTestId("diff-view")).toHaveCount(0);
-        expect(removed).toEqual([2]);
-        await clean(page, "removed");
-        await panel.page().getByRole("button", { name: "Back to the memory" }).click();
-        await expect(page.getByRole("article", { name: "Aurora migration project" })).toBeVisible();
-        expect(errors).toEqual([]);
-      });
+      await versions.nth(1).click();
+      await expect(panel.getByText(/^Compared with the version before \(Ada Lovelace, /)).toBeVisible();
+      await clean(page, "history, an older version");
+      await panel.getByRole("button", { name: "Restore this version" }).click();
+      await expect(page.getByRole("article", { name: "Aurora migration project" })).toBeVisible();
+      const toast = page.getByTestId("undo-toast");
+      await expect(toast).toContainText("Restored version 2");
+      await toast.getByRole("button", { name: "Undo" }).click();
+      await expect.poll(() => restored).toEqual([2, 3]);
+      expect(errors).toEqual([]);
     });
-  }
+
+    test("a version's text is removed after asking twice", async ({ page }) => {
+      const { errors, removed } = await open(page, scheme);
+      await page.goto(`${URL}&history=1`);
+      const panel = page.getByRole("article", { name: "History" });
+      const versions = panel.getByRole("list", { name: "Versions" }).getByRole("button");
+      await versions.nth(1).click();
+      await panel.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Remove this version's text…" }).click();
+      const dialog = page.getByRole("dialog", { name: "Remove the text of version 2?" });
+      await expect(dialog).toContainText("This can't be undone.");
+      await clean(page, "remove dialog");
+      expect(removed).toEqual([]);
+      await dialog.getByRole("button", { name: "Remove text" }).click();
+      await expect(panel.getByText("This version's text was removed")).toBeVisible();
+      await expect(versions.nth(1)).toContainText("its text was removed");
+      await expect(panel.getByTestId("diff-view")).toHaveCount(0);
+      expect(removed).toEqual([2]);
+      await clean(page, "removed");
+      await panel.page().getByRole("button", { name: "Back to the memory" }).click();
+      await expect(page.getByRole("article", { name: "Aurora migration project" })).toBeVisible();
+      expect(errors).toEqual([]);
+    });
+  });
 }

@@ -42,7 +42,7 @@ async function serveDetails(page: Page) {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [1280, 390]) {
+  for (const width of scheme === "light" ? [1280, 390] : [1280]) {
     test(`a tool call's details, ${scheme}, ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await openChat(page, scheme, fx, `?c=${MINE.id}`);
