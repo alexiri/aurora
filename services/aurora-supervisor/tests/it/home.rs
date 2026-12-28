@@ -1887,25 +1887,6 @@ fn a_skill_file_skipped_at_staging_leaves_no_old_version() {
     assert_eq!(fs::read_to_string(root.join(inner)).unwrap(), "x2");
 }
 
-/// (SEC-171) A staged file with something else at its name refuses the whole generation: the
-/// installed one stays as it was, never its old file beside the new rest.
-#[test]
-fn a_refused_staged_skill_file_keeps_the_installed_generation() {
-    let d = TempDir::new();
-    let outside = outside_dir();
-    let mut p = projector(d.path());
-    let run = ".claude/skills/s/run.sh";
-    apply_all(&mut p, &generation(1, &[(run, "v1")], &[]));
-    p.commit(1).unwrap();
-    apply_all(&mut p, &generation(2, &[(run, "v2")], &[]));
-    let staged = d.path().join(".aurora/sync/files").join(run);
-    fs::remove_file(&staged).unwrap();
-    std::os::unix::fs::symlink(outside.path().join("victim"), &staged).unwrap();
-    assert!(matches!(p.commit(2), Err(HomeError::Incomplete(2, _))));
-    assert_eq!(fs::read_to_string(d.path().join(run)).unwrap(), "v1");
-    assert_untouched(outside.path());
-}
-
 /// (FIX-258) A skipped helper leaves no old version either.
 #[test]
 fn a_skipped_helper_leaves_no_old_version() {

@@ -491,16 +491,20 @@ async fn resume_ref_is_passed_and_release_keeps_it() {
 
 #[tokio::test]
 async fn child_exit_mid_turn_yields_one_error() {
-    // reply without a result line, then the scripted child side ends
-    let mut mock = Mock::new(Some((INIT_OK, Duration::ZERO)), "");
-    mock.reply = vec![];
-    let a = ClaudeCodeAdapter::with_launcher(Arc::new(mock));
-    let mut s = a.start_session(opts(None)).await.unwrap();
-    let rx = s.run_turn(turn("hi")).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    s.abort().await.unwrap();
-    let ev = collect(rx).await;
-    assert_eq!(ev.iter().filter(|e| e.is_terminal()).count(), 1);
+    // the reply without its init and result lines, then the child is gone
+    let mut reply = lines(REPLY)[1..].to_vec();
+    reply.pop();
+    let mut s = session(Chunks {
+        chunks: vec![reply],
+        dies: true,
+    })
+    .await;
+    let ev = collect(s.run_turn(turn("hi")).await.unwrap()).await;
+    assert_eq!(ev.iter().filter(|e| e.is_terminal()).count(), 1, "{ev:?}");
+    assert!(
+        matches!(ev.last(), Some(HarnessEvent::Error { code, .. }) if code == "harness_failed"),
+        "{ev:?}"
+    );
 }
 
 #[tokio::test]

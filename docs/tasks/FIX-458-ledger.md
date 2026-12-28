@@ -9,6 +9,7 @@
 - aurora-policy, aurora-llm (nothing dropped): every file
 - aurora-summary: every file
 - services/aurora-runner: every file
+- services/aurora-supervisor: every file
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.
@@ -112,3 +113,19 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 | `files_streams::an_older_supervisor_that_ignores_exec_open_is_4502` | dropped | `ssh_streams` test of the same name, same function |
 | `files_streams::no_first_message_within_5s_is_4504` | dropped | `ssh_streams` test of the same name, same function |
 | `files_streams::channel_loss_ends_the_leg_4503` | dropped | `ssh_streams` test of the same name, same function |
+
+### services/aurora-supervisor
+| test | what | reason / cover |
+|---|---|---|
+| `adapters::codex::config::tests::env_has_placeholders_only_and_no_openai_base_url` | dropped, security | `codex::config::tests::the_whole_environment_is_set_in_order` compares the exact list built from the same options; seen failing |
+| `adapters::goose::config::tests::environment_golden_for_the_anthropic_provider` | dropped, security | `goose::config::tests::the_whole_environment_is_set_in_order` compares the exact list; seen failing |
+| `adapters::codex::tests::capabilities_are_the_codex_contract` | dropped | constants against their own values |
+| `adapters::codex::tests::the_release_supervisor_reads_no_binary_override_from_the_environment` | dropped, security | could not fail: no variable was set and the code returns a constant |
+| `adapters::goose::tests::capabilities_are_declared_and_the_roles_equal_the_protocol_table` | dropped | constants; the roles are derived from the protocol table |
+| `adapters::claude_code::tests::child_exit_mid_turn_yields_one_error` | repaired | it aborted the turn and never let the child exit; now the child's output ends mid-turn and the one terminal event is `harness_failed` |
+| `home_usage::tests::a_link_where_a_folder_was_listed_is_refused_by_the_open` | dropped, security | opened with flags the test chose itself, so it tested the OS; link handling of the walk: `a_symlink_is_never_followed` |
+| `home_usage::tests::a_plain_folder_is_walked_not_statfsed` | dropped | `a_walk_sums_the_blocks_of_every_entry` asserts the walk method and the sum |
+| `tool_cache::tests::the_budget_is_two_gib_or_200_000_entries` | dropped | a constant against its own value; the under and over budget tests use it |
+| `preview-echo tests::{sha1_known_answers, http_and_websocket_echo}` | dropped | tests of a test helper; the end-to-end tests that use it fail loudly without it |
+| `it/pty_env_probe.rs::pty_frame_encoding_is_unsequenced` | dropped | a serde round trip of a derived type |
+| `it/home.rs::a_refused_staged_skill_file_keeps_the_installed_generation` | dropped, security | `home::tests::any_swapped_staged_entry_refuses_the_generation` swaps the same staged file and asserts the same outcome; seen failing |

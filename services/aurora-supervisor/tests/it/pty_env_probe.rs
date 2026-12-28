@@ -17,9 +17,8 @@
 use std::time::Duration;
 
 use crate::common::TempDir;
-use aurora_protocol::common::Validate as _;
 use aurora_protocol::runner::{PtyCloseReason, PtyRefuseReason, PtyResize};
-use aurora_protocol::supervisor::{Frame, RunnerToSupervisor, SupervisorToRunner};
+use aurora_protocol::supervisor::RunnerToSupervisor;
 use aurora_supervisor::channel::{self, PtyIn, StreamOut};
 use aurora_supervisor::pty::PtyEngine;
 use serde_json::Value;
@@ -602,23 +601,4 @@ async fn pty_bulk_output_completes_within_the_window() {
         r.credits,
         vec![b"seq 1 512 | awk '{printf \"line-%04d\\n\", $1}'\n".len() as u64]
     );
-}
-
-/// One unsequenced `pty.*` frame encodes with `seq: 0, ack: 0` and validates (the shape the
-/// channel pump routes); `frame` round-trips through the test's own decode.
-#[test]
-fn pty_frame_encoding_is_unsequenced() {
-    let f = Frame {
-        seq: 0,
-        ack: 0,
-        msg: SupervisorToRunner::PtyOpened(aurora_protocol::runner::PtyOpened {
-            pty_id: 7,
-            window: 131_072,
-        }),
-    };
-    let text = serde_json::to_string(&f).unwrap();
-    let back: Frame<SupervisorToRunner> = serde_json::from_str(&text).unwrap();
-    assert_eq!(back.seq, 0);
-    assert_eq!(back.ack, 0);
-    assert!(back.msg.validate().is_ok());
 }

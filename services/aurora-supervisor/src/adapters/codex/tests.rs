@@ -125,17 +125,6 @@ fn terminals(ev: &[HarnessEvent]) -> usize {
 }
 
 #[tokio::test]
-async fn capabilities_are_the_codex_contract() {
-    let c = CodexAdapter::default().capabilities();
-    assert!(c.resume && c.tool_events && c.platform_tools);
-    assert!(!c.steer && !c.background_tool);
-    assert_eq!(c.dialects, ["openai_responses"]);
-    assert_eq!(c.instruction_files, ["AGENTS.md"]);
-    assert_eq!(c.skills_dir, ".codex/skills/aurora");
-    assert_eq!(CodexAdapter::default().id(), "codex");
-}
-
-#[tokio::test]
 async fn text_turn_ends_with_exactly_one_done_and_records_the_thread_id() {
     let dir = tmp("text");
     let mock = Mock::new(TEXT);
@@ -481,9 +470,4 @@ async fn an_overlong_line_is_discarded_and_fails_the_turn() {
     drop(erx);
     reader.abort();
     let _ = writer.await;
-}
-
-#[test]
-fn the_release_supervisor_reads_no_binary_override_from_the_environment() {
-    assert_eq!(launcher::codex_bin(), PathBuf::from(launcher::DEFAULT_BIN));
 }

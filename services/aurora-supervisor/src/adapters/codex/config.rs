@@ -263,13 +263,6 @@ mod tests {
         o
     }
 
-    fn get<'a>(env: &'a [(String, String)], k: &str) -> Vec<&'a str> {
-        env.iter()
-            .filter(|(a, _)| a == k)
-            .map(|(_, v)| v.as_str())
-            .collect()
-    }
-
     #[test]
     fn the_whole_environment_is_set_in_order() {
         let env = build_env(&opts("openai_responses", "high"), Path::new("/c"));
@@ -345,27 +338,6 @@ mod tests {
         assert!(wire_api("openai_chat").is_err());
         assert!(wire_api("anthropic_messages").is_err());
         assert!(render_config(&opts("openai_chat", "")).is_err());
-    }
-
-    #[test]
-    fn env_has_placeholders_only_and_no_openai_base_url() {
-        let env = build_env(
-            &opts("openai_responses", "medium"),
-            Path::new("/workspace/.codex"),
-        );
-        assert_eq!(get(&env, "OPENAI_API_KEY"), [PLACEHOLDER]);
-        assert_eq!(get(&env, "HTTPS_PROXY"), ["http://127.0.0.1:4100"]);
-        assert_eq!(get(&env, "HTTP_PROXY"), ["http://127.0.0.1:4100"]);
-        assert_eq!(get(&env, "CODEX_HOME"), ["/workspace/.codex"]);
-        assert_eq!(get(&env, "CODEX_CA_CERTIFICATE"), ["/run/aurora/ca.pem"]);
-        assert_eq!(get(&env, "TZ"), ["UTC"]);
-        assert!(get(&env, "OPENAI_BASE_URL").is_empty());
-        assert!(get(&env, "ANTHROPIC_API_KEY").is_empty());
-        assert!(get(&env, "CODEX_API_KEY").is_empty());
-        assert!(
-            !env.iter()
-                .any(|(_, v)| v.contains("SECRET") || v.contains("evil"))
-        );
     }
 
     #[test]

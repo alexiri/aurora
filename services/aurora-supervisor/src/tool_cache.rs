@@ -184,12 +184,6 @@ mod tests {
     }
 
     #[test]
-    fn the_budget_is_two_gib_or_200_000_entries() {
-        let b = Budget::default();
-        assert_eq!((b.max_bytes, b.max_entries), (2_147_483_648, 200_000));
-    }
-
-    #[test]
     fn under_budget_nothing_changes() {
         let s = Scratch::new();
         let file = cache_file(&s.home(), "pkgs/a/lib", TOOL_CACHE_MAX - 1);

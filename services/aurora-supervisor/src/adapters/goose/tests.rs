@@ -386,15 +386,3 @@ async fn purge_removes_exactly_one_sessions_root_and_is_idempotent() {
         );
     }
 }
-
-#[test]
-fn capabilities_are_declared_and_the_roles_equal_the_protocol_table() {
-    let (a, _) = adapter(Mock::new(&[&[]]));
-    let c = a.capabilities();
-    assert!(c.resume && c.tool_events && c.platform_tools);
-    assert!(!c.steer && !c.thinking_deltas && !c.background_tool);
-    assert_eq!(c.dialects, ["anthropic_messages", "openai_chat"]);
-    assert_eq!(c.skills_dir, ".agents/skills");
-    assert_eq!(c.instruction_files, ["AGENTS.md"]);
-    assert_eq!(c.model_roles, ["large", "medium", "small"]);
-}

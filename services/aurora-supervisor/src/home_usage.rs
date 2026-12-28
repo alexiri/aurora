@@ -469,26 +469,6 @@ mod tests {
         );
     }
 
-    /// Security: a folder that is a link to a folder is refused even when it is raced in between
-    /// the listing and the open; the open itself refuses links.
-    #[test]
-    fn a_link_where_a_folder_was_listed_is_refused_by_the_open() {
-        let t = Tmp::new();
-        let h = t.home();
-        let outside = t.0.join("outside");
-        fs::create_dir_all(&outside).unwrap();
-        big(&outside.join("f"));
-        symlink(&outside, h.join("d")).unwrap();
-        let root = open_root(&h).unwrap();
-        let r = rustix::fs::openat(
-            &root,
-            "d",
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        );
-        assert!(r.is_err(), "the folder open followed a link");
-    }
-
     /// Security: a folder on another device (a mount) is not entered and not counted. The device
     /// the walk is told is the home's own for the root; every folder then looks like a mount.
     #[test]
@@ -577,13 +557,6 @@ mod tests {
         // Escaped spaces, and lines without the separator are ignored.
         assert!(yes(&mi("/", "/my\\040home", "ext4"), "/my home"));
         assert!(!yes("41 30 8:1 / /workspace rw junk\n", "/workspace"));
-    }
-
-    #[test]
-    fn a_plain_folder_is_walked_not_statfsed() {
-        let t = Tmp::new();
-        let u = measure(&t.home(), Bounds::default(), "t".into()).unwrap();
-        assert_eq!(u.method, HomeUsageMethod::Walk);
     }
 
     #[test]

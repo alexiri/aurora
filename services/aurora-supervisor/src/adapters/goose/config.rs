@@ -391,41 +391,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn environment_golden_for_the_anthropic_provider() {
-        let env = build_env(&opts("anthropic_messages", "high"), Path::new("/r"));
-        assert_eq!(get(&env, "GOOSE_PROVIDER"), Some("anthropic"));
-        assert_eq!(get(&env, "ANTHROPIC_HOST"), Some("https://llm.example"));
-        assert_eq!(get(&env, "ANTHROPIC_API_KEY"), Some(PLACEHOLDER));
-        assert_eq!(get(&env, "LITELLM_HOST"), None);
-        assert_eq!(get(&env, "GOOSE_MODEL"), Some("claude-sonnet-4-5"));
-        assert_eq!(
-            get(&env, "GOOSE_PATH_ROOT"),
-            Some("/r"),
-            "the caller's root is dropped"
-        );
-        assert_eq!(
-            get(&env, "GOOSE_MODE"),
-            Some("auto"),
-            "the caller's mode is dropped"
-        );
-        assert_eq!(get(&env, "GOOSE_TELEMETRY_ENABLED"), Some("false"));
-        assert_eq!(get(&env, "GOOSE_DISABLE_KEYRING"), Some("1"));
-        assert_eq!(get(&env, "GOOSE_DISABLE_SESSION_NAMING"), Some("true"));
-        assert_eq!(get(&env, "CONTEXT_FILE_NAMES"), Some("[\"AGENTS.md\"]"));
-        assert_eq!(get(&env, "GOOSE_CONTEXT_LIMIT"), Some("200000"));
-        assert_eq!(get(&env, "GOOSE_THINKING_EFFORT"), Some("high"));
-        assert_eq!(get(&env, "GOOSE_CA_CERT_PATH"), Some("/run/aurora/ca.pem"));
-        for k in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
-            assert_eq!(get(&env, k), Some("http://127.0.0.1:4100"), "{k}");
-        }
-        assert_eq!(get(&env, "HOME"), Some("/workspace"));
-        assert!(!format!("{env:?}").contains("SECRET"), "{env:?}");
-        // The subagent's model is the model of the role the choice names.
-        assert_eq!(get(&env, "GOOSE_SUBAGENT_PROVIDER"), Some("anthropic"));
-        assert_eq!(get(&env, "GOOSE_SUBAGENT_MODEL"), Some("small-model"));
-    }
-
-    #[test]
     fn environment_golden_for_the_litellm_chat_provider() {
         let mut o = opts("openai_chat", "");
         o.model.subagent_role = None;
