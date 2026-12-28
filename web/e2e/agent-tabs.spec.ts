@@ -97,33 +97,40 @@ async function openPage(page: import("@playwright/test").Page, tab: string, sect
 test.describe("agent page sections", () => {
   test.use({ viewport: { width: 390, height: 900 } });
 
-  test("every page: its tab is selected, one line per row, the tabs never move, no horizontal scroll", async ({ page }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await mockAgent(page);
-    const rows = new Map(WIDTHS.map((w) => [w, new Map<string, string>()]));
-    for (const [tab, section] of PAGES) {
-      await resize(page, WIDTHS[0]!, 900);
-      await openPage(page, tab, section, "light");
-      for (const width of WIDTHS) {
-        await resize(page, width, 900);
-        expect(await overflow(page), `${tab} @${width}: the page scrolls sideways`).toBeLessThanOrEqual(0);
-        expect(await tablistOverflow(page), `${tab} @${width}: a tablist scrolls sideways`).toBeLessThanOrEqual(0);
-        for (const lines of await rowLines(page)) expect(lines, `${tab} @${width}: a row wrapped`).toBe(1);
-        rows.get(width)!.set(tab, await headerBox(page));
-        if (FRAMES.includes(tab)) {
-          await titled(page);
-          expect(await serious(page), `${tab} @${width}: axe`).toEqual([]);
+  // Two halves, because one visit to every page came close to the time limit; Chat is in both, so that every page's tab row
+  // is compared with the same one.
+  for (const [name, pages] of [
+    ["the first pages", PAGES.slice(0, 7)],
+    ["the other pages", [PAGES[0]!, ...PAGES.slice(7)]],
+  ] as const) {
+    test(`${name}: the tab is selected, one line per row, the tabs never move, no horizontal scroll`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await mockAgent(page);
+      const rows = new Map(WIDTHS.map((w) => [w, new Map<string, string>()]));
+      for (const [tab, section] of pages) {
+        await resize(page, WIDTHS[0]!, 900);
+        await openPage(page, tab, section, "light");
+        for (const width of WIDTHS) {
+          await resize(page, width, 900);
+          expect(await overflow(page), `${tab} @${width}: the page scrolls sideways`).toBeLessThanOrEqual(0);
+          expect(await tablistOverflow(page), `${tab} @${width}: a tablist scrolls sideways`).toBeLessThanOrEqual(0);
+          for (const lines of await rowLines(page)) expect(lines, `${tab} @${width}: a row wrapped`).toBe(1);
+          rows.get(width)!.set(tab, await headerBox(page));
+          if (FRAMES.includes(tab)) {
+            await titled(page);
+            expect(await serious(page), `${tab} @${width}: axe`).toEqual([]);
+          }
+        }
+        // (P4-NARR, C-852) The Channels page carries the progress switch, off by default.
+        if (tab === "channels") {
+          await expect(page.getByLabel("Show progress in chat")).not.toBeChecked();
         }
       }
-      // (P4-NARR, C-852) The Channels page carries the progress switch, off by default.
-      if (tab === "channels") {
-        await expect(page.getByLabel("Show progress in chat")).not.toBeChecked();
-      }
-    }
-    for (const [width, seen] of rows) expect(new Set(seen.values()).size, `the tab row moved at ${width}: ${JSON.stringify(Object.fromEntries(seen))}`).toBe(1);
-    expect(errors).toEqual([]);
-  });
+      for (const [width, seen] of rows) expect(new Set(seen.values()).size, `the tab row moved at ${width}: ${JSON.stringify(Object.fromEntries(seen))}`).toBe(1);
+      expect(errors).toEqual([]);
+    });
+  }
 
   test("dark theme: canvas colour and axe on the three frames", async ({ page }) => {
     await mockAgent(page);
