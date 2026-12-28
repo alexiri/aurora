@@ -540,23 +540,6 @@ mod tests {
         assert!(read_archive(&bytes).is_err());
     }
 
-    /// The tree form takes content only: its callers (the git reader, the CLI walk) leave
-    /// `.github` out, and one handed to it anyway is a hidden segment, so a packer is told
-    /// instead of the entry vanishing.
-    #[test]
-    fn a_github_folder_is_refused_as_a_hidden_segment() {
-        let files = vec![tree_file(
-            "service-monitor/.github/workflows/ci.yml",
-            b"on: push",
-            0o100644,
-        )];
-        let errs = crate::read_tree("service-monitor", &files).unwrap_err();
-        assert!(
-            errs.iter().any(|p| p.message.contains("hidden segment")),
-            "{errs:?}"
-        );
-    }
-
     #[test]
     fn pack_roundtrips_and_agrees_with_read_tree() {
         // read_tree and read_archive produce the same content from the same files (C-1104,

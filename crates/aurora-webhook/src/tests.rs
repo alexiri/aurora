@@ -70,19 +70,6 @@ fn body(c: &WebhookConfig, values: Value) -> String {
 // ---- validation: every C-909 code has a failing config -------------------------------------
 
 #[test]
-fn a_valid_config_compiles() {
-    let c = cfg(
-        ContentType::Json,
-        r#"{"username":"Aurora","text":{{text}},"n":"{{n}}"}"#,
-        vec![
-            slot("text", SlotType::String, true),
-            slot("n", SlotType::Integer, false),
-        ],
-    );
-    assert!(validate(&c, &[]).is_ok());
-}
-
-#[test]
 fn template_json_is_refused() {
     for t in [
         r#"{"a": }"#,

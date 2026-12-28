@@ -3,6 +3,7 @@
 ## Files reviewed
 - aurora-registry: every file (src/** inline tests and tests/it/*)
 - aurora-hook-wit, aurora-plugin-sdk, aurora-sqlclass, aurora-client, aurora-crypto, aurora-channels, aurora-counters, aurora-connector-sdk, aurora-testkit, services/aurora-connector-host: every file
+- aurora-protocol, aurora-secrets, aurora-template, aurora-webhook: every file
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.
@@ -48,3 +49,9 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 | aurora-testkit `pool_size_tests::pool_size_defaults_to_five_and_honours_a_valid_override` | dropped | a tuning knob of the test helper |
 | aurora-testkit `testkit::migration_set_hash_is_stable_sha256_prefix` | dropped | length and same answer twice: cannot fail for a reason that matters |
 | aurora-testkit `testkit::kill_switch_forces_the_legacy_path` | dropped | without the variable set (never in the gates) it is a copy of `clone_carries_the_migrated_schema_and_migration_table` |
+| aurora-protocol `protocol::registry_names_are_unique` | dropped | two schemas under one name write one file, which `schemas::checked_in_schemas_match_generated` rejects |
+| aurora-protocol `runner::turn_result_usage_carries_by_model_unchanged` | dropped | plain serde round trip of a free JSON value; no wire shape asserted |
+| aurora-template `hash::tree_files_agree_with_content_hash_inputs` | dropped | compares the hash of an empty string with itself; `golden_part_hashes` pins the hash |
+| aurora-template `problem::codes_are_stable_and_complete` | dropped | checks only a prefix of the constants |
+| aurora-template `archive::a_github_folder_is_refused_as_a_hidden_segment` | dropped, security | copy: second half of `validate::the_github_skip_tests_the_path_relative_to_the_template_folder` (seen failing) |
+| aurora-webhook `tests::a_valid_config_compiles` | dropped | copy: every render test compiles a valid config through the same validation |

@@ -2,7 +2,6 @@
 
 use std::error::Error;
 
-use aurora_protocol::schema;
 use aurora_protocol::version::{HEADER, Plane, ProtocolVersion, VersionError, accepts_range};
 use aurora_protocol::vocab::{BoundedString, ExampleKind, OPEN_VOCAB_MAX};
 
@@ -164,13 +163,4 @@ fn descriptor_family_and_exposure_are_optional_both_ways() -> TestResult {
     assert_eq!(o.name, "memory_save");
     assert_eq!(o.input_schema["type"], "object");
     Ok(())
-}
-
-#[test]
-fn registry_names_are_unique() {
-    let all = schema::all();
-    let mut names: Vec<&str> = all.iter().map(|(n, _)| *n).collect();
-    names.sort_unstable();
-    names.dedup();
-    assert_eq!(names.len(), all.len());
 }

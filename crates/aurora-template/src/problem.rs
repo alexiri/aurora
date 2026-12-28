@@ -88,36 +88,3 @@ pub(crate) fn finish_problems(mut problems: Vec<TemplateProblem>) -> Vec<Templat
     problems.truncate(PROBLEMS_MAX);
     problems
 }
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn codes_are_stable_and_complete() {
-        // C-1141's list, pinned: the code strings are part of the API surface.
-        let all = [
-            ProblemCode::TemplateArchive,
-            ProblemCode::TemplateDirName,
-            ProblemCode::TemplateReadmeMissing,
-            ProblemCode::TemplateFileUnexpected,
-            ProblemCode::TemplateFormatUnsupported,
-            ProblemCode::TemplateYaml,
-            ProblemCode::TemplateField,
-            ProblemCode::TemplateModelNamed,
-            ProblemCode::TemplateScheduleOnce,
-            ProblemCode::TemplatePlaceholderUnknown,
-            ProblemCode::TemplateSkillInvalid,
-            ProblemCode::TemplateSkillRefInvalid,
-            ProblemCode::TemplateHelperInvalid,
-            ProblemCode::TemplateExecutableBinary,
-            ProblemCode::TemplateMemoryInvalid,
-            ProblemCode::TemplateAutomationInvalid,
-            ProblemCode::TemplateTooLarge,
-        ];
-        for c in all {
-            assert!(c.as_str().starts_with("template_"), "{c}");
-        }
-    }
-}

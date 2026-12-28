@@ -264,7 +264,7 @@ pub fn skill_ref_key(r: &SkillRef) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::model::{Automation, SkillRef, TreeFile, Verification};
+    use crate::model::{Automation, SkillRef, Verification};
     use crate::test_fixtures::hash_content as content;
 
     /// The stored hashes are of the writing with sorted keys: the order an object's members were
@@ -382,15 +382,4 @@ mod tests {
         assert_eq!(skill_ref_key(&org), "organization|deploy-checklist");
     }
 
-    #[test]
-    fn tree_files_agree_with_content_hash_inputs() {
-        // The hash is computed from the parsed content; read_tree and read_archive produce the
-        // same content (their agreement test lives in validate.rs), so one golden here pins both.
-        let _ = TreeFile {
-            path: String::new(),
-            bytes: Vec::new(),
-            mode: 0o100644,
-        };
-        assert_eq!(instructions_hash(""), sha256_hex(b""));
-    }
 }
