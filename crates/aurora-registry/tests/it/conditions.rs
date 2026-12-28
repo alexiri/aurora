@@ -68,17 +68,6 @@ fn a_well_formed_condition_is_valid() {
 }
 
 #[test]
-fn a_condition_needs_no_variables() {
-    // `me` above has none: allowed for conditions.
-    let m = Manifest::parse(&good(), "0.1.0").unwrap();
-    assert!(
-        m.apps[0].conditions["cancel_booking"].lookups["me"]
-            .vars
-            .is_empty()
-    );
-}
-
-#[test]
 fn every_refusal() {
     let table: Vec<(String, &str)> = vec![
         // The tool
@@ -266,27 +255,6 @@ fn no_conditions_means_no_key_in_the_snapshot() {
     let m = Manifest::parse(&good(), "0.1.0").unwrap();
     let json = serde_json::to_string(&m.apps[0]).unwrap();
     assert!(json.contains("conditions"), "{json}");
-}
-
-#[test]
-fn an_older_reader_refuses_a_manifest_that_names_conditions() {
-    // Stands for a core built before this key: `deny_unknown_fields` on the app.
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    #[allow(dead_code)]
-    struct Old {
-        about: serde_json::Value,
-        #[serde(default)]
-        connect: Vec<serde_json::Value>,
-        #[serde(default)]
-        hosts: Vec<serde_json::Value>,
-        tools: serde_json::Value,
-        #[serde(default)]
-        approvals: serde_json::Value,
-    }
-    let m = Manifest::parse(&good(), "0.1.0").unwrap();
-    let v = serde_json::to_value(&m.apps[0]).unwrap();
-    assert!(serde_json::from_value::<Old>(v).is_err());
 }
 
 fn parsed(y: &str) -> Manifest {

@@ -1,7 +1,7 @@
 # FIX-458 ledger: Rust tests outside the API
 
 ## Files reviewed
-- aurora-registry: tests/it/builtin_versions.rs
+- aurora-registry: every file (src/** inline tests and tests/it/*)
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.
@@ -22,3 +22,18 @@ History = compares two kept old manifests, or pins what one old version changed.
 | web_link_notes_bump_ten_packages_and_widen_nothing | repaired | history removed (Atlassian step 1.9.1 to 1.9.3); upgrade checks of the other nine and the notes check unchanged |
 
 Unused `tests/fixtures/previous/` manifests removed with them.
+
+### aurora-registry, other files
+| test | what | reason / cover |
+|---|---|---|
+| semver_precedence::numeric_identifiers_compare_numerically_and_rank_below_alphanumeric_ones | dropped | copy: `the_spec_ordering_example_holds` |
+| semver_precedence::a_longer_identifier_list_ranks_above_its_prefix | dropped | copy: `the_spec_ordering_example_holds` |
+| github_tools::both_github_apps_refuse_requests_no_tool_covers | dropped, security | a field of a kept old manifest; shipped packages: `builtin_versions::github_3_0_0_converts_from_2_9_0` (seen failing) |
+| conditions::a_condition_needs_no_variables | dropped | checks its own fixture; `a_well_formed_condition_is_valid` loads it |
+| conditions::an_older_reader_refuses_a_manifest_that_names_conditions | dropped | checks a struct the test defines; the key is asserted by `no_conditions_means_no_key_in_the_snapshot` |
+| grants_params::a_boolean_only_reader_refuses_writes | dropped | checks a struct the test defines; the written value is asserted by `block_untooled_takes_false_true_or_writes_and_round_trips` |
+| manifests::valid_full_has_no_violations, manifests::minimal_parses | dropped | copy: `every_builtin_and_fixture_validates_and_the_journey_keys_are_set` validates both fixtures |
+| package_text::every_builtin_manifest_is_valid_with_its_text | dropped | copy: same test as above validates every built-in manifest |
+| fallback_lint::the_valid_package_has_no_violation | dropped | copy: `tool_keys_rules` asserts no code for the same base package |
+| app_folder_render::a_built_in_web_link_line_is_in_the_plugin_notes | dropped | copy: notes rendering is in the `full` snapshot; the line in shipped notes is `builtin_versions::web_link_notes_…` |
+| library::builtin_github_and_gitlab_carry_no_library_block_and_stay_valid | dropped | history (a removed block) |

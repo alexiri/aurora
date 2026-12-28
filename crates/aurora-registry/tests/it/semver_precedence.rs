@@ -34,20 +34,6 @@ fn the_spec_ordering_example_holds() {
 }
 
 #[test]
-fn numeric_identifiers_compare_numerically_and_rank_below_alphanumeric_ones() {
-    assert!(v("1.0.0-2") < v("1.0.0-10"));
-    assert!(v("1.0.0-2") < v("1.0.0-a"));
-    // Byte order inside alphanumeric identifiers (ASCII).
-    assert!(v("1.0.0-alpha") < v("1.0.0-beta"));
-}
-
-#[test]
-fn a_longer_identifier_list_ranks_above_its_prefix() {
-    assert!(v("1.0.0-rc.1") < v("1.0.0-rc.1.1"));
-    assert!(v("1.0.0-alpha") < v("1.0.0-alpha.1"));
-}
-
-#[test]
 fn build_metadata_is_ignored_and_a_release_outranks_its_prereleases() {
     assert_eq!(v("1.0.0+build.1"), v("1.0.0+build.2"));
     assert_eq!(v("1.0.0"), v("1.0.0+build.1"));

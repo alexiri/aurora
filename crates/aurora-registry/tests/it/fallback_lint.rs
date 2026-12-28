@@ -73,11 +73,6 @@ fn old_tools_of_reads_replaces() {
 }
 
 #[test]
-fn the_valid_package_has_no_violation() {
-    assert_eq!(codes(BASE), Vec::<&str>::new());
-}
-
-#[test]
 fn fallback_rules() {
     // A fallback declared before a named tool of its group.
     let swapped = BASE

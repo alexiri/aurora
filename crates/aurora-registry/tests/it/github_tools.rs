@@ -38,15 +38,6 @@ fn manifest() -> Manifest {
 }
 
 #[test]
-fn both_github_apps_refuse_requests_no_tool_covers() {
-    let m = manifest();
-    assert_eq!(m.apps.len(), 2);
-    for a in &m.apps {
-        assert!(a.grants.block_untooled.blocks_all(), "{}", a.about.id);
-    }
-}
-
-#[test]
 fn github_lfs_requests_select_the_lfs_tools() {
     for (app, ..) in APPS {
         let host = git_host(app);

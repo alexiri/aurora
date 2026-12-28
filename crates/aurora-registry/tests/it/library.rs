@@ -390,23 +390,3 @@ fn the_block_is_copied_into_the_snapshot() {
 }
 
 // ---- the built-in packages ------------------------------------------------------------------
-
-/// (P5-SKLIB-1, D-448) The built-in GitHub and GitLab packages no longer carry a `library` block
-/// (their libraries are git URLs now); they stay valid and clean.
-#[test]
-fn builtin_github_and_gitlab_carry_no_library_block_and_stay_valid() {
-    for id in ["github", "gitlab"] {
-        let p = format!(
-            "{}/../../plugins/builtin/{id}/plugin.yaml",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let m = Manifest::parse(&std::fs::read_to_string(p).unwrap(), "9.9.9").unwrap();
-        let v = validate::manifest(&m);
-        assert!(v.is_empty(), "{id}: {v:?}");
-        assert!(
-            m.apps.iter().all(|a| a.library.is_none()),
-            "{id} still has a library block"
-        );
-        assert!(validate::warnings(&m).is_empty(), "{id}");
-    }
-}

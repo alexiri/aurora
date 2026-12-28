@@ -20,18 +20,6 @@ fn run(yaml: &str) -> Vec<Violation> {
     }
 }
 
-#[test]
-fn valid_full_has_no_violations() {
-    let v = run(&fixture("valid-full"));
-    assert!(v.is_empty(), "{v:#?}");
-}
-
-#[test]
-fn minimal_parses() {
-    let v = run(&fixture("minimal"));
-    assert!(v.is_empty(), "{v:#?}");
-}
-
 // (lane review 2026-11-25) A `project` of plain `$`-paths is a valid tool field.
 #[test]
 fn a_tool_project_of_plain_paths_is_valid() {

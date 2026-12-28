@@ -4,7 +4,7 @@
 //! permissions, says which for each access level; changing only that text never widens permissions.
 use aurora_registry::diff::widens;
 use aurora_registry::manifest::Connect;
-use aurora_registry::{Manifest, validate};
+use aurora_registry::Manifest;
 
 fn builtin_ids() -> Vec<String> {
     let dir = format!("{}/../../plugins/builtin", env!("CARGO_MANIFEST_DIR"));
@@ -102,15 +102,6 @@ fn token_methods_that_ask_for_permissions_say_which_for_read_and_write() {
         }
     }
     assert_eq!(seen, TICKED.len(), "every listed token method exists");
-}
-
-#[test]
-fn every_builtin_manifest_is_valid_with_its_text() {
-    for id in builtin_ids() {
-        let (_, m) = read(&id);
-        let v = validate::manifest(&m);
-        assert!(v.is_empty(), "{id}: {v:#?}");
-    }
 }
 
 /// Text for people is presentation: a version that only adds or changes it is not a widening, so a release

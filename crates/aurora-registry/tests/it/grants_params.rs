@@ -111,20 +111,6 @@ fn block_untooled_takes_false_true_or_writes_and_round_trips() {
     }
 }
 
-/// An old reader knows only a boolean: the new value is a string it refuses (so a gateway that
-/// predates `writes` fails closed on the snapshot instead of reading it as `false`).
-#[test]
-fn a_boolean_only_reader_refuses_writes() {
-    #[derive(serde::Deserialize, Debug)]
-    #[serde(deny_unknown_fields)]
-    struct OldGrants {
-        #[serde(default, rename = "block_untooled")]
-        _b: bool,
-    }
-    assert!(serde_json::from_str::<OldGrants>(r#"{"block_untooled": "writes"}"#).is_err());
-    assert!(serde_json::from_str::<OldGrants>(r#"{"block_untooled": true}"#).is_ok());
-}
-
 #[test]
 fn grants_unknown_keys_and_non_booleans_are_rejected() {
     let t = tools(&[DESCRIBE], &[GENERIC]);
