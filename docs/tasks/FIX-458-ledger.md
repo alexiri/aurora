@@ -7,6 +7,7 @@
 - services/aurora-cli, services/aurora-hookhost (nothing dropped), services/aurora-relay, services/aurora-terminator, aurora-config: every file
 - aurora-core, aurora-db: every file
 - aurora-policy, aurora-llm (nothing dropped): every file
+- aurora-summary: every file
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.
@@ -93,3 +94,9 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 | test | what | reason / cover |
 |---|---|---|
 | aurora-policy `ambiguous_bodies::unicode_escapes_are_one_spelling` | repaired, security | its bodies held no escape, so it only repeated the duplicate-name check; they now write the second name and the value with `\u` escapes |
+
+### aurora-summary
+| test | what | reason / cover |
+|---|---|---|
+| `lookup_cards::the_plan_builds_the_path_from_a_valid_value` | dropped, security | same branch as `the_card_path_is_redacted_but_the_variable_reads_the_raw_one` (a valid path segment becomes the read's path) and `a_name_given_twice_in_the_query_or_body_gives_no_read` |
+| `lookup_cards::a_card_without_lookups_is_what_it_was` | dropped | an empty map gives an empty plan; its one path row is `template::tests::path_query_header` |

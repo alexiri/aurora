@@ -242,19 +242,6 @@ fn plan(
 }
 
 #[test]
-fn the_plan_builds_the_path_from_a_valid_value() {
-    let a = approval();
-    let p = plan(
-        &a,
-        "/rooms/api/bookings/42",
-        "/rooms/api/bookings/42",
-        None,
-        b"",
-    );
-    assert_eq!(p, vec![Ok("/rooms/api/bookings/42".to_owned())]);
-}
-
-#[test]
 fn a_value_outside_its_pattern_is_never_sent() {
     let a = approval();
     for seg in [
@@ -321,17 +308,4 @@ fn a_name_given_twice_in_the_query_or_body_gives_no_read() {
     // `Id` is another spelling of the same name for some receivers
     let p = plan(&a, "/p", "/p", Some("id=7&Id=8"), br#"{"id":7}"#);
     assert_eq!(p[1], Err(NotVerified::Unreadable));
-}
-
-#[test]
-fn a_card_without_lookups_is_what_it_was() {
-    let a: Approval = serde_json::from_value(json!({
-        "title": "t",
-        "fields": [{ "label": "Id", "source": "path", "segment": 2 }]
-    }))
-    .unwrap();
-    assert!(plan(&a, "/x/1", "/x/1", None, b"").is_empty());
-    let c = card(&a, "/x/1", &BTreeMap::new());
-    assert_eq!(c, vec![("Id".to_owned(), "1".to_owned())]);
-    let _ = Value::Null;
 }
