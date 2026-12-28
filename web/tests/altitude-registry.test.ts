@@ -78,10 +78,4 @@ describe("altitude registry lint", () => {
       .filter((id) => !sources.some((s) => s.includes(`"${id}"`)));
     expect(unused).toEqual([]);
   });
-
-  it("rows marked later name the brief that wraps them", () => {
-    for (const [id, row] of Object.entries(ALTITUDE_REGISTRY)) {
-      if ("later" in row) expect(row.later, id).toMatch(/^P5-REFINE-\d+$/);
-    }
-  });
 });

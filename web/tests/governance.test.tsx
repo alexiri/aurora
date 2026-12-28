@@ -157,14 +157,6 @@ describe("OrgAiModels (P5-IA-3, C-966)", () => {
     expect(screen.getAllByTestId("key-default-model")).toHaveLength(1);
   });
 
-  it("has one page: no tabs, no Egress, no Apps, no Compliance", async () => {
-    mockFetch(routes());
-    wrap(<OrgAiModels org={ORG} />);
-    await screen.findByText("Anthropic");
-    expect(screen.queryAllByRole("tab")).toHaveLength(0);
-    expect(screen.queryByLabelText(/Browser connections/)).toBeNull();
-  });
-
   it("shows Administration's limits as locked rows above the organization's rules, with who can change them", async () => {
     mockFetch(routes());
     wrap(<OrgAiModels org={ORG} />);

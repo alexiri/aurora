@@ -162,21 +162,6 @@ describe("ApprovalCard", () => {
     expect(req[0].url).toContain("/v1/approvals/ap1/decision");
     expect(await req[0].clone().json()).toEqual({ decision: "approve" });
   });
-  it("shows a plain member a read-only card (RFE-012)", async () => {
-    const fn = vi.fn(async () =>
-      new Response(JSON.stringify({ my_role: "member" }), { status: 200, headers: { "content-type": "application/json" } }),
-    );
-    vi.stubGlobal("fetch", fn);
-    const pending = ev(1, "approval.pending", { approval_id: "ap1", summary: "Call example.com" });
-    const state = applyEvent(emptyTranscript, pending);
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ApprovalCard ev={pending} state={state} wsId="w1" />
-      </QueryClientProvider>,
-    );
-    expect(await screen.findByText("Waiting for an approver")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
-  });
   it("shows the decided state without buttons", () => {
     const pending = ev(1, "approval.pending", { approval_id: "ap1", summary: "s" });
     const state = applyEvents(emptyTranscript, [pending, ev(2, "approval.decided", { approval_id: "ap1", decision: "deny", decided_by_label: "Ann" })]);

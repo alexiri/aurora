@@ -7,10 +7,8 @@ import { WorkspaceNav } from "@/components/app-shell";
 import { THEME_SCRIPT } from "@/components/theme/theme";
 import { ThemeSwitch, ThemeSync } from "@/components/theme/theme-switch";
 import { AuroraLogo, AuroraMark } from "@/components/ui/aurora-logo";
-import { Badge } from "@/components/ui/badge";
 import { Field } from "@/components/ui/field";
 import { PageHeader } from "@/components/ui/page-header";
-import { StatusDot } from "@/components/ui/status-dot";
 import { Tabs } from "@/components/ui/tabs";
 
 vi.mock("next/link", () => ({
@@ -111,11 +109,6 @@ describe("brand", () => {
     expect(ids).toHaveLength(4);
     expect(new Set(ids).size).toBe(4);
   });
-
-  it("names the logo Aurora", () => {
-    render(<AuroraLogo />);
-    expect(screen.getByRole("img", { name: "Aurora" })).toBeInTheDocument();
-  });
 });
 
 describe("primitives", () => {
@@ -155,17 +148,6 @@ describe("primitives", () => {
     expect(input).toHaveAttribute("aria-describedby", "x-error");
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("alert")).toHaveTextContent("Required");
-  });
-
-  it("Badge and StatusDot always carry text", () => {
-    render(
-      <>
-        <Badge>Held</Badge>
-        <StatusDot tone="accent">Running</StatusDot>
-      </>,
-    );
-    expect(screen.getByText("Held")).toBeInTheDocument();
-    expect(screen.getByText("Running")).toBeInTheDocument();
   });
 
   it("PageHeader renders breadcrumb, title, description and actions", () => {

@@ -13,7 +13,6 @@ vi.mock("next/navigation", () => ({
 import ActivityPage from "@/app/o/[org]/w/[ws]/activity/page";
 import { AdminDataPage } from "@/components/admin/admin-topics";
 import { OrgDataPage } from "@/components/org/org-topics";
-import { TABS, adminRoutes, orgRoutes, wsRoutes } from "@/lib/routes";
 
 // P5-USAGE-2 (C-1004, C-961): where the usage view lives, and who is shown it.
 
@@ -48,18 +47,6 @@ function mock(opts: { admin?: boolean; role?: string } = {}) {
 
 afterEach(() => {
   window.history.replaceState(null, "", "/");
-});
-
-describe("route helpers and tab ids", () => {
-  it("Activity, Data (organization) and Data (Administration) gain their tabs", () => {
-    expect(TABS.wsActivity).toEqual(["requests", "usage"]);
-    expect(TABS.adminData).toEqual(["retention", "storage", "audit", "usage"]);
-    expect(TABS.orgData).toEqual(["retention", "storage", "audit", "usage"]);
-    expect(wsRoutes("acme", "main").usage()).toBe("/o/acme/w/main/activity?tab=usage");
-    expect(wsRoutes("acme", "main").usage("a1")).toBe("/o/acme/w/main/activity?tab=usage&agent=a1");
-    expect(orgRoutes("acme").data("usage")).toBe("/o/acme/data?tab=usage");
-    expect(adminRoutes.data("usage")).toBe("/admin/data?tab=usage");
-  });
 });
 
 describe("Activity tabs", () => {

@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EmptyState } from "@/components/states";
 import { AttentionChip } from "@/components/ui/attention-chip";
-import { Badge } from "@/components/ui/badge";
 import { LinkCard } from "@/components/ui/link-card";
 import { LockPill } from "@/components/ui/lock-pill";
 import { SettingField, SettingsCard, settingControlId } from "@/components/ui/setting-field";
@@ -50,20 +49,6 @@ for (const theme of ["light", "dark"] as const) {
       render(<AttentionChip action={<button type="button">Review</button>}>Update available</AttentionChip>);
       expect(screen.getByText("Update available").className).toContain("bg-pending-soft");
       expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
-    });
-
-    it("Badge is sentence case in every tone", () => {
-      themed();
-      render(
-        <>
-          <Badge>Neutral</Badge>
-          <Badge tone="accent">Accent</Badge>
-          <Badge tone="danger">Danger</Badge>
-        </>,
-      );
-      for (const t of ["Neutral", "Accent", "Danger"]) {
-        expect(screen.getByText(t).className).not.toMatch(/uppercase|tracking-/);
-      }
     });
 
     it("Switch is a labelled role=switch that toggles with the keyboard and the mouse", () => {

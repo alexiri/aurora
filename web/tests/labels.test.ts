@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { AUDIT_ACTION, AUDIT_SENTENCE, auditWords, COVERED, GATEWAY_DECISION, HARNESS, harnessVisible, label, LIBRARY_STATUS, PEER_TASK_STATUS, SKILL_INVALID_REASON, skillInvalidWords } from "@/lib/labels";
+import { AUDIT_ACTION, AUDIT_SENTENCE, auditWords, COVERED, GATEWAY_DECISION, HARNESS, harnessVisible, label, LIBRARY_STATUS, SKILL_INVALID_REASON, skillInvalidWords } from "@/lib/labels";
 
 const SCHEMA = readFileSync(join(__dirname, "..", "src", "lib", "api", "schema.d.ts"), "utf8");
 
@@ -34,16 +34,6 @@ describe("labels (rec 13)", () => {
     expect(label(GATEWAY_DECISION, "default_denied")).toBe("Not allowed");
   });
 
-  it("names decisions, harnesses and audit actions in words", () => {
-    expect(label(HARNESS, "claude_code")).toBe("Claude Code");
-    expect(label(AUDIT_ACTION, "api_key.revoke")).toBe("Revoked an API key");
-    expect(GATEWAY_DECISION.default_denied.sentence()).toMatch(/no rule/);
-  });
-
-  it("says every skill library status in words (P5-SKLIB-3, D-450(e))", () => {
-    expect(["active", "paused", "error", "over_budget"].map((s) => label(LIBRARY_STATUS, s))).toEqual(["Up to date", "Paused", "Needs attention", "Over budget"]);
-  });
-
   it("says every reason a library skill can't be added in a sentence, and a plain one for a code it does not know (FIX-279)", () => {
     const codes = ["too_large", "body_too_large", "file_too_large", "too_many_files", "unsupported_path", "unsupported_entry", "skill_md", "description_too_long", "bad_name", "unknown_size"];
     expect(Object.keys(SKILL_INVALID_REASON).sort()).toEqual([...codes].sort());
@@ -68,11 +58,6 @@ describe("labels (rec 13)", () => {
     expect(unlabelled(GATEWAY_DECISION, decisions)).toEqual([]);
     expect(label(GATEWAY_DECISION, "tool_body_refused")).toBe("Refused: request body");
     expect(label(GATEWAY_DECISION, "tool_query_refused")).toBe("Refused: query string");
-  });
-
-  it("says a waiting peer task in words (FIX-253, D-490(b))", () => {
-    expect(label(PEER_TASK_STATUS, "waiting")).toBe("waiting for its wake-up");
-    expect(label(PEER_TASK_STATUS, "open")).toBe("in progress");
   });
 
   it("has an audit sentence for every named audit action, and says so plainly when one is missing", () => {

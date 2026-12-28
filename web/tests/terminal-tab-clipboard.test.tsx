@@ -226,10 +226,3 @@ describe("sandbox notice (FIX-155)", () => {
     expect(screen.getByTestId("terminal-sandbox-notice").querySelector("button")).toBeNull();
   });
 });
-
-describe("help text", () => {
-  it("names the platform's shortcuts in the pane footer", async () => {
-    await mount();
-    expect(screen.getByText(/Copy: select, then Ctrl\+Shift\+C\. Paste: Ctrl\+Shift\+V\./)).toBeInTheDocument();
-  });
-});

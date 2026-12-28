@@ -10,8 +10,7 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({}),
 }));
 
-import { AdminAiModelsPage, AdminInternetAccessPage, AdminPlatformPage } from "@/components/admin/admin-topics";
-import { TABS, adminRoutes } from "@/lib/routes";
+import { AdminInternetAccessPage, AdminPlatformPage } from "@/components/admin/admin-topics";
 
 // P5-REFINE-18 #1 (rec 9): What agents may do is one page with four tabs; Computers is a tab of Health & runners.
 
@@ -29,16 +28,6 @@ function mock() {
 
 afterEach(() => {
   window.history.replaceState(null, "", "/");
-});
-
-describe("route helpers and tab ids", () => {
-  it("the merged pages' tabs and addresses", () => {
-    expect(TABS.adminAgentPolicy).toEqual(["internet-access", "ai-keys", "byo", "defaults", "templates"]);
-    expect(TABS.adminPlatform).toEqual(["health", "runners", "computers", "secret-stores", "email", "limits"]);
-    expect(adminRoutes.agentPolicy("byo")).toBe("/admin/internet-access?tab=byo");
-    expect(adminRoutes.agentPolicy()).toBe("/admin/internet-access");
-    expect(adminRoutes.platform("computers")).toBe("/admin/platform?tab=computers");
-  });
 });
 
 describe("What agents may do", () => {
@@ -74,15 +63,5 @@ describe("Health & runners", () => {
     const tabs = (await screen.findAllByRole("tab")).map((t) => t.textContent);
     expect(tabs.slice(0, 3)).toEqual(["Health", "Runners", "Computers"]);
     expect(screen.getByRole("tab", { name: "Computers" })).toHaveAttribute("aria-selected", "true");
-  });
-});
-
-describe("AI endpoints", () => {
-  it("is the endpoints alone: the AI key rules are no longer a tab here", async () => {
-    window.history.replaceState(null, "", "/admin/ai-models");
-    mock();
-    wrap(<AdminAiModelsPage />);
-    await screen.findByRole("heading", { name: "AI endpoints" });
-    expect(screen.queryByRole("tab", { name: "Rules" })).toBeNull();
   });
 });

@@ -9,12 +9,10 @@ import type { FormField } from "@/lib/api/apps";
 import { EmptyState, ErrorState } from "@/components/states";
 import { fieldLabel } from "@/components/ui/field";
 import { MainAction } from "@/components/ui/main-action";
-import { Tabs } from "@/components/ui/tabs";
 import { WhoCan } from "@/components/ui/who-can";
 import { ApiError } from "@/lib/api/client";
 import { ERROR_MESSAGES, NETWORK_SENTENCE, errorMessage, isTransportFailure } from "@/lib/api/errors";
 import {
-  ROLE_PHRASE,
   askSentence,
   forbiddenError,
   onlySentence,
@@ -36,16 +34,6 @@ const who = (role: WhoCanRole, names: string[], over: Partial<WhoCanValue> = {})
 });
 
 describe("WhoCan (C-981)", () => {
-  it("has the fixed role phrases", () => {
-    expect(ROLE_PHRASE).toEqual({
-      workspace_owner: "workspace owners",
-      workspace_approver: "workspace owners and approvers",
-      org_admin: "organization owners and admins",
-      org_owner: "organization owners",
-      instance_admin: "an Aurora administrator",
-    });
-  });
-
   // (D-407) An admin is a role, never a login: several people can hold it, so no name is printed anywhere.
   it.each([
     ["workspace_owner", "Ask a workspace owner."],
@@ -268,23 +256,5 @@ describe("first-run fixes (P5-UX-1)", () => {
     // And the optional label arrived once, though the manifest's own label already carried it.
     expect(screen.getByLabelText("Token (optional)")).toBeInTheDocument();
     expect(screen.queryByText(/\(optional\) \(optional\)/)).toBeNull();
-  });
-
-  it("a tab strip scrolls without drawing a scrollbar widget", () => {
-    render(
-      <Tabs
-        label="Sections"
-        value="a"
-        onValueChange={() => undefined}
-        variant="underline"
-        items={[
-          { value: "a", label: "Alpha" },
-          { value: "b", label: "Beta" },
-        ]}
-      />,
-    );
-    const strip = screen.getByRole("tablist", { name: "Sections" });
-    expect(strip.className).toContain("[scrollbar-width:none]");
-    expect(strip.className).toContain("[&::-webkit-scrollbar]:hidden");
   });
 });

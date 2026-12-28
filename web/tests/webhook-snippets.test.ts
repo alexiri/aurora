@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
-import { callSentence, webhookSnippet, type SnippetInput } from "@/lib/webhook-snippets";
+import { webhookSnippet, type SnippetInput } from "@/lib/webhook-snippets";
 
 const URL_FULL = "https://aurora.example/hooks/abc123";
 const SECRET = "s3cr3t-value-that-must-not-appear";
@@ -81,11 +81,5 @@ describe("webhook snippets", () => {
     const anyone = webhookSnippet("python", { url: URL_FULL, kind: "none" });
     expect(anyone).not.toContain("WEBHOOK_SECRET");
     expect(anyone).toContain(URL_FULL);
-  });
-
-  it("the sentence under the panel title", () => {
-    expect(callSentence("hmac_sha256")).toBe("Send a POST with the body signed in the X-Signature header: sha256= followed by the hex HMAC-SHA256 of the body.");
-    expect(callSentence("bearer")).toBe("Send a POST with the header Authorization: Bearer <token>.");
-    expect(callSentence("none")).toBe("Send a POST to the address.");
   });
 });

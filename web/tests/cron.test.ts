@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { cadenceWords, cronToSpec, isTooFrequent, minGapMinutes, PRESETS, runAtToSpec, specToCron, specToRunAt, whenWords, zoneCity, type ScheduleSpec } from "@/lib/cron";
+import { cadenceWords, cronToSpec, isTooFrequent, minGapMinutes, runAtToSpec, specToCron, specToRunAt, whenWords, zoneCity, type ScheduleSpec } from "@/lib/cron";
 
 const spec = (p: Partial<ScheduleSpec>): ScheduleSpec => ({ preset: "daily", minute: 0, hour: 9, weekday: 1, day: 1, month: 1, date: "", ...p });
 
 describe("presets", () => {
-  it("there is no preset shorter than five minutes", () => {
-    expect(PRESETS.map((p) => p.label)).toEqual(["Every 5 minutes", "Hourly", "Every day", "Weekdays", "Weekly", "Every year", "Once", "Custom"]);
-  });
-
   it("Every year is one day of one month: M H D Mo *, and reads back", () => {
     const s = spec({ preset: "yearly", day: 27, month: 11, hour: 10 });
     expect(specToCron(s)).toBe("0 10 27 11 *");

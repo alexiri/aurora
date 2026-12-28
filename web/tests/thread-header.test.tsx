@@ -21,10 +21,4 @@ describe("ThreadHeader's meta line", () => {
     render(<ThreadHeader title="Run" segments={["Schedule", "Schedule deleted"]} live={null} />);
     expect(pieces()).toEqual(["Schedule ·", "Schedule deleted"]);
   });
-
-  it("the dot before a segment that hides at some width hides with it", () => {
-    render(<ThreadHeader title="Chat" visibility="Only you can see this." segments={[{ text: "Deleted after 30 days without activity", className: "xl:hidden" }]} live={null} />);
-    const dot = screen.getByText("·", { exact: false, selector: "[aria-hidden='true']" });
-    expect(dot).toHaveClass("xl:hidden");
-  });
 });

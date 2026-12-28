@@ -7,7 +7,7 @@ import { MemberRow } from "@/components/org/members-view";
 import { wrap } from "./support/render";
 import { json } from "./support/api";
 
-let search = "";
+const search = "";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(search),
@@ -105,15 +105,6 @@ describe("Directory sync page", () => {
     expect(screen.getByText(/invalidValue/)).toBeInTheDocument();
     // The expiring token carries the banner badge.
     expect(screen.getByText("Expiring")).toBeInTheDocument();
-  });
-
-  it("shows no reauth_error notice, even with the param present (FIX-157)", async () => {
-    stub({ [`GET /v1/orgs/${ORG}/scim`]: () => json(200, settings()) });
-    search = "reauth_error=reauth_stale";
-    wrap(<OrgDirectoryView org={{ id: ORG, slug: "acme" }} isOwner={false} />);
-    await screen.findByText(/Only organization owners/);
-    expect(screen.queryByRole("alert")).toBeNull();
-    search = "";
   });
 
   it("a non-owner sees the note and no settings", async () => {

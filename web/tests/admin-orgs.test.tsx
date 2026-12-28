@@ -23,29 +23,6 @@ afterEach(() => {
   search = "";
 });
 
-// FIX-157 (D-317): nothing starts a re-authentication any more, so the views show no
-// `reauth_error` notice, whatever the query says.
-describe("no reauth_error notice (FIX-157)", () => {
-  const routes = () => ({
-    "GET /v1/admin/orgs": () => json(200, { items: [org()], next_cursor: null }),
-    [`GET /v1/admin/orgs/${ORG}`]: () => json(200, org()),
-    [`GET /v1/admin/orgs/${ORG}/workspaces`]: () => json(200, { items: [], next_cursor: null }),
-  });
-  const views = [
-    ["list", () => <AdminOrgsView />],
-    ["detail", () => <OrgDetailView orgId={ORG} />],
-  ] as const;
-  for (const [name, view] of views) {
-    it(`${name}: no alert, even with reauth_error in the URL`, async () => {
-      mockFetch(routes());
-      search = "reauth_error=reauth_stale";
-      wrap(view());
-      await screen.findByRole("heading", { level: 1 });
-      expect(screen.queryByRole("alert")).toBeNull();
-    });
-  }
-});
-
 const ORG = "11111111-1111-4111-8111-111111111111";
 const ORG2 = "22222222-2222-4222-8222-222222222222";
 const WS = "33333333-3333-4333-8333-333333333333";

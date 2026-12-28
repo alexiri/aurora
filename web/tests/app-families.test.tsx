@@ -1,5 +1,4 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { AppsTab } from "@/components/apps/apps-tab";
@@ -80,23 +79,6 @@ describe("app names", () => {
     expect(productName(GHES)).toBe("GitHub");
     expect(productKey(GH)).toBe(productKey(GHES));
     expect(productKey(SOLO)).not.toBe(productKey(GH));
-  });
-
-  // Every list, picker and dialog that names an app goes through the shared helper (replace ad-hoc `app.name`).
-  it("every app-naming surface imports the shared helper", () => {
-    for (const f of [
-      "components/accounts/free-apps.tsx",
-      "components/agents/grant-editor.tsx",
-      "components/credentials/give-access.tsx",
-      "components/apps/org-apps-list.tsx",
-      "components/apps/instances-view.tsx",
-      "components/apps/oauth-clients-panel.tsx",
-      "components/apps/apps-tab.tsx",
-      "components/apps/connect-dialog.tsx",
-    ]) {
-      const src = readFileSync(`${__dirname}/../src/${f}`, "utf8");
-      expect(src, f).toMatch(/@\/lib\/api\/app-name/);
-    }
   });
 });
 

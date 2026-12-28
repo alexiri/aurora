@@ -227,14 +227,6 @@ describe("update review", () => {
     expect(within(dlg).getByText("The new version in the repository cannot be used. It can only be rejected; the pinned copy keeps working.")).toBeTruthy();
   });
 
-  it("wraps long lines in the review's diffs (FIX-279)", async () => {
-    mockFetch(base(() => json(200, review())));
-    const dlg = await open();
-    for (const label of ["Description diff", "SKILL.md diff", "Diff of check.md"]) {
-      expect(within(dlg).getByLabelText(label).querySelector(".whitespace-pre-wrap")).not.toBeNull();
-    }
-  });
-
   it("over budget disables approve with the numbers; a superseded update offers a reload", async () => {
     mockFetch(base(() => json(200, review({ over_budget: true }))));
     const dlg = await open();

@@ -84,11 +84,6 @@ describe("the restart line (C-1058)", () => {
 });
 
 describe("above the pane and the Expert pop-out", () => {
-  it("replaces the old explanation by the keep-awake sentence", async () => {
-    await mount();
-    expect(screen.getByTestId("terminal-keep-awake").textContent).toBe("An open terminal keeps the computer awake, so a running command is never cut off.");
-    expect(screen.queryByText(/A shell inside the agent/)).toBeNull();
-  });
   it("offers Open in new window only with the Expert switch, and hides it on a phone (max-sm:hidden)", async () => {
     const view = await mount(true);
     const button = screen.getByRole("button", { name: "Open in new window" });

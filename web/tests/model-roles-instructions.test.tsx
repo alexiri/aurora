@@ -210,22 +210,6 @@ describe("Instructions: model roles (P5-MODELS-3)", () => {
       expect(screen.queryByText(`refused: ${code}`)).toBeNull();
     }
   });
-
-  it("shows no role warning on the page, even when readiness reports a drop or a not-allowed role (D-385)", async () => {
-    mockFetch({
-      ...base(),
-      "GET /v1/agents/a1/model-readiness": () =>
-        json(200, readiness({
-          roles: { large: view("claude-opus", "agent", "role_not_allowed"), medium: view("claude-sonnet", "endpoint"), small: view("claude-sonnet", "endpoint") },
-          roles_dropped: ["small"],
-          subagent_model: "medium",
-        })),
-    });
-    wrap(<InstructionsTab agent={agent({ model_roles: { large: { secret_id: "key-default", model: "claude-opus" }, medium: null, small: null }, subagent_model: "medium" })} wsId="w1" />);
-    await roleSelect("Strongest model");
-    expect(screen.queryAllByTestId("role-warning")).toHaveLength(0);
-    expect(screen.queryByText(/is not allowed for your organization/)).toBeNull();
-  });
 });
 
 describe("Instructions at Use (D-406)", () => {

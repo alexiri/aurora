@@ -1,7 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { diffFingerprints } from "@/components/agents/evals/fingerprint-diff";
@@ -453,20 +451,5 @@ describe("Tests page: a size's change of key reads in words (C-1208)", () => {
       ["Fastest model", "not set", "s"],
       ["Subagent model", "Same as the default", "Strongest model"],
     ]);
-  });
-});
-
-describe("nothing names the component that carries the requests (D-528(p))", () => {
-  const files = [
-    "src/lib/model-roles.ts",
-    "src/lib/chat/transcript.ts",
-    "src/components/agents/model-roles-fields.tsx",
-    "src/components/agents/instructions-tab.tsx",
-    "src/components/agents/model-readiness.tsx",
-    "src/components/agents/evals/fingerprint-diff.ts",
-    "src/components/chat/status-rows.tsx",
-  ];
-  it.each(files)("%s never says router", (file) => {
-    expect(readFileSync(join(__dirname, "..", file), "utf8")).not.toMatch(/router/i);
   });
 });

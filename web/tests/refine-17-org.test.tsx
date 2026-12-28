@@ -1,12 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { historySentence } from "@/components/internet/internet-level";
 import { expiresIn } from "@/components/org/members-view";
 import { agentRowState, groupAgents, groupTitle, type OrgAgentRow } from "@/components/org/org-agents-list";
-import { OrgRoleHelp } from "@/components/org/role-help";
 import { lastWorkspace } from "@/lib/nav/manage-return";
-import { ROLE_CAN } from "@/lib/roles-explain";
 
 // P5-REFINE-17: the Manage area, the organization's agents list, invitations and role words.
 
@@ -63,17 +61,6 @@ describe("the workspace Manage sends a person to (rec 8, D-508(h))", () => {
     expect(lastWorkspace("u1", memberships, "acme")?.wsSlug).toBe("bob");
     expect(lastWorkspace("u1", [{ org: { slug: "acme" }, workspaces: [{ slug: "team", name: "Team" }] }], "acme")?.wsSlug).toBe("team");
     expect(lastWorkspace("u1", memberships, "nope")).toBeUndefined();
-  });
-});
-
-describe("roles in words (org-9)", () => {
-  it("an Admin can invite people, set up apps and chat platforms, and change internet and AI model settings", () => {
-    expect(ROLE_CAN.org.admin.can).toEqual(["Invite and remove people", "Set up apps and chat platforms", "Change internet and AI model settings"]);
-  });
-  it("the fold lists the three roles", () => {
-    render(<OrgRoleHelp open />);
-    expect(screen.getByText("What can each role do?")).toBeInTheDocument();
-    for (const r of ["Member", "Admin", "Owner"]) expect(screen.getByText(r)).toBeInTheDocument();
   });
 });
 

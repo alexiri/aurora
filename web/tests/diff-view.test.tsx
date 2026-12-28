@@ -21,16 +21,6 @@ const folds = () => screen.getAllByTestId("diff-fold");
 const lineRows = () => Array.from(document.querySelectorAll("tr[data-diff]"));
 
 describe("DiffView", () => {
-  // (FIX-289) Every diff wraps its long lines; no caller chooses.
-  it("always wraps long lines, and no caller can turn wrapping off", () => {
-    // @ts-expect-error there is no `wrap` prop (the typecheck fails if one comes back)
-    render(<DiffView old="a" next={"x".repeat(300)} label="d" wrap={false} />);
-    const cell = screen.getByTestId("diff-view").querySelector('[data-diff="add"] td:last-child')!;
-    const text = cell.querySelector("[data-diff-text]")!;
-    expect(text.className.split(" ")).toEqual(expect.arrayContaining(["whitespace-pre-wrap", "wrap-anywhere"]));
-    expect(cell.className.split(" ")).not.toContain("whitespace-pre");
-  });
-
   // (FIX-277) The sign stands in its own column and the text beside it, so a continued line starts under
   // the text, never under the sign. (The geometry is checked in e2e/fix-277.spec.ts.)
   it("puts the sign and the text side by side", () => {
@@ -107,26 +97,6 @@ describe("DiffView", () => {
     expect(folds()[0].textContent).toContain("27 unchanged lines");
   });
 
-  // (FIX-289) Each fold's Show all opens it; there is no switch for the whole file.
-  it("has no Show the whole file switch", () => {
-    render(<DiffView old={big().old} next={big().next} label="d" />);
-    expect(screen.queryByRole("switch")).toBeNull();
-    expect(screen.queryByText("Show the whole file")).toBeNull();
-  });
-
-  // (FIX-289) The fold row sits at the left of the box and wraps, so a very long line never pushes it out of view.
-  // (The geometry is checked in e2e/fix-250-template-diff-sections.spec.ts.)
-  it("with a 300-character line, keeps the fold row and its three buttons at the left, in reach", () => {
-    const old = lines(80).replace("line 50", "y".repeat(300));
-    render(<DiffView old={old} next={old.replace("y".repeat(300), "z".repeat(300))} label="d" />);
-    const cell = folds()[0].querySelector("td")!;
-    expect(cell.className.split(" ")).toContain("text-left");
-    expect(cell.className.split(" ")).not.toContain("text-center");
-    expect(cell.firstElementChild!.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-wrap"]));
-    const buttons = within(folds()[0]).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Show 20 more lines above", "Show 20 more lines below", "Show all"]);
-  });
-
   it("the fold buttons are keyboard-operable native buttons", () => {
     render(<DiffView old={big().old} next={big().next} label="d" />);
     for (const b of within(folds()[0]).getAllByRole("button")) {
@@ -193,14 +163,5 @@ describe("DiffView", () => {
     render(<DiffView old="" next="" label="d" status="added" />);
     expect(screen.getByText("The file is empty.")).toBeTruthy();
     expect(screen.queryByText("Unchanged.")).toBeNull();
-  });
-
-  it("long lines wrap inside the box, never widening the page", () => {
-    render(<DiffView old={"x".repeat(400)} next={"y".repeat(400)} label="d" />);
-    const box = screen.getByTestId("diff-box");
-    expect(box.className).toContain("overflow-x-auto");
-    expect(box.className).toContain("max-w-full");
-    expect(document.querySelectorAll("[data-diff-text]")).toHaveLength(2);
-    expect(document.querySelector("td.whitespace-pre")).toBeNull();
   });
 });

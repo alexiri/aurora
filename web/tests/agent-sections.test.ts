@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  AGENT_PAGE_IDS,
   availableSections,
   defaultPage,
   hiddenPageCount,
@@ -19,31 +18,6 @@ const hosted: PageAvailability = { byo: false, previews: false, terminal: false 
 const byo: PageAvailability = { byo: true, previews: false, terminal: false };
 
 describe("agent sections", () => {
-  it("maps every legacy ?tab= id to its section", () => {
-    expect(SECTION_OF).toEqual({
-      chat: "chat",
-      instructions: "settings",
-      manage: "settings",
-      memory: "settings",
-      skills: "settings",
-      evals: "settings",
-      automations: "triggers",
-      schedules: "triggers",
-      webhooks: "triggers",
-      channels: "triggers",
-      peers: "settings",
-      computer: "computer",
-      details: "computer",
-      terminal: "computer",
-      files: "computer",
-      previews: "computer",
-      ssh: "computer",
-      connect: "computer",
-      access: "settings",
-    });
-    expect(Object.keys(SECTION_OF).sort()).toEqual([...AGENT_PAGE_IDS].sort());
-  });
-
   it("lists a hosted agent's sections in order (Chat · Automations · Computer, Settings behind its button), with Terminal and Previews only where enabled", () => {
     const s = availableSections(hosted);
     expect(s.map((x) => x.id)).toEqual(["chat", "triggers", "computer", "settings"]);

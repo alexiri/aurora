@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { QueuedRow, followupErrorText } from "@/components/chat/status-rows";
@@ -59,17 +59,6 @@ describe("which buttons show", () => {
     const t = screen.getByText(long);
     expect(t.className).toContain("truncate");
     expect(t.getAttribute("title")).toBe(long);
-  });
-
-  it("uses tokens and primitives only: wraps under the text at phone width, no fixed widths", () => {
-    const { container } = row(fup({ steer: true, edit: true, cancel: true }));
-    const buttons = within(container).getAllByRole("button");
-    // At phone width the group is full-width under the text and wraps; from `sm` it sits beside the text.
-    const group = buttons[0]!.parentElement!;
-    expect(group.className).toMatch(/\bflex-wrap\b/);
-    expect(group.className).toMatch(/\bw-full\b/);
-    expect(container.innerHTML).not.toMatch(/style=|#[0-9a-f]{3,6}\b|\bw-\[\d/i);
-    for (const b of buttons) expect(b.className).toContain("max-md:min-h-11");
   });
 });
 

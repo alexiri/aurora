@@ -2,7 +2,6 @@ import { cleanup, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NeedsYou } from "@/components/overview/needs-you";
-import { whenInSentence } from "@/lib/format-date";
 import { json } from "./support/api";
 import { wrapBare } from "./support/render";
 
@@ -116,12 +115,5 @@ describe("Needs you reads the workspace feed", () => {
     const { container } = wrap();
     await new Promise((r) => setTimeout(r, 50));
     expect(container.querySelector("section")).toBeNull();
-  });
-});
-
-describe("a time inside a sentence (batch 5 item 8)", () => {
-  it("says 'Since just now.', never 'Since Just now.'", () => {
-    expect(whenInSentence(new Date().toISOString())).toBe("just now");
-    expect(whenInSentence(new Date(Date.now() - 11 * 60_000).toISOString())).toBe("11 min ago");
   });
 });

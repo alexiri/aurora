@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { ChatPane } from "@/components/agents/chat-tab";
 import { TranscriptView } from "@/components/chat/transcript-view";
-import { ActionApprovalCard, ApprovalsView } from "@/components/approvals/approvals-view";
+import { ApprovalsView } from "@/components/approvals/approvals-view";
 import type { TranscriptEvent } from "@/lib/api/conversations";
 import { applyEvents, emptyTranscript } from "@/lib/chat/transcript";
 import { wrap } from "./support/render";
@@ -61,11 +61,6 @@ describe("action approvals", () => {
     fireEvent.change(await screen.findByLabelText("Action status"), { target: { value: "executed" } });
     await waitFor(() => expect(status).toBe("executed"));
     expect(await screen.findByText("Ann")).toBeTruthy();
-  });
-
-  it("card is plain text", () => {
-    render(<ul><ActionApprovalCard a={aa() as never} pending={false} onDecide={() => {}} /></ul>);
-    expect(screen.getByText("Send <b>mail</b> to bob")).toBeTruthy();
   });
 });
 

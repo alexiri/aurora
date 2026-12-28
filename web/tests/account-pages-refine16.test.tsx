@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApprovalNotifications } from "@/components/account/approval-notifications";
 import { MyKeysView } from "@/components/account/my-keys-view";
 import { NotificationsView } from "@/components/account/notifications-view";
-import { ProfileView } from "@/components/account/profile-view";
 import type { Me } from "@/lib/api/queries";
 import { json, mockFetch } from "./support/api";
 import { wrap } from "./support/render";
@@ -61,15 +60,6 @@ describe("Notifications page and the profile (account-4)", () => {
     expect(await screen.findByRole("heading", { name: "Approval notifications" })).toBeInTheDocument();
     expect(screen.getByText("How you hear about approvals that need a decision.")).toBeInTheDocument();
     expect(screen.getByText("push devices")).toBeInTheDocument();
-  });
-
-  it("the profile is only the profile: no notifications and no SSH link, with the line about what stays below", async () => {
-    mockFetch({ "GET /v1/me": () => json(200, me), "GET /v1/instance": () => json(200, { version: "0", features: { ssh: true } }) });
-    wrap(<ProfileView />);
-    expect(await screen.findByText("Roles from sign-in, tour replays and appearance stay below.")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Approval notifications" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Manage your SSH keys" })).toBeNull();
-    expect(screen.getByText("Appearance")).toBeInTheDocument();
   });
 });
 

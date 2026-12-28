@@ -223,18 +223,6 @@ describe("the Review changes dialog (C-1117)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Review changes" })).not.toBeInTheDocument());
     expect(screen.getByTestId("template-stale")).toHaveTextContent("This template was updated. Check the changes, then apply.");
   });
-
-  it("(D-520) is the widest dialog, 80 rem, so that a diff has room", async () => {
-    serve();
-    mountDialog();
-    expect(screen.getByRole("dialog", { name: "Review changes" }).className).toContain("w-[min(80rem,calc(100vw-2rem))]");
-  });
-
-  it("says that memories are never changed by an update (D-488(c))", () => {
-    serve();
-    mountDialog();
-    expect(screen.getByTestId("memories-note")).toHaveTextContent("Memories are never changed by an update.");
-  });
 });
 
 // (FIX-251, D-488(b)) The merge states: a clean merge is ticked by default and shown as merged

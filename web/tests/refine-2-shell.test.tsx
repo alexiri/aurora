@@ -4,11 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NotFoundState } from "@/components/not-found-state";
 import { AppIcon } from "@/components/ui/app-icon";
-import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { Notice } from "@/components/ui/notice";
 import { SkeletonRows } from "@/components/ui/skeleton";
-import { StatusLine } from "@/components/ui/status-line";
 import { agentPathParts, safeFrom, sshKeysHref } from "@/lib/back-link";
 import { lastScope, writeRecent } from "@/lib/nav/recent-scopes";
 
@@ -27,30 +23,6 @@ describe("AppIcon plate (admin-11)", () => {
     const dark = render(<AppIcon appId="github" name="GitHub" hasDarkIcon />);
     for (const i of dark.container.querySelectorAll("img")) expect(i.className).not.toContain("bg-plate");
   });
-
-  it("does not put a plate on the monogram tile", () => {
-    const { container } = render(<AppIcon appId="x" name="Zed" hasIcon={false} />);
-    expect(container.querySelector("img")).toBeNull();
-    expect(screen.getByTestId("app-icon-fallback").className).not.toContain("bg-plate");
-  });
-});
-
-describe("Dialog anchor (setup-7)", () => {
-  it("is top-anchored at a fixed offset, never vertically centred", () => {
-    render(
-      <Dialog open>
-        <DialogContent title="Add a key">
-          <p>body</p>
-        </DialogContent>
-      </Dialog>,
-    );
-    const cls = screen.getByRole("dialog").className;
-    expect(cls).toContain("sm:top-[12vh]");
-    expect(cls).toContain("top-4");
-    expect(cls).not.toContain("top-1/2");
-    expect(cls).not.toContain("-translate-y-1/2");
-    expect(cls).toContain("max-h-[calc(100dvh-2rem)]");
-  });
 });
 
 describe("SkeletonRows (workspace-12)", () => {
@@ -59,40 +31,6 @@ describe("SkeletonRows (workspace-12)", () => {
     expect(screen.getAllByTestId("skeleton-row")).toHaveLength(3);
     expect(screen.getByRole("status")).toHaveTextContent("Loading…");
     expect(container.innerHTML).toContain("motion-reduce:animate-none");
-  });
-});
-
-describe("colour meaning (red = failure, amber = viewer can act, green = good news, neutral = information)", () => {
-  it("maps Notice tones to the right palette", () => {
-    const toneClass = (tone: "neutral" | "accent" | "pending" | "danger") => {
-      const { container } = render(<Notice tone={tone}>x</Notice>);
-      const cls = container.firstElementChild!.className;
-      cleanup();
-      return cls;
-    };
-    expect(toneClass("danger")).toContain("danger");
-    expect(toneClass("pending")).toContain("pending");
-    expect(toneClass("neutral")).not.toMatch(/danger|pending|accent/);
-    expect(toneClass("accent")).toContain("accent");
-  });
-
-  it("maps Badge tones: Critical is danger, never accent (green)", () => {
-    const { container } = render(<Badge tone="danger">Critical</Badge>);
-    expect(container.firstElementChild!.className).toContain("danger");
-    expect(container.firstElementChild!.className).not.toContain("accent");
-  });
-
-  it("maps StatusLine tones: fail is red, attention amber, ok and idle never red", () => {
-    const text = (tone: "ok" | "fail" | "idle" | "attention") => {
-      const { container } = render(<StatusLine tone={tone}>x</StatusLine>);
-      const cls = container.firstElementChild!.className;
-      cleanup();
-      return cls;
-    };
-    expect(text("fail")).toContain("danger");
-    expect(text("attention")).toContain("pending");
-    expect(text("ok")).not.toMatch(/danger|pending/);
-    expect(text("idle")).not.toMatch(/danger|pending/);
   });
 });
 

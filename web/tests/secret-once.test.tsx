@@ -23,15 +23,6 @@ afterEach(() => {
 const flush = () => act(async () => {});
 
 describe("SecretOnce", () => {
-  it("shows a 120-character token in a box that scrolls and never wraps", () => {
-    render(<Host onClose={() => {}} />);
-    const box = screen.getByTestId("secret-key");
-    expect(box).toHaveTextContent(TOKEN);
-    expect(box.className).toContain("whitespace-nowrap");
-    expect(box.className).toContain("overflow-x-auto");
-    expect(box.className).toContain("select-all");
-  });
-
   it("gives feedback on every click: Copied for two seconds, then Copy again; every click copies (FIX-248)", async () => {
     vi.useFakeTimers();
     render(<Host onClose={() => {}} />);

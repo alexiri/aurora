@@ -116,11 +116,6 @@ describe("getting-started guide: computed from real state (D-141)", () => {
     expect(g).toMatchObject({ total: 2, done: 2, complete: true });
   });
 
-  it("a click never completes anything: the same inputs give the same guide", () => {
-    const input = { isOwner: true, readiness: readiness([]), keys: [] as GuideKey[], replied: false };
-    expect(computeGuide(input)).toEqual(computeGuide({ ...input }));
-  });
-
   it("member: the key is for an owner, hello is theirs; nothing is claimed done", () => {
     const g = computeGuide({ isOwner: false, keys: [], replied: false });
     expect(states(g)).toEqual({ key: "owner", access: "skipped", hello: "todo" });

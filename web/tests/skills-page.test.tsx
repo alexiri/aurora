@@ -182,17 +182,6 @@ describe("one list (skill-1)", () => {
     });
   });
 
-  it("clamps a row's description to two lines; the panel keeps the whole text (FIX-279)", async () => {
-    const long = `${"A very long description of what this skill does. ".repeat(12)}`.trim();
-    routes(base({ "GET /v1/agents/a1/skills/effective": effective([applied(skill({ name: "internal-comms", description: long, source: librarySource() }))]) }));
-    wrap(<AgentSkills />);
-    await list();
-    expect(within(row("internal-comms")).getByText(long)).toHaveClass("line-clamp-2");
-    await open("internal-comms");
-    const p = await panel("Internal comms");
-    expect(within(p).getByText(long).className).not.toMatch(/line-clamp/);
-  });
-
   it("searches the name and the description", async () => {
     routes(base());
     wrap(<AgentSkills />);

@@ -160,15 +160,6 @@ describe("JoinView", () => {
 });
 
 describe("DeleteView", () => {
-  it("mentions no sign-in-again step and shows no reauth_error notice (FIX-157)", async () => {
-    mockFetch({ "GET /v1/instance": () => json(200, instance) });
-    search = "reauth_error=reauth_stale";
-    wrap(<DeleteView />);
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByText(/sign in again/i)).toBeNull();
-    expect(screen.queryByRole("link", { name: /Sign in again/i })).toBeNull();
-  });
-
   it("deletes on the first click, with no re-authentication", async () => {
     const onDeleted = vi.fn();
     mockFetch({

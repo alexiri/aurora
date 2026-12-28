@@ -4,11 +4,6 @@ import { handleFromName } from "@/components/agents/create-agent-dialog";
 import { AGENT_TEMPLATES, BRIEF_MAX, DRAFT_MAX, fillTemplate, templateFor } from "@/lib/onboarding/templates";
 
 describe("purpose templates (D-413)", () => {
-  it("has the six chips in order, General assistant first", () => {
-    expect(AGENT_TEMPLATES.map((t) => t.label)).toEqual([
-      "General assistant", "Research", "Ops helper", "Calendar secretary", "Writer", "A blank agent",
-    ]);
-  });
   it("gives every template all its fields and fits the API's limits", () => {
     for (const t of AGENT_TEMPLATES) {
       expect(t.id, t.label).toBeTruthy();

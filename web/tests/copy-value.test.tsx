@@ -39,12 +39,4 @@ describe("CopyValue", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy Callback URL" }));
     expect(screen.getByText("Your browser blocked copying; select the text instead.")).toBeInTheDocument();
   });
-
-  it("wraps a long value and uses tokens only (no fixed width, no horizontal scroll)", () => {
-    render(<CopyValue label="Callback URL" value={"https://aurora.example/" + "a".repeat(200)} />);
-    const text = screen.getByTestId("copy-value-text");
-    expect(text.className).toContain("break-all");
-    expect(text.className).toContain("min-w-0");
-    expect(screen.getByTestId("copy-value").innerHTML).not.toMatch(/overflow-x|w-\[|#[0-9a-f]{3,6}/i);
-  });
 });

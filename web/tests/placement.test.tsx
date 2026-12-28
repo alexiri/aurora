@@ -2,7 +2,6 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { PlacementView } from "@/components/admin/placement-view";
-import { ERROR_MESSAGES } from "@/lib/api/errors";
 import { wrap } from "./support/render";
 import { json } from "./support/api";
 
@@ -121,9 +120,5 @@ describe("Admin › Sign-up & placement (P4-ONB-1, D-140)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save placement" }));
     await screen.findByText(/new sign-ins follow it/i);
     expect(puts).toEqual([{ mode: "personal_org" }]);
-  });
-
-  it("says in words why a new user waits on a fresh instance", () => {
-    expect(ERROR_MESSAGES.instance_setup_pending).toBe("This instance is being set up — try again shortly.");
   });
 });

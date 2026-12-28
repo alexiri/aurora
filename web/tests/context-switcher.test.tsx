@@ -499,12 +499,6 @@ describe("navigation entries", () => {
     expect(screen.queryByRole("link", { name: "Administration" })).toBeNull();
   });
 
-  it("has no Members item in the workspace nav (Settings › Access owns workspace people)", async () => {
-    onWorkspace();
-    await screen.findByRole("link", { name: "Settings" });
-    expect(screen.queryByRole("link", { name: "Members" })).toBeNull();
-  });
-
   it("shows the account navigation on account pages, under the person's place card with a way back", async () => {
     render("/account", {});
     expect(await screen.findByRole("link", { name: "Profile" })).toBeInTheDocument();

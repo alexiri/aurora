@@ -48,14 +48,6 @@ describe("Webhook cards", () => {
     expect(await within(card).findByRole("button", { name: "Copied" })).toBeInTheDocument();
   });
 
-  it("has no From your terminal box on the list: the command is on the card", async () => {
-    routes();
-    wrap(page);
-    await screen.findByText("Deploy notice");
-    expect(screen.queryByTestId("from-your-terminal")).toBeNull();
-    expect(screen.queryByText("From your terminal")).toBeNull();
-  });
-
   it("has no Copy as curl and no fold with Show more controls off", async () => {
     routes();
     wrap(page, { moreControls: false });

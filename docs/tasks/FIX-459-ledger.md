@@ -3,7 +3,8 @@
 ## Files reviewed
 (kept up to date; also files where nothing changed)
 
-- e2e: stage4-routes, stage4-axe, stage2-narrow, agent-access, agent-evals, agent-header-widths
+- e2e: stage4-routes, stage4-axe, stage2-narrow, agent-access, agent-evals, agent-header-widths, skill-libraries, skills, agent-tabs, admin-settings, ia-navigation, chat-v2, refine-16, try-it-in-chat, agent-fill-pane, agent-needs, accounts, fix-127-mattermost, workspace-pages, webhook, usage, terminal, chat-queued, ssh, files, automations, access-requests, account-health-journey, chat-composer, chat-search, chat-several, chat-reply, fix-277-reader, ia-3, ia-4, agent-cards, connect-journey, chat-memory-cards, memory, fix-251, memory-history, welcome-summary, altitude
+- component tests: all 329 files (web/tests/** and web/src/lib/api/timeline.test.ts), each from its test titles and assertions, with the whole test read where those did not settle it; files without a row below are unchanged
 
 ## Ledger
 
@@ -29,8 +30,212 @@
 | e2e/skill-libraries.spec.ts | no diff scrolls sideways (dark) | dropped | layout does not depend on the colour scheme |
 | e2e/skill-libraries.spec.ts | Load more lists the skills of the next page | dropped | copy: tests/skill-library.test.tsx "lists every catalogue page: Load more follows next_cursor (FIX-100)" |
 | e2e/skill-libraries.spec.ts | add a GitHub page address → check → add (both widths) | dropped | copy: tests/skill-libraries-ui.test.tsx "step 2 shows what Aurora found … Add library saves what was found" (same URL and body) |
-| e2e/skill-libraries.spec.ts | edit → add a token → saved (both widths) `security` | dropped | copy: tests/skill-libraries-ui.test.tsx "with no token: says so and offers Add a token" (PATCH body) and "with a token saved: says since when; Replace reveals a secret field" (password field, token never shown) |
+| e2e/skill-libraries.spec.ts | edit → add a token → saved (both widths) `security` | dropped | copy: tests/skill-libraries-ui.test.tsx "with no token: says so and offers Add a token" (PATCH body) and "with a token saved: says since when; Replace reveals a secret field" (password field, token never shown; seen failing with the token in a plain input) |
 | e2e/skill-libraries.spec.ts | an update from the instance library → Approve (both widths) | dropped | copy: tests/skill-libraries-ui.test.tsx "shows the badge … Approve applies exactly the reviewed content" |
 | e2e/skill-libraries.spec.ts | Administration › Skills holds the libraries and settings (both widths) | dropped | copy: skill-libraries-ui "lists the instance's libraries as cards", "says there are none and adds through the admin routes"; the redirect: tests/legacy-routes.test.ts and e2e/ia-navigation; "Defaults no longer" pins history |
 | e2e/fix-027-shots.spec.ts | every test (the whole file) | dropped | existed only to take pictures |
 | e2e/*.spec.ts (all others) | every `page.screenshot` and its `*_SHOTS` helpers | removed (tests stay) | pictures nobody reads in CI or a script |
+| e2e/skills.spec.ts | every desktop test at 1280 px | dropped | the same layout as 1256 px, which stays |
+| e2e/skills.spec.ts | narrow tests at 768 px, dark | dropped | layout does not depend on the colour scheme; 390 px keeps both |
+| e2e/agent-tabs.spec.ts | every page × 390/768/1280/1920 px × theme | repaired (merged) | one visit per page, resized (light); dark keeps canvas and axe of the three frames |
+| e2e/agent-tabs.spec.ts | lock flow, dark | dropped | a flow runs once |
+| e2e/admin-settings.spec.ts | the settings index lists the sections | dropped | copy: tests/admin-settings.test.tsx "lists the sections with counts and shows one line about the Helm-set values", tests/settings-in-words.test.tsx "finds a field…", "lists the matching fields"; theme/axe/scroll: stage4-routes admin-settings |
+| e2e/admin-settings.spec.ts | a section shows a locked setting read-only | dropped | copy: tests/admin-settings-governance.test.tsx "renders the four sections, a locked key read-only", admin-settings-operational "Helm-locked deadline read-only"; redirect: legacy-routes |
+| e2e/admin-settings.spec.ts | the BYO choice reads in words | dropped | copy: tests/settings-in-words.test.tsx "renders labels, help, choice cards … no key, no raw value" |
+| e2e/admin-settings.spec.ts | a section that is not editable shows its current values read-only | dropped | copy: tests/settings-in-words.test.tsx "shows a section that is not editable read-only" |
+| e2e/admin-settings.spec.ts | the LLM endpoints page; the sign-in page and provider dialog | repaired | page content is tests/admin-settings-llm and -sign-in; the two dialogs keep axe and scrolling |
+| e2e/admin-settings.spec.ts | the agents page shows a locked deadline; the terminal page; the email page | dropped | copy: admin-settings-operational "shows a Helm-locked deadline…", "shows one Unavailable card", tests/admin-settings-email.test.tsx "sends a test e-mail" |
+| e2e/admin-settings.spec.ts | the agents page ticks harnesses by name and saves their ids | dropped | copy: tests/harness-controls.test.tsx (names, disabled ones, default picker) and tests/settings-in-words.test.tsx "a chosen option by its stored id" |
+| e2e/ia-navigation.spec.ts | navigation by role, dark | dropped | no colour is checked |
+| e2e/ia-navigation.spec.ts | 37 of the old addresses | dropped | the same way of redirecting as one that stays; the table is tests/legacy-routes.test.ts "legacyTarget" and "agrees with every static redirect" |
+| e2e/chat-v2.spec.ts | states at both widths | repaired (merged) | one visit per state and theme, narrowed |
+| e2e/chat-v2.spec.ts | P2-UI-5b compact Chat header (light, dark) | dropped | copy: "two panes; the page does not scroll…" (1280×800, 30 messages); axe: the states |
+| e2e/chat-v2.spec.ts | Live turns into Reconnecting… and back | dropped | copy: tests/use-transcript-live.test.tsx "shows Reconnecting on a real disconnect and Live again on reopen", tests/chat-v2.test.tsx "shows the Live pill, then Reconnecting…" |
+| e2e/refine-16.spec.ts | every state at both widths | repaired (merged) | one visit per theme, narrowed |
+| e2e/refine-16.spec.ts | Renaming the workspace says Saved; Apps: search narrows | dropped | copy: tests/general-rename.test.tsx, tests/connect-journey.test.tsx / admin apps search ("No app matches"); the pages are in the route sweep |
+| e2e/refine-16.spec.ts | the Approvals badge drops after deciding (60 s) | dropped | copy: tests/waiting-badges.test.tsx "drops when what waits is decided, read again on tab focus and every 30 s" |
+| e2e/refine-16.spec.ts | Check a request answers in a sentence | dropped | it only saw the dialog open; tests/internet-pages.test.tsx "Try a request" does that |
+| e2e/try-it-in-chat.spec.ts | each way in × theme × width | dropped to one each | a flow runs once; one phone case stays |
+| e2e/agent-fill-pane.spec.ts | 1280×800 dark | dropped | layout does not depend on the colour scheme |
+| e2e/agent-fill-pane.spec.ts | Connect page per width and theme | repaired (merged) | one visit per theme, narrowed |
+| e2e/agent-needs.spec.ts | the row's count drops after deciding (four, 30 s each) | repaired | the drop is tests/agent-needs.test.tsx "…drops when they are decided"; one test per theme keeps the chip, axe and both widths |
+| e2e/accounts.spec.ts | ws-accounts: one list of apps, websites and AI keys (all four) | dropped | copy: tests/accounts.test.tsx "shows the kind as its icon … who can use it"; the tab is in the route sweep |
+| e2e/accounts.spec.ts | agent-access: the agent's accounts first, the others collapsed | repaired | the content is accounts.test "lists what the agent can use first"; the one-line row layout stays, once |
+| e2e/accounts.spec.ts | choosing Ask before changes is one click and one save | dropped | copy: accounts.test "offers the three choices in order … one click is one save" |
+| e2e/accounts.spec.ts | two agents use one account with different access | dropped | copy: accounts.test "says an agent's access in the row's words", "prefixes rows…" |
+| e2e/accounts.spec.ts | a one-agent workspace: the AI key saved with its access in one request | dropped | copy: tests/credential-access.test.tsx (POST with grant.agent_ids) |
+| e2e/accounts.spec.ts | FIX-163: deleted app instance is not offered Turn on | dropped | copy: accounts.test "FIX-163: an account whose app instance was deleted is not offered Turn on" (same row, same menu) |
+| e2e/accounts.spec.ts | accounts as cards, dark | dropped | layout only |
+| e2e/fix-127-mattermost.spec.ts | journey: add with zero fields, connect picking a team, attach | dropped | copy: connectors-admin "adds an all-optional type with one click", channels-guided "check → pick the team → connect → done screen", agent-next-steps (bind body) |
+| e2e/fix-127-mattermost.spec.ts | each screen per width | repaired (merged) | one visit per screen and theme, narrowed |
+
+### workspace-pages.spec.ts
+- dropped, "Overview opens with its title…", "Approvals says how many…", "Apps: every card has a status line…", "People: one table…" (2 themes, 3 widths): all are pages of ROUTES, so theme, axe and 390 px overflow are stage4-routes (another test sends the same input through the same code); content is covered by tests/polish-7, tests/agent-card, tests/people-table; the absent-heading lines pin history. 768 px overflow of these pages kept once ("768 px").
+- repaired, "Internet access … simulator behind a button": only the dialog is left (not in ROUTES), one visit per theme at 1280 and 390.
+- dropped, 1920 px dark: layout does not depend on the colour scheme (light stays).
+
+### webhook.spec.ts
+- dropped, the 390 px runs of all five flows: one visit per theme now checks every screen at 1280 and 390.
+
+### usage.spec.ts
+- dropped, "Activity opens on Requests; an agent's See usage…": tests/usage-placement "opens on Requests…", tests/usage-view "filtered to one agent".
+- dropped, "the agent's Computer page shows the Usage card": tests/usage-view "UsageCard on the Computer page".
+- dropped, "the organization's Data › Usage and Administration › Data › Usage": ROUTES covers both pages; content in tests/usage-view and tests/usage-placement.
+- repaired, "Activity › Usage: tiles, per-day chart…": only the states ROUTES does not reach (tooltip, table view), once per theme; content in tests/usage-view and tests/usage-primitives.
+- repaired, "By model shows a line per key": light, 390 px only (the long-name layout); the line-per-key text is tests/usage-view "shows one line per model and key".
+
+### terminal.spec.ts
+- kept, `security` "a frozen agent shows the freeze notice, never a pane": tests/terminal-tab replaces the terminal with a stub, so no component test proves what the real pane shows (seen passing with the pane's freeze check removed).
+- dropped, "after the last retry…": tests/terminal-tab-reconnect "reconnects after a 1006…" and "a clean close 4502/4503 reconnects…" drive the same states; nothing needs a browser.
+- dropped, "the sentence above the pane says…keeps the computer awake": repeats code (a fixed sentence); its component twin is dropped for the same reason.
+- repaired, "themed canvas…": one visit per theme, resized to 390; the notice's wording is tests/terminal-tab-clipboard "always says the terminal runs in the agent's sandbox…".
+
+### chat-queued.spec.ts
+- dropped, Steer, Discard changes, refusal-on-the-row and allowed-controls flows: tests/queued-row (Steer, Discard, refusals) and tests/chat-v2 "queues a follow-up above the box…", "shows the server's queued rows after a reload…", "cancelled queued message".
+- repaired, the first test: only the layout is left (light; no axe or colour check was there, so dark proved nothing).
+- kept, once instead of four times, Edit → Save and Cancel: no component test drives the pane's PATCH and cancel calls.
+
+### ssh.spec.ts
+- dropped, the 390 px runs of all six screens: one visit per theme checks each at 1280 and 390.
+- dropped, the end of "the active sessions list and its disconnect confirmation" (confirm and DELETE): tests/ssh-sessions "Disconnect asks first, then DELETEs the session…".
+
+### files.spec.ts
+- dropped, dark run of the Files journey: a flow runs once; the dark axe of the listing, a dialog and the tray stays in "no serious axe violations…".
+- dropped, `security` "a frozen agent shows the freeze notice and sends no files request": tests/files-page "a frozen agent shows the notice and makes no request" (seen failing with the freeze check removed).
+
+### automations.spec.ts
+- dropped, "the old ?tab ids open Automations on their kind": tests/automations-page "the old ?tab ids open it filtered to their kind".
+- dropped, the 390 px runs: every screen is checked at 1280 and 390 in one visit per theme; the controls that only the narrow layout has (Runs and Deliveries on the row) are the new "at 390 px…" test.
+- repaired, "Run now opens the run's own thread; Pause has an Undo": once, light (a flow); its list screen is checked in "Runs".
+
+### access-requests.spec.ts
+- dropped, "Not now dismisses" and the link targets: tests/access-request-card "says what the agent needs…", "Not now dismisses the request", "folds away…", "lists each open request with a Give button…".
+- repaired, the three screens: one visit per theme at 1280 and 390.
+
+### account-health-journey.spec.ts
+- dropped, the 390 px runs: one visit per theme checks both widths.
+- dropped, the banner's link target: tests/account-health "puts a banner above the message box…".
+- repaired, "a method with a probe…": once, light (a flow with no screen of its own).
+
+### chat-composer.spec.ts
+- dropped, the dark runs of "undo after a toolbar action", "Enter sends…" and "a reload keeps the draft": flows with no screen of their own run once.
+
+### chat-search.spec.ts
+- dropped, "a typed filter becomes a chip…", "the scope switch…", "no results and a 422…": tests/chat-search "a typed filter becomes a removable chip…", "the scope switch searches the workspace…", "no results: says so…", "a 422 shows its field error…".
+- dropped, the dark runs of "in: offers…" and "/ and Ctrl+F…": flows run once.
+
+### chat-several.spec.ts
+- dropped, "New chat opens…", "Rename edits the title…", "run threads sit in a folder…": tests/refine-11-chats "New chat opens a fresh conversation…", "Rename edits the title in place…", "shows 'Morning summary · 3 runs' collapsed…"; the open folder is still checked with axe in "a folder with 25 runs…".
+- repaired, "25 runs…": only the row height and axe; paging and search are tests/refine-11-chats "shows the newest 10 runs…" and "the search box finds a run that is not shown…".
+- dropped, dark run of "Show more fits at 390 px"; repaired, Stop's mark: the 390 px check is in the same visit as the 1280 one.
+
+### chat-reply.spec.ts
+- dropped, the dark runs of "the sent reply carries reply_to.seq", "a permalink…", "an unknown message…" and "scrolled up, the pill…": flows run once.
+
+### fix-277-reader.spec.ts
+- kept whole, `security`: what an emergency reader is shown and refused, on each address.
+
+### ia-3.spec.ts
+- dropped, "the organization's Agents page…", "Administration › What agents may do has five tabs…", "…Health & runners…", "…AI endpoints is the endpoints alone…": every page and tab is in ROUTES (stage4-routes); the tab lists are tests/admin-page-merge and the sections tests/admin-settings-governance.
+- repaired, "an organization admin narrows the allowed models…": one visit per theme, both widths checked at the end.
+
+### ia-4.spec.ts
+- dropped, "Administration › People › Sign-in is one page…" and "a workspace owner opens People from the sidebar": ROUTES has both pages, tests/admin-sign-in-page the sections, ia-navigation.spec the sidebar.
+- repaired, the retention save: one visit per theme; the BYO choice: once (a flow on pages of ROUTES).
+
+### agent-cards.spec.ts
+- repaired: one visit per page resized over 1920, 1280, 768 and 390 in light (layout); dark and the per-width visits dropped. One agent: 1280 only.
+
+### connect-journey.spec.ts
+- dropped, "a refused token keeps the pasted value…", "Ask before changes sends level ask…", "search filters the groups", "from Apps & accounts … preselected": tests/connect-journey "a wrong token is said under its field…", "Ask before changes: the Done sentence…", "search filters every group…", "from Apps & accounts in a one-agent workspace…".
+- repaired, the journey: light at 1280 and 390 (layout), dark at 1280 (colours); the other screens one visit per theme at both widths.
+
+### chat-memory-cards.spec.ts
+- dropped, "View opens the memory on the Memory page": tests/memory-card "says a new memory was saved, and View opens that memory on the Memory page".
+- repaired, the cards and the Undo/Dismiss states: one visit per theme at both widths; "Save it yourself…" once, light (it also proves the text is not put in the address).
+
+### memory.spec.ts
+- dropped, the 1256 px runs: the same desktop layout as 1280.
+
+### fix-251-template-update-journey.spec.ts, memory-history.spec.ts, welcome-summary.spec.ts
+- dropped, the dark 390 px runs: layout does not depend on the colour scheme; light runs both widths, dark the desktop one.
+
+### altitude.spec.ts
+- dropped, the dark 390 px runs (same reason), and the extra theme and width runs of "a direct link to ?tab=evals…", "an owner of a team workspace…" and "a member with the switch on…": entries and pages, now once.
+
+### Layout in one colour scheme (one group, 50 specs)
+- dropped, every 390 px run in dark (brief: layout does not depend on the colour scheme; dark keeps the desktop width with its axe and canvas checks, light keeps both widths): account-health, add-people, addon-sources, admin-attention, admin-secret-stores, agent-config, agent-content, agent-template-section, agent-templates, app-setup, app-setup-requests, audit-detail, connect-access, connect-dialog, connect-scopes, credential-access, dialogs, fix-220-link-agent, fix-245-template-journey, fix-247-template-review-diff, fix-248-webhook-secret, fix-250-template-diff-sections, fix-314-agent-chats, fix-331, give-existing-key, grant-form, internet-access, llm-key-modes, markdown, model-levels, new-agent-templates, no-model, onboarding, org-accounts, org-pages, other-agents, p5-polish-10, p6-card-4, p6-chl-3-where-agents-answer, p6-xorg-2, peer-approval, placement, places, previews, refine-19, save-template, send-as-me, tool-details, tool-problems, who-can. No test name goes; each keeps its light 390 px run.
+
+## Component tests
+
+| File | Test | Action | Reason; covered by |
+|---|---|---|---|
+| tests/accounts.test.tsx | (P5-LAYOUT-2, D-440) is a CardGrid labelled Accounts | dropped | repeats class names; cards with their menus are asserted by "shows the kind as its icon…", the columns by e2e/accounts.spec "cards per row" |
+| tests/account-pages-refine16.test.tsx | the profile is only the profile | dropped | pins history: that two sections which moved are absent |
+| tests/admin-orgs.test.tsx | no reauth_error notice (FIX-157) (the whole block) | dropped | pins history: nothing reads reauth_error any more |
+| tests/admin-page-merge.test.tsx | the merged pages | dropped | repeats code (the tab id lists and route strings); "?tab=%s selects %s" opens them |
+| tests/admin-page-merge.test.tsx | is the endpoints alone: the AI key rules | dropped | pins history: a tab that was removed |
+| tests/agent-page-header.test.tsx | (access-3) the give-key action | dropped | repeats class names (jsdom has no layout); e2e/no-model.spec.ts "no AI key: the empty chat says so…" measures the boxes at 390 and 1280 |
+| tests/agent-sections.test.ts | maps every legacy ?tab= id | dropped | repeats code (the mapping written out again); agent-page-header "opens old deep links…" and "the old Schedules, Webhooks and Channels ids open the one Automations page" |
+| tests/altitude-registry.test.ts | rows marked later name the brief | dropped | pins history: the form of a bookkeeping string nothing reads |
+| tests/app-families.test.tsx | every app-naming surface imports the shared helper | dropped | repeats code: reads source files for an import line; the names shown are asserted by "shows one tile per product" |
+| tests/app-icon.test.tsx | is 64 px (size-16) by default | dropped | repeats class names and fixed size attributes |
+| tests/app-icon.test.tsx | the AI key tile matches the app icon | dropped | repeats a class name |
+| tests/agent-template-review-changes.test.tsx | (D-520) is the widest dialog | dropped | repeats a class name |
+| tests/agent-template-review-changes.test.tsx | says that memories are never changed by an update | dropped | a constant text of the same component, shown in every state |
+| tests/agent-templates.test.ts | has the six chips in order | dropped | repeats code (the constant list of labels); the fallback to General assistant is "templateFor falls back…" |
+| tests/auth-views.test.tsx | mentions no sign-in-again step | dropped | pins history: nothing shows a reauth_error notice any more; deleting in one click is "deletes on the first click, with no re-authentication" |
+| tests/card-grid.test.tsx | the whole file (two tests) | dropped | repeats class names; columns by width are measured in e2e/accounts.spec.ts "cards per row" |
+| tests/chat.test.tsx | shows a plain member a read-only card (RFE-012) `security` | dropped |  copy: chat-v2 "shows a plain member 'Waiting for an approver' and no buttons" renders the same card through the chat pane (seen failing with the buttons shown to everyone) |
+| tests/components.test.tsx | renders name, handle, kind and default badge | dropped | copy: agent-card "shows the name link, the handle, the kind chip and Chat to the agent" and "shows the needs-you chip above zero only, and …" |
+| tests/components.test.tsx | shows empty state | dropped | copy: agent-card "says so when there are no agents" |
+| tests/cn.test.tsx | Badge keeps its label size (the whole block) | dropped | same branch: the class merge is proven by "text-%s is a size…"; the rest repeats class names |
+| tests/confirm-ladder.test.tsx | pins Cancel and the verb in the dialog | dropped | repeats class names; a pinned footer is layout, which e2e/dialogs.spec.ts measures |
+| tests/connect-dialog.test.tsx | (D-520) size 3xl is 80 rem | dropped | repeats a class name |
+| tests/context-switcher.test.tsx | has no Members item in the workspace nav | dropped | copy: agents.test "lists Approvals, People and Settings for an owner…" asserts the whole list and no Members link |
+| tests/diff-view.test.tsx | always wraps long lines | dropped | repeats class names; wrapping is layout, measured in e2e/skill-libraries.spec.ts |
+| tests/diff-view.test.tsx | has no Show the whole file switch | dropped | pins history: a switch that was removed |
+| tests/diff-view.test.tsx | with a 300-character line, keeps the fold row | dropped | repeats class names; the three buttons are "labels the fold row with the lines it hides…" |
+| tests/diff-view.test.tsx | long lines wrap inside the box | dropped | repeats class names; layout is measured in e2e |
+| tests/directory.test.tsx | shows no reauth_error notice | dropped | pins history: nothing reads reauth_error any more |
+| tests/copy-value.test.tsx | wraps a long value and uses tokens only | dropped | repeats class names; the token rule is design-guards |
+| tests/copy-as-curl-webhook.test.tsx | has no From your terminal box on the list | dropped | pins history: a box that was removed |
+| tests/cron.test.ts | there is no preset shorter than five minutes | dropped | repeats code (the constant labels); automations-page "offers presets from Every 5 minutes (none shorter)…" asserts the same list on screen |
+| tests/governance.test.tsx | has one page: no tabs, no Egress | dropped | pins history: sections that moved to other pages |
+| tests/labels.test.ts | names decisions, harnesses and audit actions in words | dropped | repeats code (the label constants); that every enum value has words is "has a label for every value of every schema enum it covers" |
+| tests/labels.test.ts | says every skill library status in words | dropped | repeats code (the label constants); covered by "has a label for every value of every schema enum it covers" |
+| tests/labels.test.ts | says a waiting peer task in words | dropped | repeats code (the label constants); covered by "has a label for every value of every schema enum it covers" |
+| tests/m5-approvals-chat.test.tsx | card is plain text | dropped | copy, and weaker: "renders the summary as plain text, decides, and refreshes…" also asserts no element was made |
+| tests/model-levels.test.tsx | nothing names the component that carries (the whole block) | dropped | reads a hand-picked list of source files for a word; pins a wording decision, not behaviour |
+| tests/needs-you-feed.test.tsx | a time inside a sentence (the whole block) | dropped | copy: format-date "inside a sentence …" sends the same inputs through the same function |
+| tests/onboarding-guide.test.ts | a click never completes anything | dropped | cannot fail: a pure function compared with itself |
+| tests/model-roles-instructions.test.tsx | shows no role warning on the page | dropped | pins history: an element the page no longer has; the line per size is model-levels "says it under that size only…" |
+| tests/polish-2-primitives.test.tsx | Badge is sentence case in every tone | dropped | copy: design-guards "keeps the pending tone and uppercase out of badge.tsx" reads the one component |
+| tests/placement.test.tsx | says in words why a new user waits | dropped | repeats code: one entry of the error message constant |
+| tests/queued-row.test.tsx | uses tokens and primitives only | dropped | repeats code: class names; design guards cover tokens, the chat e2e covers phone width |
+| tests/refine-11-chats.test.tsx | a long automation name wraps | dropped | repeats code: class names only |
+| tests/refine-2-shell.test.tsx | does not put a plate on the monogram | dropped | cannot fail for a reason that matters: the monogram has no image to plate |
+| tests/refine-2-shell.test.tsx | is top-anchored at a fixed offset | dropped | repeats code: class names of the dialog |
+| tests/refine-2-shell.test.tsx | maps Notice tones | dropped | repeats code: the tone class map |
+| tests/refine-2-shell.test.tsx | maps Badge tones | dropped | repeats code: the tone class map |
+| tests/refine-2-shell.test.tsx | maps StatusLine tones | dropped | repeats code: the tone class map |
+| tests/responsive-table.test.tsx | has no inner scroll container | dropped | repeats code: class names; the 390 px route visits catch overflow |
+| tests/responsive-table.test.tsx | keeps today | dropped | repeats code: class names |
+| tests/responsive-table.test.tsx | the stylesheet turns a data-stack | dropped | repeats code: matches the stylesheet text; the 390 px route visits check the layout in a browser |
+| tests/refine-17-org.test.tsx | an Admin can invite people | dropped | repeats code: a constant list |
+| tests/refine-17-org.test.tsx | the fold lists the three roles | dropped | repeats code: fixed text |
+| tests/secret-once.test.tsx | shows a 120-character token | dropped | repeats code: class names of the box |
+| tests/self-hosted-apps.test.tsx | the rename is complete (the whole block) | dropped | pins history: a finished rename, read from source text |
+| tests/shortcuts.test.ts | knows the four go-to chords | dropped | repeats code: a constant list; the chord test above uses them |
+| tests/skill-library.test.tsx | wraps long lines in the review | dropped | repeats code: class name |
+| tests/skills-page.test.tsx | clamps a row | dropped | repeats code: class names |
+| tests/status-rail.test.tsx | overlays the transcript below 1400 px | dropped | repeats code: a constant |
+| tests/terminal-refine-15.test.tsx | replaces the old explanation by the keep-awake | dropped | repeats code: fixed text; pins a removed sentence |
+| tests/terminal-tab-clipboard.test.tsx | names the platform | dropped | repeats code: fixed help text |
+| tests/thread-header.test.tsx | the dot before a segment that hides | dropped | repeats code: class name |
+| tests/ui-foundations.test.tsx | names the logo Aurora | dropped | repeats code: a fixed label |
+| tests/ui-foundations.test.tsx | Badge and StatusDot always carry text | dropped | cannot fail for a reason that matters: the components print the text the test passes in |
+| tests/usage-placement.test.tsx | Activity, Data (organization) | dropped | repeats code: tab id and route constants; the Activity and Data tab tests render them |
+| tests/who-can.test.tsx | has the fixed role phrases | dropped | repeats code: a constant table; the sentence tests use the phrases |
+| tests/who-can.test.tsx | a tab strip scrolls without drawing | dropped | repeats code: class names |
+| tests/webhook-snippets.test.ts | the sentence under the panel title | dropped | repeats code: fixed sentences |

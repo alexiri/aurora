@@ -14,7 +14,6 @@ import { actionsOnly, hasProblem, mergeNeeds, sandboxLook, type AgentStatus } fr
 import type { TimelineItem } from "@/lib/api/timeline";
 import type { ActionApproval } from "@/lib/api/action-approvals";
 import type { Approval } from "@/lib/api/approvals";
-import { RAIL_OVERLAY_BELOW } from "@/components/chat/chat-panel";
 import { wrap } from "./support/render";
 import { json } from "./support/api";
 
@@ -396,9 +395,6 @@ describe("approving from the rail", () => {
 });
 
 describe("overlay mode (window narrower than 1400 px, chat-6)", () => {
-  it("overlays the transcript below 1400 px instead of squeezing the chat", () => {
-    expect(RAIL_OVERLAY_BELOW).toBe(1400);
-  });
   it("Esc collapses the expanded rail and returns focus to the expand button", async () => {
     mock();
     const onChange = vi.fn();

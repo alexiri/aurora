@@ -32,15 +32,6 @@ describe("chords", () => {
     expect(m.feed("b", 100)?.id).toBe("block");
     expect(m.feed("x", 200)).toBeNull();
   });
-
-  it("knows the four go-to chords", () => {
-    const m = new ChordMatcher(letters);
-    const ids = ["a", "p", "o", "s"].map((k) => {
-      m.feed("g", 0);
-      return m.feed(k, 10)?.id;
-    });
-    expect(ids).toEqual(["go-agents", "go-approvals", "go-overview", "go-settings"]);
-  });
 });
 
 describe("when a shortcut must not fire", () => {
