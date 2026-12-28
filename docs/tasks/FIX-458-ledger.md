@@ -2,6 +2,7 @@
 
 ## Files reviewed
 - aurora-registry: every file (src/** inline tests and tests/it/*)
+- aurora-hook-wit, aurora-plugin-sdk, aurora-sqlclass, aurora-client, aurora-crypto, aurora-channels, aurora-counters, aurora-connector-sdk, aurora-testkit, services/aurora-connector-host: every file
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.
@@ -37,3 +38,13 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 | fallback_lint::the_valid_package_has_no_violation | dropped | copy: `tool_keys_rules` asserts no code for the same base package |
 | app_folder_render::a_built_in_web_link_line_is_in_the_plugin_notes | dropped | copy: notes rendering is in the `full` snapshot; the line in shipped notes is `builtin_versions::web_link_notes_…` |
 | library::builtin_github_and_gitlab_carry_no_library_block_and_stay_valid | dropped | history (a removed block) |
+
+### Small crates
+| test | what | reason / cover |
+|---|---|---|
+| aurora-hook-wit `tests::wit_present` | dropped | checks a constant made by `include_str!`; a missing file does not compile |
+| aurora-crypto `crypto::aad_rendering` | dropped, security | copy: `crypto::fixture` opens a stored value bound to the rendered AAD (seen failing with the rendering changed) |
+| aurora-testkit `harness_upstream::each_dialect_answers_…` | dropped | test of a test helper; its credential assertion checks only for none, and the harness tests fail loudly on a wrong answer |
+| aurora-testkit `pool_size_tests::pool_size_defaults_to_five_and_honours_a_valid_override` | dropped | a tuning knob of the test helper |
+| aurora-testkit `testkit::migration_set_hash_is_stable_sha256_prefix` | dropped | length and same answer twice: cannot fail for a reason that matters |
+| aurora-testkit `testkit::kill_switch_forces_the_legacy_path` | dropped | without the variable set (never in the gates) it is a copy of `clone_carries_the_migrated_schema_and_migration_table` |

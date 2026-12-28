@@ -19,14 +19,6 @@ fn aad(p: &str, o: u128, w: u128) -> Aad<'_> {
 }
 
 #[test]
-fn aad_rendering() {
-    assert_eq!(
-        aad("conn", 1, 2).render(),
-        "aurora:v1:conn:00000000-0000-0000-0000-000000000001:00000000-0000-0000-0000-000000000002"
-    );
-}
-
-#[test]
 fn round_trip_and_row_swap() {
     let r = ring("k1");
     let a = aad("conn", 1, 2);

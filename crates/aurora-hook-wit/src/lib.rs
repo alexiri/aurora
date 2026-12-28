@@ -16,16 +16,3 @@ pub const PACKAGE: &str = "aurora:plugin@1.0.0";
 pub const HOST_IMPORT: &str = "aurora:plugin/host@1.0.0";
 /// Required export.
 pub const HOOKS_EXPORT: &str = "aurora:plugin/hooks@1.0.0";
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn wit_present() {
-        assert!(super::WIT_SOURCE.contains("world plugin"));
-        assert!(
-            std::path::Path::new(super::WIT_DIR)
-                .join("plugin.wit")
-                .is_file()
-        );
-    }
-}

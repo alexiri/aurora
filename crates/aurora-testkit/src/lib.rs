@@ -709,18 +709,3 @@ mod server_url_tests {
         }
     }
 }
-
-#[cfg(test)]
-mod pool_size_tests {
-    use super::parse_pool_size;
-
-    #[test]
-    fn pool_size_defaults_to_five_and_honours_a_valid_override() {
-        assert_eq!(parse_pool_size(None), 5);
-        assert_eq!(parse_pool_size(Some("2")), 2);
-        assert_eq!(parse_pool_size(Some(" 3 ")), 3);
-        // Unusable values fall back to the default instead of a zero/garbage pool.
-        assert_eq!(parse_pool_size(Some("0")), 5);
-        assert_eq!(parse_pool_size(Some("many")), 5);
-    }
-}

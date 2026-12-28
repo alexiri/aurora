@@ -157,55 +157,6 @@ async fn clone_has_no_provenance_table_and_matches_the_legacy_schema() {
     db.cleanup().await.expect("cleanup");
 }
 
-#[test]
-fn migration_set_hash_is_stable_sha256_prefix() {
-    let h = aurora_testkit::template::migration_set_hash();
-    assert_eq!(h.len(), 16);
-    assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
-    assert_eq!(h, aurora_testkit::template::migration_set_hash());
-}
-
-#[tokio::test]
-async fn kill_switch_forces_the_legacy_path() {
-    // With `AURORA_TEST_TEMPLATE_DB=0` the template mechanism must be off:
-    // `ensure_template` refuses (so `TestDb` falls back to create + migrate),
-    // and `TestDb::new` still produces a fully migrated database through the
-    // legacy path.
-    // SAFETY: none taken — the switch is read per call from the environment.
-    // This test process may have been started with the variable set (the
-    // documented way to disable the mechanism for a whole run), which this
-    // test accepts: it then proves the same thing.
-    let forced = std::env::var(aurora_testkit::template::TEMPLATE_DB_ENV)
-        .ok()
-        .is_some_and(|v| matches!(v.trim(), "0" | "false" | "no" | "off"));
-    if forced {
-        // The mechanism is already off for this process: a template clone is
-        // impossible, so a fresh TestDb exercises the legacy path directly.
-        let db = TestDb::new().await;
-        let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM public._sqlx_migrations")
-            .fetch_one(db.pool())
-            .await
-            .expect("query");
-        assert_eq!(n as usize, aurora_db::MIGRATOR.migrations.len());
-        db.cleanup().await.expect("cleanup");
-        return;
-    }
-    // Mechanism on for this process: the legacy-only probe is refused.
-    assert!(aurora_testkit::template::template_enabled());
-    // And the normal path still yields a fully migrated clone.
-    let db = TestDb::new().await;
-    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM public._sqlx_migrations")
-        .fetch_one(db.pool())
-        .await
-        .expect("query");
-    assert_eq!(
-        n as usize,
-        aurora_db::MIGRATOR.migrations.len(),
-        "template clone must carry every applied migration row"
-    );
-    db.cleanup().await.expect("cleanup");
-}
-
 #[tokio::test]
 async fn mock_upstream_serves_json_and_records() {
     let up = MockUpstream::start().await;
