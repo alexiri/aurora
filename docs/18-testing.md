@@ -1653,7 +1653,7 @@ runs) is what a push hands to CI.
 **Implementation (OPS-019, `.github/workflows/ci.yml`).** `rust-build` compiles once and publishes a
 `cargo nextest archive` (all workspace tests except the e2e crates, plus the fixture packages);
 `rust-test` runs it in 4 shards (`--partition count:i/4`, profile `ci` in `.config/nextest.toml`);
-doctests run in `rust-build` (nextest skips them). `rust-lint`, `rust-deny`, `web-checks`, `web-mocked` (8 shards, FIX-325; `web` aggregates them) and `guards` are
+doctests run in `rust-build` (nextest skips them). `rust-lint`, `rust-deny`, `web-checks`, `web-mocked` (6 shards, FIX-325; `web` aggregates them) and `guards` are
 separate jobs. Actions are SHA-pinned and on Node 24; runners are pinned to `ubuntu-24.04`.
 `e2e-gateway` (`scripts/e2e/gateway.sh`) and `e2e-hosted` (`AURORA_TEST_PODMAN=1 scripts/e2e/hosted.sh`, rootless podman, sandbox image cached with `actions/cache`) are separate jobs after `rust-build`, parallel to the shards; both compile in-job via their scripts. If `e2e-hosted` cannot run on GitHub runners (user-namespace limits), it becomes a local and nightly gate. See `docs/ops/build-performance.md`.
 
@@ -1673,7 +1673,7 @@ not pass by skipping (REVIEW-5 pattern 2).
 - The e2e scripts (`gateway.sh`, `hosted.sh`, `channels.sh`) run through `scripts/e2e/lib-skip.sh`: with `CI=true`
   a `SKIPPED:` line anywhere in the output fails the script, unless the job declares an exception in
   `AURORA_E2E_ALLOW_SKIPPED` (a regex, commented in the workflow). `scripts/guards/e2e-skip.sh` self-tests it.
-- Playwright: the **mocked** project runs on every push, in 8 shards (`web-mocked`, `--shard=i/8`, 3 workers on a
+- Playwright: the **mocked** project runs on every push, in 6 shards (`web-mocked`, `--shard=i/6`, 3 workers on a
   4-vCPU runner; FIX-325: one job of ~2300 specs took 44-67 minutes, and every rerun of a spec that raced the
   runner's load cost that again). Before the first spec every page of `src/app` is requested once from the fresh
   `next dev` (`web/e2e/support/warm-up.ts`, FIX-327): a route is compiled on its first visit, which otherwise happens

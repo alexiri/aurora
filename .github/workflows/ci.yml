@@ -349,7 +349,7 @@ jobs:
   # FIX-325: the web checks are three jobs so no single one runs for an hour (the one job that ran every
   # mocked spec took 44-67 min on a 4-core runner, and each rerun of a timing-sensitive spec cost that again):
   #   web-checks  lint, typecheck, vitest, build, API drift, the production-build Playwright project (~6 min)
-  #   web-mocked  the mocked Playwright project in WEB_SHARDS shards, one runner each (~7 min each)
+  #   web-mocked  the mocked Playwright project in WEB_SHARDS shards, one runner each (~8 min each)
   #   web         the one name the publishing jobs, the watchdog and branch protection wait for: green only
   #               when both of the above are green (`needs` + `if: always()`, so a skipped or cancelled
   #               shard cannot pass for success)
@@ -402,9 +402,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
-      WEB_SHARDS: 8
+      WEB_SHARDS: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
