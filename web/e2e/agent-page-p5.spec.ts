@@ -1,16 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import { AGENT_ROUTE, DEFAULT, MINE, NIGHTLY, mockChat } from "./support/chat-mock";
 import { id, mockApi, org, ws } from "./support/mock-api";
 import { overflow } from "./support/open";
 import { serious } from "./support/axe";
 
 // P5-AGENT-2 (D-200, D-201; docs/14 §Agent page (phase 5)): the agent page's status rail. The API is mocked.
-// Screenshots of the four states (expanded, collapsed, pop-over open, phone sheet) go outside the repo.
 
-const SHOTS = "/tmp/aurora-screens/p5-agent-2";
-mkdirSync(SHOTS, { recursive: true });
 const KEY = "aurora.agent-status-rail";
 
 const future = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
@@ -97,7 +92,6 @@ test.describe("1280×800", () => {
     expect(await fits(page), "the page scrolls").toBeLessThanOrEqual(0);
     expect(await overflow(page)).toBeLessThanOrEqual(0);
     expect(await page.evaluate((k) => window.localStorage.getItem(k), KEY)).toBeNull();
-    await page.screenshot({ path: `${SHOTS}/collapsed-1280.png` });
 
     // Expand: 288 px, the heading and the parts; it is remembered (and never sent to the API).
     const requests: string[] = [];
@@ -130,7 +124,6 @@ test.describe("1280×800", () => {
     const pop = page.getByRole("dialog", { name: "Needs you" });
     await expect(pop).toBeVisible();
     await expect(pop.getByText("Merge pull request #43")).toBeVisible();
-    await page.screenshot({ path: `${SHOTS}/popover-1280.png` });
     await page.keyboard.press("Escape");
     await expect(pop).toHaveCount(0);
     await expect(icon).toBeFocused();
@@ -156,7 +149,6 @@ test.describe("1280×800", () => {
       await rail(page).getByRole("button", { name: "Expand status panel" }).click();
       await expect(rail(page).getByRole("heading", { name: "Status", level: 2 })).toBeVisible();
       expect(await serious(page), "expanded").toEqual([]);
-      await page.screenshot({ path: `${SHOTS}/expanded-1280-${scheme}.png` });
       await page.getByRole("tab", { name: "Settings" }).click();
       await expect(page.getByRole("tablist", { name: "Settings pages" })).toBeVisible();
       expect(await serious(page), "behaviour").toEqual([]);
@@ -228,7 +220,6 @@ test.describe("1280×800", () => {
       const r = await sizeOf(rail(page).filter({ has: page.getByRole("heading", { name: "Status", level: 2 }) }));
       expect(r.x, "the rail overlays the thread").toBeLessThan(thread.x + thread.width);
       expect(thread.width, "the thread is not squeezed").toBeGreaterThan(600);
-      await page.screenshot({ path: `${SHOTS}/header-1280-${scheme}.png` });
     });
   }
 });
@@ -277,7 +268,6 @@ test.describe("phone, 390 px", () => {
     await banner.click();
     const sheet = page.getByRole("dialog", { name: "Status" });
     await expect(sheet.getByRole("heading", { level: 3 })).toHaveText(["Needs you2", "Doing now", "What Daneel did"]);
-    await page.screenshot({ path: `${SHOTS}/sheet-390.png` });
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
     await page.getByRole("button", { name: "Status", exact: true }).click();
@@ -314,7 +304,6 @@ test.describe("phone, 390 px", () => {
       expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
       expect(await fits(page), "the page scrolls").toBeLessThanOrEqual(0);
       expect(await overflow(page)).toBeLessThanOrEqual(0);
-      await page.screenshot({ path: `${SHOTS}/phone-header-${scheme}.png` });
     });
   }
 });

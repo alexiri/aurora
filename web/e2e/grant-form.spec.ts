@@ -1,16 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import { agent, id, mockApi } from "./support/mock-api";
 import { overflow } from "./support/open";
 import { serious } from "./support/axe";
 
 // FIX-147 (D-233; docs/14 §Visual design › Permission groups): connect Indico (a custom-only app) → "Give agents
 // access" shows the Access tab's grant form → "Allow all Read" in one click → Give access sends one grant. Both
-// themes at 1280 px and 390 px, no horizontal scroll, axe with no rule disabled. Screenshots stay outside the repo.
-
-const SHOTS = "/tmp/aurora-screens/fix-147";
-mkdirSync(SHOTS, { recursive: true });
+// themes at 1280 px and 390 px, no horizontal scroll, axe with no rule disabled.
 
 const tool = (tid: string, name: string, group: "read" | "write") => ({
   id: tid, name, group, host: "indico.example.org", path: `/${tid}`, methods: group === "read" ? ["GET"] : ["POST"], connect_methods: [], wildcard: false,
@@ -74,7 +69,6 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(panel.getByRole("button", { name: `Give ${agent.name} access` })).toBeDisabled();
         await panel.getByRole("radiogroup", { name: "Set all read tools" }).getByText("Allow", { exact: true }).click();
         expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-        await page.screenshot({ path: `${SHOTS}/give-access-${scheme}-${width}.png` });
         expect(await serious(page)).toEqual([]);
         await panel.getByRole("button", { name: `Give ${agent.name} access` }).click();
         await expect(panel.getByText("Access given to 1 agent.")).toBeVisible();

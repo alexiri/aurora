@@ -1,16 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import { mockAccess } from "./support/access";
 import { agent, id, mockApi, org, ws } from "./support/mock-api";
 import { expectClean } from "./support/axe";
 
 // P6-GL2-4B (14 §17, D-574): roles, one line per tool, the raw and push cards and the conversion review at 390 px in both
 // themes: no horizontal scroll, axe clean (serious and critical), and the rule that no control is per route. The API is
-// mocked. Screenshots stay outside the repo.
-
-const SHOTS = "/tmp/claude-1000/-home-alex-agent-platform-aurora/34ac6054-8f93-416b-9e19-2038a20c4ae5/scratchpad/p6-gl2-4b";
-mkdirSync(SHOTS, { recursive: true });
+// mocked.
 
 const C_GL = id(60);
 const ROLES = [
@@ -60,9 +55,8 @@ async function mockGitLab(page: Page) {
   });
 }
 
-async function check(page: Page, name: string, scheme: string) {
+async function check(page: Page, name: string) {
   await expectClean(page, name);
-  await page.screenshot({ path: `${SHOTS}/${name}-${scheme}.png`, fullPage: true });
 }
 
 for (const scheme of ["light", "dark"] as const) {
@@ -79,7 +73,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(row).toContainText("Always allowed: Comment");
       // (P6-GL2-4C) A grant an organization's limit lowered says so.
       await expect(row.getByTestId("lowered-by-limit")).toContainText("Lowered by Acme's limit.");
-      await check(page, "role-controls", scheme);
+      await check(page, "role-controls");
       await row.getByRole("combobox", { name: /'s access to gitlab-prod$/ }).selectOption("__exactly");
       const table = row.getByRole("region", { name: /^What Daneel can do in GitLab/ });
       await expect(table.getByLabel(/: what happens$/)).toHaveCount(glTools.length);
@@ -91,7 +85,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(details.getByRole("radio")).toHaveCount(0);
       await expect(table.getByLabel("Other changes: what happens").locator("option")).toHaveText(["Asks you", "Blocked"]);
       await expect(table.getByLabel("Other reads: what happens").locator("option")).toHaveText(["Off", "Allowed", "Asks you"]);
-      await check(page, "opened-line", scheme);
+      await check(page, "opened-line");
     });
 
     test("(P6-GL2-4C) the organization's limit dialog lists every role and can raise the limit", async ({ page }) => {
@@ -124,7 +118,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(dlg.getByRole("radio", { name: /Maintainer/ })).toBeVisible();
       await dlg.getByText("Maintainer", { exact: true }).click();
       await expect(dlg.getByRole("radio", { name: /Maintainer/ })).toBeChecked();
-      await check(page, "limit-dialog-roles", scheme);
+      await check(page, "limit-dialog-roles");
       await dlg.getByRole("button", { name: /^(Save|Raise)/ }).click();
       await expect(dlg).toBeHidden();
       expect(patches).toEqual([{ max_role_id: "maintainer" }]);
@@ -153,7 +147,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByText(/This app (always )?asks before this action/)).toHaveCount(1);
       await expect(page.getByTestId("push-rows").locator('[data-tone="danger"]')).toHaveCount(2);
       await expect(page.getByRole("group", { name: "Body" })).toContainText("never cut");
-      await check(page, "raw-and-push-cards", scheme);
+      await check(page, "raw-and-push-cards");
     });
 
     test("the conversion review", async ({ page }) => {
@@ -171,7 +165,7 @@ for (const scheme of ["light", "dark"] as const) {
       await page.goto(`/admin/apps/packages/${pkgId}`);
       await expect(page.getByRole("status", { name: "Access conversion" })).toContainText("Switching it on converts access");
       await expect(page.getByRole("button", { name: "Approve and convert" })).toBeVisible();
-      await check(page, "conversion-review", scheme);
+      await check(page, "conversion-review");
     });
   });
 }

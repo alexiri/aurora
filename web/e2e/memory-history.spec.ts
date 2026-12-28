@@ -7,10 +7,9 @@ import { openThemed, overflow, type Scheme } from "./support/open";
 
 // (P5-MEMORY-3, mem-4) A memory's History: open → select a version → read the diff → Restore → Undo; removing a
 // version's text. Both themes, 1256 px and 390 px, axe (serious and critical) clean, no horizontal scroll.
-// `MEMORY_SHOTS=<dir>` also writes screenshots to compare with the mockup. The API is mocked.
+// The API is mocked.
 
 const URL = "/o/acme/w/main/agents/daneel?tab=memory&memory=aurora-migration";
-const SHOTS = process.env.MEMORY_SHOTS;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const bob = { id: id(99), display_name: "Ada Lovelace" };
 
@@ -44,10 +43,6 @@ const REVISIONS = [
   }),
   revision(1, "# Aurora migration\n\n**Goal:** move the agents.", {}),
 ];
-
-async function shot(page: Page, name: string) {
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
-}
 
 async function clean(page: Page, what: string) {
   expect(await serious(page), `axe: ${what}`).toEqual([]);
@@ -124,7 +119,6 @@ for (const scheme of ["light", "dark"] as const) {
           const [l, a] = await Promise.all([page.getByRole("list", { name: "Memories" }).boundingBox(), panel.boundingBox()]);
           expect(a!.x).toBeGreaterThan(l!.x + l!.width);
         }
-        await shot(page, `mem-4-${width}-${scheme}`);
         await clean(page, "history, current version");
 
         // The current version's text can't be removed, and the menu says why.
@@ -132,7 +126,6 @@ for (const scheme of ["light", "dark"] as const) {
         const disabled = page.getByRole("menuitem", { name: /Remove this version's text…/ });
         await expect(disabled).toHaveAttribute("aria-disabled", "true");
         await expect(disabled).toContainText("The current version can't be removed: change the memory first.");
-        await shot(page, `mem-4-menu-${width}-${scheme}`);
         await clean(page, "history menu");
         await page.keyboard.press("Escape");
 

@@ -386,7 +386,7 @@ done when its tests exist, pass in CI, and the security invariants it touches
   `channels.sh`/conformance unchanged for self-hosted connectors.
 - Web: vitest for the add flow (type list, review, settings form with secret and generated
   fields, field errors, stale digest), detail edit/replace/regenerate/disable; Playwright
-  `stage4-routes` and `stage4-axe` cover the new screens in both themes and at 390 px.
+  `stage4-routes` covers the new screens in both themes and at 390 px.
 
 ### Channels
 - Core with the fake connector: every scenario of the connector conformance

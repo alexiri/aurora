@@ -1,6 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import { agent, id, mockApi, now } from "./support/mock-api";
 import { overflow } from "./support/open";
 import { serious } from "./support/axe";
@@ -8,10 +6,7 @@ import { chooseService } from "./support/llm";
 
 // FIX-021 (D-136, D-137; docs/14 §Credentials, §Agent page › Access): the "Give agents access" step after creating
 // an LLM key, and the row Access dialog. Both themes at 1280 px and 390 px, no
-// horizontal scroll, axe with no rule disabled and nothing excluded. Screenshots stay outside the repo.
-
-const SHOTS = "/tmp/aurora-screens/fix-021";
-mkdirSync(SHOTS, { recursive: true });
+// horizontal scroll, axe with no rule disabled and nothing excluded.
 
 const second = { ...agent, id: id(12), handle: "giskard", name: "Giskard", is_default: false };
 const llmKey = {
@@ -65,9 +60,8 @@ async function open(page: Page, path: string, scheme: "light" | "dark") {
   expect(errors, `${path} threw`).toEqual([]);
 }
 
-async function check(page: Page, name: string, scheme: string, width: number) {
+async function check(page: Page) {
   expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  await page.screenshot({ path: `${SHOTS}/${name}-${scheme}-${width}.png` });
   expect(await serious(page)).toEqual([]);
 }
 
@@ -97,13 +91,13 @@ for (const scheme of ["light", "dark"] as const) {
         // (C-925) Two agents may be chosen and none is the context: nothing is ticked.
         await expect(form.getByRole("checkbox", { name: "Daneel can use this key" })).not.toBeChecked();
         await form.getByRole("checkbox", { name: "Giskard can use this key" }).check();
-        await check(page, "add-ai-key", scheme, width);
+        await check(page);
         // (P5-POLISH-11, A1) The buttons are the dialog's footer row.
         await page.getByRole("dialog", { name: "Add an AI key" }).getByRole("button", { name: "Add key", exact: true }).click();
         await expect(page.getByRole("dialog", { name: "Add an AI key" })).toHaveCount(0);
         expect(posted).toHaveLength(1);
         expect(posted[0].grant).toEqual({ agent_ids: [second.id] });
-        await check(page, "add-ai-key-done", scheme, width);
+        await check(page);
       });
 
       test("the row menu's Give access opens the Access dialog: lists, removes and adds", async ({ page }) => {
@@ -113,7 +107,7 @@ for (const scheme of ["light", "dark"] as const) {
         const dlg = page.getByRole("dialog", { name: "Access to Team key" });
         await expect(dlg.getByRole("button", { name: "Remove access for Daneel" })).toBeVisible();
         await expect(dlg.getByRole("checkbox", { name: "Give Giskard access" })).toBeVisible();
-        await check(page, "access-dialog", scheme, width);
+        await check(page);
       });
 
       test("an unknown ?tab= falls back to Accounts", async ({ page }) => {
@@ -130,7 +124,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByTestId("cant-answer")).toContainText("Can't answer");
         await expect(page.getByRole("link", { name: "Choose a model" })).toBeVisible();
         await expect(page.getByText(/Daneel thinks with claude-sonnet through this key/)).toBeVisible();
-        await check(page, "model-readiness", scheme, width);
+        await check(page);
       });
     });
   }

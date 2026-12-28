@@ -6,10 +6,8 @@ import { mockWithTerminal } from "./support/terminal";
 
 // (P5-REFINE-14, D-405) The Automations page against the mocked API: create a schedule by preset, Run now and open the run's own
 // thread, Pause and Undo, create a webhook (address and secret shown once, How to call it, Copy), rotate with the dialog, the
-// deliveries table. Both themes at 1280 and 390 px, no horizontal scroll, axe with no serious violation. Screenshots go to
-// /tmp/aurora-screens/p5-refine-14/ (outside the repo).
+// deliveries table. Both themes at 1280 and 390 px, no horizontal scroll, axe with no serious violation.
 
-const SHOTS = "/tmp/aurora-screens/p5-refine-14";
 const PAGE = "/o/acme/w/main/agents/daneel?tab=automations";
 
 const SCHEDULE = {
@@ -92,7 +90,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await openThemed(page, PAGE, scheme);
         await expect(page.getByRole("heading", { name: "No automations yet" })).toBeVisible();
         await expectClean(page);
-        await page.screenshot({ path: `${SHOTS}/empty-${scheme}-${width}.png` });
         await page.getByRole("button", { name: "New automation" }).first().click();
         await page.getByRole("button", { name: /On a schedule/ }).click();
         const form = page.getByRole("form", { name: "New schedule" });
@@ -103,7 +100,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await expect(form.getByTestId("schedule-summary")).toContainText("Every day at 09:00");
         await expect(form.getByTestId("schedule-summary")).toContainText("Schedules run at most every 5 minutes.");
         await expectClean(page);
-        await page.screenshot({ path: `${SHOTS}/schedule-form-${scheme}-${width}.png` });
         await form.getByRole("button", { name: "Create schedule" }).click();
         await expect(page.getByText("Morning summary")).toBeVisible();
         expect(errors).toEqual([]);
@@ -168,7 +164,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
           expect(Math.abs(zoneBox.y - cronBox.y)).toBeLessThanOrEqual(4);
           expect(zoneBox.x).toBeGreaterThan(cronBox.x + cronBox.width);
         }
-        await page.screenshot({ path: `${SHOTS}/once-form-${scheme}-${width}.png` });
       });
 
       test("a one-time schedule: pending and Done with Run again", async ({ page }) => {
@@ -181,7 +176,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await expect(page.getByText("Done", { exact: true })).toBeVisible();
         await expect(page.getByRole("button", { name: "Run again" })).toBeVisible();
         await expectClean(page);
-        await page.screenshot({ path: `${SHOTS}/once-rows-${scheme}-${width}.png` });
         await page.getByRole("button", { name: "Run again" }).click();
         await expect(page.getByRole("form", { name: "Edit schedule" }).getByRole("radio", { name: "Once" })).toBeChecked();
         await expectClean(page);
@@ -199,7 +193,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         // (schedules-3) The same words as a toast at every width; its link opens the run's own thread.
         const toast = page.getByTestId("undo-toast");
         await expect(toast).toContainText("Started · Open the conversation");
-        await page.screenshot({ path: `${SHOTS}/run-now-${scheme}-${width}.png` });
         await toast.getByRole("link", { name: "Open the conversation" }).click();
         await expect(page).toHaveURL(/tab=chat/);
         await expect(page).toHaveURL(/c=conv-run-1/);
@@ -226,7 +219,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         // (schedules-3) The link reads like the thread's own name: "<Schedule name> · <time>".
         await expect(table.getByRole("link", { name: /^Morning summary · \d{1,2} \w{3}( \d{4})? \d{2}:\d{2}$/ }).first()).toHaveAttribute("href", /c=conv-r1/);
         await expectClean(page);
-        await page.screenshot({ path: `${SHOTS}/runs-${scheme}-${width}.png` });
       });
 
       test("a webhook: signed by default, address and secret shown once, How to call it, Copy, Rotate, Deliveries", async ({ page, context }) => {
@@ -244,7 +236,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await form.getByRole("button", { name: "Generate" }).click();
         await expect(form.getByLabel("Signing secret")).toHaveValue(/^[A-Za-z0-9]{32}$/);
         await expectClean(page);
-        await page.screenshot({ path: `${SHOTS}/webhook-form-${scheme}-${width}.png` });
         await form.getByRole("button", { name: "Create webhook" }).click();
         const dialog = page.getByRole("dialog");
         await expect(dialog.getByTestId("secret-key").first()).toHaveText("https://aurora.example/hooks/whk_ab12_FULLADDRESS");
@@ -253,7 +244,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await expect(snippet).toContainText("X-Signature: sha256=");
         await expect(snippet).not.toContainText("gen3rated5ecret");
         await expectClean(page);
-        await page.screenshot({ path: `${SHOTS}/webhook-created-${scheme}-${width}.png` });
         await dialog.getByRole("button", { name: "Copy the curl example" }).click();
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()).catch(() => "")).toContain("openssl dgst -sha256");
         await dialog.getByRole("button", { name: "I have saved it" }).click();
@@ -265,7 +255,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await page.getByRole("menuitem", { name: "Rotate URL…" }).click();
         const rotate = page.getByRole("dialog");
         await expect(rotate).toContainText("The old URL stops working now. Update every sender that uses it. The new URL is shown once.");
-        await page.screenshot({ path: `${SHOTS}/webhook-rotate-${scheme}-${width}.png` });
         await rotate.getByRole("button", { name: "Cancel" }).click();
         await expect(rotate).toBeHidden();
 
@@ -279,7 +268,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await expect(table).toContainText("Refused: wrong signature");
         await expect(table).not.toContainText("rejected_signature");
         await expectClean(page);
-        await page.screenshot({ path: `${SHOTS}/deliveries-${scheme}-${width}.png` });
       });
 
       test("the old ?tab ids open Automations on their kind", async ({ page }) => {

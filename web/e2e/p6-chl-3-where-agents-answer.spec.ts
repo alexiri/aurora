@@ -6,7 +6,7 @@ import { titled, type Scheme } from "./support/open";
 
 // (P6-CHL-3, D-534, C-1223..C-1227) "Where agents answer" on the mock API: an organization blocks ~town-square, the
 // workspace sets its member limit to 50, and the agent's chats say why a bound channel is silent. Both themes, 390 px
-// with no horizontal scroll, axe-clean. With `CHL3_SHOTS=<dir>` set, pictures are saved there.
+// with no horizontal scroll, axe-clean.
 
 const LABEL = "chat.example.org/a-team-with-a-rather-long-name-indeed";
 const LONG = "a-channel-with-a-very-long-name-that-has-to-wrap-on-a-phone-screen";
@@ -120,12 +120,6 @@ async function open(page: Page, path: string, scheme: Scheme, who: Who = {}) {
   return sent;
 }
 
-async function clean(page: Page, shot: string, scheme: Scheme, width: number) {
-  const dir = process.env.CHL3_SHOTS;
-  if (dir) await page.screenshot({ path: `${dir}/${shot}-${scheme}-${width}.png`, fullPage: true, animations: "disabled" });
-  await expectClean(page);
-}
-
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [390, 1280]) {
     test.describe(`${scheme} theme, ${width} px`, () => {
@@ -138,7 +132,7 @@ for (const scheme of ["light", "dark"] as const) {
         await card.getByRole("button", { name: `Add channel on Mattermost · ${LABEL}` }).click();
         const dialog = page.getByRole("dialog", { name: "Add a channel on Mattermost" });
         await expect(dialog.getByText("312 members")).toBeVisible();
-        await clean(page, "org-add-dialog", scheme, width);
+        await expectClean(page);
         await dialog.getByText("~town-square").click();
         await expect(dialog.getByRole("radio", { name: /^Block/ })).toBeChecked();
         await dialog.getByRole("button", { name: "Add channel" }).click();
@@ -146,7 +140,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(list).toContainText("~town-square");
         await expect(list).toContainText("Blocked");
         expect(sent.find((s) => s.call === `POST /v1/orgs/${org.id}/channel-space-rules`)?.body).toEqual({ integration_id: integrationId, space_ref: "C1", effect: "deny" });
-        await clean(page, "org-chat-platforms", scheme, width);
+        await expectClean(page);
       });
 
       test("the workspace answers only in channels of at most 50", async ({ page }) => {
@@ -162,7 +156,7 @@ for (const scheme of ["light", "dark"] as const) {
         expect(sent.find((s) => s.call === `PATCH /v1/workspaces/${ws.id}`)?.body).toEqual({ channel_max_members: 50 });
         // A workspace's screen never asks for the organization's own list of platforms.
         expect(sent.map((s) => s.call)).not.toContain(`GET /v1/orgs/${org.id}/channel-integrations`);
-        await clean(page, "workspace-general", scheme, width);
+        await expectClean(page);
       });
 
       test("a workspace with no agent blocks ~town-square", async ({ page }) => {
@@ -180,7 +174,7 @@ for (const scheme of ["light", "dark"] as const) {
         // Neither an agent's options nor a list meant for the organization's or the instance's admins is asked for.
         const asked = sent.map((s) => s.call);
         expect(asked.filter((c) => c.includes("presence-options") || c.includes("/v1/admin/") || c === `GET /v1/orgs/${org.id}/channel-integrations`)).toEqual([]);
-        await clean(page, "workspace-no-agent", scheme, width);
+        await expectClean(page);
       });
 
       test("the instance admin blocks ~town-square on an organization's own connection", async ({ page }) => {
@@ -204,7 +198,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(list).toContainText("Blocked");
         expect(sent.find((s) => s.call === "POST /v1/admin/channel-space-rules")?.body).toEqual({ integration_id: integrationId, space_ref: "C1", effect: "deny" });
         expect(sent.map((s) => s.call).filter((c) => c.includes("/channel-space-rules") && !c.includes("/v1/admin/"))).toEqual([]);
-        await clean(page, "admin-organization-connection", scheme, width);
+        await expectClean(page);
       });
 
       test("the agent's chats say why its channels are silent", async ({ page }) => {
@@ -219,7 +213,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByTestId("where-agents-answer")).toBeVisible();
         await page.getByText("Where Daneel answers").click();
         await expect(page.getByText("At most 100 members (set by the instance). Direct messages are always answered.")).toBeVisible();
-        await clean(page, "agent-channels", scheme, width);
+        await expectClean(page);
       });
     });
   }

@@ -1,6 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import { openJourney } from "./support/journey";
 import { appRoles } from "./support/mock-api";
 import { overflow } from "./support/open";
@@ -12,14 +10,10 @@ import { serious } from "./support/axe";
 // appear only under "Needs an admin first", with Ask and Undo); the token step lists the permissions to give for the chosen
 // access and a refused token keeps the field with the error under it; Done names the account and offers Try it in chat; the
 // header and the footer do not move between steps, and below 640 px the journey is a full-screen sheet. Both themes at
-// 1280 px and 390 px, no horizontal scroll, axe with no rule disabled. Screenshots stay outside the repo.
+// 1280 px and 390 px, no horizontal scroll, axe with no rule disabled.
 
-const SHOTS = "/tmp/aurora-screens/p5-polish-5";
-mkdirSync(SHOTS, { recursive: true });
-
-async function check(page: Page, name: string, scheme: string, width: number) {
+async function check(page: Page) {
   expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  await page.screenshot({ path: `${SHOTS}/${name}-${scheme}-${width}.png` });
   expect(await serious(page)).toEqual([]);
 }
 
@@ -38,7 +32,7 @@ for (const scheme of ["light", "dark"] as const) {
         // The title follows the steps ("Give Daneel an app", then "GitHub for Daneel"): hold on to the dialog itself.
         const dialog = page.getByTestId("ws-connect-journey");
         await expect(page.getByRole("dialog", { name: "Give Daneel an app" })).toBeVisible();
-        await check(page, "app-step", scheme, width);
+        await check(page);
         // (FIX-210) Scrolling the list to the bottom moves only the tiles: the search and the tabs stay in the fixed header, and no tile is behind them.
         await dialog.getByRole("tabpanel").evaluate((panel) => {
           for (let el: HTMLElement | null = panel as HTMLElement; el; el = el.parentElement) {
@@ -59,7 +53,7 @@ for (const scheme of ["light", "dark"] as const) {
           return -1;
         });
         expect(bodyTop, "the scrolling list starts below the search and tabs").toBeGreaterThanOrEqual(fixedBottom - 1);
-        await check(page, "app-step-scrolled", scheme, width);
+        await check(page);
         const frame = async () => ({
           dialog: await dialog.boundingBox(),
           steps: await dialog.getByRole("list", { name: "Steps" }).boundingBox(),
@@ -72,7 +66,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByRole("dialog", { name: "GitHub for Daneel" })).toBeVisible();
         const access = dialog.getByRole("radiogroup", { name: "What may Daneel do in GitHub?" });
         await expect(access.getByRole("radio", { name: /Read only/ })).toBeChecked();
-        await check(page, "access-step", scheme, width);
+        await check(page);
         // The header does not move between steps, and (on a desktop) neither does the dialog (fixed height).
         const second = await frame();
         expect(second.title?.y).toBe(first.title?.y);
@@ -88,7 +82,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(dialog.getByLabel("Permissions to give the token")).toContainText("Contents · Read");
         await expect(dialog.getByLabel("Permissions to give the token")).toContainText("Metadata · Read");
         await dialog.getByLabel("Personal access token", { exact: true }).fill("not-a-real-token");
-        await check(page, "sign-in-step", scheme, width);
+        await check(page);
         // The footer stays where it was: Back on the left, Connect on the right.
         expect((await dialog.getByRole("button", { name: "Connect", exact: true }).boundingBox())?.y).toBe(footerTop);
         await dialog.getByRole("button", { name: "Connect", exact: true }).click();
@@ -97,7 +91,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(dialog.getByText(/Read only\. You can change this on/)).toBeVisible();
         expect(saved).toHaveLength(1);
         expect(saved[0]!.body).toMatchObject({ method_id: "token", scopes: ["read:org"], grant: { agent_ids: [expect.any(String)], level: "read" } });
-        await check(page, "done-step", scheme, width);
+        await check(page);
         await expect(dialog.getByText(`“${PROMPT}”`)).toBeVisible();
         const chat = dialog.getByRole("link", { name: "Try it in chat" });
         await expect(chat).toBeVisible();
@@ -123,7 +117,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(dialog.getByText(/GitHub refused this token/)).toBeVisible();
         await expect(field).toHaveValue("refused-token");
         await expect(field).toHaveAttribute("type", "password");
-        await check(page, "refused-token", scheme, width);
+        await check(page);
         expect(saved).toHaveLength(0);
       });
 
@@ -149,7 +143,7 @@ for (const scheme of ["light", "dark"] as const) {
           const dialog = page.getByRole("dialog", { name: "GitHub for Daneel" });
           await dialog.getByRole("button", { name: "Give Daneel access" }).click();
           for (const name of ["Reader", "Contributor", "Maintainer"]) await expect(dialog.getByText(name, { exact: true }).first()).toBeVisible();
-          await check(page, "roles-step", scheme, width);
+          await check(page);
           await dialog.getByText("Contributor", { exact: true }).first().click();
           await dialog.getByRole("button", { name: "Next" }).click();
           await dialog.getByLabel("Personal access token", { exact: true }).fill("not-a-real-token");
@@ -160,7 +154,7 @@ for (const scheme of ["light", "dark"] as const) {
           const put = saved.find((s) => s.method === "PUT")!;
           expect(put.path).toMatch(/\/v1\/agents\/[^/]+\/grants\/connections\/[^/]+$/);
           expect(put.body).toMatchObject({ mode: "role", role_id: "contributor" });
-          await check(page, "roles-done", scheme, width);
+          await check(page);
         } finally {
           appRoles.on = false;
         }
@@ -183,10 +177,10 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(group.getByText("An admin needs to set up Sentry sign-in")).toBeVisible();
         await expect(group.getByRole("button", { name: /^Ask an admin$/ })).toHaveCount(5);
         await expect(dialog.getByRole("searchbox", { name: "Search apps" })).toBeVisible();
-        await check(page, "needs-admin", scheme, width);
+        await check(page);
         await group.getByRole("button", { name: "Ask an admin" }).first().click();
         await expect(group.getByText(/Asked just now\. You'll get a notice when it's ready, and the agent's Apps & access tab will offer it\./)).toBeVisible();
-        await check(page, "asked", scheme, width);
+        await check(page);
         await group.getByRole("button", { name: "Undo" }).click();
         await expect(group.getByRole("button", { name: "Ask an admin" })).toHaveCount(5);
       });
@@ -212,7 +206,7 @@ for (const scheme of ["light", "dark"] as const) {
         await dialog.getByRole("button", { name: "GitHub", exact: true }).click();
         // The Agent step: the workspace has one agent, so it is already chosen and the button says so.
         await expect(dialog.getByRole("checkbox", { name: /Daneel/ })).toBeChecked();
-        await check(page, "agent-step", scheme, width);
+        await check(page);
         await dialog.getByRole("button", { name: "Give Daneel access" }).click();
         await expect(dialog.getByRole("radio", { name: /Read only/ })).toBeChecked();
       });
@@ -226,7 +220,7 @@ for (const scheme of ["light", "dark"] as const) {
         await form.getByLabel("Name", { exact: true }).fill("Weather");
         await form.getByLabel("Website", { exact: true }).fill("api.weather.example");
         await form.getByLabel("Token", { exact: true }).fill("not-a-real-token");
-        await check(page, "website", scheme, width);
+        await check(page);
         await form.getByRole("button", { name: "Connect", exact: true }).click();
         await expect(form.getByRole("status")).toContainText("Daneel");
         expect(saved).toHaveLength(1);

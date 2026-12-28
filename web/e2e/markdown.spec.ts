@@ -36,7 +36,6 @@ for (const scheme of ["light", "dark"] as const) {
         if (width === 390) expect(scroll, "the table needs its own scrolling at 390 px").toBeGreaterThan(client);
         expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
         expect(await serious(page)).toEqual([]);
-        await page.screenshot({ path: `/tmp/aurora-screens/fix-137-${scheme}-${width}.png`, fullPage: false });
       });
     });
   }

@@ -1,6 +1,4 @@
 import { expect, test } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import { agent, id, mockApi } from "./support/mock-api";
 import { overflow } from "./support/open";
 import { serious } from "./support/axe";
@@ -8,10 +6,6 @@ import { serious } from "./support/axe";
 // FIX-136 (D-241; docs/14 §Connect window): connect Indico with a personal token → "Which scopes did you give this
 // token?" (detect read scopes, or tick them) → "Give agents access" lists the tools the token cannot serve collapsed with
 // the scope they need, unselectable. Both themes at 1280 px and 390 px, no horizontal scroll, axe with no rule disabled.
-// Screenshots stay outside the repo.
-
-const SHOTS = "/tmp/aurora-screens/fix-136";
-mkdirSync(SHOTS, { recursive: true });
 
 const tool = (tid: string, name: string, group: "read" | "write", scopes: string[]) => ({
   id: tid, name, group, host: "indico.example.org", path: `/${tid}`, methods: group === "read" ? ["GET"] : ["POST"], connect_methods: [], scopes, wildcard: false,
@@ -80,7 +74,6 @@ for (const scheme of ["light", "dark"] as const) {
         await scopes.getByText("I will tick them", { exact: true }).click();
         await scopes.getByRole("radiogroup", { name: "Read events, timetables, rooms and bookings (official API)" }).getByText("On", { exact: true }).click();
         expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-        await page.screenshot({ path: `${SHOTS}/connect-scopes-${scheme}-${width}.png` });
         await page.getByRole("button", { name: "Connect", exact: true }).click();
         await expect.poll(() => connected.length).toBe(1);
         expect(connected[0]).toMatchObject({ method_id: "token", scopes: ["read:legacy_api"] });
@@ -95,7 +88,6 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(panel.getByRole("radiogroup", { name: "Access for Read an event" })).toBeVisible();
         await expect(panel.getByRole("radiogroup", { name: /Access for Search rooms/ })).toHaveCount(0);
         expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-        await page.screenshot({ path: `${SHOTS}/unavailable-${scheme}-${width}.png` });
         expect(await serious(page)).toEqual([]);
       });
     });

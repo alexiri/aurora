@@ -1,6 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import { FAKE_EVENT_SOURCE, mockChat } from "./support/chat-mock";
 import { openJourney } from "./support/journey";
 import { noFirstPrompt } from "./support/mock-api";
@@ -11,9 +9,6 @@ import { overflow } from "./support/open";
 // suggested prompt and has focus, nothing is sent and the URL no longer carries `draft`. Click-throughs, not `href`
 // checks: the earlier specs only read the link's href, which is how the Access-tab case (no `tab=chat`, so the page
 // stayed on Access) and the empty-box case (the composer read `window.location` before the router updated it) shipped.
-
-const SHOTS = "/tmp/aurora-screens/p5-refine-13";
-mkdirSync(SHOTS, { recursive: true });
 
 const PROMPT = "Which pull requests are waiting for my review?";
 const ENTRIES = {
@@ -94,7 +89,6 @@ for (const scheme of ["light", "dark"] as const) {
           await expect.poll(() => new URL(page.url()).searchParams.has("draft")).toBe(false);
           expect(new URL(page.url()).searchParams.get("tab") ?? "chat").toBe("chat");
           expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-          await page.screenshot({ path: `${SHOTS}/try-it-${entry.replace(/\W+/g, "-")}-${scheme}-${width}.png` });
           expect(sent, "nothing was sent for the person").toEqual([]);
         });
       }

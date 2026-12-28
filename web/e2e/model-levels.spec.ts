@@ -58,9 +58,8 @@ async function mock(page: Page) {
   return server;
 }
 
-async function check(page: Page, shot: string) {
+async function check(page: Page) {
   expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  await page.screenshot({ path: shot, fullPage: true });
   expect(await serious(page)).toEqual([]);
   const text = await page.locator("body").innerText();
   expect(text).not.toMatch(/router/i);
@@ -72,7 +71,7 @@ for (const scheme of ["light", "dark"] as Scheme[]) {
     test.describe(`${scheme} theme, ${width} px`, () => {
       test.use({ viewport: { width, height: width === 1280 ? 900 : 844 } });
 
-      test("Strongest from a second key: saved, still chosen after a reload, and one line when that key stops working", async ({ page }, info) => {
+      test("Strongest from a second key: saved, still chosen after a reload, and one line when that key stops working", async ({ page }) => {
         const errors: string[] = [];
         page.on("pageerror", (e) => errors.push(e.message));
         const server = await mock(page);
@@ -92,7 +91,7 @@ for (const scheme of ["light", "dark"] as Scheme[]) {
         await expect(page.getByTestId("size-problem")).toHaveCount(0);
         await page.waitForLoadState("networkidle");
         await strongest.scrollIntoViewIfNeeded();
-        await check(page, info.outputPath(`saved-${scheme}-${width}.png`));
+        await check(page);
 
         server.keyBroken = true;
         await page.reload();
@@ -104,7 +103,7 @@ for (const scheme of ["light", "dark"] as Scheme[]) {
         await expect(page.getByRole("list", { name: "Model roles" })).toHaveCount(0);
         await expect(page.getByTestId("role-warning")).toHaveCount(0);
         await page.waitForLoadState("networkidle");
-        await check(page, info.outputPath(`unavailable-${scheme}-${width}.png`));
+        await check(page);
         expect(errors, "the page threw").toEqual([]);
       });
     });

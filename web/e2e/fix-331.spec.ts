@@ -6,7 +6,7 @@ import { overflow } from "./support/open";
 
 // FIX-331 (D-555): "Allow all" on the Approvals page decides only the requests the page shows, the button counts them
 // (one that arrives while the page is open included before it can be allowed), and a long commit message is on its
-// card whole. Desktop and phone width, both themes. The API is mocked. `FIX331_SHOTS=<dir>` also writes screenshots.
+// card whole. Desktop and phone width, both themes. The API is mocked.
 
 const future = new Date(Date.now() + 14 * 60_000).toISOString();
 const message = (n: number) => [`Commit ${n}: guard the run`, "", ...Array.from({ length: 12 }, (_, i) => `- reason ${i + 1} why change ${n} waits for the check before it takes the first item of the queue`)].join("\n");
@@ -68,11 +68,6 @@ async function checked(page: Page) {
   expect(axe.violations.map((v) => v.id)).toEqual([]);
 }
 
-async function shot(page: Page, name: string) {
-  const dir = process.env.FIX331_SHOTS;
-  if (dir) await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
-}
-
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [1280, 390]) {
     test(`a late member, ${scheme} at ${width}: listed and counted, and only the listed ones are allowed`, async ({ page }) => {
@@ -82,13 +77,11 @@ for (const scheme of ["light", "dark"] as const) {
       expect(await box.textContent()).toBe(message(1));
       await expect(page.getByRole("button", { name: "Show all 14 lines" })).toHaveCount(2);
       await checked(page);
-      await shot(page, `two-${scheme}-${width}`);
       x.arrive();
       const all = page.getByRole("button", { name: "Allow all 3 once" });
       await expect(all).toBeVisible();
       await expect(page.getByRole("group", { name: "Message" })).toHaveCount(3);
       await checked(page);
-      await shot(page, `three-${scheme}-${width}`);
       await all.click();
       await expect.poll(() => x.bodies).toEqual([{ agent_id: id(11), decision: "approve", ids: [id(901), id(902), id(903)] }]);
       await expect(page.getByText("1 request was no longer waiting for you, so nothing changed for it.")).toBeVisible();
@@ -100,7 +93,6 @@ for (const scheme of ["light", "dark"] as const) {
       const x = await open(page, scheme, width, { cut: true });
       await expect(page.getByText(/More pending approvals exist than are shown here/)).toBeVisible();
       await checked(page);
-      await shot(page, `cut-${scheme}-${width}`);
       await page.getByRole("button", { name: "Allow all 2 once" }).click();
       await expect.poll(() => x.bodies).toEqual([{ agent_id: id(11), decision: "approve", ids: [id(901), id(902)] }]);
       expect(x.errors, "the page threw").toEqual([]);

@@ -1,4 +1,3 @@
-import { resolve } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { serious } from "./support/axe";
@@ -149,20 +148,11 @@ async function open(page: Page, path: string, scheme: Scheme, opts: Options = {}
   return calls;
 }
 
-/** With `ICH_SHOTS=<dir>` set (relative to the repository), the report's screens are saved as pictures. */
-async function picture(page: Page, name: string) {
-  const dir = process.env.ICH_SHOTS;
-  if (!dir) return;
-  const theme = await page.locator("html").getAttribute("data-theme");
-  await page.screenshot({ path: `${resolve(__dirname, "..", "..", dir)}/${theme}-${name}.png`, animations: "disabled" });
-}
-
 /** The screen fits 390 px, is axe-clean and says none of the words people never see. */
-async function clean(page: Page, testId: string, shot?: string) {
+async function clean(page: Page, testId: string) {
   const el = page.getByTestId(testId).first();
   await expect(el).toBeVisible();
   await el.scrollIntoViewIfNeeded();
-  if (shot) await picture(page, shot);
   expect(await overflow(page)).toBeLessThanOrEqual(0);
   const box = await el.boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
@@ -196,11 +186,11 @@ for (const scheme of ["light", "dark"] as const) {
       const calls = await open(page, ADMIN, scheme);
       await page.getByRole("button", { name: "Manage Mattermost" }).first().click();
       await expect(page.getByTestId("instance-integrations").getByRole("table")).toContainText("Every organization");
-      await clean(page, "instance-integrations", "admin-table");
+      await clean(page, "instance-integrations");
       const dialog = await toWho(page);
       await chooseSelected(dialog);
       await dialog.getByRole("checkbox", { name: "Physics" }).check();
-      await clean(page, "instance-connect", "who-uses");
+      await clean(page, "instance-connect");
       await dialog.getByRole("button", { name: "Connect", exact: true }).click();
       await expect(page.getByTestId("connected-done")).toBeVisible();
       await clean(page, "connected-done");
@@ -217,7 +207,7 @@ for (const scheme of ["light", "dark"] as const) {
       await dialog.getByRole("button", { name: "Make it available to every organization" }).click();
       const promote = page.getByTestId("instance-promote");
       await expect(promote).toContainText("Agents, linked people and channels stay as they are. Physics's owners are told.");
-      await clean(page, "instance-promote", "promote");
+      await clean(page, "instance-promote");
       await promote.getByRole("button", { name: "Make available" }).click();
       await expect(page.getByRole("dialog")).toHaveCount(0);
       expect(calls.find((c) => c.key === `POST /v1/admin/channel-integrations/${orgOwn.id}/promote`)?.body).toEqual({ serves: "all" });
@@ -235,7 +225,7 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Manage Mattermost" }).first().click();
       await page.getByTestId("instance-integrations").getByRole("button", { name: LABEL }).click();
       await expect(page.getByTestId("instance-linked-people")).toContainText("Physics, Chemistry");
-      await clean(page, "instance-linked-people", "connection-page");
+      await clean(page, "instance-linked-people");
       await page.getByRole("button", { name: "Change who uses it" }).click();
       const dialog = page.getByRole("dialog");
       await chooseSelected(dialog);
@@ -245,7 +235,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(confirm).toContainText(
         "Physics loses 4 agents' connections, 2 channels and 11 people's direct-message choice. Nothing is deleted; they come back if you add Physics again.",
       );
-      await picture(page, "who-uses-confirm");
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       expect(await serious(page)).toEqual([]);
       await confirm.getByRole("button", { name: "Change who uses it" }).click();
@@ -267,13 +256,12 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByText("Connected for every organization by your instance admins")).toBeVisible();
       // (FIX-314, C-1231) This organization's agents on it, in place of a bare count.
       await expect(row.getByRole("list", { name: `Agents on ${LABEL}` }).getByRole("listitem").first()).toContainText("Main workspace · Shared bot @aurora · On · in 2 channels");
-      await clean(page, "org-instance-row", "org-row");
+      await clean(page, "org-instance-row");
       const use = row.getByRole("switch", { name: `Use in ${org.name}` });
       await use.click();
       const confirm = page.getByRole("dialog");
       await expect(confirm).toContainText("Your agents stop answering on");
       await expect(confirm).toContainText(`${org.name} has 4 agents' connections, 2 channels and 11 people's direct-message choice on it.`);
-      await picture(page, "org-switch-confirm");
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       expect(await serious(page)).toEqual([]);
       await confirm.getByRole("button", { name: "Switch off" }).click();
@@ -311,7 +299,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(paused).toContainText(`Paused for ${org.name}`);
       await expect(paused).toContainText(`${org.name} doesn't use ${LABEL} at the moment.`);
       await expect(page.getByRole("button", { name: "Re-attach" })).toHaveCount(0);
-      await clean(page, "presence-not-served", "presence-paused");
+      await clean(page, "presence-not-served");
     });
   });
 }

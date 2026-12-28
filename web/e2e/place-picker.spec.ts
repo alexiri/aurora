@@ -6,9 +6,8 @@ import { overflow, titled, type Scheme } from "./support/open";
 
 // P5-NAV-3 (D-508 (f), (g), (k); docs/design/navigation nav-3a, nav-3, nav-3d): the place picker for three people, Manage
 // at the rail's foot, and on a phone the place card in the top bar with the picker as a sheet. Both themes at 1256 and
-// 390 px, axe, no sideways scroll. Set AURORA_SHOTS to a directory to keep screenshots.
+// 390 px, axe, no sideways scroll.
 
-const SHOTS = process.env.AURORA_SHOTS;
 const NAME = "Switch workspace or organization";
 
 const globex = { ...org, id: id(7), slug: "globex", name: "Globex", my_role: "member" };
@@ -75,10 +74,6 @@ async function open(page: Page, who: keyof typeof PEOPLE, scheme: Scheme, path =
   return errors;
 }
 
-async function shot(page: Page, name: string) {
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
-}
-
 async function clean(page: Page, errors: string[]) {
   await expectClean(page);
   expect(errors).toEqual([]);
@@ -102,7 +97,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(picker.getByRole("combobox")).toHaveCount(0);
       await expect(picker.getByRole("link", { name: /Manage|Administration/ })).toHaveCount(0);
       await clean(page, errors);
-      await shot(page, `picker-bob-${scheme}`);
     });
 
     test("Alice: every place, labelled by kind; Manage at the rail's foot above Administration", async ({ page }) => {
@@ -112,7 +106,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(foot).toBeVisible();
       expect((await foot.boundingBox())!.y).toBeLessThan((await admin.boundingBox())!.y);
       await clean(page, errors);
-      await shot(page, `rail-foot-${scheme}`);
       const picker = await openPicker(page);
       await expect(picker.getByRole("combobox")).toBeFocused();
       for (const group of ["Workspaces in Acme Labs", "Organization", "Administration", "Other organizations"]) {
@@ -123,7 +116,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(picker.getByRole("link", { name: /Globex/ })).toContainText("Member · opens your last workspace there");
       await expect(picker.getByText(/Someone else/)).toHaveCount(0);
       expect(await serious(page)).toEqual([]);
-      await shot(page, `picker-alice-${scheme}`);
       // Escape returns the focus to the card.
       await page.keyboard.press("Escape");
       await expect(rail(page).getByTestId("scope-switcher").getByRole("button")).toBeFocused();
@@ -137,7 +129,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(picker.getByText("14 workspaces, 3 organizations")).toBeVisible();
       await expect(picker.getByText("↑↓ to move · ⏎ to open · Esc to close")).toBeVisible();
       await clean(page, errors);
-      await shot(page, `picker-search-${scheme}`);
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("Enter");
       await expect(page).toHaveURL(/\/o\/globex\/w\/platform$/);
@@ -166,7 +157,6 @@ for (const scheme of ["light", "dark"] as const) {
       const bar = page.getByTestId("topbar-place");
       await expect(bar).toHaveText(/Acme Labs\s*· Organization/);
       await clean(page, errors);
-      await shot(page, `phone-topbar-${scheme}`);
       await bar.getByRole("button").click();
       const sheet = page.getByRole("dialog", { name: NAME });
       await expect(sheet.getByRole("link", { name: /Manage Acme Labs/ })).toHaveAttribute("aria-current", "true");
@@ -178,7 +168,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.locator("select:visible")).toHaveCount(0);
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       expect(await serious(page)).toEqual([]);
-      await shot(page, `phone-sheet-${scheme}`);
       await page.keyboard.press("Escape");
       await expect(bar.getByRole("button")).toBeFocused();
       // The drawer opens from the menu button's side and shows the place's menu with its back line and the foot.
@@ -187,7 +176,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(drawer.getByRole("navigation", { name: "Manage Acme Labs" })).toBeVisible();
       await expect(drawer.getByTestId("place-back")).toBeVisible();
       expect(Math.round((await drawer.boundingBox())!.x)).toBe(0);
-      await shot(page, `phone-drawer-${scheme}`);
     });
   });
 }

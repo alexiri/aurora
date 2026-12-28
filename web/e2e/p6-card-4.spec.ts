@@ -6,7 +6,7 @@ import { overflow } from "./support/open";
 
 // P6-CARD-4 (D-551): an approval card shows a proposed text whole without becoming pages long: one long suggestion
 // and a batch of four, at desktop and phone width, both themes, with Allow once and Block within reach. The API is
-// mocked. `CARD4_SHOTS=<dir>` also writes screenshots.
+// mocked.
 
 const future = new Date(Date.now() + 14 * 60_000).toISOString();
 const line = (i: number) => `    let value_${i} = compute_${i}(input, ${i});${i % 7 === 0 ? " // a comment long enough that this line has to scroll sideways inside its own box, however wide the page is, because a card is never wider than the page and this sentence goes on" : ""}`;
@@ -53,11 +53,6 @@ async function open(page: Page, scheme: "light" | "dark", width: number, item: u
   expect(errors, "the page threw").toEqual([]);
 }
 
-async function shot(page: Page, name: string) {
-  const dir = process.env.CARD4_SHOTS;
-  if (dir) await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
-}
-
 /** The height from the top of the card's first box to the bottom of Allow once: what a person scrolls to answer. */
 async function reach(page: Page) {
   const top = await page.getByTestId("quoted-block").first().boundingBox();
@@ -84,7 +79,6 @@ for (const scheme of ["light", "dark"] as const) {
       expect(await box.evaluate((e) => e.scrollWidth > e.clientWidth && e.scrollHeight > e.clientHeight)).toBeTruthy();
       expect(await reach(page)).toBeLessThan(width < 500 ? 700 : 650);
       await checked(page);
-      await shot(page, `one-closed-${scheme}-${width}`);
       await page.getByRole("button", { name: "Show all 120 lines" }).click();
       const open_ = (await box.boundingBox())!.height;
       expect(open_).toBeGreaterThan(closed);
@@ -93,7 +87,6 @@ for (const scheme of ["light", "dark"] as const) {
       await box.evaluate((e) => (e.scrollTop = e.scrollHeight));
       expect(await reach(page)).toBeLessThan(width < 500 ? 900 : 900);
       await checked(page);
-      await shot(page, `one-open-${scheme}-${width}`);
     });
 
     test(`a batch of four, ${scheme} at ${width}: each closed to a few lines under its file`, async ({ page }) => {
@@ -108,7 +101,6 @@ for (const scheme of ["light", "dark"] as const) {
       // Four proposals of thirty lines each: the whole card stays within two phone screens.
       expect(await reach(page)).toBeLessThan(width < 500 ? 1100 : 900);
       await checked(page);
-      await shot(page, `four-${scheme}-${width}`);
     });
   }
 }

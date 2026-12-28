@@ -45,6 +45,14 @@ export async function openRoute(page: Page, path: string, scheme: Scheme) {
   await titled(page);
   // A mock that does not fit the page would crash it; a crashed page proves nothing.
   expect(errors, `${path} threw`).toEqual([]);
+  // The listeners stay on: a spec that goes on (a narrower viewport, a click) may check the list again.
+  return errors;
+}
+
+/** Narrows or widens an open page; resolves once the page has laid out again. */
+export async function resize(page: Page, width: number, height = 800) {
+  await page.setViewportSize({ width, height });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 }
 
 export const overflow = (page: Page) =>

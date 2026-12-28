@@ -89,8 +89,6 @@ async function mockReviewAgainst130(page: Page, base: Record<string, unknown> = 
   );
 }
 
-// (FIX-289) `TEMPLATE_SHOTS=<dir>` writes screenshots of the long-line review.
-const SHOTS = process.env.TEMPLATE_SHOTS;
 const longLine = (word: string) => `${word} ${"the schedule manager reads the whole queue before it answers anyone. ".repeat(5)}`.trim();
 const longReadme = (word: string) =>
   Array.from({ length: 24 }, (_, i) => (i === 11 ? longLine(word) : `Section ${i + 1}: how the team works.`)).join("\n");
@@ -112,10 +110,6 @@ for (const width of [1280, 390]) {
         await expect.poll(() => page.locator("html").getAttribute("data-theme")).toBe(scheme);
         const about = page.getByRole("region", { name: "About this template", exact: true });
         await expect(about.getByTestId("diff-box")).toBeVisible();
-        if (SHOTS) {
-          await page.screenshot({ path: `${SHOTS}/review-${width}-${scheme}.png`, fullPage: true });
-          await about.screenshot({ path: `${SHOTS}/about-${width}-${scheme}.png` });
-        }
         const boxes = page.getByTestId("diff-box");
         await expect(boxes).toHaveCount(4);
         for (const box of await boxes.all()) {

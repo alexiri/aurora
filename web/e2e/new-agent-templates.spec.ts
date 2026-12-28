@@ -72,8 +72,6 @@ for (const width of [1280, 390]) {
   });
 }
 
-const SHOTS = "/tmp/aurora-screens/p6-tpl-4";
-
 for (const width of [1280, 390]) {
   test.describe(`the four-step page (${width} px)`, () => {
     test.use({ viewport: { width, height: 900 } });
@@ -98,7 +96,6 @@ for (const width of [1280, 390]) {
         await view.getByLabel("Name").fill("Rex");
         await view.getByLabel("Handle (optional)").fill("rex");
         await view.getByLabel("Repository").fill("acme/town");
-        await page.screenshot({ path: `${SHOTS}/new-agent-about-${scheme}-${width}.png` });
         await view.getByRole("button", { name: "Next" }).click();
 
         // Accounts: the existing GitHub account is the recommended choice; Linear has none here, so it is
@@ -114,7 +111,6 @@ for (const width of [1280, 390]) {
         await pickCard(journey, /Connect another account/);
         await journey.getByRole("button", { name: "Next" }).click();
         await journey.getByLabel("Personal access token", { exact: true }).fill("glpat-not-a-real-token");
-        await page.screenshot({ path: `${SHOTS}/new-agent-connect-${scheme}-${width}.png` });
         await journey.getByRole("button", { name: "Connect", exact: true }).click();
         await expect(journey.getByText("Linear is connected. No agent can use it yet.")).toBeVisible();
         // The footer's Close (the dialog header's arrow-like ✕ has the same accessible name).
@@ -123,7 +119,6 @@ for (const width of [1280, 390]) {
         // The refetched plan resolves the account the journey made; the entry uses it.
         await expect(linear.getByRole("radio", { name: /Use Linear · acme/ })).toBeChecked();
         await pickCard(view.getByRole("region", { name: "It posts updates." }), /Skip Notion/);
-        await page.screenshot({ path: `${SHOTS}/new-agent-accounts-${scheme}-${width}.png` });
         await view.getByRole("button", { name: "Next" }).click();
 
         // Automations: the schedule runs on the template's default (on), in the workspace's zone; the webhook is
@@ -131,7 +126,6 @@ for (const width of [1280, 390]) {
         await expect(view.getByRole("switch", { name: "Morning triage" })).toBeChecked();
         await expect(view.getByText("Every weekday at 09:00 · UTC")).toBeVisible();
         await expect(view.getByText(/Created paused\. Post alerts to the room\./)).toBeVisible();
-        await page.screenshot({ path: `${SHOTS}/new-agent-automations-${scheme}-${width}.png` });
         await view.getByRole("button", { name: "Next" }).click();
 
         // Review: what Rex can do (C-986), the parts as inert data, the library skills at their commit.
@@ -142,14 +136,12 @@ for (const width of [1280, 390]) {
         await expect(view.getByText("Not added: needs the Reports skill, which isn't available here.")).toBeVisible();
         // A library that is not added is named by its repository (C-1116's Review step).
         await expect(view.getByText("Not added: needs the skill library github.com/acme/skills.")).toBeVisible();
-        await page.screenshot({ path: `${SHOTS}/new-agent-review-${scheme}-${width}.png` });
         await view.getByRole("button", { name: "Create" }).click();
 
         // The new webhook's secret is shown exactly once, then the agent's chat opens.
         const secret = page.getByTestId("secret-key");
         await expect(secret).toHaveText("whsec-9f8e7d6c5b4a3210");
         expect(await secret.count()).toBe(1);
-        await page.screenshot({ path: `${SHOTS}/new-agent-secret-${scheme}-${width}.png` });
         await page.getByRole("button", { name: "I have saved it" }).click();
         // Nothing was copied, so the dialog asks first; leave anyway.
         await page.getByRole("button", { name: "Close anyway" }).click();

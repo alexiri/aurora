@@ -1,6 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import { agent, id, mockApi, now, org, ws } from "./support/mock-api";
 import { overflow } from "./support/open";
 import { serious } from "./support/axe";
@@ -13,14 +11,10 @@ import { serious } from "./support/axe";
 //     and the row shows no Reconnect or Remove;
 //  3. the organization owner raises the limit to Ask before changes: Ask before changes can then be chosen, Change without
 //     asking cannot.
-// Both themes at 1280 px and 390 px, no horizontal scroll, axe with no rule disabled. Screenshots stay outside the repo.
+// Both themes at 1280 px and 390 px, no horizontal scroll, axe with no rule disabled.
 
-const SHOTS = "/tmp/aurora-screens/p5-ux-11";
-mkdirSync(SHOTS, { recursive: true });
-
-async function check(page: Page, name: string, scheme: string, width: number) {
+async function check(page: Page) {
   expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  await page.screenshot({ path: `${SHOTS}/${name}-${scheme}-${width}.png` });
   expect(await serious(page)).toEqual([]);
 }
 
@@ -148,7 +142,7 @@ for (const scheme of ["light", "dark"] as const) {
         // The Access step sets the account's limit, not an agent's access: Read only is preselected.
         const limit = dialog.getByRole("radiogroup", { name: "Agents may at most:" });
         await expect(limit.getByRole("radio", { name: /Read only/ })).toBeChecked();
-        await check(page, "limit-step", scheme, width);
+        await check(page);
         await dialog.getByRole("button", { name: "Next" }).click();
         await dialog.getByLabel("Personal access token", { exact: true }).fill("not-a-real-token");
         await dialog.getByRole("button", { name: "Connect", exact: true }).click();
@@ -167,7 +161,7 @@ for (const scheme of ["light", "dark"] as const) {
         await picker.getByRole("checkbox", { name: "Give Giskard access" }).check();
         await picker.getByRole("checkbox", { name: "Give Hari access" }).check();
         await expect(picker.getByRole("radio", { name: /Change without asking/ })).toHaveCount(0);
-        await check(page, "give-access", scheme, width);
+        await check(page);
         await picker.getByRole("button", { name: "Give access", exact: true }).click();
         await expect(picker).toBeHidden();
         expect(state.puts.map((x) => x.level)).toEqual(["read", "read"]);
@@ -180,7 +174,7 @@ for (const scheme of ["light", "dark"] as const) {
         // (P5-POLISH-9, E2) Outside its own workspace an agent carries its workspace: "Giskard · Main workspace · Read only".
         await expect(rowItem.getByRole("button", { name: /Giskard · .* · Read only/ })).toBeVisible();
         await expect(rowItem.getByRole("button", { name: /Hari · .* · Read only/ })).toBeVisible();
-        await check(page, "org-row", scheme, width);
+        await check(page);
       });
 
       test("a workspace owner gives the same account to a third agent: Read only is the only choice, and there is no Reconnect or Remove", async ({ page }) => {
@@ -197,7 +191,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(row.getByText("Limited by Acme Labs.")).toBeVisible();
         await expect(row.getByRole("button", { name: /Reconnect|Remove/ })).toHaveCount(0);
         expect(state.puts).toEqual([{ agent: agent.id, level: "read" }]);
-        await check(page, "workspace-owner", scheme, width);
+        await check(page);
       });
 
       test("raising the limit to Ask before changes lets Ask before changes be chosen, and still not Change without asking", async ({ page }) => {
@@ -209,7 +203,7 @@ for (const scheme of ["light", "dark"] as const) {
         const dlg = page.getByRole("dialog", { name: "Limit for platform-prod" });
         await dlg.getByText("Ask before changes", { exact: true }).click();
         // Raising asks for no preview and changes no agent.
-        await check(page, "limit-dialog", scheme, width);
+        await check(page);
         await dlg.getByRole("button", { name: /^(Save|Raise)/ }).click();
         await expect(dlg).toBeHidden();
         expect(state.patches).toEqual([{ limit: "ask" }]);
@@ -221,7 +215,7 @@ for (const scheme of ["light", "dark"] as const) {
         await picker.getByRole("checkbox", { name: "Give Hari access" }).check();
         await expect(picker.getByRole("radio", { name: /Ask before changes/ })).toBeVisible();
         await expect(picker.getByRole("radio", { name: /Change without asking/ })).toHaveCount(0);
-        await check(page, "after-raise", scheme, width);
+        await check(page);
       });
     });
   }

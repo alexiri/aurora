@@ -1,6 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import {
   ANN_DIRECT, DEFAULT, ERRORED, MINE, NIGHTLY, NO_MODEL, OLD, RUNNING, SENTRY, TEAM, openChat,
   type Ev, type Fixture,
@@ -9,12 +7,9 @@ import { overflow } from "./support/open";
 import { serious } from "./support/axe";
 
 // P2-UI-5 (docs/14 §Visual design › Agent chat, D-102): the messaging layout. Every state is opened in both
-// themes at 1280 px and 390 px, screenshotted (outside the repo) and checked with axe (no rule disabled, nothing
+// themes at 1280 px and 390 px, checked with axe (no rule disabled, nothing
 // excluded). The layout assertions: the page does not scroll and the composer does not move at 1280 px; at 390 px
 // there is no horizontal scroll, the list and the thread are two views, and Back (button and browser) returns to the list.
-
-const SHOTS = "/tmp/aurora-screens/p2-ui-5";
-mkdirSync(SHOTS, { recursive: true });
 
 const working = { ...MINE, active_turn: { id: "t1" } };
 const fixtures: Record<string, Fixture> = {
@@ -129,7 +124,6 @@ for (const scheme of ["light", "dark"] as const) {
           await openChat(page, scheme, s.fx, s.query(width === 390));
           await s.prepare?.(page, width === 390);
           expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-          await page.screenshot({ path: `${SHOTS}/${s.name}-${scheme}-${width}.png` });
           expect(await serious(page)).toEqual([]);
         });
       }
@@ -177,7 +171,6 @@ for (const width of [1280, 390]) {
         expect(w, `long bubble ${nth} does not use the room`).toBeGreaterThan(col * 0.6);
       }
       expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-      await page.screenshot({ path: `${SHOTS}/bubble-widths-${width}.png` });
     });
   });
 }
@@ -215,9 +208,7 @@ test.describe("layout, 1280 px", () => {
   });
 
   for (const scheme of ["light", "dark"] as const) {
-    test(`P2-UI-5b: compact Chat header at 1280x800, long transcript, ${scheme} (screenshots)`, async ({ page }) => {
-      const dir = "/tmp/aurora-screens/p2-ui-5b";
-      mkdirSync(dir, { recursive: true });
+    test(`P2-UI-5b: compact Chat header at 1280x800, long transcript, ${scheme}`, async ({ page }) => {
       await openChat(page, scheme, DEFAULT);
       await page.evaluate(() => {
         const es = (window as unknown as { __es: { emit: (t: string, e: unknown) => void } }).__es;
@@ -230,7 +221,6 @@ test.describe("layout, 1280 px", () => {
       });
       await expect(page.getByText("Injected message 29", { exact: false })).toBeVisible();
       expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - window.innerHeight), "page scrolls").toBeLessThanOrEqual(0);
-      await page.screenshot({ path: `${dir}/chat-${scheme}-1280x800.png` });
       expect(await serious(page)).toEqual([]);
       // (D-200, D-408) Every section has the same one-line header; Pause and Delete are on Settings › Manage.
       await page.getByRole("tab", { name: "Settings" }).click();
@@ -243,7 +233,6 @@ test.describe("layout, 1280 px", () => {
       if (await advanced.count()) await advanced.getByRole("button", { name: "Show" }).click();
       await expect(page.getByRole("group", { name: "Models for different jobs" })).toBeVisible();
       await expect(page.getByLabel("Subagents use")).toBeVisible();
-      await page.screenshot({ path: `${dir}/instructions-${scheme}-1280x800.png` });
     });
   }
 

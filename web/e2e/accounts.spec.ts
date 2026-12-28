@@ -1,6 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import { agent, id, mockApi, now, ws } from "./support/mock-api";
 import { overflow } from "./support/open";
 import { serious } from "./support/axe";
@@ -10,10 +8,6 @@ import { chooseService } from "./support/llm";
 // workspace's Accounts tab (ws-accounts) and on the agent's Access tab (agent-access): rows, the access choice as one
 // click and one save, two agents with different access and no limit, a one-agent workspace's AI key saved with its access
 // in one request. Both themes at 1280 px and 390 px, no horizontal scroll, axe with no rule disabled.
-// Screenshots stay outside the repo.
-
-const SHOTS = "/tmp/aurora-screens/p5-ux-4";
-mkdirSync(SHOTS, { recursive: true });
 
 const C_AWS = id(50);
 const second = { id: id(12), name: "Giskard", handle: "giskard" };
@@ -63,9 +57,8 @@ async function mockAws(page: Page, agents: "one" | "two", health: Record<string,
   return state;
 }
 
-async function check(page: Page, name: string, scheme: string, width: number) {
+async function check(page: Page) {
   expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-  await page.screenshot({ path: `${SHOTS}/${name}-${scheme}-${width}.png` });
   expect(await serious(page)).toEqual([]);
 }
 
@@ -97,7 +90,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(list.getByRole("listitem", { name: "Product team" }).getByText("Sign-in expired")).toBeVisible();
         // No rule id, host pattern or "secret" on a row.
         await expect(list).not.toContainText(/secret|host pattern|rule/i);
-        await check(page, "ws-accounts", scheme, width);
+        await check(page);
       });
 
       test("agent-access: the agent's accounts first with their access, the others collapsed", async ({ page }) => {
@@ -112,7 +105,7 @@ for (const scheme of ["light", "dark"] as const) {
         const level = await row.getByRole("combobox", { name: /Daneel's access to/ }).boundingBox();
         const more = await row.getByRole("button", { name: /^More for/ }).boundingBox();
         expect(level && more && Math.abs(level.y + level.height / 2 - (more.y + more.height / 2)) < 8).toBe(true);
-        await check(page, "agent-access", scheme, width);
+        await check(page);
       });
 
       // (FIX-286) A status line's fix sits right after its sentence, not at the far end of a wide card; where there is no
@@ -142,7 +135,7 @@ for (const scheme of ["light", "dark"] as const) {
         } else {
           expect(at.button.top).toBeGreaterThanOrEqual(at.text.bottom - 1);
         }
-        await check(page, "agent-access-reconnect", scheme, width);
+        await check(page);
       });
 
       test("a read-only AWS account with writes set to ask: choosing Ask before changes is one click and one save", async ({ page }) => {
@@ -153,11 +146,11 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(row.getByText(/3 actions differ/)).toBeVisible();
         const select = row.getByRole("combobox", { name: /Daneel's access to/ });
         await expect(select).toHaveValue("__custom");
-        await check(page, "walkthrough-custom", scheme, width);
+        await check(page);
         await select.selectOption("ask");
         await expect(select).toHaveValue("ask");
         expect(state.puts).toEqual([{ level: "ask" }]);
-        await check(page, "walkthrough-ask", scheme, width);
+        await check(page);
       });
 
       test("two agents use one account with different access, and no limit is shown", async ({ page }) => {
@@ -167,7 +160,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(row.getByRole("button", { name: "Daneel · Custom" })).toBeVisible();
         await expect(row.getByRole("button", { name: "Giskard · Change without asking" })).toBeVisible();
         await expect(row).not.toContainText(/limit/i);
-        await check(page, "two-agents", scheme, width);
+        await check(page);
       });
 
       test("a one-agent workspace: the AI key form has the agent ticked and saves it with its access in one request", async ({ page }) => {
@@ -199,7 +192,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByRole("region", { name: "Give agents access" })).toHaveCount(0);
         expect(posted).toHaveLength(1);
         expect(posted[0].grant).toEqual({ agent_ids: [agent.id] });
-        await check(page, "ai-key-one-request", scheme, width);
+        await check(page);
       });
 
       test("FIX-163: an account whose app instance was deleted is not offered Turn on and says who can add the instance again", async ({ page }) => {
@@ -229,7 +222,7 @@ for (const scheme of ["light", "dark"] as const) {
         await page.getByRole("listitem", { name: "staging" }).getByRole("button", { name: "More for staging" }).click();
         await expect(page.getByRole("menuitem", { name: "Turn on" })).toBeVisible();
         await page.keyboard.press("Escape");
-        await check(page, "instance-deleted", scheme, width);
+        await check(page);
       });
     });
   }
@@ -273,7 +266,6 @@ for (const scheme of ["light", "dark"] as const) {
         await first.getByText("Technical details", { exact: true }).click();
         for (const name of names) await expect(list.getByRole("listitem", { name: name! })).toBeVisible();
         expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-        await page.screenshot({ path: `${SHOTS}/accounts-cards-${scheme}-${width}.png` });
       });
     });
   }

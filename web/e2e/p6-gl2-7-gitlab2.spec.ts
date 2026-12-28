@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 import { expectClean } from "./support/axe";
 import { signIn, PLACEMENT_ADMIN, stack } from "./support/instance-stack";
@@ -11,17 +11,14 @@ import { signIn, PLACEMENT_ADMIN, stack } from "./support/instance-stack";
 // at a stack anyone uses.
 
 const STATE_FILE = process.env.AURORA_GL27_STATE ?? "";
-const SHOTS = process.env.AURORA_GL27_SHOTS ?? "";
 const state = STATE_FILE
   ? (JSON.parse(readFileSync(STATE_FILE, "utf8")) as { orgSlug: string; wsSlug: string; pkg: string; owner: string; agents: Record<string, { id: string; handle: string }>; conn: string })
   : undefined;
-if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 test.describe.configure({ mode: "serial" });
 
-async function check(page: Page, name: string, scheme: string) {
+async function check(page: Page, name: string) {
   await expectClean(page, name);
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${scheme}.png`, fullPage: true });
 }
 
 for (const scheme of ["light", "dark"] as const) {
@@ -41,9 +38,9 @@ for (const scheme of ["light", "dark"] as const) {
         await page.getByRole("button", { name: "Approve and convert" }).click();
         await expect(page.getByRole("button", { name: "Approve and convert" })).toHaveCount(0, { timeout: 60_000 });
         console.log("APPROVED-AND-CONVERTED");
-        await check(page, "conversion-review-after", scheme);
+        await check(page, "conversion-review-after");
       } else {
-        await check(page, "conversion-review", scheme);
+        await check(page, "conversion-review");
       }
       await admin.context.close();
     });
@@ -51,7 +48,7 @@ for (const scheme of ["light", "dark"] as const) {
 }
 
 /** A route of the seeded workspace as a person opens it: 390 px, the theme, axe, no horizontal scroll; the page text is logged. */
-async function openAndShoot(browser: Parameters<typeof signIn>[0], who: string, path: string, scheme: "light" | "dark", name: string, wait: (page: Page) => Promise<void>) {
+async function openAndCheck(browser: Parameters<typeof signIn>[0], who: string, path: string, scheme: "light" | "dark", name: string, wait: (page: Page) => Promise<void>) {
   const person = await signIn(browser, who);
   const page = person.page;
   await page.setViewportSize({ width: 390, height: 844 });
@@ -59,7 +56,7 @@ async function openAndShoot(browser: Parameters<typeof signIn>[0], who: string, 
   await page.goto(path);
   await wait(page);
   console.log(`TEXT-${name}-${scheme}: ${(await page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 3500)}`);
-  await check(page, name, scheme);
+  await check(page, name);
   await person.context.close();
 }
 
@@ -69,13 +66,13 @@ for (const scheme of ["light", "dark"] as const) {
 
     test("the Access tab says the access changed with an update", async ({ browser }) => {
       const a = state!.agents.CustomAg!;
-      await openAndShoot(browser, state!.owner, `/o/${state!.orgSlug}/w/${state!.wsSlug}/agents/${a.handle}?tab=access`, scheme, "agent-access-converted", async (page) => {
+      await openAndCheck(browser, state!.owner, `/o/${state!.orgSlug}/w/${state!.wsSlug}/agents/${a.handle}?tab=access`, scheme, "agent-access-converted", async (page) => {
         await expect(page.getByText(/Access for GitLab changed with an update/).first()).toBeVisible({ timeout: 60_000 });
       });
     });
 
     test("a template with old tool ids is offered as Read only", async ({ browser }) => {
-      await openAndShoot(browser, state!.owner, `/o/${state!.orgSlug}/w/${state!.wsSlug}/agents/new/gitlab-watch`, scheme, "template-read-only", async (page) => {
+      await openAndCheck(browser, state!.owner, `/o/${state!.orgSlug}/w/${state!.wsSlug}/agents/new/gitlab-watch`, scheme, "template-read-only", async (page) => {
         await page.getByRole("textbox", { name: "Name", exact: true }).fill(`Watcher ${scheme}`);
         await page.getByRole("button", { name: "Next", exact: true }).click();
         await expect(page.getByText(/no longer fits GitLab/).first()).toBeVisible({ timeout: 60_000 });
@@ -96,10 +93,10 @@ for (const scheme of ["light", "dark"] as const) {
     });
 
     test("the approvals history and the request log read rows from before", async ({ browser }) => {
-      await openAndShoot(browser, state!.owner, `/o/${state!.orgSlug}/w/${state!.wsSlug}/approvals`, scheme, "approvals-history", async (page) => {
+      await openAndCheck(browser, state!.owner, `/o/${state!.orgSlug}/w/${state!.wsSlug}/approvals`, scheme, "approvals-history", async (page) => {
         await page.waitForLoadState("networkidle");
       });
-      await openAndShoot(browser, state!.owner, `/o/${state!.orgSlug}/w/${state!.wsSlug}/activity`, scheme, "request-log", async (page) => {
+      await openAndCheck(browser, state!.owner, `/o/${state!.orgSlug}/w/${state!.wsSlug}/activity`, scheme, "request-log", async (page) => {
         await page.waitForLoadState("networkidle");
       });
     });
@@ -124,7 +121,7 @@ for (const scheme of ["light", "dark"] as const) {
       const buttons = await page.getByRole("button").allInnerTexts();
       console.log(`CARD-${card}-${scheme} BUTTONS: ${JSON.stringify(buttons.map((b) => b.replace(/\s+/g, " ").trim()).filter(Boolean))}`);
       console.log(`CARD-${card}-${scheme} TEXT: ${(await page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 2500)}`);
-      await check(page, `card-${card}`, scheme);
+      await check(page, `card-${card}`);
       if (decide) {
         await page.getByRole("button", { name: decide, exact: true }).first().click();
         await page.waitForTimeout(3_000);
@@ -152,7 +149,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(choice).toHaveValue("role:reviewer", { timeout: 60_000 });
       await expect(row.getByRole("combobox", { name: /when it changes something/ })).toHaveValue("ask");
       console.log(`ROLE-ROW-${scheme}: ${(await row.innerText()).replace(/\s+/g, " ").slice(0, 900)}`);
-      await check(page, "role-controls-real", scheme);
+      await check(page, "role-controls-real");
       await choice.selectOption("__exactly");
       const table = row.getByRole("region", { name: /^What CustomAg can do in GitLab/ });
       await expect(table.getByLabel(/: what happens$/).first()).toBeVisible({ timeout: 30_000 });
@@ -161,7 +158,7 @@ for (const scheme of ["light", "dark"] as const) {
       await fold.click();
       const details = fold.locator("xpath=ancestor::details[1]");
       console.log(`OPENED-LINE-${scheme}: ${(await details.innerText()).replace(/\s+/g, " ").slice(0, 900)} | controls inside: ${await details.getByRole("combobox").count()}`);
-      await check(page, "opened-line-real", scheme);
+      await check(page, "opened-line-real");
       await person.context.close();
     });
   });
@@ -186,7 +183,7 @@ for (const scheme of ["light", "dark"] as const) {
         await dlg.getByText("Contributor", { exact: true }).click();
         await expect(dlg).toContainText(/ParkAg/, { timeout: 30_000 });
         console.log(`LIMIT-DIALOG: ${(await dlg.innerText()).replace(/\s+/g, " ")}`);
-        await check(page, "limit-dialog", scheme);
+        await check(page, "limit-dialog");
         await dlg.getByRole("button", { name: /^(Save|Lower|Apply)/ }).click();
         await expect(dlg).toBeHidden({ timeout: 30_000 });
       }
@@ -194,7 +191,7 @@ for (const scheme of ["light", "dark"] as const) {
       await page.goto(`/o/${state!.orgSlug}/w/${state!.wsSlug}/agents/${a.handle}?tab=access`);
       await expect(page.getByText(/Lowered by .* limit/).first()).toBeVisible({ timeout: 60_000 });
       console.log(`LIMIT-ACCESS-${scheme}: ${(await page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 1800)}`);
-      await check(page, "agent-access-lowered", scheme);
+      await check(page, "agent-access-lowered");
       await person.context.close();
     });
   });

@@ -141,20 +141,10 @@ async function open(page: Page, path: string, scheme: Scheme, opts: Options = {}
   return calls;
 }
 
-/** With `TRACKER_SHOTS=<dir>` set, each checked screen is also saved as a picture (for the completion report). */
-let shot = 0;
-async function picture(page: Page, name: string) {
-  const dir = process.env.TRACKER_SHOTS;
-  if (!dir) return;
-  const theme = await page.locator("html").getAttribute("data-theme");
-  await page.screenshot({ path: `${dir}/${theme}-${String(++shot).padStart(2, "0")}-${name}.png`, fullPage: false });
-}
-
 /** The dialog (or the page) fits the viewport and is axe-clean. */
 async function clean(page: Page, testId: string) {
   await expect(page.getByTestId(testId).first()).toBeVisible();
   await page.getByTestId(testId).first().scrollIntoViewIfNeeded();
-  await picture(page, testId);
   expect(await overflow(page)).toBeLessThanOrEqual(0);
   const box = await page.getByTestId(testId).first().boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
@@ -186,7 +176,6 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Connect", exact: true }).click();
       const webhook = page.getByRole("dialog", { name: `Webhook for ${host}` });
       await expect(webhook.getByTestId("secret-key")).toContainText("/doorbell/");
-      await picture(page, "webhook-dialog");
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       expect(await serious(page)).toEqual([]);
       await webhook.getByRole("button", { name: "I have saved it" }).click();
@@ -199,7 +188,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByRole("switch", { name: "Recognise people by their sign-in username" })).toBeChecked();
       await expect(page.getByText("No member of Acme Labs has a username from this sign-in service yet.")).toBeVisible();
       await page.getByRole("switch", { name: "Recognise people by their sign-in username" }).scrollIntoViewIfNeeded();
-      await picture(page, "server-settings");
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       expect(await serious(page)).toEqual([]);
     });

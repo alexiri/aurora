@@ -8,18 +8,13 @@ import { mockWithTerminal } from "./support/terminal";
 
 // (P6-XORG-2, D-543) Agent links across organizations: the organization's rules and list, linking an agent of another
 // organization, a refused and a paused link, and the approval card that names the other organization. The API is mocked;
-// who may do what is the Rust tests (it/cross_org_links.rs). `XORG_SHOTS=<dir>` also writes screenshots.
+// who may do what is the Rust tests (it/cross_org_links.rs).
 
 const PEER_ORG = { id: id(702), name: "Globex Research Collaboration" };
 // Organizations the viewer has nothing to do with: only the partner search names them.
 const UNSEEN = { id: id(707), name: "Umbrella Institute for Distributed Accelerator Computing and Storage Services" };
 const FAR = { id: id(708), name: "Wayne Laboratory" };
 const reply = (body: unknown, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
-
-async function shot(page: Page, name: string, scheme: Scheme, width: number) {
-  const dir = process.env.XORG_SHOTS;
-  if (dir) await page.screenshot({ path: `${dir}/${name}-${scheme}-${width}.png`, fullPage: true });
-}
 
 async function mockOrg(page: Page, patches: unknown[]) {
   await mockApi(page);
@@ -101,13 +96,11 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await expect(table).toContainText("Daneel hands tasks to NightManager");
         await expect(table).toContainText("Paused: Initech no longer allows links with other organizations");
         await expectClean(page);
-        await shot(page, "org-off", scheme, width);
         await allow.click();
         const dialog = page.getByRole("dialog", { name: "Allow agent links with other organizations?" });
         await expect(dialog).toContainText("any organization that also allows it");
         expect(patches).toEqual([]);
         await expectClean(page);
-        await shot(page, "org-allow-confirm", scheme, width);
         await dialog.getByRole("button", { name: "Allow links" }).click();
         await expect(dialog).toBeHidden();
         await expect(allow).toBeChecked();
@@ -123,12 +116,10 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await page.getByRole("checkbox", { name: UNSEEN.name }).check();
         await expect(page.getByRole("checkbox", { name: PEER_ORG.name })).toBeHidden();
         await expectClean(page);
-        await shot(page, "org-partner-search", scheme, width);
         await search.fill("");
         await expect(page.getByRole("checkbox", { name: UNSEEN.name })).toBeChecked();
         await expect(page.getByRole("checkbox", { name: PEER_ORG.name })).toBeChecked();
         await expectClean(page);
-        await shot(page, "org-partners", scheme, width);
         expect(patches).toHaveLength(1);
         await page.getByRole("button", { name: "Save", exact: true }).click();
         // Links are on and this narrows from "any": no question.
@@ -146,12 +137,10 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await dialog.getByRole("button", { name: "Link agents" }).click();
         await expect(dialog.getByRole("alert")).toContainText("A rule for links between organizations isn't met");
         await expectClean(page);
-        await shot(page, "link-refused", scheme, width);
         await dialog.getByRole("button", { name: "Link agents" }).click();
         await expect(page.getByText("The first task waits for an approver on each side")).toBeVisible();
         await expect(page.getByText(`${PEER_ORG.name}, another organization`)).toBeVisible();
         await expectClean(page);
-        await shot(page, "link-asking", scheme, width);
       });
 
       test("a paused link says why", async ({ page }) => {
@@ -161,7 +150,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await expect(page.getByText(PAUSED)).toBeVisible();
         await expect(page.getByText("Paused", { exact: true })).toBeVisible();
         await expectClean(page);
-        await shot(page, "link-paused", scheme, width);
       });
 
       test("the approval card names the other organization", async ({ page }) => {
@@ -170,7 +158,6 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         const card = page.getByTestId("peer-approval-card");
         await expect(card.getByTestId("peer-organization")).toContainText(`This approval belongs to ${PEER_ORG.name}, another organization.`);
         await expectClean(page);
-        await shot(page, "approval-card", scheme, width);
       });
     });
   }

@@ -6,7 +6,7 @@ import { titled, type Scheme } from "./support/open";
 
 // (FIX-314, D-537, C-1229..C-1231) Where an agent is in chat, on the mock API: a member sees it on the agent's header,
 // the Automations page and the workspace's agent cards; an organization admin sees the agent under the connection. Both
-// themes, 390 px with no horizontal scroll, axe-clean. With `FIX314_SHOTS=<dir>` set, pictures are saved there.
+// themes, 390 px with no horizontal scroll, axe-clean.
 
 const LABEL = "chat.example.org/a-team-with-a-rather-long-name-indeed";
 const now = new Date().toISOString();
@@ -70,12 +70,6 @@ async function open(page: Page, path: string, scheme: Scheme, who: "member" | "a
   return calls;
 }
 
-async function clean(page: Page, shot: string, scheme: Scheme, width: number) {
-  const dir = process.env.FIX314_SHOTS;
-  if (dir) await page.screenshot({ path: `${dir}/${shot}-${scheme}-${width}.png`, fullPage: true, animations: "disabled" });
-  await expectClean(page);
-}
-
 /**
  * (P6-BOTTOKEN, C-1233, D-542) An owner on a connection that offers both ways to an own bot, the agent in no chat yet:
  * the first attach of a regular account's token is refused until the owner says it is a service account.
@@ -133,7 +127,7 @@ for (const scheme of ["light", "dark"] as const) {
         await page.getByRole("button", { name: "Attach", exact: true }).click();
         const confirm = page.getByLabel("This is a service account, not a person's account");
         await expect(confirm).toBeVisible();
-        await clean(page, "owner-paste-confirm", scheme, width);
+        await expectClean(page);
         await confirm.check();
         await page.getByRole("button", { name: "Attach", exact: true }).click();
         const list = page.getByRole("list", { name: "Presence list" });
@@ -141,7 +135,7 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(list.getByRole("button", { name: "Replace token…" })).toBeVisible();
         await list.getByRole("button", { name: "Replace token…" }).click();
         await expect(list.getByRole("button", { name: "Replace token", exact: true })).toBeVisible();
-        await clean(page, "owner-pasted-row", scheme, width);
+        await expectClean(page);
         expect(bodies).toEqual([
           { integration_id: integrationId, mode: "dedicated", fields: { bot_token: "an-account-token" } },
           { integration_id: integrationId, mode: "dedicated", fields: { bot_token: "an-account-token" }, service_account: true },
@@ -160,14 +154,14 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByText("Answers in 3 channels. Workspace owners can see which.")).toBeVisible();
         await expect(page.getByRole("button", { name: "Detach" })).toHaveCount(0);
         await expect(page.getByText("Attach, detach and progress in chat")).toBeVisible();
-        await clean(page, "member-automations", scheme, width);
+        await expectClean(page);
         expect(calls).not.toContain(`GET /v1/agents/${agent.id}/space-bindings`);
       });
 
       test("a member sees it on the workspace's agents", async ({ page }) => {
         await open(page, "/o/acme/w/main/agents", scheme, "member");
         await expect(page.getByRole("list", { name: "In chat" })).toContainText(`${LABEL} · @aurora · On · in 3 channels`);
-        await clean(page, "member-agents", scheme, width);
+        await expectClean(page);
       });
 
       test("an organization admin sees the agent under the connection", async ({ page }) => {
@@ -175,7 +169,7 @@ for (const scheme of ["light", "dark"] as const) {
         const list = page.getByRole("list", { name: `Agents on ${LABEL}` });
         await expect(list.getByRole("link", { name: agent.name })).toHaveAttribute("href", `/o/acme/w/main/agents/${agent.handle}`);
         await expect(list).toContainText(`${ws.name} · Shared bot @aurora · On · in 3 channels`);
-        await clean(page, "admin-chat-platforms", scheme, width);
+        await expectClean(page);
       });
     });
   }

@@ -271,13 +271,11 @@ for (const scheme of ["light", "dark"] as const) {
         }
         expect(await overflow(page), "Chat overflows horizontally").toBeLessThanOrEqual(0);
         expect(await serious(page)).toEqual([]);
-        await page.screenshot({ path: test.info().outputPath("chat-line.png") });
 
         await line.getByRole("button", { name: "Review changes" }).click();
         const dlg = page.getByRole("dialog", { name: "Review changes" });
         await expect(dlg).toContainText("Daneel keeps working as it is until you apply it.");
         await expect(dlg.getByTestId("offer-part-0")).toBeVisible();
-        await page.screenshot({ path: test.info().outputPath("chat-review.png") });
         await dlg.getByRole("button", { name: "Apply" }).click();
 
         await expect(dlg).toBeHidden();
@@ -308,7 +306,6 @@ for (const scheme of ["light", "dark"] as const) {
         expect(await overflow(page), "Review changes overflows horizontally").toBeLessThanOrEqual(0);
         expect(await dlg.getByTestId("review-changes").evaluate((el) => el.parentElement!.scrollWidth - el.parentElement!.clientWidth)).toBeLessThanOrEqual(0);
         expect(await serious(page)).toEqual([]);
-        await page.screenshot({ path: test.info().outputPath("header-review.png") });
         await page.keyboard.press("Escape");
         await expect(dlg).toBeHidden();
 

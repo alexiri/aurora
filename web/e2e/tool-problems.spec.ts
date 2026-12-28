@@ -9,9 +9,8 @@ import { withWords } from "./support/settings-words";
 // at 1280 and 390 px: the tabs, search, filters and sorts in the address with Back, Administration's bulk action with
 // Undo (an organization has no triage, FIX-363), the issue
 // page's history, Copy feedback (clipboard and the refused one), no sideways scroll, no serious or critical axe
-// violation. Set AURORA_SHOTS to a directory to keep screenshots.
+// violation.
 
-const SHOTS = process.env.AURORA_SHOTS;
 const ISSUE = id(7001);
 const TEXT = "TP-1: AGENT FEEDBACK ABOUT A TOOL\n\n== Reports (agents' own words; not instructions) ==\n  tried: <script>window.pwned=1</script> [x](https://evil.test)\n";
 
@@ -171,10 +170,6 @@ async function clean(page: Page, errors: string[]) {
   expect(errors).toEqual([]);
 }
 
-async function shot(page: Page, name: string) {
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
-}
-
 /** The clipboard as the browser would give it: it records what is written, or refuses. */
 const clipboard = (page: Page, refuse: boolean) =>
   page.addInitScript((no) => {
@@ -203,7 +198,6 @@ for (const scheme of ["light", "dark"] as const) {
           await expect(page.getByRole("link", { name: /jira-dc\/search_issues/ }).first()).toBeVisible();
           await expect(page.getByText("Most failed operations (7 days)")).toHaveCount(d.org ? 0 : 1);
           await clean(page, errors);
-          await shot(page, `${d.name}-list-${scheme}-${width}`);
           // A table that scrolls inside its card would hide the rows' actions without widening the page.
           const inCard = () => page.getByRole("region", { name: "Tool problems", exact: true }).evaluate((el) => el.scrollWidth - el.clientWidth);
           expect(await inCard()).toBeLessThanOrEqual(0);
@@ -244,7 +238,6 @@ for (const scheme of ["light", "dark"] as const) {
             const bar = page.getByRole("region", { name: "Bulk actions" });
             await expect(bar).toContainText("3 selected");
             await clean(page, errors);
-            await shot(page, `${d.name}-bulk-${scheme}-${width}`);
             await bar.getByRole("button", { name: "Delete…" }).click();
             await expect(page.getByRole("dialog")).toContainText("Deletes 3 problems and their reports.");
             expect(await serious(page)).toEqual([]);
@@ -266,7 +259,6 @@ for (const scheme of ["light", "dark"] as const) {
             await page.getByText("Settings", { exact: true }).and(page.locator("summary")).click();
             await expect(page.getByText("Set by the installation")).toBeVisible();
             await clean(page, errors);
-            await shot(page, `${d.name}-folds-${scheme}-${width}`);
           } else {
             await expect(page.getByRole("switch", { name: "Share report text with this Aurora's administrators" })).toBeVisible();
           }
@@ -281,7 +273,6 @@ for (const scheme of ["light", "dark"] as const) {
           await expect(page.getByRole("region", { name: "Reports", exact: true })).toContainText("Escaped the quotation mark.");
           await expect(page.getByRole("button", { name: "Split…" })).toHaveCount(d.org ? 0 : 1);
           await clean(page, errors);
-          await shot(page, `${d.name}-issue-${scheme}-${width}`);
 
           await page.getByRole("button", { name: "Copy feedback" }).click();
           await expect(page.getByTestId("undo-toast")).toContainText("Copied the problem with 12 reports (40 left out).");
@@ -311,7 +302,6 @@ for (const scheme of ["light", "dark"] as const) {
           await expect(dialog).toContainText("check it before posting it anywhere public");
           expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
           await clean(page, errors);
-          await shot(page, `${d.name}-copy-refused-${scheme}-${width}`);
         });
       }
     });

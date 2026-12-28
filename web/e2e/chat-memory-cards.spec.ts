@@ -77,8 +77,6 @@ async function open(page: Page, scheme: "light" | "dark") {
   return { deleted };
 }
 
-const SHOTS = process.env.AURORA_E2E_SHOTS;
-
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [1280, 390]) {
     test.describe(`memory cards in the chat, ${scheme}, ${width} px`, () => {
@@ -110,11 +108,6 @@ for (const scheme of ["light", "dark"] as const) {
           expect(box.width).toBeLessThanOrEqual(570);
         }
         expect(await serious(page)).toEqual([]);
-        if (SHOTS) {
-          // For the comparison with the mockup: a tall window, so the whole conversation is in view.
-          await page.setViewportSize({ width, height: 1500 });
-          await page.getByRole("log", { name: "Conversation" }).screenshot({ path: `${SHOTS}/cards-${scheme}-${width}.png` });
-        }
       });
 
       test("Undo takes the memory away and says so; Dismiss folds the refusal", async ({ page }) => {
@@ -130,7 +123,6 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(refused.getByRole("button", { name: "Show" })).toBeVisible();
         expect(await overflow(page), "horizontal scroll").toBeFalsy();
         expect(await serious(page)).toEqual([]);
-        if (SHOTS) await page.screenshot({ path: `${SHOTS}/undone-${scheme}-${width}.png` });
       });
 
       test("View opens the memory on the Memory page", async ({ page }) => {

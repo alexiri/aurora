@@ -6,9 +6,7 @@ import { titled, type Scheme } from "./support/open";
 
 // P5-NAV-2 (D-508, C-1178; docs/design/navigation nav-3b, nav-4): the rail shows one place, with its place card and back
 // line; Manage <org> replaces the rail; Workspaces has its own page. Both themes at 1256 and 390 px, axe, no sideways
-// scroll. Set AURORA_SHOTS to a directory to keep full-page screenshots of each screen.
-
-const SHOTS = process.env.AURORA_SHOTS;
+// scroll.
 
 const needs = (n: number, over: Record<string, unknown>) => ({
   id: `item-${n}`, level: "organization", state: "open", own: false, since: now, subject_id: `s${n}`, actors: [], actors_total: 0,
@@ -49,10 +47,6 @@ async function open(page: Page, path: string, scheme: Scheme) {
   return errors;
 }
 
-async function shot(page: Page, name: string) {
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
-}
-
 async function clean(page: Page, errors: string[]) {
   await expectClean(page);
   expect(errors).toEqual([]);
@@ -83,14 +77,12 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByRole("main").getByRole("navigation", { name: /^Manage / })).toHaveCount(0);
         await expect(page.getByRole("main").getByRole("combobox")).toHaveCount(0);
         await clean(page, errors);
-        await shot(page, `overview-${scheme}-${width}`);
         const r = await rail(page, width);
         await expect(r.getByRole("navigation", { name: "Manage Acme Labs" }).getByRole("link")).toHaveCount(12);
         await expect(r.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
         await expect(r.getByRole("link", { name: /^Back to / })).toBeVisible();
         await expect(r.getByTestId("scope-switcher")).toContainText("Organization");
         expect(await serious(page)).toEqual([]);
-        await shot(page, `overview-rail-${scheme}-${width}`);
       });
 
       test("Manage › Workspaces lists every workspace", async ({ page }) => {
@@ -99,7 +91,6 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page.getByRole("table", { name: "Workspaces" })).toBeVisible();
         await expect(page.getByRole("button", { name: "New workspace" })).toBeVisible();
         await clean(page, errors);
-        await shot(page, `workspaces-${scheme}-${width}`);
       });
 
       test("a workspace's manage page keeps Manage's menu, under Workspaces", async ({ page }) => {
@@ -113,13 +104,11 @@ for (const scheme of ["light", "dark"] as const) {
         const errors = await open(page, `/o/acme/w/${ws.slug}/activity?tab=usage`, scheme);
         let r = await rail(page, width);
         await expect(r.getByTestId("place-back")).toHaveCount(0);
-        await shot(page, `workspace-rail-${scheme}-${width}`);
         await r.getByRole("link", { name: /^Administration/ }).click();
         await expect(page).toHaveURL(/\/admin$/, { timeout: 30_000 });
         await page.waitForLoadState("networkidle");
         r = await rail(page, width);
         await expect(r.getByTestId("place-card")).toHaveText(/Administration\s+This Aurora/);
-        await shot(page, `admin-rail-${scheme}-${width}`);
         await r.getByRole("link", { name: /^Back to / }).click();
         await expect(page).toHaveURL(new RegExp(`/o/acme/w/${ws.slug}/activity\\?tab=usage$`));
         expect(errors).toEqual([]);
@@ -132,7 +121,6 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(r.getByTestId("place-card")).toHaveText(new RegExp(`${user.display_name}\\s+Your account`));
         await expect(r.getByRole("link", { name: /^Back to / })).toBeVisible();
         expect(await serious(page)).toEqual([]);
-        await shot(page, `account-rail-${scheme}-${width}`);
       });
     });
   }
@@ -150,7 +138,6 @@ test.describe("a short window", () => {
     await expect(entry).toBeInViewport({ ratio: 1 });
     // Only the menu scrolled: the page itself did not.
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
-    await shot(page, "rail-short-dark-1256x783");
     expect(errors).toEqual([]);
   });
 });

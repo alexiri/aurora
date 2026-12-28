@@ -1,6 +1,4 @@
 import { expect, test } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-
 import { openJourney } from "./support/journey";
 import { overflow } from "./support/open";
 import { serious } from "./support/axe";
@@ -8,10 +6,7 @@ import { serious } from "./support/axe";
 // FIX-133 (D-240) as the connect journey carries it (P5-UX-3, docs/14 §Agents, accounts and access §2–3): the Access step
 // offers Read only (recommended, preselected) / Ask before changes / Change without asking; the choice is sent as the
 // agent's `grant.level` with the permissions of that level, and Advanced lists every method with what it does. Both themes
-// at 1280 px and 390 px, no horizontal scroll, axe with no rule disabled. Screenshots stay outside the repo.
-
-const SHOTS = "/tmp/aurora-screens/fix-133";
-mkdirSync(SHOTS, { recursive: true });
+// at 1280 px and 390 px, no horizontal scroll, axe with no rule disabled.
 
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [1280, 390]) {
@@ -39,7 +34,6 @@ for (const scheme of ["light", "dark"] as const) {
 
         await dialog.getByLabel("Personal access token", { exact: true }).fill("not-a-real-token");
         expect(await overflow(page), "horizontal page scroll").toBeLessThanOrEqual(0);
-        await page.screenshot({ path: `${SHOTS}/connect-access-${scheme}-${width}.png` });
         expect(await serious(page)).toEqual([]);
 
         await dialog.getByRole("button", { name: "Connect", exact: true }).click();
