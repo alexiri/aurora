@@ -1415,6 +1415,25 @@ its instance counterpart beside it, none is loosened.)
 - Connect-time resolution (cache miss): p99 < 25 ms with 1 000 rules and 500
   connections in scope (excluding secret-store latency).
 
+## What a test must earn (D-610)
+
+A test stays when there is a mistake someone could plausibly make in the product that this test catches and no other test does. Before adding or keeping one, name that mistake.
+
+**A test goes when**
+- it cannot fail for a reason that matters: it checks derived code, a constant against its own value, the test's own setup, a mock's answer, or that a call "does not crash" while its result is ignored;
+- it repeats the code: the class names of a component, a fixed text of the component under test, the fields of a struct;
+- another test sends the same input through the same code and asserts at least as much. The slower one goes, or the one further from the real path;
+- it is one of several values of the same case that all take the same branch. Edges stay;
+- it pins history: what one old version changed, a removed screen, a migration path nobody can still be on.
+
+**A test is repaired, not dropped,** when it is the only one for a behaviour that matters but could not fail (it asserts too little, or on hand-made state). It is made to fail on the mistake it is for.
+
+**A test stays,** whatever it costs, when it proves who may do or see something, isolation between organizations or workspaces, redaction, handling of secrets, or data that cannot be recovered, and no other test proves the same for the same caller, route and input. It also stays when nobody can say for sure.
+
+**Proof.** Reading is enough for a test that checks nothing. A claim that another test covers the same is proven for every test about access, privacy, secrets or data loss: break the product code for a moment, see the test that stays fail, restore the code. For other tests, do it for a sample and whenever in doubt.
+
+**Ledger** of a review: file and test name, `dropped` or `repaired`, the reason from the list above in a few words, and for a copy the test that covers it, with "seen failing" where the code was broken to check. A test whose behaviour is security-relevant is marked `security`.
+
 ## How the Rust tests are laid out and run (OPS-016)
 
 - **One integration-test binary per crate**: `crates/<c>/tests/it/main.rs` (or `services/<s>/tests/it/main.rs`)
