@@ -8,6 +8,7 @@
 - aurora-core, aurora-db: every file
 - aurora-policy, aurora-llm (nothing dropped): every file
 - aurora-summary: every file
+- services/aurora-runner: every file
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.
@@ -100,3 +101,14 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 |---|---|---|
 | `lookup_cards::the_plan_builds_the_path_from_a_valid_value` | dropped, security | same branch as `the_card_path_is_redacted_but_the_variable_reads_the_raw_one` (a valid path segment becomes the read's path) and `a_name_given_twice_in_the_query_or_body_gives_no_read` |
 | `lookup_cards::a_card_without_lookups_is_what_it_was` | dropped | an empty map gives an empty plan; its one path row is `template::tests::path_query_header` |
+
+### services/aurora-runner
+| test | what | reason / cover |
+|---|---|---|
+| `kubernetes::tests::invalid_toleration_is_a_startup_error` | dropped | `k8s_mock::settings_come_from_config` rejects a bad toleration through `from_config` |
+| `kubernetes::tests::capabilities_advertise_claude_code_and_fake` | dropped | a constant against its own value; the configured list: `registration_carries_the_configured_image_harnesses` |
+| `home_delete::without_an_order_nothing_is_deleted` | dropped, security | submits nothing, so it only sees its own setup |
+| `files_streams::supervisor_refusals_map_to_4409_and_4502` | dropped, security | `ssh_streams` test of the same name; both legs are `stream_listener::serve_exec_leg` |
+| `files_streams::an_older_supervisor_that_ignores_exec_open_is_4502` | dropped | `ssh_streams` test of the same name, same function |
+| `files_streams::no_first_message_within_5s_is_4504` | dropped | `ssh_streams` test of the same name, same function |
+| `files_streams::channel_loss_ends_the_leg_4503` | dropped | `ssh_streams` test of the same name, same function |

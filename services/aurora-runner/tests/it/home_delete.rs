@@ -234,16 +234,3 @@ fn the_order_is_an_ordinary_work_item_on_the_wire() {
     let back: WorkItem = serde_json::from_value(v).unwrap();
     assert_eq!(back, item);
 }
-
-/// Reconcile never deletes a home of a sandbox that still exists: only an order does (the pass
-/// is `reconcile_adopt.rs`'s; here the order's absence leaves the home alone).
-#[tokio::test]
-async fn without_an_order_nothing_is_deleted() {
-    let w = world().await;
-    let sbx = Uuid::now_v7();
-    let home = format!("home-{sbx}");
-    w.backend.provision_home(sbx, &home, 1).await.unwrap();
-    assert!(w.exec.drain(Duration::from_secs(1)).await);
-    assert!(w.backend.has_home(&home));
-    assert!(w.backend.destroyed().is_empty());
-}

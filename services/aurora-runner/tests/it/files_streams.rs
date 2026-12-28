@@ -24,7 +24,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use uuid::Uuid;
 use wiremock::MockServer;
 
-use crate::stream_support::{close_code_slow, data, dial, frame, next_leg, next_msg, silent};
+use crate::stream_support::{data, dial, frame, next_leg, next_msg, silent};
 use crate::terminal_streams::{
     Client, WINDOW, close_code, connect_supervisor, mount_runner_api, next_text, rig,
 };
@@ -228,76 +228,6 @@ async fn the_fifth_leg_of_a_sandbox_is_4409() {
         silent(&mut sup, Duration::from_millis(300)).await,
         "the capped open reached the supervisor"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn supervisor_refusals_map_to_4409_and_4502() {
-    let api = MockServer::start().await;
-    let (sandbox, boot) = (Uuid::new_v4(), Uuid::new_v4());
-    mount_runner_api(&api, sandbox, boot).await;
-    let (ch, st, _server, _s1, _s2) = rig(&api).await;
-    let mut sup = connect_supervisor(ch).await;
-    for (reason, want) in [("limit", 4409), ("unsupported", 4502), ("error", 4502)] {
-        let mut c = dial(st, "auf_testgrant").await.unwrap();
-        c.send(Message::text(OPEN)).await.unwrap();
-        let Message::Text(t) = next_msg(&mut sup).await else {
-            panic!("expected exec.open");
-        };
-        let id = serde_json::from_str::<Value>(&t).unwrap()["body"]["pty_id"]
-            .as_u64()
-            .unwrap();
-        sup.send(frame(
-            "exec.refused",
-            json!({"pty_id": id, "reason": reason}),
-        ))
-        .await
-        .unwrap();
-        assert_eq!(close_code(&mut c).await, want, "{reason}");
-    }
-}
-
-/// An older supervisor ignores `exec.*`: the open times out (5 s) → 4502.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_older_supervisor_that_ignores_exec_open_is_4502() {
-    let api = MockServer::start().await;
-    let (sandbox, boot) = (Uuid::new_v4(), Uuid::new_v4());
-    mount_runner_api(&api, sandbox, boot).await;
-    let (ch, st, _server, _s1, _s2) = rig(&api).await;
-    let mut sup = connect_supervisor(ch).await;
-    let mut c = dial(st, "auf_testgrant").await.unwrap();
-    c.send(Message::text(OPEN)).await.unwrap();
-    let Message::Text(t) = next_msg(&mut sup).await else {
-        panic!("expected exec.open");
-    };
-    assert!(t.contains(r#""kind":"exec.open""#));
-    // No answer.
-    assert_eq!(close_code_slow(&mut c).await, 4502);
-}
-
-/// No first message within 5 s → 4504.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn no_first_message_within_5s_is_4504() {
-    let api = MockServer::start().await;
-    let (sandbox, boot) = (Uuid::new_v4(), Uuid::new_v4());
-    mount_runner_api(&api, sandbox, boot).await;
-    let (ch, st, _server, _s1, _s2) = rig(&api).await;
-    let mut sup = connect_supervisor(ch).await;
-    let mut c = dial(st, "auf_testgrant").await.unwrap();
-    assert_eq!(close_code_slow(&mut c).await, 4504);
-    assert!(silent(&mut sup, Duration::from_millis(200)).await);
-}
-
-/// A W6 reconnect/loss ends the leg 4503.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn channel_loss_ends_the_leg_4503() {
-    let api = MockServer::start().await;
-    let (sandbox, boot) = (Uuid::new_v4(), Uuid::new_v4());
-    mount_runner_api(&api, sandbox, boot).await;
-    let (ch, st, _server, _s1, _s2) = rig(&api).await;
-    let mut sup = connect_supervisor(ch).await;
-    let (mut c, _id) = open_leg(&mut sup, st).await;
-    drop(sup);
-    assert_eq!(close_code(&mut c).await, 4503);
 }
 
 /// The prefix selects the kind: an `auy_` grant never opens a files exec (the runner asks for
