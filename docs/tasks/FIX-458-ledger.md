@@ -128,7 +128,7 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 | `adapters::codex::tests::the_release_supervisor_reads_no_binary_override_from_the_environment` | dropped, security | could not fail: no variable was set and the code returns a constant |
 | `adapters::goose::tests::capabilities_are_declared_and_the_roles_equal_the_protocol_table` | dropped | constants; the roles are derived from the protocol table |
 | `adapters::claude_code::tests::child_exit_mid_turn_yields_one_error` | repaired | it aborted the turn and never let the child exit; now the child's output ends mid-turn and the one terminal event is `harness_failed` |
-| `home_usage::tests::a_link_where_a_folder_was_listed_is_refused_by_the_open` | dropped, security | opened with flags the test chose itself, so it tested the OS; link handling of the walk: `a_symlink_is_never_followed` |
+| `home_usage::tests::a_link_where_a_folder_was_listed_is_refused_by_the_open` | repaired, security | called its own open instead of the product's; now calls `open_folder`, which the walk uses; seen failing without `NOFOLLOW` |
 | `home_usage::tests::a_plain_folder_is_walked_not_statfsed` | dropped | `a_walk_sums_the_blocks_of_every_entry` asserts the walk method and the sum |
 | `tool_cache::tests::the_budget_is_two_gib_or_200_000_entries` | dropped | a constant against its own value; the under and over budget tests use it |
 | `preview-echo tests::{sha1_known_answers, http_and_websocket_echo}` | dropped | tests of a test helper; the end-to-end tests that use it fail loudly without it |

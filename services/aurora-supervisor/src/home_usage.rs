@@ -286,12 +286,7 @@ pub(crate) fn walk_tree(root: &OwnedFd, device: u64, bounds: Bounds) -> io::Resu
                     continue;
                 }
                 // `O_NOFOLLOW`: a directory swapped for a link since the `lstat` is refused.
-                match rustix::fs::openat(
-                    dir,
-                    name,
-                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                    Mode::empty(),
-                ) {
+                match open_folder(dir, name) {
                     Ok(child) => walk(&child, w, depth + 1),
                     Err(_) => w.complete = false,
                 }
@@ -324,6 +319,16 @@ pub(crate) fn walk_tree(root: &OwnedFd, device: u64, bounds: Bounds) -> io::Resu
     };
     walk(root, &mut w, 0);
     Ok((w.bytes, w.complete))
+}
+
+/// Opens the folder `name` of `dir` for the walk; a link is refused.
+fn open_folder(dir: &OwnedFd, name: &OsStr) -> Result<OwnedFd, Errno> {
+    rustix::fs::openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
 }
 
 /// Measures on its own thread at the lowest CPU priority (a pooled thread would keep it), and
@@ -467,6 +472,24 @@ mod tests {
             "a link was followed: {}",
             u.used_bytes
         );
+    }
+
+    /// Security: a folder that is a link to a folder is refused even when it is raced in between
+    /// the listing and the open; the open itself refuses links.
+    #[test]
+    fn a_link_where_a_folder_was_listed_is_refused_by_the_open() {
+        let t = Tmp::new();
+        let h = t.home();
+        let outside = t.0.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(h.join("real")).unwrap();
+        symlink(&outside, h.join("d")).unwrap();
+        let root = open_root(&h).unwrap();
+        assert!(
+            open_folder(&root, OsStr::new("d")).is_err(),
+            "the folder open followed a link"
+        );
+        open_folder(&root, OsStr::new("real")).unwrap();
     }
 
     /// Security: a folder on another device (a mount) is not entered and not counted. The device
