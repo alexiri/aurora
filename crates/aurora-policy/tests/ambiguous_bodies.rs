@@ -123,9 +123,9 @@ fn a_whole_number_not_written_as_an_integer_is_unknown() {
 
 #[test]
 fn unicode_escapes_are_one_spelling() {
-    let body = r#"{"a":"x","a":"y"}"#;
+    let body = r#"{"a":"x","\u0061":"y"}"#;
     assert_eq!(eval(ConditionOp::Equals, "/a", "y", body), Tri::Unknown);
-    let body = r#"{"a":"delete"}"#;
+    let body = r#"{"a":"del\u0065te"}"#;
     assert_eq!(eval(ConditionOp::Equals, "/a", "delete", body), Tri::True);
 }
 

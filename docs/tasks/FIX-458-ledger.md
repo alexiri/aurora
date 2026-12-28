@@ -6,6 +6,7 @@
 - aurora-protocol, aurora-secrets, aurora-template, aurora-webhook: every file
 - services/aurora-cli, services/aurora-hookhost (nothing dropped), services/aurora-relay, services/aurora-terminator, aurora-config: every file
 - aurora-core, aurora-db: every file
+- aurora-policy, aurora-llm (nothing dropped): every file
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.
@@ -87,3 +88,8 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 |---|---|---|
 | `authz::tests::law` | dropped, security | asserted that `effective_role`, which returns its argument and has no product caller, returns its argument; the law is proved against the database by `authz_groups::no_binding_no_access_even_for_an_org_owner` and `own_workspace_access::the_two_views_are_equal_…` |
 | `repo::timeline::tests::hint_rows_sql_names_a_constant_source` | dropped | checks that a SQL string contains a text written in it |
+
+### aurora-policy, aurora-llm
+| test | what | reason / cover |
+|---|---|---|
+| aurora-policy `ambiguous_bodies::unicode_escapes_are_one_spelling` | repaired, security | its bodies held no escape, so it only repeated the duplicate-name check; they now write the second name and the value with `\u` escapes |
