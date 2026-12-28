@@ -26,7 +26,7 @@ Paths are under `services/aurora-api/`.
 | `tests/it/audit_atomic.rs::best_effort_writer_refuses_critical_events_in_debug_builds` (security) | repaired, now `each_writer_refuses_the_other_class_of_success_in_debug_builds` | cannot fail: only read the critical list, never reached a writer | seen failing with both debug assertions removed, and again with only the one of the critical writer removed |
 | `tests/it/conversations.rs::hosted_agent_disabled_is_422` | repaired | cannot fail: hosted agents are on by default, so its `if` skipped the assertion | seen failing with the refusal removed |
 | `src/domains/channels/cards/build.rs::label_is_name_handle_workspace` | dropped | copy | `tests/it/channels_inbox.rs::the_dm_picker_names_every_choice_with_its_workspace` (same labels, exact); seen failing |
-| `tests/it/oidc.rs::unverified_email_refused_when_required` (security) | dropped | copy | `oidc.rs::unverified_email_is_always_refused_and_never_links`; seen failing |
+| `tests/it/oidc.rs::unverified_email_refused_when_required` (security) | dropped | copy | `oidc.rs::unverified_email_is_always_refused_and_never_links` (seen failing) and, with the default setting, `auth.rs::instance_admin_flag_needs_verified_idp_email` |
 | `tests/it/oidc.rs::sso_jit_without_rule_is_signup_closed` (security) | dropped | copy | `tests/it/auth.rs::sso_jit_closed_without_jit_or_invitation`; seen failing |
 | `tests/it/oidc.rs::listed_verified_email_gets_instance_admin_on_signin` (security) | dropped | copy | `tests/it/auth.rs::instance_admin_flag_needs_verified_idp_email`; seen failing |
 

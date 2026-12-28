@@ -739,7 +739,11 @@ async fn a_webhook_is_signed_by_default_with_a_secret_shown_once() {
     );
     let secret = v["secret"].as_str().unwrap().to_owned();
     assert_eq!(secret.len(), 64);
-    assert!(secret.chars().all(|c| c.is_ascii_hexdigit()));
+    assert!(
+        secret
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    );
     let url = v["url"].as_str().unwrap().to_owned();
     let id = v["webhook"]["id"].as_str().unwrap().to_owned();
     // Never stored or returned again.
