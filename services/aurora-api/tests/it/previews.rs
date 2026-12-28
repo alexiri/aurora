@@ -495,9 +495,7 @@ async fn byo_agent_is_422() {
 #[tokio::test]
 async fn per_agent_limit() {
     let r = prv_rig().await;
-    // Only what the config allows (built-in 10 is high; the config may lower it): use 3 agents
-    // and the config default of 10 per agent is impractical here — instead prove the mechanism
-    // by exhausting with a lowered config in `per_agent_limit_config`.
+    // The built-in limit of 10; a lowered one is `per_agent_limit_lowered_by_config`.
     let agent = hosted_agent(&r).await;
     for i in 0..10 {
         let (s, v) = r.create(agent, json!({"port": 2000 + i})).await;

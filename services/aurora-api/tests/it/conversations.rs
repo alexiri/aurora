@@ -722,14 +722,12 @@ async fn hosted_agent_disabled_is_422() {
         .bind(f.agent)
         .execute(h.pool())
         .await
-        .ok();
+        .unwrap();
     let (s, e) = msg(&h, &f, conv, "x").await;
-    if !h.state.config.hosted.enabled {
-        assert_eq!(
-            (s, e["error"]["code"].as_str()),
-            (422, Some("hosted_disabled"))
-        );
-    }
+    assert_eq!(
+        (s, e["error"]["code"].as_str()),
+        (422, Some("hosted_disabled"))
+    );
 }
 
 // ------------------------------------------------------------------ P5-REFINE-7 (C-1073)
