@@ -182,7 +182,7 @@ export function ScheduleRow({
   if (editing)
     return (
       <li className="p-4" data-automation-kind="schedule">
-        <ScheduleForm agentId={agentId} initial={s} runAgain={done} defaultTimezone={defaultTimezone} workspaceName={workspaceName} embedded onDone={() => setEditing(false)} />
+        <ScheduleForm agentId={agentId} agentName={agentName} initial={s} runAgain={done} defaultTimezone={defaultTimezone} workspaceName={workspaceName} embedded onDone={() => setEditing(false)} />
       </li>
     );
 

@@ -69,6 +69,14 @@ describe("schedules in Automations", () => {
     expect(screen.queryByText("Keep running without you")).not.toBeInTheDocument();
   });
 
+  it("the check's hint names the agent the schedule is for", async () => {
+    mockFetch({ "GET /v1/agents/a1/schedules": none, "GET /v1/agents/a1/webhooks": none });
+    wrap(automationsTab(true));
+    fireEvent.click((await screen.findAllByRole("button", { name: "New automation" }))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /On a schedule/ }));
+    expect(await screen.findByText("Daneel is only woken when this command reports something to do.")).toBeInTheDocument();
+  });
+
   it("owners reassign with re-enable and can keep it running without them", async () => {
     const calls = mockFetchRecording({
       "GET /v1/agents/a1/schedules": list,

@@ -214,7 +214,7 @@ export function AutomationsTab({
       actions={newButton}
     >
       {creating === "schedule" ? (
-        <ScheduleForm agentId={agentId} defaultTimezone={defaultTimezone} workspaceName={workspaceName} canOwn={canOwn} onDone={() => setCreating(null)} />
+        <ScheduleForm agentId={agentId} agentName={agentName} defaultTimezone={defaultTimezone} workspaceName={workspaceName} canOwn={canOwn} onDone={() => setCreating(null)} />
       ) : null}
       {creating === "webhook" ? <WebhookForm agentId={agentId} agentName={agentName} canOwn={canOwn} onDone={() => setCreating(null)} onReveal={setReveal} /> : null}
 

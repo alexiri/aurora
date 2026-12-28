@@ -97,6 +97,7 @@ function timeOptions(hour: number, minute: number): { value: string; label: stri
  */
 export function ScheduleForm({
   agentId,
+  agentName,
   initial,
   defaultTimezone,
   workspaceName,
@@ -106,6 +107,7 @@ export function ScheduleForm({
   onDone,
 }: {
   agentId: string;
+  agentName?: string;
   initial?: Schedule;
   /** (P5-SCHED-ONCE) **Run again** on a Done schedule: the form opens on Once with a new date (tomorrow). */
   runAgain?: boolean;
@@ -341,7 +343,7 @@ export function ScheduleForm({
               id="sch-gate"
               label="Only wake when a check finds something"
               error={fe.gate_command}
-              hint="Dani is only woken when this command reports something to do."
+              hint={`${agentName ?? "The agent"} is only woken when this command reports something to do.`}
             >
               <input id="sch-gate" className={`${inputClass} font-mono`} value={gateCommand} placeholder="A command to run before each run" onChange={(e) => setGateCommand(e.target.value)} />
             </Field>
