@@ -1,8 +1,9 @@
 //! Byte pipes: open-lane tunnels and upgraded (WebSocket) connections, and what keeps their
 //! traffic registered and counted.
 
-use crate::byo::{CLOSE_GRACE, ClosedByRx, TunnelGuard};
-use crate::{Body, BoxError};
+use crate::byo::{ClosedBy, ClosedByRx, TunnelGuard};
+use crate::{Body, BoxError, guidance};
+use aurora_core::ApiError;
 use bytes::Bytes;
 use hyper::body::{Frame, SizeHint};
 use std::collections::HashMap;
@@ -88,12 +89,34 @@ impl Held {
         }
     }
 
-    /// Resolves when the traffic has to be dropped: on the kill signal, [`CLOSE_GRACE`] later if
-    /// an answer goes out first. Never without a registry.
+    /// What the closing of the tunnel says to a request, where it may say something.
+    pub(super) fn closed(&self) -> Option<Arc<ClosedBy>> {
+        self.closed_by().and_then(|c| c.borrow().clone())
+    }
+
+    /// The refusal of a request the closing caught: [`Held::closed`]'s, otherwise the 407 of a
+    /// credential that is not accepted, which names no reason.
+    pub(super) fn refusal(&self) -> ApiError {
+        self.closed()
+            .map_or_else(guidance::proxy_auth_required, |c| c.error.clone())
+    }
+
+    /// Until when an answer on its way out may go on after the kill.
+    fn grace(&self) -> Option<Instant> {
+        self.closed().and_then(|c| c.until)
+    }
+
+    /// Whether the traffic has to be dropped by now.
+    fn stopped(&self) -> bool {
+        self.is_killed() && self.grace().is_none_or(|until| until <= Instant::now())
+    }
+
+    /// Resolves when the traffic has to be dropped: on the kill signal, or when the grace it
+    /// gives is over. Never without a registry.
     pub(super) async fn hard_stop(&self) {
         self.killed().await;
-        if self.closed_by().is_some_and(|c| c.borrow().is_some()) {
-            tokio::time::sleep(CLOSE_GRACE).await;
+        if let Some(until) = self.grace() {
+            tokio::time::sleep_until(until.into()).await;
         }
     }
 }
@@ -103,7 +126,8 @@ impl Held {
 /// reading, and the next read fails: a stream cut short never looks whole.
 pub(super) struct CutBody {
     state: Arc<Mutex<CutState>>,
-    watcher: AbortHandle,
+    /// `None` when the body started cut.
+    watcher: Option<AbortHandle>,
 }
 
 struct CutState {
@@ -113,11 +137,20 @@ struct CutState {
 }
 
 impl CutBody {
+    /// Starts cut when the traffic already has to be dropped: the first read must not depend on
+    /// the watcher having run.
     pub(super) fn new(inner: Body, held: Arc<Held>) -> Self {
+        let stopped = held.stopped();
         let state = Arc::new(Mutex::new(CutState {
-            inner: Some(inner),
+            inner: (!stopped).then_some(inner),
             reader: None,
         }));
+        if stopped {
+            return Self {
+                state,
+                watcher: None,
+            };
+        }
         let cut = state.clone();
         let watcher = tokio::spawn(async move {
             held.hard_stop().await;
@@ -131,7 +164,10 @@ impl CutBody {
             }
         })
         .abort_handle();
-        Self { state, watcher }
+        Self {
+            state,
+            watcher: Some(watcher),
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, CutState> {
@@ -141,7 +177,9 @@ impl CutBody {
 
 impl Drop for CutBody {
     fn drop(&mut self) {
-        self.watcher.abort();
+        if let Some(w) = &self.watcher {
+            w.abort();
+        }
     }
 }
 

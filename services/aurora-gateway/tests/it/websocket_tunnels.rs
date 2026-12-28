@@ -4,13 +4,19 @@
 //! end closes it.
 
 use async_trait::async_trait;
-use aurora_gateway::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
+use aurora_gateway::Body;
+use aurora_gateway::auth::{
+    ByoAdmission, CredentialKind, CredentialResolver, RequestIdentity, ResolveError,
+};
 use aurora_gateway::byo::TunnelRegistry;
 use aurora_gateway::ca::{self, Ca};
 use aurora_gateway::guard::Guard;
 use aurora_gateway::invalidation::{Invalidatable, Invalidate, Scope};
-use aurora_gateway::pipeline::{Outcome, PipelineRequest, PushHeld, RequestHandler, TunnelReport};
+use aurora_gateway::pipeline::{
+    Outcome, PipelineRequest, PostHook, PushHeld, RequestHandler, TunnelReport,
+};
 use aurora_gateway::proxy::{ByoParts, Proxy, ProxyParts, TunnelLimits};
+use aurora_llm::governance::{ByoInputs, ByoInstance, ByoPosture, effective_byo};
 use base64::Engine;
 use std::collections::HashSet;
 use std::net::SocketAddr;
@@ -32,6 +38,10 @@ struct Creds {
     freeze_after_resolve: Mutex<Option<Arc<TunnelRegistry>>>,
     /// Re-reads by the registry.
     reread: AtomicUsize,
+    /// Set: the database cannot be read on a re-read.
+    unreadable: AtomicBool,
+    /// The admission settings the credentials resolve with.
+    byo: Mutex<Option<ByoAdmission>>,
 }
 
 impl Creds {
@@ -65,7 +75,10 @@ impl Creds {
         if self.revoked.lock().unwrap().contains(&i.credential_id) {
             return Ok(None);
         }
-        Ok(Some(i))
+        Ok(Some(RequestIdentity {
+            byo: self.byo.lock().unwrap().clone(),
+            ..i
+        }))
     }
 }
 
@@ -88,6 +101,9 @@ impl CredentialResolver for Creds {
     }
     async fn resolve_credential(&self, id: Uuid) -> Result<Option<RequestIdentity>, ResolveError> {
         self.reread.fetch_add(1, Ordering::SeqCst);
+        if self.unreadable.load(Ordering::SeqCst) {
+            return Err(ResolveError::DatabaseUnavailable);
+        }
         self.check(Self::identity(id.as_u128()))
     }
     fn token_deadline(&self, credential: Uuid) -> Option<Instant> {
@@ -98,9 +114,47 @@ impl CredentialResolver for Creds {
 #[derive(Default)]
 struct Closed(Mutex<Vec<(u64, u64)>>);
 
-/// What a held request did: `/held` and `git-receive-pack` wait here for an approval.
+/// What the request log would be told: the code of a refusal, or `answered`.
+struct Row {
+    hold: Arc<Hold>,
+    /// Buffers the answer to look for an echoed value.
+    echo_check: bool,
+}
+
+impl Row {
+    fn write(&self, what: &str) {
+        self.hold.rows.lock().unwrap().push(what.to_owned());
+    }
+}
+
+impl PostHook for Row {
+    fn echo_needles(&self) -> Vec<Vec<u8>> {
+        if self.echo_check {
+            vec![b"needle".to_vec()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn on_response(
+        self: Box<Self>,
+        _: http::StatusCode,
+        _: &http::HeaderMap,
+    ) -> Option<http::Response<Body>> {
+        self.write("answered");
+        None
+    }
+
+    fn on_error(self: Box<Self>, e: &aurora_core::ApiError) {
+        self.write(e.code());
+    }
+}
+
+/// What a held request did: paths ending in `/held` or `git-receive-pack` wait here for an
+/// approval.
 #[derive(Default)]
 struct Hold {
+    rows: Mutex<Vec<String>>,
     approve: Notify,
     waiting: AtomicBool,
     /// The decision was dropped before it was made (the real handler abandons its approval).
@@ -123,7 +177,7 @@ struct Handler(Arc<Closed>, Arc<Hold>);
 impl RequestHandler for Handler {
     async fn handle(&self, req: PipelineRequest) -> Outcome {
         let push = req.path.ends_with("/git-receive-pack");
-        if push || req.path == "/held" {
+        if push || req.path.ends_with("/held") {
             if let Some(signal) = &req.push {
                 signal.set_sideband();
                 signal.held(PushHeld {
@@ -136,7 +190,13 @@ impl RequestHandler for Handler {
             self.1.approve.notified().await;
             waiting.1 = true;
         }
-        Outcome::Forward(req.into_prepared())
+        let echo_check = req.path.contains("/stream");
+        let mut prepared = req.into_prepared();
+        prepared.hook = Some(Box::new(Row {
+            hold: self.1.clone(),
+            echo_check: echo_check && prepared.path.ends_with("/held"),
+        }));
+        Outcome::Forward(prepared)
     }
 
     fn tunnel_closed(&self, r: TunnelReport) {
@@ -190,6 +250,9 @@ async fn upstream<S: AsyncRead + AsyncWrite + Unpin>(mut s: S, seen: Arc<Seen>) 
             ok = s.write_all(chunk.as_bytes()).await.is_ok();
         }
         seen.ended.store(true, Ordering::SeqCst);
+    } else if head.contains("/slow") {
+        // Reads on and never answers.
+        count(s, &seen).await;
     } else if head.contains("/git-receive-pack") {
         let short = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0008NAK\n";
         let _ = s.write_all(short.as_bytes()).await;
@@ -296,6 +359,8 @@ async fn start(per_credential: usize) -> Env {
         deadline: Mutex::new(Instant::now() + Duration::from_secs(3600)),
         freeze_after_resolve: Mutex::default(),
         reread: AtomicUsize::new(0),
+        unreadable: AtomicBool::new(false),
+        byo: Mutex::default(),
     });
     let hold = Arc::new(Hold::default());
     let gw = ca::generate("gw").unwrap();
@@ -581,8 +646,19 @@ async fn broken_off(s: &mut dyn Io, what: &str) -> String {
 
 /// Sends a plain request's head (and the start of its body) and leaves the answer to be read.
 async fn open(env: &Env, method: &str, path: &str, extra: &str, start: &str) -> Box<dyn Io> {
-    let t = env.http;
-    let a = auth("agent", "aub_boot");
+    open_to(env, env.http, "aub_boot", method, path, extra, start).await
+}
+
+async fn open_to(
+    env: &Env,
+    t: SocketAddr,
+    token: &str,
+    method: &str,
+    path: &str,
+    extra: &str,
+    start: &str,
+) -> Box<dyn Io> {
+    let a = auth("agent", token);
     let mut s: Box<dyn Io> = Box::new(crate::common::connect(env.proxy).await);
     let req = format!("{method} http://{t}{path} HTTP/1.1\r\nHost: {t}\r\n{a}{extra}\r\n{start}");
     s.write_all(req.as_bytes()).await.unwrap();
@@ -735,4 +811,245 @@ async fn an_open_lane_tunnel_is_logged_with_its_bytes_however_it_ends() {
         eventually("logged", || !env.closed.0.lock().unwrap().is_empty()).await;
         assert_eq!(*env.closed.0.lock().unwrap(), [(4, 4)], "freeze={freeze}");
     }
+}
+
+fn rows(env: &Env) -> Vec<String> {
+    env.hold.rows.lock().unwrap().clone()
+}
+
+/// The answer's head and what followed it, up to the last chunk or the connection's end.
+async fn whole_answer(s: &mut dyn Io) -> String {
+    let head = answer(s).await;
+    let mut rest = Vec::new();
+    let read = async {
+        let mut buf = [0u8; 1024];
+        while !rest.ends_with(b"0\r\n\r\n") {
+            match s.read(&mut buf).await {
+                Ok(n @ 1..) => rest.extend_from_slice(&buf[..n]),
+                _ => break,
+            }
+        }
+    };
+    let r = tokio::time::timeout(Duration::from_secs(8), read).await;
+    assert!(
+        r.is_ok(),
+        "not ended: {head}{}",
+        String::from_utf8_lossy(&rest)
+    );
+    head + &String::from_utf8_lossy(&rest)
+}
+
+#[tokio::test]
+async fn a_freeze_while_the_upstream_is_dialled_sends_nothing() {
+    let env = start(64).await;
+    // A listener whose queue is full: the gateway's connect stays pending.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(0).unwrap();
+    let target = listener.local_addr().unwrap();
+    let _filler = tokio::net::TcpStream::connect(target).await.unwrap();
+    let mut s = open_to(&env, target, "aub_boot", "GET", "/x", "", "").await;
+    eventually("decided", || env.tunnels.len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    close_all(&env, false);
+    // Room again: a connect that is still being tried would now get through.
+    let _first = listener.accept().await.unwrap();
+    let mut sent = Vec::new();
+    if let Ok(Ok((mut up, _))) =
+        tokio::time::timeout(Duration::from_secs(5), listener.accept()).await
+    {
+        let _ = tokio::time::timeout(Duration::from_secs(1), up.read_buf(&mut sent)).await;
+    }
+    assert_eq!(String::from_utf8_lossy(&sent), "", "sent after the freeze");
+    let got = whole_answer(&mut *s).await;
+    assert!(got.contains(" 403 ") && got.contains("frozen"), "{got}");
+    assert_eq!(rows(&env), ["frozen"]);
+}
+
+#[tokio::test]
+async fn a_close_while_the_answer_is_awaited_refuses_the_request() {
+    for (revoke, status, code) in [
+        (false, " 403 ", "frozen"),
+        (true, " 407 ", "proxy_auth_required"),
+    ] {
+        let env = start(64).await;
+        let mut s = open(&env, "GET", "/slow", "", "").await;
+        eventually("sent", || env.seen.requests.load(Ordering::SeqCst) == 1).await;
+        close_all(&env, revoke);
+        let got = whole_answer(&mut *s).await;
+        assert!(got.contains(status) && got.contains(code), "{got}");
+        assert_eq!(rows(&env), [code]);
+        eventually("the upstream's stream ends", || {
+            env.seen.ended.load(Ordering::SeqCst)
+        })
+        .await;
+        eventually("deregistered", || env.tunnels.is_empty()).await;
+    }
+}
+
+#[tokio::test]
+async fn a_freeze_cuts_a_chunked_upload() {
+    let env = start(64).await;
+    let chunked = "Transfer-Encoding: chunked\r\n";
+    let mut s = open(&env, "POST", "/slow", chunked, "5\r\nhello\r\n").await;
+    eventually("the start reaches the upstream", || {
+        env.seen.bytes.load(Ordering::SeqCst) >= 5
+    })
+    .await;
+    close_all(&env, false);
+    let got = answer(&mut *s).await;
+    assert!(got.contains(" 403 "), "{got}");
+    eventually("the upstream's stream ends", || {
+        env.seen.ended.load(Ordering::SeqCst)
+    })
+    .await;
+    let sent = env.seen.bytes.load(Ordering::SeqCst);
+    let _ = s.write_all(b"0\r\n\r\n").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(env.seen.bytes.load(Ordering::SeqCst), sent);
+}
+
+/// An approved request that the closing drops: while the answer is awaited, while it is buffered
+/// for the echo check, and as a held push.
+#[tokio::test]
+async fn an_approved_request_the_close_drops_gets_its_log_row() {
+    for path in ["/slow/held", "/stream/held", "/slow/git-receive-pack"] {
+        let env = start(64).await;
+        let push = path.ends_with("git-receive-pack");
+        let (method, extra, body) = if push {
+            ("POST", PUSH, "0000")
+        } else {
+            ("GET", "", "")
+        };
+        let mut s = open(&env, method, path, extra, body).await;
+        eventually("held", || env.hold.waiting.load(Ordering::SeqCst)).await;
+        env.hold.approve.notify_one();
+        eventually("sent", || env.seen.requests.load(Ordering::SeqCst) == 1).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        close_all(&env, false);
+        let got = whole_answer(&mut *s).await;
+        assert!(got.contains("paused"), "{path}: {got}");
+        eventually(&format!("{path}: a row"), || !rows(&env).is_empty()).await;
+        assert_eq!(
+            rows(&env).last().unwrap(),
+            "frozen",
+            "{path}: {:?}",
+            rows(&env)
+        );
+        eventually("deregistered", || env.tunnels.is_empty()).await;
+    }
+}
+
+/// Posture enabled, with the given source list and context requirement.
+fn admission(cidrs: Option<&[&str]>, require_context: bool) -> ByoAdmission {
+    let list: Option<Vec<String>> = cidrs.map(|c| c.iter().map(|s| (*s).to_owned()).collect());
+    let mut effective = effective_byo(
+        &ByoInstance {
+            minimum_posture: ByoPosture::Enabled,
+            ..ByoInstance::default()
+        },
+        &ByoInputs {
+            agent_cidrs: list.as_deref(),
+            ..ByoInputs::default()
+        },
+    );
+    effective.require_context = require_context;
+    ByoAdmission {
+        effective,
+        org_slug: "acme".into(),
+        ws_slug: "main".into(),
+    }
+}
+
+/// Holds a request, lets `change` alter what a re-read finds, and returns the answer.
+async fn closed_by_a_re_check(token: &str, change: impl FnOnce(&Creds)) -> String {
+    let env = start(64).await;
+    let mut s = open_to(&env, env.http, token, "GET", "/held", "", "").await;
+    eventually("held", || env.hold.waiting.load(Ordering::SeqCst)).await;
+    change(&env.creds);
+    env.tunnels.invalidate(&Invalidate { scope: Scope::All });
+    let got = whole_answer(&mut *s).await;
+    assert_eq!(env.seen.requests.load(Ordering::SeqCst), 0);
+    got
+}
+
+#[tokio::test]
+async fn a_re_check_that_cannot_read_the_database_answers_503() {
+    let got = closed_by_a_re_check("aub_boot", |c| {
+        c.unreadable.store(true, Ordering::SeqCst);
+    })
+    .await;
+    assert!(
+        got.contains(" 503 ") && got.contains("gateway_degraded"),
+        "{got}"
+    );
+}
+
+#[tokio::test]
+async fn a_tightened_source_list_or_context_requirement_answers_403() {
+    let got = closed_by_a_re_check("aub_boot", |c| {
+        *c.byo.lock().unwrap() = Some(admission(Some(&["10.0.0.0/8"]), false));
+    })
+    .await;
+    assert!(got.contains(" 403 ") && got.contains("source"), "{got}");
+    let got = closed_by_a_re_check("aug_agent", |c| {
+        *c.byo.lock().unwrap() = Some(admission(None, true));
+    })
+    .await;
+    assert!(
+        got.contains(" 403 ") && got.contains("context_credential_required"),
+        "{got}"
+    );
+}
+
+#[tokio::test]
+async fn a_plain_request_closed_during_admission_reaches_no_handler() {
+    let env = start(64).await;
+    *env.creds.freeze_after_resolve.lock().unwrap() = Some(env.tunnels.clone());
+    let mut s = open(&env, "GET", "/held", "", "").await;
+    let got = whole_answer(&mut *s).await;
+    assert!(got.contains(" 403 "), "{got}");
+    assert!(!env.hold.waiting.load(Ordering::SeqCst), "the handler ran");
+    assert!(rows(&env).is_empty());
+}
+
+#[tokio::test]
+async fn a_database_login_closed_during_admission_is_refused() {
+    let env = start(64).await;
+    *env.creds.freeze_after_resolve.lock().unwrap() = Some(env.tunnels.clone());
+    // The database lane starts in the clear, before the TLS the others start with.
+    let mut tcp = tokio::net::TcpStream::connect(env.proxy).await.unwrap();
+    let mut ssl = 8u32.to_be_bytes().to_vec();
+    ssl.extend_from_slice(&80_877_103u32.to_be_bytes());
+    tcp.write_all(&ssl).await.unwrap();
+    let mut yes = [0u8; 1];
+    tcp.read_exact(&mut yes).await.unwrap();
+    assert_eq!(&yes, b"S");
+    let id = Uuid::from_u128(7);
+    // No server name: the listener's own certificate, which the test client trusts.
+    let name = env.proxy.ip().into();
+    let mut tls = TlsConnector::from(crate::common::client_config(&env.gw_pem, &[]))
+        .connect(rustls::pki_types::ServerName::IpAddress(name), tcp)
+        .await
+        .unwrap();
+    let mut startup = 196_608u32.to_be_bytes().to_vec();
+    startup.extend_from_slice(format!("user\0{id}\0\0").as_bytes());
+    tls.write_all(&framed_len(&startup)).await.unwrap();
+    let mut b = [0u8; 9];
+    tls.read_exact(&mut b).await.unwrap();
+    assert_eq!(b[0], b'R', "asked for the password");
+    let mut password = vec![b'p'];
+    password.extend_from_slice(&framed_len(b"aub_boot\0"));
+    tls.write_all(&password).await.unwrap();
+    let mut got = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(8), tls.read_to_end(&mut got)).await;
+    let got = String::from_utf8_lossy(&got);
+    assert!(got.contains("28000") && got.contains("paused"), "{got:?}");
+}
+
+/// A PostgreSQL message body behind its length.
+fn framed_len(body: &[u8]) -> Vec<u8> {
+    let mut v = (body.len() as u32 + 4).to_be_bytes().to_vec();
+    v.extend_from_slice(body);
+    v
 }

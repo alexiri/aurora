@@ -3,6 +3,7 @@
 use super::tunnel::{Active, Activity, InFlight, stopped};
 use super::{Proxy, Target, bridge, dial_error};
 use crate::auth::{CAP_BROWSER, Lane};
+use crate::byo::ClosedByRx;
 use crate::guard::normalize_host;
 use crate::pipeline::{OpenLaneDecision, Scheme, TunnelReport};
 use crate::upstream::dial;
@@ -190,7 +191,9 @@ impl Proxy {
             match kill.as_mut() {
                 Some(k) => {
                     crate::byo::killed(k).await;
-                    if closed_by.as_ref().is_some_and(|c| c.borrow().is_some()) {
+                    let graced =
+                        |c: &ClosedByRx| c.borrow().as_ref().is_some_and(|c| c.until.is_some());
+                    if closed_by.as_ref().is_some_and(graced) {
                         return;
                     }
                     std::future::pending::<()>().await;

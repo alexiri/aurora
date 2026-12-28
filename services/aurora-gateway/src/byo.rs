@@ -9,7 +9,7 @@
 //! The third check (`context_credential_required`) needs injection selection and lives in the
 //! pipeline (`decide.rs`). Live tunnels are re-evaluated on invalidation by [`TunnelRegistry`].
 
-use crate::auth::{CredentialKind, CredentialResolver, RequestIdentity};
+use crate::auth::{CredentialKind, CredentialResolver, RequestIdentity, ResolveError};
 use crate::invalidation::{Invalidatable, Invalidate, Scope};
 use aurora_core::ApiError;
 use aurora_llm::governance::{ByoLevel, ByoPosture};
@@ -139,14 +139,20 @@ impl RefusalLimiter {
 }
 
 /// (P2-FU-2, D-97) The answer owed to requests still in the pipeline (held for approval, among
-/// others) when a tunnel is closed because the credential became frozen or BYO-disabled.
+/// others) when a tunnel is closed for a reason a request may be told.
 #[derive(Debug, Clone)]
 pub struct ClosedBy {
-    /// The refusal a new request would get (403 `frozen` / 403 `byo_disabled`).
+    /// The refusal a new request would get.
     pub error: ApiError,
-    /// `Some(Posture)` for `byo_disabled`; `None` for `frozen`. Selects the refusal counter.
+    /// The BYO admission refusal; `None` for `frozen` and for a credential that could not be
+    /// checked. Selects the refusal counter.
     pub reason: Option<Refusal>,
+    /// Until when an answer already on its way out may go on; `None` closes at once.
+    pub until: Option<Instant>,
 }
+
+/// Where a context credential is minted, as the refusal names it.
+pub(crate) const CONTEXT_MINT_PATH: &str = "/v1/agent/context-credentials";
 
 /// Carries the [`ClosedBy`] answer; always set before the kill signal fires.
 pub type ClosedByRx = watch::Receiver<Option<Arc<ClosedBy>>>;
@@ -270,6 +276,7 @@ impl TunnelRegistry {
                         let _ = closed_by.send(Some(Arc::new(ClosedBy {
                             error: crate::guidance::agent_token_expired(),
                             reason: Some(Refusal::TokenExpired),
+                            until: Some(Instant::now() + CLOSE_GRACE),
                         })));
                         let _ = kill.send(true);
                     }
@@ -321,30 +328,56 @@ impl TunnelRegistry {
         let external = self.external_url.clone();
         async move {
             let mut answer: Option<ClosedBy> = None;
+            // A freeze and a posture tightening let answers already going out finish; every
+            // other close is at once.
+            let grace = Some(Instant::now() + CLOSE_GRACE);
             let keep = match resolver.resolve_credential(credential).await {
                 // `admit` is a no-op for credentials without BYO control.
                 Ok(Some(id)) => match admit(&id, source, &external) {
-                    Ok(()) => was_required || !needs_context_credential(&id),
-                    // (P2-FU-2) A posture tightening answers what is still in flight.
-                    Err((Refusal::Posture, error)) => {
+                    Ok(()) if was_required || !needs_context_credential(&id) => true,
+                    Ok(()) => {
                         answer = Some(ClosedBy {
-                            error,
-                            reason: Some(Refusal::Posture),
+                            error: context_required(CONTEXT_MINT_PATH),
+                            reason: Some(Refusal::ContextRequired),
+                            until: None,
                         });
                         false
                     }
-                    Err(_) => false,
+                    Err((reason, error)) => {
+                        answer = Some(ClosedBy {
+                            error,
+                            reason: Some(reason),
+                            until: grace.filter(|_| reason == Refusal::Posture),
+                        });
+                        false
+                    }
                 },
                 // (RFE-006) The agent, its workspace or its org is frozen: close.
-                Err(crate::auth::ResolveError::Frozen { level }) => {
+                Err(ResolveError::Frozen { level }) => {
                     metrics::counter!("aurora_gateway_frozen_tunnels_closed_total").increment(1);
                     answer = Some(ClosedBy {
                         error: crate::guidance::frozen(level),
                         reason: None,
+                        until: grace,
                     });
                     false
                 }
-                // Revoked, expired, gone, or the database is unreachable: fail closed.
+                // The credential cannot be checked: fail closed, and say that it is not the
+                // credential's fault (`06 §Outage`).
+                Err(e @ (ResolveError::DatabaseUnavailable | ResolveError::Unavailable(_))) => {
+                    let error = if matches!(e, ResolveError::DatabaseUnavailable) {
+                        crate::guidance::gateway_degraded("database_unavailable")
+                    } else {
+                        crate::guidance::credential_store_unavailable()
+                    };
+                    answer = Some(ClosedBy {
+                        error,
+                        reason: None,
+                        until: None,
+                    });
+                    false
+                }
+                // Revoked, expired or gone.
                 _ => false,
             };
             if !keep {

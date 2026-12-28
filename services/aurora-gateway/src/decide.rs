@@ -1561,7 +1561,7 @@ impl PolicyHandler {
                 "reason" => crate::byo::Refusal::ContextRequired.label()
             )
             .increment(1);
-            let err = crate::byo::context_required("/v1/agent/context-credentials");
+            let err = crate::byo::context_required(crate::byo::CONTEXT_MINT_PATH);
             return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Blocked));
         }
         let mut response_headers = HeaderMap::new();

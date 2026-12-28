@@ -5,6 +5,7 @@ mod body_idle;
 mod connect;
 mod database;
 mod listener;
+mod log_row;
 mod push_wait;
 mod tunnel;
 
@@ -247,8 +248,8 @@ impl Proxy {
         }
     }
 
-    /// (P2-FU-2) The answer of a request caught in the pipeline by a freeze or BYO tightening:
-    /// the refusal a new request would get, counted in the same refusal counter, then the
+    /// (P2-FU-2) The answer of a request caught in the pipeline by a closed tunnel: the refusal
+    /// a new request would get, counted in the same refusal counter, then the
     /// connection closes after it (`Connection: close`; a tunnel is shut by its task).
     fn answer_closed(
         &self,
@@ -258,7 +259,10 @@ impl Proxy {
         http1: bool,
     ) -> Response<Body> {
         match c.reason {
-            None => metrics::counter!("aurora_gateway_frozen_refused_total").increment(1),
+            None if c.error.code() == "frozen" => {
+                metrics::counter!("aurora_gateway_frozen_refused_total").increment(1);
+            }
+            None => {}
             Some(reason) => {
                 metrics::counter!("aurora_gateway_byo_refused_total", "reason" => reason.label())
                     .increment(1);
@@ -273,15 +277,13 @@ impl Proxy {
         res
     }
 
-    /// The answer when the tunnel was closed under a request: [`Self::answer_closed`] after a
-    /// freeze, a BYO tightening or the token's expiry; otherwise the 407 of a credential that is
-    /// not accepted, which names no reason.
+    /// The answer when the tunnel was closed under a request: [`Self::answer_closed`] where the
+    /// close says why; otherwise the 407 of a credential that is not accepted.
     fn answer_killed(&self, t: &Target, method: &str, http1: bool) -> Response<Body> {
-        let closed = t.held.closed_by().and_then(|c| c.borrow().clone());
-        match closed {
+        match t.held.closed() {
             Some(c) => self.answer_closed(t, &c, method, http1),
             None => {
-                let mut res = guidance::response(&guidance::proxy_auth_required());
+                let mut res = guidance::response(&t.held.refusal());
                 closing(&mut res, http1);
                 res
             }
@@ -522,8 +524,9 @@ impl Proxy {
         // releases it upstream.
         let outcome = if let Some(mut held_rx) = held_rx {
             let handler = self.handler.clone();
+            let held = t.held.clone();
             let mut job = AbortOnDrop(tokio::spawn(tracing::Instrument::in_current_span(
-                async move { handler.handle(request).await },
+                async move { log_row::watch(handler.handle(request).await, &held) },
             )));
             tokio::select! {
                 biased;
@@ -559,7 +562,7 @@ impl Proxy {
                 () = stall.tripped() => {
                     return self.answer_stalled(t, None, &method_name, http1);
                 }
-                o = self.handler.handle(request) => o,
+                o = self.handler.handle(request) => log_row::watch(o, &t.held),
             }
         };
         if stall.is_set() {
@@ -587,10 +590,34 @@ impl Proxy {
             .await
     }
 
+    /// [`Self::exchange`], given up when a plain `http://` tunnel is closed: nothing more is sent
+    /// or waited for, and the client gets the refusal. (A TLS tunnel is closed as a whole.)
+    #[allow(clippy::too_many_arguments)]
+    async fn forward_prepared(
+        &self,
+        t: &Target,
+        prepared: crate::pipeline::PreparedRequest,
+        stall: &Arc<body_idle::Stall>,
+        upgrade_fut: Option<hyper::upgrade::OnUpgrade>,
+        wire: &mut Wire,
+        method_name: &str,
+        http1: bool,
+    ) -> Response<Body> {
+        let exchange = self.exchange(t, prepared, stall, upgrade_fut, wire, method_name, http1);
+        if t.scheme != Scheme::Http {
+            return exchange.await;
+        }
+        tokio::select! {
+            biased;
+            () = t.held.killed() => self.answer_killed(t, method_name, http1),
+            r = exchange => r,
+        }
+    }
+
     /// 13-15 for a prepared request: the special lanes, the upstream exchange, the stale-token
     /// retry and the one response path.
     #[allow(clippy::too_many_arguments)]
-    async fn forward_prepared(
+    async fn exchange(
         &self,
         t: &Target,
         prepared: crate::pipeline::PreparedRequest,

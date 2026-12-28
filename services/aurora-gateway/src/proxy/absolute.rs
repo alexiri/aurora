@@ -46,6 +46,12 @@ impl Proxy {
             host,
             port,
         };
+        // Closed while the connection was being admitted: the handler is not asked, so no
+        // approval is opened and no grant used up.
+        if t.held.is_killed() {
+            let http1 = req.version() <= http::Version::HTTP_11;
+            return self.answer_killed(&t, req.method().as_str(), http1);
+        }
         self.process(&t, req).await
     }
 }
