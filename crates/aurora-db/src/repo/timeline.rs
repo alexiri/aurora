@@ -923,9 +923,4 @@ mod tests {
         }
         assert!(Hint::from_json(&serde_json::json!({"a": a, "s": "nope", "i": i})).is_none());
     }
-
-    #[test]
-    fn hint_rows_sql_names_a_constant_source() {
-        assert!(hint_rows_sql(Source::Access).contains("'s', 'access'"));
-    }
 }

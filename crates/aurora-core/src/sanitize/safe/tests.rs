@@ -207,12 +207,6 @@ fn defanged_tokens_are_a_fixed_point_raw_and_escaped() {
 }
 
 #[test]
-fn fix_178_minimal_case() {
-    let once = md("<!-- c --> [ <@here> ![j](data:x)");
-    assert_eq!(md(&once), once);
-}
-
-#[test]
 fn broadcast_here_only_in_prose_at_word_boundaries() {
     for (src, want) in [
         ("@here the build is red", "<@here> the build is red"),

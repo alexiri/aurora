@@ -5,6 +5,7 @@
 - aurora-hook-wit, aurora-plugin-sdk, aurora-sqlclass, aurora-client, aurora-crypto, aurora-channels, aurora-counters, aurora-connector-sdk, aurora-testkit, services/aurora-connector-host: every file
 - aurora-protocol, aurora-secrets, aurora-template, aurora-webhook: every file
 - services/aurora-cli, services/aurora-hookhost (nothing dropped), services/aurora-relay, services/aurora-terminator, aurora-config: every file
+- aurora-core, aurora-db: every file
 
 ## Ledger
 History = compares two kept old manifests, or pins what one old version changed.
@@ -69,3 +70,20 @@ Unused `tests/fixtures/previous/` manifests removed with them.
 | aurora-relay `listener_sanity::fake_app_answers` | dropped | tests the test's own app |
 | aurora-cli `examples_repo::pack_examples_templates_twice_is_byte_identical` | dropped | copy: `template::pack_default_name_and_deterministic_bytes` and the repack comparison in `publish_script` |
 | aurora-config `config::k8s_core_namespace_is_accepted` | dropped | plain deserialisation of one key; `podman_ops_bind_defaults_to_loopback_and_overlap_is_refused` loads the same key |
+
+### aurora-core
+| test | what | reason / cover |
+|---|---|---|
+| `audit::tests::set_has_no_duplicates` | dropped | a duplicate in the constant list changes nothing |
+| `dash_paths::every_path_starts_with_a_route_the_dashboard_knows` | dropped | repeats the `format!` prefixes; `paths_follow_the_information_architecture_table` asserts the exact paths |
+| `limits::tests::spot_values` | repaired (`related_limits_fit_each_other`) | compared constants with their own values; the relations between limits stay |
+| `sanitize::safe::tests::fix_178_minimal_case` | dropped, security | copy: `defanged_tokens_are_a_fixed_point_raw_and_escaped` sends the same input and asserts more |
+| `secret::tests::clone_keeps_value` | dropped | derived `Clone` |
+| `telemetry::tests::inject_is_a_noop_when_not_configured` | dropped | with no current span nothing is injected, configured or not: cannot fail |
+| `token::tests::prefixes_are_distinct_four_chars` | dropped, security | `generate_shape_and_roundtrip` fails on a shared prefix or a wrong length |
+
+### aurora-db
+| test | what | reason / cover |
+|---|---|---|
+| `authz::tests::law` | dropped, security | asserted that `effective_role`, which returns its argument and has no product caller, returns its argument; the law is proved against the database by `authz_groups::no_binding_no_access_even_for_an_org_owner` and `own_workspace_access::the_two_views_are_equal_…` |
+| `repo::timeline::tests::hint_rows_sql_names_a_constant_source` | dropped | checks that a SQL string contains a text written in it |

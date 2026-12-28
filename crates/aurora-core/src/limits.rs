@@ -1083,120 +1083,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spot_values() {
-        assert_eq!(APPROVAL_TIMEOUT, Duration::from_secs(300));
-        assert_eq!(SESSION_ABSOLUTE, Duration::from_secs(2_592_000));
-        assert_eq!(ATTACH_OUT_DAILY_PER_CONVERSATION, 209_715_200);
-        assert_eq!(PEER_REPORT_FILES_MAX, 5);
-        assert_eq!(CONDITION_BODY_BUFFER, 262_144);
-        assert_eq!(SKILL_BODY_MAX, 48_000);
-        assert_eq!(SKILL_TOTAL_MAX, 300_000);
-        assert_eq!(LIBRARY_FILE_MAX, 163_840);
-        // One projected skill text, its path (200 characters) and the entry's keys fit what a
-        // home-sync part holds after its envelope (2 KiB).
+    fn related_limits_fit_each_other() {
         const { assert!(SKILL_ENTRY_JSON_MAX + 1024 <= HOME_SYNC_PART_MAX - 2048) };
-        // (FIX-360, D-582) A rendered `api.json`, at worst-case escaping, fits the most pieces a
-        // file may have, each at least 3 bytes short of full.
         const {
             assert!(
                 AGENT_API_JSON_MAX <= HOME_SYNC_PIECES_MAX * (HOME_SYNC_PIECE_TEXT_MAX - 3)
                     && 6 * HOME_SYNC_PIECE_TEXT_MAX <= HOME_SYNC_PIECE_JSON_MAX
             )
         };
-        assert_eq!(WEBHOOK_PAYLOAD_MAX, 1_048_576);
-        assert_eq!(SCIM_RATE, 600);
-        assert_eq!(SCIM_BODY_MAX, 1_048_576);
-        assert_eq!(SCIM_PAGE_MAX, 100);
-        assert_eq!(SCIM_PAGE_DEFAULT, 50);
-        assert_eq!(SCIM_TOKEN_MAX_DAYS, 730);
-        assert_eq!(PREVIEW_SHARES_PER_AGENT, 10);
-        assert_eq!(PREVIEW_SHARES_PER_ORG, 200);
-        assert_eq!(PREVIEW_WAKE_WINDOW, Duration::from_secs(60));
-        assert_eq!(PREVIEW_AWAKE_CAP, Duration::from_secs(4 * 3600));
-        assert_eq!(PREVIEW_SESSION_TTL, Duration::from_secs(28_800));
-        assert_eq!(PREVIEW_SESSION_IDLE, Duration::from_secs(3_600));
-        assert_eq!(PREVIEW_GRANT_TTL, Duration::from_secs(60));
-        assert_eq!(PREVIEW_STREAM_GRANT_TTL, Duration::from_secs(30));
-        assert_eq!(PREVIEW_AUTH_CACHE, Duration::from_secs(15));
-        assert_eq!(PREVIEW_STREAMS_PER_SHARE, 32);
-        assert_eq!(PREVIEW_STREAMS_PER_SANDBOX, 64);
-        assert_eq!(PREVIEW_STREAM_WINDOW, 131_072);
-        assert_eq!(PREVIEW_CHUNK, 16_384);
-        assert_eq!(PREVIEW_IDLE_TIMEOUT, Duration::from_secs(120));
-        assert_eq!(PREVIEW_WS_IDLE_TIMEOUT, Duration::from_secs(600));
-        assert_eq!(PREVIEW_STREAM_LIFETIME, Duration::from_secs(14_400));
-        assert_eq!(PREVIEW_REQUEST_BODY_MAX, 104_857_600);
-        assert_eq!(PREVIEW_BYTES_PER_SHARE_DAY, 5 * 1024 * 1024 * 1024);
-        assert_eq!(PREVIEW_API_RATE, 100);
-        assert_eq!(TERMINAL_GRANT_TTL, Duration::from_secs(30));
-        assert_eq!(TERMINAL_CHUNK, 16_384);
-        assert_eq!(TERMINAL_STREAM_WINDOW, 131_072);
-        assert_eq!(TERMINALS_PER_SANDBOX, 2);
-        assert_eq!(TERMINALS_PER_AGENT, 4);
-        assert_eq!(TERMINALS_PER_USER, 2);
-        assert_eq!(EXECS_PER_SANDBOX, 12);
-        assert_eq!(FILE_SESSIONS_PER_SANDBOX, 4);
-        assert_eq!(FILES_GRANT_TTL, Duration::from_secs(30));
-        assert_eq!(FILES_SESSION_IDLE, Duration::from_secs(60));
-        assert_eq!(FILES_SESSION_LIFETIME, Duration::from_secs(3600));
-        assert_eq!(FILES_LIST_MAX, 5_000);
-        assert_eq!(FILES_DELETE_MAX, 10_000);
-        assert_eq!(FILES_UPLOAD_MAX, 512 * 1024 * 1024);
-        assert_eq!(FILES_EDIT_MAX, 1024 * 1024);
-        assert_eq!(FILES_PATH_MAX, 4_096);
-        assert_eq!(MODEL_ID_MAX, 200);
-        assert_eq!(MODEL_INFO_MAX, 64);
-        assert_eq!(USAGE_BY_MODEL_MAX, 16);
-        assert_eq!(MODEL_LEVEL_PREFIX_MAX, 32);
-        assert_eq!(MODEL_ROUTES_MAX, 3);
-        assert_eq!(MODEL_ROUTE_MODELS_MAX, 500);
-        assert_eq!(MODEL_ROUTER_BODY_MAX, 32 * 1024 * 1024);
-        assert_eq!(MODEL_ROUTER_SSE_LINE_MAX, 1024 * 1024);
-        assert_eq!(MODEL_KEY_GROUPS_MAX, 20);
-        assert_eq!(USAGE_RANGE_MAX_DAYS, 366);
-        assert_eq!(USAGE_TOP_MAX, 50);
-        assert_eq!(FILE_TRANSFERS_PER_USER, 4);
-        assert_eq!(FILES_TRANSFER_IDLE, Duration::from_secs(60));
-        assert_eq!(FILES_AWAKE_GRACE, Duration::from_secs(120));
-        assert_eq!(FILES_AWAKE_CAP, Duration::from_secs(4 * 3600));
-        assert_eq!(TERMINAL_IDLE_TIMEOUT, Duration::from_secs(600));
-        assert_eq!(TERMINAL_MAX_LIFETIME, Duration::from_secs(14_400));
-        assert_eq!(TERMINAL_AWAKE_GRACE, Duration::from_secs(120));
-        assert_eq!(TERMINAL_AWAKE_CAP, Duration::from_secs(4 * 3600));
-        assert_eq!(TERMINAL_WAKE_WINDOW, Duration::from_secs(60));
-        assert_eq!(TERMINAL_WAKE_WAIT, Duration::from_secs(45));
-        assert_eq!(TERMINAL_WAKES_PER_AGENT_HOUR, 12);
-        assert_eq!(WARM_WAKE_WINDOW, Duration::from_secs(60));
-        assert_eq!(WARM_GRACE, Duration::from_secs(120));
-        assert_eq!(WARM_AWAKE_CAP, Duration::from_secs(600));
-        assert_eq!(WARM_STARTS_PER_AGENT_HOUR, 6);
-        assert_eq!(WARM_CALLS_PER_PERSON_MINUTE, 20);
-        assert_eq!(TERMINAL_PTY_OPEN_TIMEOUT, Duration::from_secs(5));
-        assert_eq!(SSH_KEYS_PER_USER, 10);
-        assert_eq!(USER_TOKENS_PER_PERSON, 5);
-        assert_eq!(USER_TOKEN_PENDING_MAX, 5);
-        assert_eq!(EVAL_QUESTIONS_PER_AGENT, 100);
-        assert_eq!(EVAL_QUESTION_CHARS, 2000);
-        assert_eq!(EVAL_EXPECTED_TEXT_CHARS, 1000);
-        assert_eq!(EVAL_CRITERIA_CHARS, 1000);
-        assert_eq!(EVAL_ANSWER_CHARS, 4000);
-        assert_eq!(EVAL_TURN_TIMEOUT, Duration::from_secs(900));
-        assert!(EVAL_TURN_TIMEOUT <= TURN_CEILING);
-        assert_eq!(EVAL_RUNS_ACTIVE_PER_AGENT, 1);
-        assert_eq!(EVAL_RUNS_PER_AGENT_DAY, 20);
-        assert_eq!(EVAL_SCHEDULE_MIN_INTERVAL, Duration::from_secs(3600));
-        assert_eq!(EVAL_SCHEDULES_PER_AGENT, 5);
-        assert_eq!(EVAL_RUN_RETENTION, Duration::from_secs(90 * 24 * 3600));
-        assert!((EVAL_REGRESSION_DROP - 10.0).abs() < f64::EPSILON);
-        assert_eq!(EVAL_JUDGE_TIMEOUT, Duration::from_secs(60));
-        assert_eq!(EVAL_JUDGE_TEST_TIMEOUT, Duration::from_secs(8));
-        assert_eq!(EVAL_JUDGE_MAX_TOKENS, 512);
-        assert_eq!(EVAL_JUDGE_INPUT_MAX, 8192);
-        assert_eq!(EVAL_RATIONALE_CHARS, 300);
-        assert_eq!(PUSH_UPDATES_PREFIX_MAX, 64 * 1024);
-        assert_eq!(CARD_PUSH_REFS_MAX, 50);
-        assert_eq!(SSH_CERT_TTL, Duration::from_secs(900));
-        assert_eq!(SSH_MINTS_PER_USER_AGENT_HOUR, 30);
+        const { assert!(EVAL_TURN_TIMEOUT.as_secs() <= TURN_CEILING.as_secs()) };
         const { assert!(CONDITION_BODY_BUFFER_MIN <= CONDITION_BODY_BUFFER) };
         const { assert!(CONDITION_BODY_BUFFER <= CONDITION_BODY_BUFFER_MAX) };
     }

@@ -155,16 +155,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prefixes_are_distinct_four_chars() {
-        let mut seen = std::collections::HashSet::new();
-        for p in TokenPrefix::ALL {
-            assert_eq!(p.as_str().len(), 4);
-            assert!(p.as_str().starts_with("au") && p.as_str().ends_with('_'));
-            assert!(seen.insert(p.as_str()));
-        }
-    }
-
-    #[test]
     fn generate_shape_and_roundtrip() {
         for p in TokenPrefix::ALL {
             let t = generate(p);

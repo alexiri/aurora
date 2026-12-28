@@ -60,10 +60,4 @@ mod tests {
         assert_eq!(format!("{:?}", Some(&s)), "Some([redacted])");
         assert_eq!(s.expose(), "hunter2");
     }
-
-    #[test]
-    fn clone_keeps_value() {
-        let s = Secret::new(vec![1u8, 2, 3]);
-        assert_eq!(s.clone().expose(), &vec![1u8, 2, 3]);
-    }
 }

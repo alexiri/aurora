@@ -249,13 +249,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn set_has_no_duplicates() {
-        let mut v = SECURITY_CRITICAL_ACTIONS.to_vec();
-        v.sort_unstable();
-        assert!(v.windows(2).all(|w| w[0] != w[1]));
-    }
-
-    #[test]
     fn membership() {
         assert!(is_critical("policy.publish"));
         assert!(!is_critical("policy.draft_update"));

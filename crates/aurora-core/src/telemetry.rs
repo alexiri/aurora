@@ -918,13 +918,6 @@ mod tests {
     }
 
     #[test]
-    fn inject_is_a_noop_when_not_configured() {
-        let mut h = HeaderMap::new();
-        inject(&mut h);
-        assert!(h.get("traceparent").is_none());
-    }
-
-    #[test]
     fn traceparent_round_trips() {
         let prop = TraceContextPropagator::new();
         let sc = SpanContext::new(

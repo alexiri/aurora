@@ -804,23 +804,6 @@ pub async fn automation_authorized(
 mod tests {
     use super::*;
 
-    #[test]
-    fn law() {
-        assert_eq!(effective_role(None), None);
-        assert_eq!(
-            effective_role(Some(WorkspaceRole::Approver)),
-            Some(WorkspaceRole::Approver)
-        );
-        assert_eq!(
-            effective_role(Some(WorkspaceRole::Member)),
-            Some(WorkspaceRole::Member)
-        );
-        assert_eq!(
-            effective_role(Some(WorkspaceRole::Owner)),
-            Some(WorkspaceRole::Owner)
-        );
-    }
-
     fn auth(r: WorkspaceRole) -> WorkspaceAuth {
         WorkspaceAuth {
             org_id: Uuid::nil(),
