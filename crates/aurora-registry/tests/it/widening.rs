@@ -817,3 +817,50 @@ fn a_card_that_no_longer_refuses_an_unverified_lookup_is_reported() {
     );
     assert_eq!(undo(from, to), []);
 }
+
+/// The shipped GitLab refuses other users' and other tokens' requests. A version that stops, all
+/// at once or by reading the token's scopes elsewhere, is reported with each refusal by name, so
+/// an administrator approves it before it runs.
+#[test]
+fn dropping_refused_headers_params_or_token_scopes_is_reported_by_name() {
+    let yaml = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/builtin/gitlab/plugin.yaml"
+    ))
+    .unwrap();
+    let shipped = Manifest::parse(&yaml, "9.9.9").unwrap();
+    let refusals = |new: &Manifest| -> Vec<String> {
+        widens(&shipped, new)
+            .into_iter()
+            .filter_map(|w| match w {
+                Widening::Refusal { what, .. } => Some(what),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut without = shipped.clone();
+    without.apps[0].refuse = None;
+    let (paths, named): (Vec<_>, Vec<_>) = refusals(&without)
+        .into_iter()
+        .partition(|w| w.starts_with("requests for "));
+    assert!(!paths.is_empty());
+    assert_eq!(
+        named,
+        [
+            "the `Deploy-Token` request header",
+            "the `Job-Token` request header",
+            "the `PRIVATE-TOKEN` request header",
+            "the `Sudo` request header",
+            "the `access_token` request parameter",
+            "the `feed_token` request parameter",
+            "the `job_token` request parameter",
+            "the `private_token` request parameter",
+            "the `sudo` request parameter",
+            "tokens with the `sudo` scope",
+        ]
+    );
+    let mut elsewhere = shipped.clone();
+    let refuse = elsewhere.apps[0].refuse.as_mut().unwrap();
+    refuse.token_scopes.as_mut().unwrap().path = "/api/v4/user".to_owned();
+    assert_eq!(refusals(&elsewhere), ["tokens with the `sudo` scope"]);
+}

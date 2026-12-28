@@ -106,12 +106,6 @@ impl WorkspaceAuth {
     }
 }
 
-/// Pure core of the law for an *active* member: the effective workspace role is the person's own
-/// binding (D-477: the org role grants no workspace right).
-pub fn effective_role(binding: Option<WorkspaceRole>) -> Option<WorkspaceRole> {
-    binding
-}
-
 fn parse_status(s: &str) -> MemberStatus {
     if s == "active" {
         MemberStatus::Active

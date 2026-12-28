@@ -28,7 +28,7 @@ History = compares two kept old manifests, or pins what one old version changed.
 | github_2_0_0_upgrades_to_the_shipped_version_widening_only_the_enterprise_git_escape | dropped | history (compared with the kept 2.9.0, not the shipped one) |
 | github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_git_escape_and_a_lookup | repaired | history removed; keeps the family members of the shipped packages, renamed `the_shipped_github_and_atlassian_packages_declare_their_families` |
 | gitlab_1_11_0_…, 1_12_0_…, 1_14_0_…, 1_15_0_… (without widening / adds LFS) | dropped | history |
-| gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening | dropped, security | history; that shipped GitLab still refuses `Sudo`: `gitlab_2_0_0_converts_from_1_20_0` (seen failing) |
+| gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening | dropped, security | history; that shipped GitLab still refuses `Sudo`: `gitlab_2_0_0_converts_from_1_20_0` (seen failing); that a version which drops the refused headers, parameters or token scope is reported by name: `widening::dropping_refused_headers_params_or_token_scopes_is_reported_by_name` (new) |
 | gitlab_1_16_0_adds_file_warnings_…, gitlab_1_17_0_…, 1_18_0_…, 1_19_0_…, 1_20_0_… | dropped | history |
 | atlassian_1_8_0_…, 1_9_0_…, 1_9_1_…, 1_9_3_…, 1_10_0_…, 1_11_0_…, 1_12_0_…, 1_13_0_… | dropped | history |
 | atlassian_1_14_0_adds_own_comment_edit_and_delete_and_widens_nothing_else_of_1_13_0 | dropped, security | history; that shipped Jira keeps the own-comment conditions: `atlassian_1_15_0_blocks_untooled_jira_writes_and_widens_nothing_of_1_14_0` (seen failing) |
