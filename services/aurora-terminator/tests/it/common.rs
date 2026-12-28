@@ -48,6 +48,8 @@ pub struct Stub {
     pub next: Mutex<Option<Uuid>>,
     /// How long the API takes to answer a close report.
     pub close_delay: Mutex<Duration>,
+    /// How long the API takes to answer a new session.
+    pub open_delay: Mutex<Duration>,
 }
 
 impl Stub {
@@ -83,6 +85,8 @@ async fn sessions(
 ) -> (http::StatusCode, Json<Value>) {
     s.calls.lock().unwrap().push("sessions".into());
     s.sessions.lock().unwrap().push(b);
+    let delay = *s.open_delay.lock().unwrap();
+    tokio::time::sleep(delay).await;
     match *s.open.lock().unwrap() {
         Open::Ok => {
             let id = s.next.lock().unwrap().take().unwrap_or_else(Uuid::new_v4);
@@ -278,6 +282,7 @@ pub async fn rig(o: RigOpts) -> Rig {
         runner_endpoint: Mutex::new(format!("ws://{}/v1/preview-stream", runner.addr)),
         next: Mutex::new(None),
         close_delay: Mutex::default(),
+        open_delay: Mutex::default(),
     });
     let api = Router::new()
         .route("/v1/terminator/register", post(register))
@@ -439,6 +444,26 @@ pub fn failure(r: &client::AuthResult) -> Option<Failure> {
         }),
         client::AuthResult::Success => None,
     }
+}
+
+/// A way to the server for a client that never closes its socket: the bytes pass, the client's
+/// close does not.
+pub async fn never_closes(to: SocketAddr) -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (client, _) = l.accept().await.unwrap();
+        let server = TcpStream::connect(to).await.unwrap();
+        let (mut client_read, mut client_write) = client.into_split();
+        let (mut server_read, mut server_write) = server.into_split();
+        tokio::spawn(async move {
+            let _ = tokio::io::copy(&mut client_read, &mut server_write).await;
+            std::future::pending::<()>().await;
+            drop(server_write);
+        });
+        let _ = tokio::io::copy(&mut server_read, &mut client_write).await;
+    });
+    addr
 }
 
 pub async fn raw_tcp(addr: SocketAddr) -> TcpStream {

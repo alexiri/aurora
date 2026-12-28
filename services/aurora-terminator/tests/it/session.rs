@@ -473,6 +473,102 @@ async fn a_dropped_stop_channel_ends_open_and_late_sessions_with_the_notice() {
     stop_with_a_session_open_and_one_signing_in(drop).await;
 }
 
+/// Signs in a client whose session the API is still opening when the stop is sent.
+async fn signing_in_at_the_stop(r: &Rig) -> Conn {
+    *r.stub.open_delay.lock().unwrap() = Duration::from_millis(700);
+    let mut c = connect(r.ssh).await;
+    let (user, key, cert) = (r.agent.to_string(), r.user_key.clone(), r.good());
+    let signing = tokio::spawn(async move {
+        let res = c.authenticate_openssh_cert(user, key, cert).await.unwrap();
+        assert!(failure(&res).is_none());
+        // In a tuple: the handle is itself awaitable.
+        (c,)
+    });
+    wait_for(|| r.stub.count("sessions") == 1, "the sign-in at the API").await;
+    r.stop.send(true).unwrap();
+    signing.await.unwrap().0
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_signing_in_at_the_stop_gets_the_notice_and_its_close_report() {
+    let mut o = RigOpts::default();
+    o.settings.notice_wait = Duration::from_secs(2);
+    let r = rig(o).await;
+    let c = signing_in_at_the_stop(&r).await;
+    let mut ch = c.channel_open_session().await.unwrap();
+    let (_, err, status) = drain(&mut ch).await;
+    assert!(String::from_utf8_lossy(&err).contains("restarting"));
+    assert_eq!(status, Some(255));
+    tokio::time::timeout(Duration::from_secs(10), r.server)
+        .await
+        .expect("the server did not return")
+        .unwrap();
+    let closes = r.stub.closes.lock().unwrap().clone();
+    assert_eq!(closes.len(), 1, "reported before the server returned");
+    assert_eq!(closes[0].1["reason"], "terminator_shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_after_the_stop_is_not_started() {
+    let mut o = RigOpts::default();
+    o.settings.notice_wait = Duration::from_secs(2);
+    let r = rig(o).await;
+    let c = signing_in_at_the_stop(&r).await;
+    let mut ch = c.channel_open_session().await.unwrap();
+    ch.exec(true, "echo hi").await.unwrap();
+    let (_, err, _) = drain(&mut ch).await;
+    let notice = String::from_utf8_lossy(&err).into_owned();
+    assert_eq!(notice.matches("restarting").count(), 1, "{notice:?}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(r.stub.count("channels"), 0, "no grant was asked for");
+    assert!(r.runner.opens.lock().unwrap().is_empty());
+}
+
+/// A signed-in client with a shell, whose socket stays open whatever the server says.
+async fn holding_on(r: &Rig) -> (Conn, russh::Channel<Msg>) {
+    let mut c = connect(never_closes(r.ssh).await).await;
+    let res = c
+        .authenticate_openssh_cert(r.agent.to_string(), r.user_key.clone(), r.good())
+        .await
+        .unwrap();
+    assert!(failure(&res).is_none());
+    let mut ch = c.channel_open_session().await.unwrap();
+    ch.request_shell(true).await.unwrap();
+    assert!(reply(&mut ch).await);
+    (c, ch)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_ignores_the_disconnect_does_not_keep_its_session() {
+    let mut o = RigOpts::default();
+    o.settings.idle = Some(Duration::from_millis(400));
+    o.settings.notice_wait = Duration::from_millis(500);
+    let r = rig(o).await;
+    let (_c, mut ch) = holding_on(&r).await;
+    let (_, err, _) = drain(&mut ch).await;
+    assert!(String::from_utf8_lossy(&err).contains("no activity"));
+    wait_for(
+        || !r.stub.closes.lock().unwrap().is_empty(),
+        "the close report",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_connection_after_the_stop_is_refused() {
+    let r = rig(RigOpts::default()).await;
+    let _held = holding_on(&r).await;
+    r.stop.send(true).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!r.server.is_finished(), "the shutdown is still under way");
+    assert!(tokio::net::TcpStream::connect(r.ssh).await.is_err());
+    tokio::time::timeout(Duration::from_secs(10), r.server)
+        .await
+        .expect("the server did not return")
+        .unwrap();
+    assert_eq!(r.stub.closes.lock().unwrap().len(), 1);
+}
+
 /// The process exits when the server returns, so the close report must be with the API by then.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_server_returns_only_after_the_close_report() {

@@ -238,19 +238,16 @@ impl Shared {
         metrics::gauge!("aurora_terminator_sessions_open").set(g.len() as f64);
     }
 
-    /// Reports the session's close once (idempotent at the API as well), then removes it.
+    /// Removes the session and reports its close once (idempotent at the API as well).
     pub async fn finish(&self, s: &Arc<Sess>, reason: &str) {
-        if !s.reported.swap(true, Ordering::AcqRel) {
-            self.report_close(s, reason).await;
+        {
+            let mut g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            g.remove(&s.id);
+            metrics::gauge!("aurora_terminator_sessions_open").set(g.len() as f64);
         }
-        // Removed after the report: a shutdown waits for the table to empty, and the process
-        // exits after it.
-        let mut g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        g.remove(&s.id);
-        metrics::gauge!("aurora_terminator_sessions_open").set(g.len() as f64);
-    }
-
-    async fn report_close(&self, s: &Sess, reason: &str) {
+        if s.reported.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let label = reason.split(':').next().unwrap_or(reason).to_owned();
         metrics::counter!("aurora_terminator_session_closed_total", "reason" => label).increment(1);
         let st = &s.stats;

@@ -34,7 +34,8 @@ use russh::{
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
+use tokio::task::JoinSet;
 
 use crate::cert::{self, Refusal};
 use crate::leg::{self, ChannelSink, LegEnd, LegOpen, ToLeg};
@@ -51,6 +52,8 @@ const DEFAULT_TERM: &str = "xterm-256color";
 /// The SSH channel window: small on purpose (bulk data is paced by the runner's credit through
 /// the leg's backpressure, not by a large window).
 const WINDOW: u32 = 256 * 1024;
+/// The notice of a service that is stopping.
+const RESTARTING: &str = "disconnected: the SSH service is restarting; reconnect";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnError {
@@ -112,6 +115,20 @@ struct Ctl {
     session: OnceLock<Arc<Sess>>,
     /// Open SSH channels (the watcher writes goodbyes to them and waits for them to close).
     open: Mutex<HashSet<ChannelId>>,
+    /// Channels that have had their goodbye: each gets one.
+    told: Mutex<HashSet<ChannelId>>,
+    /// A disconnect has been sent: the client now has a limited time to close.
+    bye: Notify,
+}
+
+impl Ctl {
+    /// Whether this is the first goodbye for the channel.
+    fn first_goodbye(&self, ch: ChannelId) -> bool {
+        self.told
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(ch)
+    }
 }
 
 /// (FIX-199, D-434) The connection's socket, watched for client traffic. russh 0.65.2 never
@@ -121,9 +138,35 @@ struct Ctl {
 /// reads count (never what the terminator writes), and the clock is touched at most once a
 /// second ([`crate::state::Stats::touch_client`]). Before authentication there is no session
 /// and nothing is counted.
+///
+/// It also ends the connection of a client that was told to disconnect and does not close:
+/// russh waits for that with no limit of its own.
 struct ClientActivity<S> {
     inner: S,
     ctl: Arc<Ctl>,
+    /// Completes when the time to close after a disconnect is over.
+    cut: Pin<Box<dyn Future<Output = ()> + Send>>,
+    gone: bool,
+}
+
+impl<S> ClientActivity<S> {
+    fn new(inner: S, ctl: Arc<Ctl>, time_to_close: Duration) -> Self {
+        let told = ctl.clone();
+        Self {
+            inner,
+            ctl,
+            cut: Box::pin(async move {
+                told.bye.notified().await;
+                tokio::time::sleep(time_to_close).await;
+            }),
+            gone: false,
+        }
+    }
+
+    fn is_gone(&mut self, cx: &mut TaskContext<'_>) -> bool {
+        self.gone = self.gone || self.cut.as_mut().poll(cx).is_ready();
+        self.gone
+    }
 }
 
 impl<S: AsyncRead + Unpin> AsyncRead for ClientActivity<S> {
@@ -132,6 +175,10 @@ impl<S: AsyncRead + Unpin> AsyncRead for ClientActivity<S> {
         cx: &mut TaskContext<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
+        if self.is_gone(cx) {
+            // End of stream.
+            return Poll::Ready(Ok(()));
+        }
         let before = buf.filled().len();
         let r = Pin::new(&mut self.inner).poll_read(cx, buf);
         if matches!(r, Poll::Ready(Ok(())))
@@ -150,9 +197,15 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientActivity<S> {
         cx: &mut TaskContext<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
+        if self.is_gone(cx) {
+            return Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()));
+        }
         Pin::new(&mut self.inner).poll_write(cx, buf)
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        if self.is_gone(cx) {
+            return Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()));
+        }
         Pin::new(&mut self.inner).poll_flush(cx)
     }
     fn poll_shutdown(
@@ -683,6 +736,18 @@ impl Conn {
             session.channel_failure(channel)?;
             return Ok(());
         }
+        // Nothing new starts once the service is stopping (a gone sender is a stop too).
+        let stop = &self.shared.stop;
+        if *stop.borrow() || stop.has_changed().is_err() {
+            session.channel_failure(channel)?;
+            if self.ctl.first_goodbye(channel) {
+                session.extended_data(channel, 1, notice_line(RESTARTING))?;
+                session.exit_status_request(channel, 255)?;
+                session.eof(channel)?;
+                session.close(channel)?;
+            }
+            return Ok(());
+        }
         c.started = true;
         let (tx, rx) = mpsc::channel(CHAN_QUEUE);
         c.tx = Some(tx);
@@ -850,7 +915,7 @@ async fn watch_session(
     let notice = match reason.split(':').next().unwrap_or("") {
         "idle" => "disconnected: no activity",
         "lifetime" => "disconnected: maximum session time reached",
-        "terminator_shutdown" => "disconnected: the SSH service is restarting; reconnect",
+        "terminator_shutdown" => RESTARTING,
         "lease_expired" => "disconnected: the SSH service lost contact with the platform",
         "revoked" => "disconnected: access to this agent was revoked or the session was ended",
         _ => "disconnected",
@@ -878,9 +943,10 @@ async fn watch_session(
         .copied()
         .collect();
     for ch in channels {
-        let _ = handle
-            .extended_data(ch, 1, Bytes::from(format!("aurora: {notice}\r\n")))
-            .await;
+        if !ctl.first_goodbye(ch) {
+            continue;
+        }
+        let _ = handle.extended_data(ch, 1, notice_line(notice)).await;
         let _ = handle.exit_status_request(ch, 255).await;
         let _ = handle.eof(ch).await;
         let _ = handle.close(ch).await;
@@ -897,9 +963,20 @@ async fn watch_session(
         }
     })
     .await;
+    disconnect(&ctl, &handle).await;
+}
+
+/// Sends the disconnect and starts the client's time to close.
+async fn disconnect(ctl: &Ctl, handle: &russh::server::Handle) {
+    ctl.bye.notify_one();
     let _ = handle
         .disconnect(Disconnect::ByApplication, String::new(), String::new())
         .await;
+}
+
+/// A goodbye as the client's terminal shows it.
+fn notice_line(notice: &str) -> Bytes {
+    Bytes::from(format!("aurora: {notice}\r\n"))
 }
 
 /// Accept loop: pre-auth admission (a refused socket is closed without a message), one task per
@@ -912,11 +989,23 @@ pub async fn serve(
     mut stop: watch::Receiver<bool>,
 ) {
     let cfg = Arc::new(ssh_config(host_key, &shared.settings));
+    // Every connection, signed in or not: a shutdown waits for all of them.
+    let mut connections = JoinSet::new();
     loop {
         tokio::select! {
-            _ = stop.wait_for(|v| *v) => break,
+            biased;
+            // The guard `wait_for` returns must not live into the other arms.
+            () = async { let _ = stop.wait_for(|v| *v).await; } => break,
+            Some(_) = connections.join_next() => {}
             acc = listener.accept() => {
-                let Ok((stream, peer)) = acc else { continue };
+                let (stream, peer) = match acc {
+                    Ok(a) => a,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "SSH accept failed");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    }
+                };
                 let adm = match shared.pre.admit(peer.ip()) {
                     Ok(a) => a,
                     Err(why) => {
@@ -934,11 +1023,13 @@ pub async fn serve(
                 if let Err(e) = set_tcp_keepalive(&stream) {
                     tracing::warn!(error = %e, "could not set TCP keepalive on an SSH connection");
                 }
-                tokio::spawn(connection(shared.clone(), cfg.clone(), stream, peer, adm));
+                connections.spawn(connection(shared.clone(), cfg.clone(), stream, peer, adm));
             }
         }
     }
-    // Shutdown: every session ends with a notice; wait for them (bounded).
+    // New clients are refused from here on.
+    drop(listener);
+    // Shutdown: every session ends with a notice; wait for the connections (bounded).
     for s in shared
         .sessions
         .lock()
@@ -948,14 +1039,7 @@ pub async fn serve(
         s.request_close("terminator_shutdown");
     }
     let _ = tokio::time::timeout(Duration::from_secs(5), async {
-        while !shared
-            .sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty()
-        {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        while connections.join_next().await.is_some() {}
     })
     .await;
 }
@@ -971,6 +1055,8 @@ async fn connection(
         authed: AtomicBool::new(false),
         session: OnceLock::new(),
         open: Mutex::new(HashSet::new()),
+        told: Mutex::new(HashSet::new()),
+        bye: Notify::new(),
     });
     let handler = Conn {
         shared: shared.clone(),
@@ -994,7 +1080,8 @@ async fn connection(
     let started = tokio::select! {
         r = russh::server::run_stream(
             cfg,
-            ClientActivity { inner: stream, ctl: ctl.clone() },
+            // Half the notice time, so that a shutdown still has room for the close report.
+            ClientActivity::new(stream, ctl.clone(), shared.settings.notice_wait / 2),
             handler,
         ) => r,
         () = &mut auth_timer => {
@@ -1014,9 +1101,7 @@ async fn connection(
     };
     if timed_out {
         timeout();
-        let _ = handle
-            .disconnect(Disconnect::ByApplication, String::new(), String::new())
-            .await;
+        disconnect(&ctl, &handle).await;
     }
     if !ended {
         let _ = (&mut rs).await;
