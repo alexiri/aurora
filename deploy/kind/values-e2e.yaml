@@ -57,6 +57,8 @@ config:
     # own default, as before FIX-188). Without it every e2e turn failed `harness_unavailable` (nightly 2026-11-21).
     image_harnesses: [claude-code, fake]
     max_sandboxes: 4
-    capacity_wait_secs: 5
+    # Longer than idle_stop_secs: a test that starts while the sandboxes of the tests before it still fill the
+    # node gets its slot when they park.
+    capacity_wait_secs: 60
   telemetry:
     log_level: info
