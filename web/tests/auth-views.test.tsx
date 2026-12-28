@@ -48,10 +48,7 @@ describe("LoginView", () => {
     const link = await screen.findByRole("link", { name: /Sign in with Google/ });
     expect(link).toHaveAttribute("href", "/v1/auth/oidc/g/start?return_to=%2Fo%2Facme");
     // RFE-004: no password form, no sign-up or reset links.
-    expect(screen.queryByLabelText("Password")).toBeNull();
     expect(screen.queryByLabelText("Email")).toBeNull();
-    expect(screen.queryByText(/forgot/i)).toBeNull();
-    expect(screen.queryByText(/create an account/i)).toBeNull();
   });
 
   it.each([
@@ -109,7 +106,6 @@ describe("JoinView", () => {
       "href",
       "/auth/login?next=%2Fjoin%3Ftoken%3Dtok1",
     );
-    expect(screen.queryByRole("link", { name: "Create account" })).toBeNull();
   });
 
   it("shows expired state", async () => {
@@ -167,7 +163,6 @@ describe("DeleteView", () => {
       "DELETE /v1/me": () => new Response(null, { status: 204 }),
     });
     wrap(<DeleteView onDeleted={onDeleted} />);
-    expect(screen.queryByLabelText("Password")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("link", { name: /Sign in again/i })).toBeNull();

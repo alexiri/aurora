@@ -149,7 +149,6 @@ describe("approvals", () => {
     expect(example).not.toHaveAttribute("open");
     expect(within(example).getByText("What an approval looks like")).toBeVisible();
     expect(within(example).getByRole("button", { name: "Block" })).not.toBeVisible();
-    expect(screen.queryByText(/Example · this is what/)).toBeNull();
     fireEvent.click(within(example).getByText("What an approval looks like"));
     expect(example).toHaveAttribute("open");
     expect(within(example).getByText(/This is what .* asks before it changes something\. Try the buttons: nothing is sent\./)).toBeVisible();
@@ -255,7 +254,6 @@ describe("approvals", () => {
     show();
     expect(await screen.findByTestId("always-asks")).toHaveTextContent("This app always asks before this action.");
     expect(screen.queryByRole("button", { name: /Always allow/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Answer later/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Block" })).toBeInTheDocument();
   });

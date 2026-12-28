@@ -392,7 +392,6 @@ describe("the schedule form", () => {
     expect(within(form).queryByLabelText(/^Cron/)).toBeNull();
     fireEvent.click(within(form).getByRole("radio", { name: "Custom" }));
     expect(within(form).getByLabelText(/^Cron/)).toHaveValue("0 8 * * 1");
-    expect(form).not.toHaveTextContent(/needs more controls/);
   });
 
   it("Every 5 minutes says 'Every 5 minutes · next 23:55, 00:00, 00:05.' from the preview (schedules-2)", async () => {

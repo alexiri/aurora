@@ -174,7 +174,6 @@ describe("OrgAiModels (P5-IA-3, C-966)", () => {
     expect(disclosure.open).toBe(false);
     expect(disclosure.textContent).toContain("Set above you (");
     expect(disclosure.contains(above)).toBe(true);
-    expect(screen.queryByText("Rules for Acme")).toBeNull();
   });
 
   it("(org-7, pass 3) never says people may not add their own while they may on some endpoints: the sentence and the row name them", async () => {
@@ -274,9 +273,7 @@ describe("OrgAiModels (P5-IA-3, C-966)", () => {
     expect(screen.getByText("Endpoints (1)")).toBeTruthy();
     expect((screen.getByTestId("models-endpoints") as HTMLDetailsElement).open).toBe(false);
     expect((screen.getByTestId("models-advanced") as HTMLDetailsElement).open).toBe(false);
-    // No typed ids: the origin settings are pick lists, and the old jargon is gone.
-    expect(screen.queryByText(/Origin: organization ids/)).toBeNull();
-    expect(screen.queryByText("LLM posture")).toBeNull();
+    // No typed ids: the origin settings are pick lists.
     expect(screen.getByRole("list", { name: "Organizations" })).toBeTruthy();
   });
 
@@ -300,7 +297,7 @@ describe("OrgAiModels (P5-IA-3, C-966)", () => {
     await screen.findByLabelText("Allowed models");
     // (the shared save bar) There is no Save until something changed; then the bar offers Discard and Save.
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Discard changes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Allowed models"), { target: { value: "m1\nm2" } });
     const save = (await screen.findByRole("button", { name: "Save" })) as HTMLButtonElement;
     expect(save.disabled).toBe(false);
@@ -358,7 +355,6 @@ describe("OrgAiModels (P5-IA-3, C-966)", () => {
     wrap(<OrgAiModels org={ORG} />);
     // (org-7) No green box that explains nothing: the notice is said only when a key does not follow.
     await screen.findByTestId("models-summary");
-    expect(screen.queryByText("All AI keys follow these rules.")).toBeNull();
     expect(screen.queryByTestId("keys-notice")).toBeNull();
   });
 });

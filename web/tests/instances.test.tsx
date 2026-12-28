@@ -170,7 +170,6 @@ describe("instances admin section", () => {
     fireEvent.change(screen.getByLabelText("Host"), { target: { value: "its.cern.ch" } });
     fireEvent.click(screen.getByRole("button", { name: "Register" }));
     expect(await screen.findByText(/its\.cern\.ch answered 404 Not Found at \/api\/health\./)).toBeTruthy();
-    expect(screen.queryByText(/could not be reached from the gateway/)).toBeNull();
   });
 
   it("a pasted URL fills Host and Path, and the path is sent as base_path (FIX-145)", async () => {

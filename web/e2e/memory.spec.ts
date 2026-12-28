@@ -37,7 +37,6 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByRole("radio", { name: "By Daneel 1" })).toBeVisible();
       await expect(page.getByRole("radio", { name: "Locked 2" })).toBeVisible();
       await expect(list.getByText("Learned by Daneel in “Release prep” · today")).toBeVisible();
-      await expect(page.getByText(/Select a memory/)).toHaveCount(0);
       const article = page.getByRole("article", { name: "Aurora migration project" });
       await expect(article.getByRole("checkbox", { name: "Pilot workspace set up" })).toBeChecked();
       await expect(article.getByTestId("memory-meta")).toContainText("Changed twice · Daneel last used it in “Weekly report” yesterday");

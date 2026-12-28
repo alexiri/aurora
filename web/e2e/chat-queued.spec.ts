@@ -8,13 +8,23 @@ import { overflow, resize } from "./support/open";
 
 test("the queued row wraps its buttons under the text at 390 px and never scrolls the page sideways", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await openChat(page, "light", { ...DEFAULT, followups: [queued()] }, `?c=${MINE.id}`);
+  const refusal = { status: 409, code: "followup_not_waiting", message: "not waiting" };
+  const fixture = { ...DEFAULT, followups: [queued()], followupErrors: { steer: refusal } as { steer?: typeof refusal } };
+  await openChat(page, "light", fixture, `?c=${MINE.id}`);
   const r = page.locator("div.border-dashed", { hasText: "Queued" });
   const text = await r.getByText("also check the Sentry alerts").boundingBox();
   const steer = await r.getByRole("button", { name: "Steer" }).boundingBox();
   expect(steer!.y).toBeGreaterThanOrEqual(text!.y + text!.height - 1);
   const box = await r.boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  // The sentences a Steer can put on the row: a refusal, then (the next click is taken) what it waits for.
+  await r.getByRole("button", { name: "Steer" }).click();
+  await expect(r.getByRole("alert")).toContainText("already handed to the agent");
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  delete fixture.followupErrors.steer;
+  await r.getByRole("button", { name: "Steer" }).click();
+  await expect(r.getByText("Steering in at the next step…")).toBeVisible();
   expect(await overflow(page)).toBeLessThanOrEqual(0);
   await r.getByRole("button", { name: "Edit" }).click();
   await expect(r.getByLabel("Edit queued message")).toBeVisible();

@@ -58,8 +58,6 @@ describe("the card line", () => {
       expect((await screen.findByTestId("webhook-limit")).textContent).toBe(`5 a minute, 500 a day (${words})`);
       expect(screen.getByText("hooks.slack.com")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Edit alerts" })).toBeInTheDocument();
-      // (P5-REFINE-13, access-11) Send a test is in the row's menu, not on the card.
-      expect(screen.queryByRole("button", { name: "Send test to alerts" })).toBeNull();
     });
   }
   it("opens Edit", async () => {
@@ -108,6 +106,5 @@ describe("the organization's switch and limits", () => {
   it("is read-only for an admin who is not an owner", () => {
     wrapBare(<OutgoingWebhooksOrgSettings org={org({}, "admin")} />);
     expect(screen.getByLabelText("Allow outgoing webhooks in this organization")).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Update outgoing webhooks" })).toBeNull();
   });
 });

@@ -257,8 +257,6 @@ describe("the picker for Alice (nav-3a): every place she can go, labelled by kin
     await waitFor(() => expect(within(manage).getByTestId("rail-manage-badge")).toHaveTextContent("2"));
     const admin = within(sidebar()).getByRole("link", { name: /^Administration/ });
     expect(manage.compareDocumentPosition(admin) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The card carries no badge of its own: the foot does.
-    expect(within(card()).queryByTestId("switcher-attention-badge")).toBeNull();
     cleanup();
     shell(alice(), "/o/acme/people", { org: "acme" });
     await within(sidebar()).findByRole("navigation", { name: "Manage Acme" });

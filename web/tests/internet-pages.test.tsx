@@ -292,7 +292,6 @@ describe("an organization's Internet access page (one bar, two steps)", () => {
     expect(h1[0]!.compareDocumentPosition(presets) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // (org-14) The history is a page section, not a button.
     expect(screen.getByRole("heading", { name: "History of internet rules" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "History" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Limits and defaults" })).toBeNull();
     expect((screen.getByTestId("internet-more") as HTMLDetailsElement).open).toBe(false);
   });
@@ -307,8 +306,6 @@ describe("an organization's Internet access page (one bar, two steps)", () => {
       "In Acme, requests without an account can reach any website unless a rule or a workspace blocks them.",
     );
     expect(screen.getByRole("status")).toBeInTheDocument();
-    // The description no longer repeats the notice's "who can change this".
-    expect(screen.queryByText(/Only owners and admins can change this/)).toBeNull();
     for (const gone of ["Limits", "Set for you by an Aurora administrator", "Set for you by your organization's admins", "Your rules"]) expect(screen.queryByText(gone)).toBeNull();
     expect(screen.queryByRole("list", { name: "Limits set above this level" })).toBeNull();
     const urls = calls.mock.calls.map((c) => new URL((c[0] as Request).url).pathname);

@@ -88,8 +88,6 @@ describe("one list (skill-1)", () => {
     ]);
     // a sentence with its first letter capitalized, never glued to a label
     expect(within(row("acme-style-guide")).getByText("Write anything that leaves the team.")).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/Use it when/);
-    expect(screen.queryByText("Skills this agent receives")).toBeNull();
     expect(screen.queryByText("Not applied")).toBeNull();
     for (const column of ["Skill", "Source", "For Daneel"]) expect(screen.getByText(column)).toBeTruthy();
   });

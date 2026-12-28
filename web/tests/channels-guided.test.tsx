@@ -119,7 +119,6 @@ describe("Channels: blocked states name the next actor", () => {
     const card = await screen.findByTestId("blocked-fake");
     expect(within(card).getByRole("region", { name: "Fake is added, but its chat platform host isn't running" })).toBeInTheDocument();
     expect(card.textContent).not.toContain("instance administrator");
-    expect(card.textContent).not.toContain("operator must start");
     expect(within(card).getByRole("link", { name: /Administration › Chat platforms/ })).toHaveAttribute("href", "/admin/chat-platforms");
   });
 

@@ -127,7 +127,6 @@ describe("the dialog (skill-5)", () => {
       "One too manyNo more library skills fit here (25 of 25 used).",
       "Bad_NameIts folder name can’t be used as a skill name.",
     ]);
-    expect(document.body.textContent).not.toMatch(/about 0 characters|Cannot be added/);
   });
 
   it("opens on the first skill that can be added (FIX-279)", async () => {

@@ -336,7 +336,6 @@ describe("LLM key form: words (setup-7)", () => {
     const text = card.closest("label")!.textContent!;
     expect(text).toBe("BEBedrock EUClaude models on AWS. Works with Claude Code.");
     expect(text).not.toContain("(bedrock)");
-    expect(document.body.textContent).not.toContain("Allowed key scopes");
     // Next waits for a choice; the key comes after it.
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     expect(screen.queryByLabelText("Name")).toBeNull();

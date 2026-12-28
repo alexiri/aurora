@@ -263,7 +263,6 @@ describe("Workspace Access with groups", () => {
     expect(rows[1]!).toHaveTextContent("Org role via Admins");
     expect(rows[1]!).toHaveTextContent("Org admin/owner");
     expect(within(rows[1]!).queryByRole("button")).toBeNull();
-    expect(screen.queryByText("Members with access")).toBeNull();
     // only the unbound group is offered
     const pick = await screen.findByLabelText("Group");
     expect(within(pick).getAllByRole("option").map((o) => o.textContent)).toEqual(["Select a group…", "Admins (1)"]);

@@ -18,6 +18,7 @@
 | e2e/stage4-routes.spec.ts | agent Computer tab with a failed start, per width | repaired (merged) | layout per width: one visit per theme, narrowed |
 | e2e/stage4-routes.spec.ts | admin runners Start diagnostics drawer, dark; sidebar background, dark | dropped | layout does not depend on the colour scheme |
 | e2e/stage4-routes.spec.ts | all screenshots (p4-mcon-3, fix-022, fix-029) | dropped | pictures nobody reads |
+| e2e/stage4-routes.spec.ts | every route | repaired | the light run loads at 390 px and widens to 1280, so an error at first render on a phone is seen; the administration settings pages are in the 390 px axe list again |
 | e2e/agent-access.spec.ts | an action the app asks about first by default … (all four) | dropped | copy: tests/accounts.test.tsx "(P5-TOOLASK) the row says Asks first (app default) and offers Allowed as the override"; theme/axe/scroll: stage4-routes |
 | e2e/agent-access.spec.ts | an organization's Read only limit shows the changes as Blocked (all four) `security` | dropped | copy: tests/accounts.test.tsx "is text for someone who may not change the access" (seen failing with the table made editable) and "opens the same table … reasons appear only where something else decided" |
 | e2e/agent-access.spec.ts | row layout at 390 px, dark | dropped | layout does not depend on the colour scheme (light stays) |
@@ -40,7 +41,7 @@
 | e2e/agent-tabs.spec.ts | every page × 390/768/1280/1920 px × theme | repaired (merged) | one visit per page, resized (light); dark keeps canvas and axe of the three frames |
 | e2e/agent-tabs.spec.ts | lock flow, dark | dropped | a flow runs once |
 | e2e/admin-settings.spec.ts | the settings index lists the sections | dropped | copy: tests/admin-settings.test.tsx "lists the sections with counts and shows one line about the Helm-set values", tests/settings-in-words.test.tsx "finds a field…", "lists the matching fields"; theme/axe/scroll: stage4-routes admin-settings |
-| e2e/admin-settings.spec.ts | a section shows a locked setting read-only | dropped | copy: tests/admin-settings-governance.test.tsx "renders the four sections, a locked key read-only", admin-settings-operational "Helm-locked deadline read-only"; redirect: legacy-routes |
+| e2e/admin-settings.spec.ts | a section shows a locked setting read-only | dropped | copy: tests/admin-settings-governance.test.tsx "renders the four sections, a locked key read-only", admin-settings-operational "Helm-locked deadline read-only"; redirect: legacy-routes. Kept beside it: "Internet access" with Customise open, both widths |
 | e2e/admin-settings.spec.ts | the BYO choice reads in words | dropped | copy: tests/settings-in-words.test.tsx "renders labels, help, choice cards … no key, no raw value" |
 | e2e/admin-settings.spec.ts | a section that is not editable shows its current values read-only | dropped | copy: tests/settings-in-words.test.tsx "shows a section that is not editable read-only" |
 | e2e/admin-settings.spec.ts | the LLM endpoints page; the sign-in page and provider dialog | repaired | page content is tests/admin-settings-llm and -sign-in; the two dialogs keep axe and scrolling |
@@ -92,7 +93,7 @@
 
 ### chat-queued.spec.ts
 - dropped, Steer, Discard changes, refusal-on-the-row and allowed-controls flows: tests/queued-row (Steer, Discard, refusals) and tests/chat-v2 "queues a follow-up above the box…", "shows the server's queued rows after a reload…", "cancelled queued message".
-- repaired, the first test: only the layout is left (light; no axe or colour check was there, so dark proved nothing).
+- repaired, the first test: only the layout is left (light; no axe or colour check was there, so dark proved nothing). The 390 px test also shows a refused Steer and "Steering in at the next step" and checks overflow with each.
 - kept, once instead of four times, Edit → Save and Cancel: no component test drives the pane's PATCH and cancel calls.
 
 ### ssh.spec.ts
@@ -101,7 +102,7 @@
 
 ### files.spec.ts
 - dropped, dark run of the Files journey: a flow runs once; the dark axe of the listing, a dialog and the tray stays in "no serious axe violations…".
-- dropped, `security` "a frozen agent shows the freeze notice and sends no files request": tests/files-page "a frozen agent shows the notice and makes no request" (seen failing with the freeze check removed).
+- dropped, `security` "a frozen agent shows the freeze notice and sends no files request": tests/files-page "a frozen agent shows the notice and makes no request" (seen failing with the freeze check removed). That the agent page hands the freeze to the Files tab is added in tests/agent-page-header "hands the freeze of a paused agent to the Files page, which asks for no files" (seen failing with the page passing `frozen={false}`).
 
 ### automations.spec.ts
 - dropped, "the old ?tab ids open Automations on their kind": tests/automations-page "the old ?tab ids open it filtered to their kind".
@@ -149,6 +150,7 @@
 ### connect-journey.spec.ts
 - dropped, "a refused token keeps the pasted value…", "Ask before changes sends level ask…", "search filters the groups", "from Apps & accounts … preselected": tests/connect-journey "a wrong token is said under its field…", "Ask before changes: the Done sentence…", "search filters every group…", "from Apps & accounts in a one-agent workspace…".
 - repaired, the journey: light at 1280 and 390 (layout), dark at 1280 (colours); the other screens one visit per theme at both widths.
+- kept, the refused-token screen: one visit per theme at both widths (the component test cannot see its layout).
 
 ### chat-memory-cards.spec.ts
 - dropped, "View opens the memory on the Memory page": tests/memory-card "says a new memory was saved, and View opens that memory on the Memory page".
@@ -165,6 +167,70 @@
 
 ### Layout in one colour scheme (one group, 50 specs)
 - dropped, every 390 px run in dark (brief: layout does not depend on the colour scheme; dark keeps the desktop width with its axe and canvas checks, light keeps both widths): account-health, add-people, addon-sources, admin-attention, admin-secret-stores, agent-config, agent-content, agent-template-section, agent-templates, app-setup, app-setup-requests, audit-detail, connect-access, connect-dialog, connect-scopes, credential-access, dialogs, fix-220-link-agent, fix-245-template-journey, fix-247-template-review-diff, fix-248-webhook-secret, fix-250-template-diff-sections, fix-314-agent-chats, fix-331, give-existing-key, grant-form, internet-access, llm-key-modes, markdown, model-levels, new-agent-templates, no-model, onboarding, org-accounts, org-pages, other-agents, p5-polish-10, p6-card-4, p6-chl-3-where-agents-answer, p6-xorg-2, peer-approval, placement, places, previews, refine-19, save-template, send-as-me, tool-details, tool-problems, who-can. No test name goes; each keeps its light 390 px run.
+
+## Assertions that something is absent
+
+A script collected every such assertion in `web/tests` and `web/e2e` (1800) and listed those whose name neither `web/src` nor the test's own data can produce; the list was then read by hand. Names held in variables or built by CSS selectors are outside the script.
+
+### Repaired (the name can now be produced)
+
+- e2e/fix-277-reader, what a reader of another person's conversation must not have: the buttons are named as the card names them now ("Allow once", "Block", "Always allow…"); seen failing with the buttons shown to a reader.
+- tests/activity-sentences, no request path under Details: the test's row now carries a path; seen failing with the path printed.
+- tests/admin-settings, the write-only secret: the test's setting now carries a value; seen failing with the form showing it.
+- tests/governance, no discard button before a change: named "Discard", as the save bar names it.
+
+### Dropped (75): each only pinned that removed words or controls stay removed
+
+In the same tests the other assertions stay.
+
+- account-settings: "as an owner of"
+- add-from-library: "Cannot be added"
+- add-people: "Not offered here yet", "invited to Acme"
+- admin-apps-list: "pending approval"
+- admin-audit-view: "Filter", "Action prefix"
+- admin-settings-governance: "Instance rules"
+- admin-settings-operational: "Manage skill libraries", "shared with every organization"
+- admin-template-review: "Use it when"
+- agent-card: "Came with this workspace"
+- agent-empty-states: "Select a memory", "Select a skill", "Skills this agent receives"
+- agent-page-header: "More computer", "Came with this workspace", "Pause or delete", "Pause or delete"
+- app-setup-page: "oauth client"
+- approvals: "this is what", "Answer later"
+- auth-views: "Password", "forgot", "create an account", "Create account", "Password"
+- automations-page: "needs more controls"
+- channels-guided: "operator must start"
+- connectors-admin: "Server URL", "(s)"
+- context-switcher: "workspace-selector", "Select organization"
+- credential-access: "AI keys this agent uses"
+- e2e/credential-access: "Model readiness"
+- e2e/fix-250-template-diff-sections: "Show the whole file", "current text"
+- e2e/ia-4: "Storage quota"
+- e2e/m1: "Create account"
+- e2e/memory: "Select a memory"
+- fix-170: "Automatic"
+- governance: "Rules for Acme", "Origin: organization ids", "LLM posture", "All AI keys follow these rules."
+- groups: "Members with access"
+- instances: "from the gateway"
+- internet-pages: "History", "Only owners and admins"
+- llm-key-form: "Allowed key scopes"
+- memory-page: "Select a memory", "are written in", "Technical details"
+- new-agent-page: "Use it when"
+- onboarding: "use Test"
+- place-picker: "switcher-attention-badge"
+- places: "You're in"
+- policy: "Save draft"
+- polish-2-primitives: "operator guide"
+- skill-libraries-ui: "Connect a repository"
+- skills-page: "Use it when", "Skills this agent receives"
+- starter-key-card: "was created before"
+- status-rail: "Edit instructions", "Came with this workspace", "Recent actions"
+- storage: "Attachment limits", "Storage quota"
+- ui-foundations: "coming soon"
+- webhook-card-settings: "Send test to alerts", "Update outgoing webhooks"
+- webhook-dialogs: "receiver answered"
+- webhook-journey: "Open it from the account"
+- welcome: "risky actions"
+- workspace-skills: "home sync"
 
 ## Component tests
 
@@ -186,7 +252,7 @@
 | tests/agent-templates.test.ts | has the six chips in order | dropped | repeats code (the constant list of labels); the fallback to General assistant is "templateFor falls back…" |
 | tests/auth-views.test.tsx | mentions no sign-in-again step | dropped | pins history: nothing shows a reauth_error notice any more; deleting in one click is "deletes on the first click, with no re-authentication" |
 | tests/card-grid.test.tsx | the whole file (two tests) | dropped | repeats class names; columns by width are measured in e2e/accounts.spec.ts "cards per row" |
-| tests/chat.test.tsx | shows a plain member a read-only card (RFE-012) `security` | dropped |  copy: chat-v2 "shows a plain member 'Waiting for an approver' and no buttons" renders the same card through the chat pane (seen failing with the buttons shown to everyone) |
+| tests/chat.test.tsx | shows a plain member a read-only card (RFE-012), and a person with no role `security` | kept (the no-role case added) | the only test of the card an approval without detail gets; both cases seen failing with the card's own role check removed |
 | tests/components.test.tsx | renders name, handle, kind and default badge | dropped | copy: agent-card "shows the name link, the handle, the kind chip and Chat to the agent" and "shows the needs-you chip above zero only, and …" |
 | tests/components.test.tsx | shows empty state | dropped | copy: agent-card "says so when there are no agents" |
 | tests/cn.test.tsx | Badge keeps its label size (the whole block) | dropped | same branch: the class merge is proven by "text-%s is a size…"; the rest repeats class names |

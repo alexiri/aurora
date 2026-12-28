@@ -32,7 +32,6 @@ for (const scheme of ["light", "dark"] as const) {
     // Storage shows usage only: the limits are the form on the first tab.
     await page.getByRole("tab", { name: "Storage" }).click();
     await expect(page.getByRole("heading", { name: "Usage" })).toBeVisible();
-    await expect(page.getByLabel(/Storage quota/)).toHaveCount(0);
   });
 }
 

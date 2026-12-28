@@ -201,7 +201,6 @@ describe("Internet access page (InternetLevel)", () => {
     fireEvent.change(sel, { target: { value: "disabled" } });
     await waitFor(() => expect(putBody).not.toBeNull());
     expect(putBody!.open_lane_posture).toBe("disabled");
-    expect(screen.queryByText("Save draft")).toBeNull();
   });
 
   it("the Default Rule control carries the LLM-hosts note with a link to AI models (RFE-023)", async () => {

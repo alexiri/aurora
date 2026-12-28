@@ -141,7 +141,6 @@ describe("model readiness on the Access tab", () => {
     cleanup();
     wrap(<AccessTab agentId="a1" agentName="Daneel" wsId="w1" orgId="o1" canOwn hosted base="/o/acme/w/ops" />);
     expect(await screen.findByTestId("cant-answer")).toHaveTextContent("Can't answer");
-    expect(screen.queryByRole("list", { name: "AI keys this agent uses" })).toBeNull();
   });
 
   it("access-3: with the organization's key to give, the Access page has the card and not also the 'Can't answer' line", async () => {

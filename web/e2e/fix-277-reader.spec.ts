@@ -115,7 +115,7 @@ test("Chat opens another person's conversation to read, and creates none", async
   await expect(page.getByText("Merge pull request #42").first()).toBeVisible();
   // The failed turn's card is an alert of the transcript; it is the one this page may show.
   await clean(undefined, 1);
-  await none(page, ["New chat", "Conversation actions", "Status", "Stop", "Retry now", "Approve", "Deny", "Always allow", /^More for /, /^Actions for /]);
+  await none(page, ["New chat", "Conversation actions", "Status", "Stop", "Retry now", "Allow once", "Block", /^Always allow/, /^More for /, /^Actions for /]);
   await expect(page.getByTestId("agent-state")).toHaveCount(0);
   await expect(page.getByTestId("agent-header-needs-update")).toHaveCount(0);
 });

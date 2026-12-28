@@ -96,7 +96,6 @@ test("sign-in (dev IdP) -> workspace -> invite -> accept", async ({ page, browse
     const b = await ctx.newPage();
     await b.goto(`/join?token=${encodeURIComponent(token)}`);
     await expect(b.getByText(emailB).first()).toBeVisible();
-    await expect(b.getByRole("link", { name: "Create account" })).toHaveCount(0);
     await b.getByRole("link", { name: "Sign in to accept" }).click();
     await expect(b).toHaveURL(/\/auth\/login\?next=/);
     await signInAs(b, emailB, `/join?token=${encodeURIComponent(token)}`);

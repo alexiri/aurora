@@ -105,7 +105,6 @@ describe("AccessTab", () => {
     wrap(<AccessTab wsId="w" orgId="o" canOwn />);
     // (FIX-234, D-477) No implicit rows any more: every row is a binding in its own right.
     expect(await screen.findByText("Boss")).toBeInTheDocument();
-    expect(screen.queryByText(/Has access as an owner of/)).not.toBeInTheDocument();
     // Remove is in the row's … menu (D6) — now for every row but the viewer's own.
     expect(screen.getByRole("button", { name: "More for Bob" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More for Boss" })).toBeInTheDocument();

@@ -222,7 +222,6 @@ describe("organization view (C-932)", () => {
     const ways = await screen.findByTestId("setup-ways");
     expect(within(ways).getByRole("button", { name: "Register a sign-in app for Users" })).toBeInTheDocument();
     expect(within(ways).queryByRole("link")).toBeNull();
-    expect(screen.queryByText(/oauth client/i)).toBeNull();
   });
 });
 

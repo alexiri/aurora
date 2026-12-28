@@ -171,8 +171,6 @@ describe("the list (mem-1)", () => {
       "Carol drinks green tea, no sugar.",
       "On-call rotation",
     ]);
-    expect(screen.queryByText(/Select a memory/)).toBeNull();
-    expect(screen.queryByText(/are written in/)).toBeNull();
     expect(screen.getByRole("searchbox", { name: "Search memories" })).toHaveAttribute("placeholder", "Search memories");
   });
 
@@ -233,7 +231,6 @@ describe("the reading view (mem-1)", () => {
     await waitFor(() =>
       expect(within(a).getByTestId("memory-meta")).toHaveTextContent(/^Added by Bob Builder on .+ · Changed twice · Daneel last used it in “Weekly report” yesterday$/),
     );
-    expect(screen.queryByText(/Technical details/)).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
   });
 

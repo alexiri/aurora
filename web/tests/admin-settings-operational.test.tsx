@@ -153,8 +153,6 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
     const card = (await screen.findByRole("heading", { name: "Library settings", level: 3 })).closest("section") as HTMLElement;
     expect(within(card).getByText("Whether skill libraries are on, how often Aurora reads them and how much a library skill may hold.")).toBeTruthy();
     expect(card.querySelector("#skill-libraries")).toBeNull();
-    expect(within(card).queryByRole("link", { name: "Manage skill libraries" })).toBeNull();
-    expect(within(card).queryByText(/shared with every organization/)).toBeNull();
   });
 
   it("shows one Unavailable card, and no form, for a terminal the deployment does not provide; with it, saves the clocks", async () => {

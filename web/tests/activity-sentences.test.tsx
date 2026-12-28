@@ -39,7 +39,8 @@ const row = (id: string, over: Partial<TimelineItem>): TimelineItem => ({
   agent: DANI,
   ...over,
 });
-const answered = row("turn:1", { model: "Workspace default", count: 1, duration_ms: 2300 });
+// A field the Details must not pass on, should an answer ever carry one (SEC-143).
+const answered = row("turn:1", { model: "Workspace default", count: 1, duration_ms: 2300, path: "/v1/messages" } as Partial<TimelineItem>);
 const called = row("call:1", {
   kind: "called",
   state: "blocked",

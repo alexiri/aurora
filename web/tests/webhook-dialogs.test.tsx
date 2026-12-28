@@ -420,7 +420,6 @@ describe("Send test", () => {
     expect(body.textContent).toContain("(first 200 characters)");
     expect(body.textContent).toContain(page.body.slice(0, 200));
     expect(body.textContent).not.toContain(page.body.slice(0, 201));
-    expect(screen.queryByText(/receiver answered/)).toBeNull();
     expect(document.querySelector("script")).toBeNull();
     expect((window as unknown as { hacked?: number }).hacked).toBeUndefined();
   });

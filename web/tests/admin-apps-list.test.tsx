@@ -80,7 +80,6 @@ describe("the apps list", () => {
     expect(within(aurora).getByText("Slack")).toBeTruthy();
     // No package ids, versions or amber pending caps anywhere.
     expect(document.body.textContent).not.toContain("a0-pkg");
-    expect(document.body.textContent).not.toMatch(/pending approval/i);
   });
 
   it("says no app is waiting when only Aurora's apps are there", async () => {

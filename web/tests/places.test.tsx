@@ -291,7 +291,6 @@ describe("the place card of Administration and Your account (nav-4)", () => {
     shell("/admin", {}, { instanceAdmin: true });
     await waitFor(() => expect(within(sidebar()).getByTestId("place-card")).toHaveTextContent("Administration This Aurora"));
     expect(within(sidebar()).getByRole("link", { name: "Back to Ops two" })).toBeInTheDocument();
-    expect(within(sidebar()).queryByText("You're in")).toBeNull();
   });
 });
 

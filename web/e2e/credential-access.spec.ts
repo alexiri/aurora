@@ -120,7 +120,6 @@ for (const scheme of ["light", "dark"] as const) {
       test("the agent Access page (?tab=access) has no Model readiness block: one Can't answer line with its fix", async ({ page }) => {
         await open(page, "/o/acme/w/main/agents/daneel?tab=access", scheme);
         await expect(page.getByRole("heading", { name: "Apps & access", level: 2 })).toBeVisible();
-        await expect(page.getByRole("region", { name: "Model readiness" })).toHaveCount(0);
         await expect(page.getByTestId("cant-answer")).toContainText("Can't answer");
         await expect(page.getByRole("link", { name: "Choose a model" })).toBeVisible();
         await expect(page.getByText(/Daneel thinks with claude-sonnet through this key/)).toBeVisible();

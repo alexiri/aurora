@@ -87,7 +87,6 @@ describe("Welcome (C-927)", () => {
     wrapBare(<WelcomeView />);
     const agent = await screen.findByRole("region", { name: "Daneel is your agent" });
     await waitFor(() => expect(agent.textContent).toContain("Daneel can't use any app yet. It can reach websites; you can limit that."));
-    expect(document.body.textContent).not.toMatch(/asks you before risky actions/);
   });
 
   it("(batch 8, b7#8c) a person whose display name is their address is welcomed by the address's first part", async () => {

@@ -162,6 +162,29 @@ describe("ApprovalCard", () => {
     expect(req[0].url).toContain("/v1/approvals/ap1/decision");
     expect(await req[0].clone().json()).toEqual({ decision: "approve" });
   });
+  // (RFE-012) The card before the pending list has loaded, which an emergency reader sees for good.
+  it.each([
+    ["a plain member", "member"],
+    ["a person with no role in the workspace", null],
+  ])("shows %s a read-only card (RFE-012)", async (_who, role) => {
+    const fn = vi.fn(async () =>
+      new Response(JSON.stringify({ my_role: role }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fn);
+    const pending = ev(1, "approval.pending", { approval_id: "ap1", summary: "Call example.com" });
+    const state = applyEvent(emptyTranscript, pending);
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <ApprovalCard ev={pending} state={state} wsId="w1" />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(fn).toHaveBeenCalled());
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(screen.getByText("Waiting for an approver")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Block" })).toBeNull();
+  });
   it("shows the decided state without buttons", () => {
     const pending = ev(1, "approval.pending", { approval_id: "ap1", summary: "s" });
     const state = applyEvents(emptyTranscript, [pending, ev(2, "approval.decided", { approval_id: "ap1", decision: "deny", decided_by_label: "Ann" })]);

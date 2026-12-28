@@ -131,6 +131,17 @@ for (const scheme of ["light", "dark"] as const) {
     }
   });
 
+  test(`${scheme}: a refused token keeps the pasted value and says why under the field`, async ({ page }) => {
+    await openJourney(page, "/o/acme/w/main/apps?tab=apps&connect=github", scheme);
+    const dialog = page.getByRole("dialog", { name: "GitHub for Daneel" });
+    await dialog.getByRole("button", { name: "Give Daneel access" }).click();
+    await dialog.getByRole("button", { name: "Next" }).click();
+    await dialog.getByLabel("Personal access token", { exact: true }).fill("refused-token");
+    await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(dialog.getByText(/GitHub refused this token/)).toBeVisible();
+    await expectCleanBothWidths(page);
+  });
+
   test(`${scheme}: the apps that wait for an admin are only under Needs an admin first, with Ask, the asked state and Undo`, async ({ page }) => {
     await openJourney(page, `${ACCOUNTS}&connect=`, scheme);
     const dialog = page.getByRole("dialog");

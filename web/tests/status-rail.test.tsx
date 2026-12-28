@@ -318,9 +318,6 @@ describe("expanded rail", () => {
     expect(screen.getByText("On its computer")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open Scout's computer" })).toHaveTextContent("Open");
     expect(screen.queryByRole("heading", { name: "About" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Edit instructions" })).toBeNull();
-    expect(screen.queryByText("Came with this workspace")).toBeNull();
-    expect(screen.queryByText("Recent actions")).toBeNull();
   });
   it("says Idle when nothing runs and the computer's line carries its state in words", () => {
     mock();

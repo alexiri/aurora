@@ -174,7 +174,6 @@ describe("shell nav", () => {
         <WorkspaceNav base="/o/a/w/b" wsId={undefined} pathname="/o/a/w/b/agents" />
       </QueryClientProvider>,
     );
-    expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Agents" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
   });

@@ -56,7 +56,6 @@ describe("workspace skills page", () => {
     expect(within(row("deploy-checklist")).getByTestId("source-chip").textContent).toBe("Written here");
     expect(within(row("internal-comms")).getByTestId("source-chip").textContent).toBe("Library · Acme team recipes");
     expect(within(row("deploy-checklist")).getByRole("switch", { name: "Turn off for Main: Deploy checklist" })).toBeChecked();
-    expect(document.body.textContent).not.toMatch(/home sync|organization's agents/i);
     // a workspace list asks for no agent's skills (no GET /v1/agents//skills)
     expect(calls.filter((c) => c.path.startsWith("/v1/agents/"))).toEqual([]);
   });

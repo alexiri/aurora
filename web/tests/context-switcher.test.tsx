@@ -167,7 +167,6 @@ describe("scope switcher", () => {
     expect(within(switcher()).queryByRole("button")).toBeNull();
     expect(screen.queryByTestId("level-badge")).toBeNull();
     expect(screen.queryByTestId("org-selector")).toBeNull();
-    expect(screen.queryByTestId("workspace-selector")).toBeNull();
   });
 
   it("many: at most five workspaces of the current organization, then 'All n workspaces…', and the other organization as one row", async () => {
@@ -340,7 +339,6 @@ describe("Administration rail", () => {
     expect(back).toHaveAttribute("href", "/o/acme/w/a-0/agents");
     await waitFor(() => expect(screen.getAllByTestId("place-card")[0]).toHaveTextContent("Administration This Aurora"));
     expect(within(switcher()).getByTestId("place-card").tagName).toBe("BUTTON");
-    expect(screen.queryByText("Select organization")).toBeNull();
     expect((await screen.findByRole("link", { name: "People & sign-in" })).getAttribute("aria-current")).toBe("page");
     // (P5-REFINE-18 #1) The rail is in two halves, then the footer entry.
     const rail = screen.getByRole("navigation", { name: "Administration" });

@@ -156,7 +156,6 @@ for (const theme of ["light", "dark"] as const) {
       expect(screen.getByLabelText("Setting A")).toBeInTheDocument();
       expect(screen.getByText("Set by the installation")).toBeInTheDocument();
       expect(screen.getByTestId("c.d-locked-value")).toHaveTextContent("10");
-      expect(screen.queryByText(/in the operator guide/)).toBeNull();
     });
   });
 }

@@ -3,8 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { serious } from "./support/axe";
 import { openRoute, overflow, resize } from "./support/open";
 
-// The settings screens the route sweep (stage4-routes) does not reach: the two provider dialogs and the Limits page with
-// a long self-hosted host name. What the pages say and save is in tests/admin-settings*.test.tsx.
+// The settings screens the route sweep (stage4-routes) does not reach: the two provider dialogs, the Internet access
+// fields behind Customise and the Limits page with a long self-hosted host name. What the pages say and save is in tests/admin-settings*.test.tsx.
 
 /** No sideways scroll and no serious or critical axe violation at 1280 px and, on the same page, at 390 px. */
 async function checkBothWidths(page: Page) {
@@ -33,6 +33,13 @@ for (const scheme of ["light", "dark"] as const) {
       await openRoute(page, "/admin/people?tab=sign-in", scheme);
       await page.getByRole("button", { name: "Edit corp" }).click();
       await expect(page.getByRole("dialog").getByRole("button", { name: "Test discovery" })).toBeVisible();
+      await checkBothWidths(page);
+    });
+
+    test("What agents may do › Internet access with Customise open", async ({ page }) => {
+      await openRoute(page, "/admin/internet-access", scheme);
+      await page.getByRole("button", { name: /Customise/ }).click();
+      await expect(page.getByTestId("governance.egress.minimum_posture-locked-value")).toBeVisible();
       await checkBothWidths(page);
     });
 

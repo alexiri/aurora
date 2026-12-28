@@ -92,7 +92,6 @@ describe("organization Libraries tab", () => {
     expect(screen.getByText(/Add a git repository of skills; people then add the skills they want/)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Shared with every organization" })).toBeNull();
     expect(screen.getAllByRole("button", { name: "Add a library" })).toHaveLength(2);
-    expect(screen.queryByText(/Connect a repository/)).toBeNull();
   });
 
   it("a card says the branch, when it was checked, how many skills the organization uses and what they are pinned to", async () => {

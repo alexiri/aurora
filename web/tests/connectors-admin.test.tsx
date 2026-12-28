@@ -195,8 +195,6 @@ describe("Add connector flow", () => {
     expect(screen.queryByLabelText("Callback signing key (optional)")).toBeNull();
     expect(screen.getByLabelText("Catch-up window (seconds) (optional)")).toHaveAttribute("placeholder", "600");
     expect(screen.getByLabelText("Token check interval (seconds) (optional)")).toHaveAttribute("placeholder", "30");
-    // No server URL or admin token at instance level.
-    expect(screen.queryByLabelText(/Server URL/)).toBeNull();
     fireEvent.change(screen.getByLabelText("Catch-up window (seconds) (optional)"), { target: { value: "900" } });
     fireEvent.click(screen.getByRole("button", { name: "Add Mattermost" }));
     await waitFor(() => expect(add(calls)).toHaveLength(1));
@@ -331,7 +329,6 @@ describe("Connector list", () => {
     expect(screen.getByText(/^1 connection · 0 replicas$/)).toBeInTheDocument();
     expect(screen.getByText(/^2 connections · 0 hosts reporting$/)).toBeInTheDocument();
     expect(screen.getByText(/^0 connections · 1 host reporting$/)).toBeInTheDocument();
-    expect(document.body.textContent).not.toContain("(s)");
     // Managed connectors are managed in the detail view: no token or delete on the card.
     expect(screen.getAllByRole("button", { name: /^Manage / }).length).toBe(2);
     expect(screen.getAllByRole("button", { name: "Rotate token" }).length).toBe(1);

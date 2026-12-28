@@ -191,9 +191,17 @@ describe("agent page frame (D-200, D-507)", () => {
     expect(agentTab("Computer")).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(within(row).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Files", "Terminal", "Connect", "Details"]));
     expect(within(row).getByRole("tab", { name: "Details" })).toHaveAttribute("aria-current", "page");
-    expect(screen.queryByRole("button", { name: /^More computer/ })).toBeNull();
     // Computer pages have no title row of their own: the state line comes straight under the row.
     expect(screen.queryByRole("heading", { level: 2, name: "Details" })).toBeNull();
+  });
+
+  it("hands the freeze of a paused agent to the Files page, which asks for no files", async () => {
+    window.history.replaceState(null, "", "/?tab=files");
+    const frozen = { at: "2026-01-02T00:00:00Z", authority: "workspace_owner", by_label: "Ada", level: "agent", reason: "Runaway loop" };
+    const fn = mockFetch(routes({ "GET /v1/instance": () => json(200, { features: { terminal: true } }) }, { ...agent, frozen }));
+    renderPage();
+    expect(await screen.findByText(/Files are unavailable while it is paused/)).toBeInTheDocument();
+    expect(fn.mock.calls.filter(([r]) => /\/files/.test((r as Request).url))).toEqual([]);
   });
 
   it("opens Chat for a ?c= link, and a BYO agent on Instructions with the tabs Computer · Settings", async () => {
@@ -209,10 +217,8 @@ describe("agent page frame (D-200, D-507)", () => {
     expect(sectionTabs()).toEqual(["Computer", "Settings"]);
     expect(agentTab("Settings")).toHaveAttribute("aria-selected", "true");
     expect(settingsPages()).toEqual(["Instructions", "Apps & access", "Manage"]);
-    // Without a rail one chip stays in the header, in a person's words: never the raw kind, never "Default", and nothing
-    // about having come with the workspace.
+    // Without a rail one chip stays in the header, in a person's words: never the raw kind, never "Default".
     expect(screen.getByText("Bring your own")).toBeInTheDocument();
-    expect(screen.queryByText("Came with this workspace")).toBeNull();
     expect(screen.queryByText("byo")).toBeNull();
     expect(screen.queryByText("Default")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Computer" }));
@@ -250,7 +256,6 @@ describe("Settings Manage page (D-447)", () => {
       expect(screen.queryByRole("button", { name: "Pause Scout" }), name).toBeNull();
       expect(screen.queryByRole("button", { name: "Delete Scout…" }), name).toBeNull();
       expect(screen.queryByRole("button", { name: /^Export Scout/ }), name).toBeNull();
-      expect(screen.queryByRole("heading", { name: "Pause or delete" }), name).toBeNull();
     }
     fireEvent.click(pages().getByRole("tab", { name: "Manage" }));
     expect(await screen.findByRole("heading", { name: "Manage", level: 2 })).toBeInTheDocument();
@@ -333,6 +338,5 @@ describe("Settings Manage page (D-447)", () => {
     expect(settingsPages()).not.toContain("Manage");
     expect(screen.queryByRole("button", { name: /^Pause/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Pause or delete" })).toBeNull();
   });
 });

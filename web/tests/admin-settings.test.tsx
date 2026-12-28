@@ -89,7 +89,7 @@ function section(over: Record<string, unknown> = {}) {
       setting({ key: "t.mode", value: "standard", default: "standard", schema: schema("enum", { options: ["strict", "standard", "open"] }) }),
       setting({ key: "t.count", value: 20, source: "dashboard", default: 10, schema: schema("int", { min: 1, max: 100 }) }),
       setting({ key: "t.names", value: [], default: [], list: "whole", schema: schema("list", { item_kind: "string", max: 20 }) }),
-      setting({ key: "t.token", value: null, schema: schema("string"), secret: { set: true, updated_at: "2026-11-15T10:00:00Z", from_env: null } }),
+      setting({ key: "t.token", value: "canary", schema: schema("string"), secret: { set: true, updated_at: "2026-11-15T10:00:00Z", from_env: null } }),
       setting({
         key: "t.items",
         value: [{ id: "h" }],

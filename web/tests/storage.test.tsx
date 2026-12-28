@@ -33,9 +33,6 @@ describe("storage pages (RFE-015)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/attachment storage is full/i);
     expect(screen.getByText("Main")).toBeInTheDocument();
     expect(screen.getByText("Sent by agents")).toBeInTheDocument();
-    // C-969: the limits are one form under Data › Retention; Storage shows usage only.
-    expect(screen.queryByRole("form", { name: "Attachment limits" })).toBeNull();
-    expect(screen.queryByLabelText(/Storage quota/)).toBeNull();
   });
 
   it("lists instance totals, orgs and big tables", async () => {

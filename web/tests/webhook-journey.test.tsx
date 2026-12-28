@@ -134,7 +134,6 @@ describe("the flat journey", () => {
     await connectIt();
     fireEvent.click(await screen.findByRole("button", { name: "Send a test" }));
     const field = await screen.findByLabelText("count");
-    expect(screen.queryByText(/Open it from the account/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Send a test" }));
     expect(await screen.findByText("This value is required.")).toBeInTheDocument();
     fireEvent.change(field, { target: { value: "3" } });

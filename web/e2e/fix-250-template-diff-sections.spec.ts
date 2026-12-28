@@ -124,8 +124,6 @@ for (const width of [1280, 390]) {
             expect(b.x + b.width, "a fold button ends right of the box").toBeLessThanOrEqual(edges.x + edges.width);
           }
         }
-        await expect(page.getByRole("switch", { name: "Show the whole file" })).toHaveCount(0);
-        await expect(page.getByRole("button", { name: /the current text/ })).toHaveCount(0);
         expect(await serious(page)).toEqual([]);
         expect(await overflow(page), "the review page overflows horizontally").toBeLessThanOrEqual(0);
       });

@@ -9,8 +9,8 @@ import { CANVAS, openRoute, overflow, resize, type Scheme } from "./support/open
 
 // P2-UI stage 4 (docs/18 §Dashboard visual design): on every dashboard route, in both themes, the page takes the
 // theme's canvas colour, has zero serious or critical axe violations (colour contrast included; no rule is disabled and
-// nothing is excluded) and has no horizontal page scroll at 390 px. One visit per route and theme: the checks run at
-// 1280 px, then the same page is narrowed. The API is mocked with the real built-in packages (e2e/support/mock-api.ts).
+// nothing is excluded) and has no horizontal page scroll at 390 px. One visit per route and theme: a light visit loads at
+// 390 px (so a first render on a phone is seen) and widens to 1280 px; a dark one loads at 1280 px and narrows. The API is mocked with the real built-in packages (e2e/support/mock-api.ts).
 
 // The routes that axe also checks at 390 px: the pages named in docs/18 (Overview, Approvals, the agent Chat tab, an org
 // page, sign-in), (FIX-123, FIX-149) the Connect dialog's chooser and (P5-IA-1) the topic pages' frames of each level.
@@ -19,6 +19,10 @@ const NARROW_AXE = [
   "ws-app-setup", "org-app-setup", "ws-apps-accounts", "ws-internet-access", "ws-people", "ws-settings-general",
   "org-apps-accounts", "org-people-members", "org-ai-models", "org-internet-access", "org-settings-general",
   "admin-overview", "admin-people-users", "admin-platform-runners", "admin-apps-apps",
+  // The administration settings screens: the index, AI endpoints, sign-in, email, terminal, Limits, What agents may do
+  // (its four tabs) and Data > Retention.
+  "admin-settings", "admin-ai-models", "admin-people-sign-in", "admin-platform-email", "admin-settings-terminal", "admin-platform-limits",
+  "admin-agent-policy-internet-access", "admin-agent-policy-ai-keys", "admin-agent-policy-byo", "admin-agent-policy-defaults", "admin-data-retention",
 ];
 
 const canvas = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -36,15 +40,17 @@ async function checkScreen(page: Page, scheme: Scheme, label: string, extra?: ()
 
 for (const scheme of ["light", "dark"] as const) {
   test.describe(`${scheme} theme, every route`, () => {
-    test.use({ viewport: { width: 1280, height: 800 } });
+    const widths = scheme === "light" ? [390, 1280] : [1280, 390];
+    test.use({ viewport: { width: widths[0]!, height: 800 } });
     for (const r of ROUTES) {
       test(`${r.name}: themed, accessible, no horizontal page scroll at 390 px`, async ({ page }) => {
         const errors = await openRoute(page, r.path, scheme);
         expect(await canvas(page), `${r.path} canvas`).toBe(CANVAS[scheme]);
-        expect(await serious(page), `${r.path}: axe`).toEqual([]);
-        await resize(page, 390);
-        expect(await overflow(page), `${r.path} overflows horizontally`).toBeLessThanOrEqual(0);
-        if (NARROW_AXE.includes(r.name)) expect(await serious(page), `${r.path} @390: axe`).toEqual([]);
+        for (const [i, width] of widths.entries()) {
+          if (i > 0) await resize(page, width);
+          if (width === 390) expect(await overflow(page), `${r.path} overflows horizontally`).toBeLessThanOrEqual(0);
+          if (width === 1280 || NARROW_AXE.includes(r.name)) expect(await serious(page), `${r.path} @${width}: axe`).toEqual([]);
+        }
         expect(errors, `${r.path} threw`).toEqual([]);
       });
     }

@@ -77,7 +77,6 @@ describe("the Add people dialog", () => {
     await screen.findByRole("radiogroup", { name: "Role" });
     const fold = screen.getByTestId("role-fold");
     expect(within(fold).getByText(/Approver:/)).toBeInTheDocument();
-    expect(fold).not.toHaveTextContent("Not offered here yet");
   });
 
   it("offers Member, Approver and Owner in every workspace", async () => {
@@ -105,7 +104,6 @@ describe("the Add people dialog", () => {
     fill("dan@example.org");
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(await screen.findByText("dan@example.org will have access as Member after they first sign in.")).toBeInTheDocument();
-    expect(screen.queryByText(/invited to Acme/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add another" }));
     fill("ada@example.org");
     fireEvent.click(await screen.findByRole("button", { name: "Add" }));

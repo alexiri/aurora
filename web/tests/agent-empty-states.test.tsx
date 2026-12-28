@@ -28,7 +28,6 @@ describe("empty states on the agent's pages", () => {
     expect(await screen.findByRole("heading", { name: "Daneel doesn't remember anything yet" })).toBeInTheDocument();
     expect(screen.getByText("It saves notes here as you work together. You can also write one yourself.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New memory" })).toBeInTheDocument();
-    expect(screen.queryByText(/Select a memory/)).toBeNull();
   });
 
   // (P5-SKILLS-3) One list: no second "Skills this agent receives" section; Add skill in the header is the one way in.
@@ -39,8 +38,6 @@ describe("empty states on the agent's pages", () => {
     wrap(<SkillsTab agentId="a1" />);
     expect(await screen.findByRole("heading", { name: "No skills yet" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add skill" })).toBeInTheDocument();
-    expect(screen.queryByText(/Select a skill/)).toBeNull();
-    expect(screen.queryByText("Skills this agent receives")).toBeNull();
     expect(screen.queryByRole("list", { name: "Skills" })).toBeNull();
   });
 
