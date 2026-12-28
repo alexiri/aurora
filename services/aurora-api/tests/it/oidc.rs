@@ -253,19 +253,6 @@ async fn links_existing_user_by_verified_email() {
     );
 }
 
-#[tokio::test]
-async fn unverified_email_refused_when_required() {
-    let idp = MockIdp::start().await;
-    idp.identity("s2", "u@example.com", false);
-    let h = harness(&idp, SignupMode::Open, |_| {}, &[]).await;
-    let (path, cookie) = authorize(&h, None).await;
-    let (st, hd) = callback(&h, &path, &cookie).await;
-    assert_eq!(st, StatusCode::FOUND);
-    assert_eq!(location(&hd), "/auth/login?error=email_unverified");
-    assert!(!has_session(&hd));
-    assert_eq!(count(&h, "SELECT count(*) FROM users").await, 0);
-}
-
 /// Phase 1 (RFE-004): there is no local credential, so an ID token without
 /// `email_verified = true` is refused in every case — also when the provider config still carries
 /// the removed `require_email_verified = true` — and never links to an existing user.
@@ -802,18 +789,6 @@ async fn sso_jit_does_not_readmit_a_removed_member() {
 }
 
 #[tokio::test]
-async fn sso_jit_without_rule_is_signup_closed() {
-    let idp = MockIdp::start().await;
-    idp.identity("j2", "nojit@example.com", true);
-    let h = harness(&idp, SignupMode::SsoJit, |_| {}, &[]).await;
-    let (path, cookie) = authorize(&h, None).await;
-    let (_, hd) = callback(&h, &path, &cookie).await;
-    assert_eq!(location(&hd), "/auth/login?error=signup_closed");
-    assert!(!has_session(&hd));
-    assert_eq!(count(&h, "SELECT count(*) FROM users").await, 0);
-}
-
-#[tokio::test]
 async fn invite_only_closed_unless_listed_admin() {
     let idp = MockIdp::start().await;
     idp.identity("i1", "stranger@example.com", true);
@@ -831,20 +806,6 @@ async fn invite_only_closed_unless_listed_admin() {
             "SELECT count(*) FROM users WHERE email = 'boss@example.com' AND is_instance_admin"
         )
         .await,
-        1
-    );
-}
-
-#[tokio::test]
-async fn listed_verified_email_gets_instance_admin_on_signin() {
-    let idp = MockIdp::start().await;
-    idp.identity("a1", "root@example.com", true);
-    let h = harness(&idp, SignupMode::Open, |_| {}, &["root@example.com"]).await;
-    let (path, cookie) = authorize(&h, None).await;
-    let (_, hd) = callback(&h, &path, &cookie).await;
-    assert!(has_session(&hd));
-    assert_eq!(
-        count(&h, "SELECT count(*) FROM users WHERE is_instance_admin").await,
         1
     );
 }

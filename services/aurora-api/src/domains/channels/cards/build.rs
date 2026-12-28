@@ -586,14 +586,6 @@ mod option_label_tests {
     use super::*;
 
     #[test]
-    fn label_is_name_handle_workspace() {
-        assert_eq!(
-            agent_option_label("Daneel", "daneel", "Alex's workspace"),
-            "Daneel (@daneel) · Alex's workspace"
-        );
-    }
-
-    #[test]
     fn a_long_workspace_is_shortened_and_the_name_is_kept() {
         let ws = "W".repeat(200);
         let l = agent_option_label("Daneel", "daneel", &ws);

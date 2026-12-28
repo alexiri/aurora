@@ -13,6 +13,7 @@
 
 use crate::approvals::{approval, fixture};
 use crate::common::*;
+use aurora_api::audit::{self, AuditActor, AuditEvent, Outcome};
 use aurora_core::audit::{SECURITY_CRITICAL_ACTIONS, is_critical};
 use http::Method;
 use serde_json::{Value, json};
@@ -114,6 +115,36 @@ fn every_critical_action_is_written_in_the_changes_transaction() {
             assert!(transactional(file), "{action}: {file} is not transactional");
         }
     }
+}
+
+/// Each writer carries a debug assertion that keeps a success out of the wrong class: the
+/// best-effort one refuses security-critical actions, the critical one refuses every other.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn each_writer_refuses_the_other_class_of_success_in_debug_builds() {
+    let h = Harness::new().await;
+    let event = |action: &str, outcome| AuditEvent::new(AuditActor::system("t"), action, outcome);
+    let record = |action, outcome| {
+        let (state, ev) = (h.state.clone(), event(action, outcome));
+        tokio::spawn(async move { audit::record(&state, ev) })
+    };
+    let commit = |action, outcome| {
+        let (state, ev) = (h.state.clone(), event(action, outcome));
+        tokio::spawn(async move {
+            let tx = audit::begin(&state).await.unwrap();
+            audit::commit_critical(tx, &ev).await.unwrap();
+        })
+    };
+
+    let refused = record("policy.publish", Outcome::Success).await;
+    assert!(refused.unwrap_err().is_panic());
+    record("agent.create", Outcome::Success).await.unwrap();
+    record("policy.publish", Outcome::Denied).await.unwrap();
+
+    let refused = commit("agent.create", Outcome::Success).await;
+    assert!(refused.unwrap_err().is_panic());
+    commit("policy.publish", Outcome::Success).await.unwrap();
+    commit("agent.create", Outcome::Denied).await.unwrap();
 }
 
 // ---------------------------------------------------------------- fault injection

@@ -715,7 +715,7 @@ async fn permissions_and_validation() {
 
 #[tokio::test]
 async fn hosted_agent_disabled_is_422() {
-    let h = Harness::new().await;
+    let h = Harness::with_config(|c| c.hosted.enabled = false).await;
     let f = fixture(&h).await;
     let conv = direct(&h, &f).await;
     sqlx::query("UPDATE agents SET kind='hosted', harness='claude_code' WHERE id=$1")
