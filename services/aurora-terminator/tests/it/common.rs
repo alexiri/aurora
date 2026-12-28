@@ -51,8 +51,12 @@ pub struct Stub {
     pub close_delay: Mutex<Duration>,
     /// How long the API takes to answer a new session.
     pub open_delay: Mutex<Duration>,
+    /// While `true`, no new session is answered.
+    pub hold_opens: watch::Sender<bool>,
     /// While `true`, no channel is granted (a sandbox that is waking).
     pub hold_grants: watch::Sender<bool>,
+    /// Channel requests the terminator gave up before they were answered.
+    pub abandoned: AtomicUsize,
     /// The API answers a channel request with "session closed".
     pub grant_closed: Mutex<bool>,
 }
@@ -92,6 +96,7 @@ async fn sessions(
     s.sessions.lock().unwrap().push(b);
     let delay = *s.open_delay.lock().unwrap();
     tokio::time::sleep(delay).await;
+    let _ = s.hold_opens.subscribe().wait_for(|held| !held).await;
     match *s.open.lock().unwrap() {
         Open::Ok => {
             let id = s.next.lock().unwrap().take().unwrap_or_else(Uuid::new_v4);
@@ -118,6 +123,16 @@ async fn sessions(
     }
 }
 
+struct Unanswered(Option<Arc<Stub>>);
+
+impl Drop for Unanswered {
+    fn drop(&mut self) {
+        if let Some(s) = &self.0 {
+            s.abandoned.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
 async fn channels(
     State(s): State<Arc<Stub>>,
     Path(_id): Path<Uuid>,
@@ -127,7 +142,10 @@ async fn channels(
         .lock()
         .unwrap()
         .push(format!("channels:{}", b["mode"]));
+    // Dropped with this handler when the caller hangs up.
+    let mut waiting = Unanswered(Some(s.clone()));
     let _ = s.hold_grants.subscribe().wait_for(|held| !held).await;
+    waiting.0 = None;
     if *s.grant_closed.lock().unwrap() {
         return (
             http::StatusCode::FORBIDDEN,
@@ -336,7 +354,9 @@ pub async fn rig(o: RigOpts) -> Rig {
         next: Mutex::new(None),
         close_delay: Mutex::default(),
         open_delay: Mutex::default(),
+        hold_opens: watch::Sender::new(false),
         hold_grants: watch::Sender::new(false),
+        abandoned: AtomicUsize::new(0),
         grant_closed: Mutex::default(),
     });
     let api = Router::new()

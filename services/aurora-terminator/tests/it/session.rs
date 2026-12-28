@@ -2,13 +2,14 @@
 //! disconnect, revocation, idle and the heartbeat fail-closed rule.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use aurora_terminator::state::Sess;
 
 use russh::ChannelMsg;
 use russh::client::Msg;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -682,9 +683,12 @@ async fn a_command_waiting_for_the_sandbox_is_not_started_after_the_end() {
     let ch = c.channel_open_session().await.unwrap();
     ch.exec(true, "echo hi").await.unwrap();
     wait_for(|| r.stub.count("channels") == 1, "the grant request").await;
-    let sess = only_session(&r);
     r.stub.revoke.lock().unwrap().push(id);
-    wait_for(|| sess.is_over(), "the end of the session").await;
+    wait_for(
+        || r.stub.abandoned.load(Ordering::SeqCst) == 1,
+        "the command to give up",
+    )
+    .await;
     r.stub.hold_grants.send_replace(false);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(r.runner.opens.lock().unwrap().is_empty(), "no leg");
@@ -788,14 +792,19 @@ async fn the_server_returns_only_after_the_close_report() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_answered_after_the_cut_leaves_no_session() {
     let mut o = RigOpts::default();
-    o.settings.auth_timeout = Duration::from_millis(500);
+    o.settings.auth_timeout = Duration::from_secs(3);
+    let limit = o.settings.end_limit();
     let r = rig(o).await;
-    *r.stub.open_delay.lock().unwrap() = Duration::from_millis(2000);
+    r.stub.hold_opens.send_replace(true);
     let mut c = connect(r.ssh).await;
     let (agent, key, cert) = (r.agent.to_string(), r.user_key.clone(), r.good());
     tokio::spawn(async move {
         let _ = c.authenticate_openssh_cert(agent, key, cert).await;
     });
+    wait_for(|| r.stub.count("sessions") == 1, "the sign-in at the API").await;
+    // Past the sign-in timeout and the time the end may take.
+    tokio::time::sleep(Duration::from_secs(3) + limit + Duration::from_secs(1)).await;
+    r.stub.hold_opens.send_replace(false);
     wait_for(
         || !r.stub.closes.lock().unwrap().is_empty(),
         "the close report",
@@ -864,6 +873,11 @@ async fn a_channel_the_client_closes_stops_waiting_for_the_sandbox() {
             for ch in &opened {
                 ch.close().await.unwrap();
             }
+            wait_for(
+                || r.stub.abandoned.load(Ordering::SeqCst) == 4,
+                "the closed channels to give up",
+            )
+            .await;
         } else {
             r.stub.hold_grants.send_replace(false);
             wait_for(|| r.runner.opens.lock().unwrap().len() >= 4, "the legs").await;
@@ -884,7 +898,126 @@ async fn a_session_the_api_has_closed_takes_no_more_input_at_once() {
     *r.stub.grant_closed.lock().unwrap() = true;
     s.spare.exec(true, "echo hi").await.unwrap();
     wait_for(|| r.stub.count("channels") == 3, "the grant request").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(sess.is_over(), "the session is to end");
+    // Sooner than the refusal's own limit (`notice_wait`).
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !sess.is_over() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session is to end");
     the_stalled_session_ends(&r, s, &sess, "session_closed").await;
+}
+
+/// A signed-in client's command on a new channel, its reply not awaited.
+async fn command(c: &Conn, name: &str) -> russh::Channel<Msg> {
+    let ch = c.channel_open_session().await.unwrap();
+    ch.exec(true, name).await.unwrap();
+    ch
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn input_queued_before_a_close_arrives_whole() {
+    let r = rig(RigOpts::default()).await;
+    r.stub.hold_grants.send_replace(true);
+    let c = login(&r).await;
+    let ch = command(&c, "silent").await;
+    let input = vec![b'i'; 100 * 1024];
+    ch.data_bytes(input.clone()).await.unwrap();
+    ch.eof().await.unwrap();
+    ch.close().await.unwrap();
+    wait_for(|| r.stub.count("channels") == 1, "the grant request").await;
+    // The sandbox takes a while to wake, within the time queued input has.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    r.stub.hold_grants.send_replace(false);
+    wait_for(
+        || r.runner.input.lock().unwrap().len() == input.len(),
+        "the whole input at the sandbox",
+    )
+    .await;
+}
+
+/// A closed channel whose input is still on its way keeps its place, and delays nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_one_channel_does_not_delay_another() {
+    let r = rig(RigOpts::default()).await;
+    let c = login(&r).await;
+    let mut other = command(&c, "x").await;
+    assert!(reply(&mut other).await);
+    r.stub.hold_grants.send_replace(true);
+    let closed = command(&c, "silent").await;
+    closed.data_bytes(&b"queued"[..]).await.unwrap();
+    closed.close().await.unwrap();
+    other.data_bytes(&b"ping"[..]).await.unwrap();
+    let echo = tokio::time::timeout(Duration::from_secs(1), other.wait()).await;
+    assert!(
+        matches!(echo, Ok(Some(ChannelMsg::Data { ref data })) if &data[..] == b"ping"),
+        "{echo:?}"
+    );
+    // Four places: the other channel, the closed one, and two more.
+    let _third = c.channel_open_session().await.unwrap();
+    let _fourth = c.channel_open_session().await.unwrap();
+    assert!(
+        c.channel_open_session().await.is_err(),
+        "the closed channel still has its place"
+    );
+    wait_for(
+        || r.stub.abandoned.load(Ordering::SeqCst) == 1,
+        "the end of the closed channel",
+    )
+    .await;
+    let sess = only_session(&r);
+    wait_for(
+        || sess.stats.channels_open.load(Ordering::Relaxed) == 3,
+        "its place",
+    )
+    .await;
+    c.channel_open_session().await.unwrap();
+}
+
+/// Far more than the bound, sent without signing in while the server reads and discards it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_has_not_signed_in_is_read_only_so_far() {
+    let mut o = RigOpts::default();
+    o.settings.auth_timeout = Duration::from_secs(15);
+    let r = rig(o).await;
+    let mut tcp = raw_tcp(r.ssh).await;
+    tcp.write_all(b"SSH-2.0-flood\r\n").await.unwrap();
+    let packet = ignore_packet(32_000);
+    let sent = Arc::new(AtomicUsize::new(0));
+    let count = sent.clone();
+    let flood = tokio::spawn(async move {
+        while count.load(Ordering::SeqCst) < 64 << 20 {
+            if tcp.write_all(&packet).await.is_err() {
+                return;
+            }
+            count.fetch_add(packet.len(), Ordering::SeqCst);
+        }
+    });
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let taken = sent.load(Ordering::SeqCst);
+    // The bound and the two sockets' buffers.
+    assert!(taken < 32 << 20, "{taken} bytes were taken");
+    assert!(!flood.is_finished(), "the connection was not dropped");
+    // Others sign in meanwhile, also when the API is slow to answer.
+    *r.stub.open_delay.lock().unwrap() = Duration::from_millis(700);
+    let c = login(&r).await;
+    let mut ch = command(&c, "x").await;
+    assert!(reply(&mut ch).await);
+}
+
+/// An unencrypted `SSH_MSG_IGNORE` of `n` bytes of data.
+fn ignore_packet(n: usize) -> Vec<u8> {
+    let payload = 1 + 4 + n;
+    let mut padding = 8 - (4 + 1 + payload) % 8;
+    if padding < 4 {
+        padding += 8;
+    }
+    let mut p = Vec::new();
+    p.extend_from_slice(&((1 + payload + padding) as u32).to_be_bytes());
+    p.push(padding as u8);
+    p.push(2);
+    p.extend_from_slice(&(n as u32).to_be_bytes());
+    p.resize(p.len() + n + padding, 0);
+    p
 }

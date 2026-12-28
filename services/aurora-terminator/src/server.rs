@@ -32,7 +32,7 @@ use russh::server::{Auth, Config, Handler, Msg, Session, VerifiedPublicKey};
 use russh::{
     Channel, ChannelId, ChannelOpenFailure, Disconnect, MethodKind, MethodSet, Preferred, Pty, Sig,
 };
-use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, Join, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, Join, ReadBuf};
 use tokio::net::TcpListener;
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::sync::mpsc::error::TrySendError;
@@ -58,8 +58,10 @@ const WINDOW: u32 = 256 * 1024;
 const RESTARTING: &str = "disconnected: the SSH service is restarting; reconnect";
 /// The time a leg that is being abandoned has to take its close frame.
 const LEG_CLOSE_WAIT: Duration = Duration::from_secs(1);
-/// The time a channel's task has, after the client closed the channel, before it is ended.
-const CLOSE_GRACE: Duration = Duration::from_millis(100);
+/// The time input queued before the client closed a channel has to reach the sandbox.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
+/// What is read from a connection that has not signed in.
+const PRE_AUTH_READ: usize = 256 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnError {
@@ -117,7 +119,8 @@ pub fn ssh_config(host_key: PrivateKey, s: &crate::state::Settings) -> Config {
 
 /// What the accept loop and the handler share about one connection.
 struct Ctl {
-    authed: AtomicBool,
+    /// `true` once the client has signed in.
+    authed: watch::Sender<bool>,
     session: OnceLock<Arc<Sess>>,
     /// `true` once the connection has been given up. Held while a session is registered and
     /// while the connection looks for one, so that one of the two always reports it.
@@ -279,6 +282,34 @@ struct Chan {
     tx: Option<mpsc::Sender<ToLeg>>,
     /// The channel's task; dropping the sender ends it.
     task: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
+    /// Whether the client has sent input, or its end, for the sandbox.
+    has_input: bool,
+}
+
+/// A channel the client closed with input still queued: the task has until [`CLOSE_GRACE`] (or
+/// the session's end) to deliver it, then is ended. The channel's place is free after that.
+async fn finish_closed(
+    ctl: Arc<Ctl>,
+    sess: Arc<Sess>,
+    ch: ChannelId,
+    tx: mpsc::Sender<ToLeg>,
+    end: oneshot::Sender<()>,
+    mut task: JoinHandle<()>,
+) {
+    let delivered = async {
+        let _ = tx.send(ToLeg::Close).await;
+        let _ = (&mut task).await;
+    };
+    let done = tokio::select! {
+        biased;
+        () = sess.ended() => false,
+        r = tokio::time::timeout(CLOSE_GRACE, delivered) => r.is_ok(),
+    };
+    if !done {
+        drop(end);
+        let _ = task.await;
+    }
+    ctl.free(ch, &sess);
 }
 
 struct Conn {
@@ -295,7 +326,9 @@ struct Conn {
 
 /// The client's side of the socket, read ahead of russh by its own task: russh reads nothing
 /// while a handler waits, and a close behind unread bytes never arrives. `ahead` holds all the
-/// channel windows let a client send; one that sends more only fills it.
+/// channel windows let a client send; one that sends more only fills it. Until the client has
+/// signed in, no more than [`PRE_AUTH_READ`] is taken from it in total: the key exchange and
+/// the sign-in attempts need far less, and anyone can open a connection.
 fn read_ahead(
     stream: tokio::net::TcpStream,
     ctl: Arc<Ctl>,
@@ -305,8 +338,29 @@ fn read_ahead(
     let (ours, mut into) = tokio::io::duplex(ahead);
     let mut pump = JoinSet::new();
     pump.spawn(async move {
+        let mut signed_in = ctl.authed.subscribe();
+        let mut chunk = vec![0; 8 * 1024];
+        let mut taken = 0;
+        loop {
+            let mut room = chunk.len();
+            if !*signed_in.borrow() {
+                if taken >= PRE_AUTH_READ {
+                    // The sender lives in `ctl`; a connection that ends first aborts this task.
+                    let _ = signed_in.wait_for(|v| *v).await;
+                    continue;
+                }
+                room = room.min(PRE_AUTH_READ - taken);
+            }
+            let n = match from.read(&mut chunk[..room]).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            taken += n;
+            if into.write_all(&chunk[..n]).await.is_err() {
+                break;
+            }
+        }
         // However the reading ends, the client is gone.
-        let _ = tokio::io::copy(&mut from, &mut into).await;
         ctl.left.send_replace(true);
     });
     (tokio::io::join(ours, to_client), pump)
@@ -445,7 +499,7 @@ impl Handler for Conn {
     async fn auth_succeeded(&mut self, session: &mut Session) -> Result<(), Self::Error> {
         // Authenticated: the connection leaves the pre-auth caps.
         self.admission = None;
-        self.ctl.authed.store(true, Ordering::Release);
+        self.ctl.authed.send_replace(true);
         metrics::counter!("aurora_terminator_connections_total", "outcome" => "authenticated")
             .increment(1);
         let handle = session.handle();
@@ -476,7 +530,14 @@ impl Handler for Conn {
             let open = self.ctl.open.lock().unwrap_or_else(|e| e.into_inner());
             self.chans.retain(|id, _| open.contains(id));
         }
-        if self.sess.is_none() || self.chans.len() >= self.sess_cfg_channels() {
+        // Counted from `open`: a closed channel has its place until its task has ended.
+        let places = self
+            .ctl
+            .open
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
+        if self.sess.is_none() || places >= self.sess_cfg_channels() {
             refused_metric("other");
             reply.reject(ChannelOpenFailure::ResourceShortage).await;
             return Ok(());
@@ -489,6 +550,7 @@ impl Handler for Conn {
                 started: false,
                 tx: None,
                 task: None,
+                has_input: false,
             },
         );
         self.ctl
@@ -750,10 +812,10 @@ impl Handler for Conn {
         data: &[u8],
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if let Some(tx) = self.chans.get(&channel).and_then(|c| c.tx.as_ref()) {
+        if let Some(tx) = self.input_of(channel) {
             // Awaiting here is the backpressure: a leg that is not draining stalls this
             // connection's reads, and the client's window with it.
-            self.queue(tx, ToLeg::Data(Bytes::copy_from_slice(data)))
+            self.queue(&tx, ToLeg::Data(Bytes::copy_from_slice(data)))
                 .await;
         }
         Ok(())
@@ -764,8 +826,8 @@ impl Handler for Conn {
         channel: ChannelId,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if let Some(tx) = self.chans.get(&channel).and_then(|c| c.tx.as_ref()) {
-            self.queue(tx, ToLeg::Eof).await;
+        if let Some(tx) = self.input_of(channel) {
+            self.queue(&tx, ToLeg::Eof).await;
         }
         Ok(())
     }
@@ -775,27 +837,47 @@ impl Handler for Conn {
         channel: ChannelId,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if let Some(c) = self.chans.remove(&channel) {
-            if let Some(tx) = c.tx {
-                let _ = tx.try_send(ToLeg::Close);
+        let chan = self.chans.remove(&channel);
+        let Some(sess) = self.sess.clone() else {
+            return Ok(());
+        };
+        if let Some(Chan {
+            tx: Some(tx),
+            task: Some((end, task)),
+            has_input,
+            ..
+        }) = chan
+        {
+            if has_input {
+                // Not waited for here: russh serves nothing else meanwhile.
+                tokio::spawn(finish_closed(
+                    self.ctl.clone(),
+                    sess,
+                    channel,
+                    tx,
+                    end,
+                    task,
+                ));
+                return Ok(());
             }
-            // The place is free once the task has ended. Input queued before the close gets a
-            // moment to reach the leg; then the task is ended, wherever it is.
-            if let Some((end, mut task)) = c.task
-                && tokio::time::timeout(CLOSE_GRACE, &mut task).await.is_err()
-            {
-                drop(end);
-                let _ = task.await;
-            }
+            // Nothing is on its way to the sandbox: the task ends where it is, at once.
+            drop(end);
+            let _ = task.await;
         }
-        if let Some(s) = &self.sess {
-            self.ctl.free(channel, s);
-        }
+        self.ctl.free(channel, &sess);
         Ok(())
     }
 }
 
 impl Conn {
+    /// The queue for a started channel's input, noted as having some.
+    fn input_of(&mut self, channel: ChannelId) -> Option<mpsc::Sender<ToLeg>> {
+        let c = self.chans.get_mut(&channel)?;
+        let tx = c.tx.clone()?;
+        c.has_input = true;
+        Some(tx)
+    }
+
     /// Queues input for a channel's leg, waiting for room until the session is to end: russh
     /// serves nothing else of the connection while a handler waits, so a client that leaves
     /// meanwhile is looked for here.
@@ -1236,7 +1318,7 @@ async fn connection(
     admission: Admission,
 ) {
     let ctl = Arc::new(Ctl {
-        authed: AtomicBool::new(false),
+        authed: watch::Sender::new(false),
         session: OnceLock::new(),
         open: Mutex::new(HashSet::new()),
         told: Mutex::new(HashSet::new()),
@@ -1299,7 +1381,7 @@ async fn connection(
             () = &mut cut_off => break,
             () = &mut auth_timer, if signing_in => {
                 signing_in = false;
-                if !ctl.authed.load(Ordering::Acquire) {
+                if !*ctl.authed.borrow() {
                     timed_out = true;
                     timeout();
                     ctl.over.send_replace(true);

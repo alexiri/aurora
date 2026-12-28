@@ -693,8 +693,11 @@ the differences. Off unless `ssh.enabled`.
   reported closed at once.
 - *A client that leaves* ends its session and every leg, also while input waits for a leg that is
   not reading: the socket is read ahead of the SSH library, up to twice the channel windows.
-- *A client's `CHANNEL_CLOSE`* ends that channel's work, a wait for the sandbox included, after
-  at most 100 ms for input already queued; only then is the channel's place free.
+  Before sign-in no more than 256 KiB is read from a connection in total.
+- *A client's `CHANNEL_CLOSE`* ends that channel's work, a wait for the sandbox included. With
+  no input sent it ends at once; input already queued has 2 s (or until the session's end) to
+  reach the sandbox, without holding up other channels. The channel's place is free only once
+  its work has ended.
 
 **Terminator plane** (routes in `05 §Terminator plane`). `register` is repeated after any 401 or restart;
 `config` in the register and heartbeat answers carries `ca_public_keys` (the active CA key and
