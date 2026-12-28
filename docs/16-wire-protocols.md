@@ -688,7 +688,13 @@ the differences. Off unless `ssh.enabled`.
   sign-in that timed out), no command starts, no more input reaches the sandbox and every runner
   leg is closed. The notices, the wait and `DISCONNECT` share one limit of 3 s, after which the
   socket is closed and the close reported, whatever the client does; a client that takes no
-  output may miss the notice.
+  output may miss the notice. An API answer of "session closed" ends the session before its
+  one-line refusal is sent. A sign-in that the API answers after the connection was cut off is
+  reported closed at once.
+- *A client that leaves* ends its session and every leg, also while input waits for a leg that is
+  not reading: the socket is read ahead of the SSH library, up to twice the channel windows.
+- *A client's `CHANNEL_CLOSE`* ends that channel's work, a wait for the sandbox included, after
+  at most 100 ms for input already queued; only then is the channel's place free.
 
 **Terminator plane** (routes in `05 §Terminator plane`). `register` is repeated after any 401 or restart;
 `config` in the register and heartbeat answers carries `ca_public_keys` (the active CA key and

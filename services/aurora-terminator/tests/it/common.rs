@@ -1,6 +1,7 @@
 //! The rig: stub API, stub runner, server, certificates and a client.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,7 +18,7 @@ use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::ssh_key::{Certificate, PrivateKey};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
@@ -50,8 +51,10 @@ pub struct Stub {
     pub close_delay: Mutex<Duration>,
     /// How long the API takes to answer a new session.
     pub open_delay: Mutex<Duration>,
-    /// How long the API takes to grant a channel (a sandbox that is waking).
-    pub grant_delay: Mutex<Duration>,
+    /// While `true`, no channel is granted (a sandbox that is waking).
+    pub hold_grants: watch::Sender<bool>,
+    /// The API answers a channel request with "session closed".
+    pub grant_closed: Mutex<bool>,
 }
 
 impl Stub {
@@ -119,15 +122,21 @@ async fn channels(
     State(s): State<Arc<Stub>>,
     Path(_id): Path<Uuid>,
     Json(b): Json<Value>,
-) -> Json<Value> {
+) -> (http::StatusCode, Json<Value>) {
     s.calls
         .lock()
         .unwrap()
         .push(format!("channels:{}", b["mode"]));
-    let delay = *s.grant_delay.lock().unwrap();
-    tokio::time::sleep(delay).await;
-    Json(json!({"grant": "auz_stubgrant", "expires_in": 30,
-                "runner_endpoint": *s.runner_endpoint.lock().unwrap()}))
+    let _ = s.hold_grants.subscribe().wait_for(|held| !held).await;
+    if *s.grant_closed.lock().unwrap() {
+        return (
+            http::StatusCode::FORBIDDEN,
+            Json(json!({"error": {"code": "session_closed", "message": "x"}})),
+        );
+    }
+    let grant = json!({"grant": "auz_stubgrant", "expires_in": 30,
+                       "runner_endpoint": *s.runner_endpoint.lock().unwrap()});
+    (http::StatusCode::OK, Json(grant))
 }
 
 async fn heartbeat(
@@ -181,6 +190,17 @@ pub struct Runner {
     pub grants: Arc<Mutex<Vec<String>>>,
     /// Every stdin byte that reached the sandbox.
     pub input: Arc<Mutex<Vec<u8>>>,
+    /// How many legs have ended.
+    pub closed: Arc<AtomicUsize>,
+}
+
+/// Counts a leg as ended when its task returns.
+struct Ended(Arc<AtomicUsize>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 /// The stub runner's commands: `flood` prints without end, `deaf` never reads, `silent` reads
@@ -191,14 +211,17 @@ pub async fn runner() -> Runner {
     let opens = Arc::new(Mutex::new(Vec::new()));
     let grants = Arc::new(Mutex::new(Vec::new()));
     let input = Arc::new(Mutex::new(Vec::new()));
-    let (o, g, i) = (opens.clone(), grants.clone(), input.clone());
+    let closed = Arc::new(AtomicUsize::new(0));
+    let (o, g, i, c) = (opens.clone(), grants.clone(), input.clone(), closed.clone());
     tokio::spawn(async move {
         loop {
             let Ok((tcp, _)) = l.accept().await else {
                 return;
             };
             let (o, g, i) = (o.clone(), g.clone(), i.clone());
+            let ended = Ended(c.clone());
             tokio::spawn(async move {
+                let _ended = ended;
                 let cb = |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
                           resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
                     if let Some(a) = req.headers().get("authorization") {
@@ -219,8 +242,11 @@ pub async fn runner() -> Runner {
                     .await
                     .unwrap();
                 if command == "deaf" {
-                    // The connection stays, unread.
-                    std::future::pending::<()>().await;
+                    // Nothing is read; a ping finds out when the other side is gone.
+                    while ws.send(Message::Ping(Default::default())).await.is_ok() {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    return;
                 }
                 if command == "flood" {
                     let chunk = [[0x02].as_slice(), &[b'x'; 32 * 1024]].concat();
@@ -257,6 +283,7 @@ pub async fn runner() -> Runner {
         opens,
         grants,
         input,
+        closed,
     }
 }
 
@@ -309,7 +336,8 @@ pub async fn rig(o: RigOpts) -> Rig {
         next: Mutex::new(None),
         close_delay: Mutex::default(),
         open_delay: Mutex::default(),
-        grant_delay: Mutex::default(),
+        hold_grants: watch::Sender::new(false),
+        grant_closed: Mutex::default(),
     });
     let api = Router::new()
         .route("/v1/terminator/register", post(register))
@@ -501,6 +529,23 @@ pub async fn never_closes(to: SocketAddr) -> SocketAddr {
         let _ = tokio::io::copy(&mut server_read, &mut client_write).await;
     });
     addr
+}
+
+/// A way to the server that the test can cut: both sockets close, as when the client's
+/// process is gone.
+pub async fn cuttable(to: SocketAddr) -> (SocketAddr, oneshot::Sender<()>) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let (cut, was_cut) = oneshot::channel();
+    tokio::spawn(async move {
+        let (mut client, _) = l.accept().await.unwrap();
+        let mut server = TcpStream::connect(to).await.unwrap();
+        tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut client, &mut server) => {}
+            _ = was_cut => {}
+        }
+    });
+    (addr, cut)
 }
 
 pub async fn raw_tcp(addr: SocketAddr) -> TcpStream {

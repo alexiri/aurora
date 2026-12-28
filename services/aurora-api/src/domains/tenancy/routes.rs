@@ -807,9 +807,15 @@ async fn patch_workspace(
     if let Some(limit) = channel_limit {
         row = service::set_channel_limit(&s, &c, a.org_id, &row, limit).await?;
     }
-    Ok(Json(
-        with_effective_byo(&s, row, Some(ws_role(&a)), true).await?,
-    ))
+    // The changes are committed: a failing read leaves the effective fields out, not the answer.
+    let role = Some(ws_role(&a));
+    let answer = with_effective_byo(&s, row.clone(), role, true)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "workspace effective settings not read");
+            Workspace::new(row, role, true)
+        });
+    Ok(Json(answer))
 }
 
 /// Delete a workspace (own `can_own` or `can_administer`, C-1160; typed confirmation).

@@ -32,10 +32,12 @@ use russh::server::{Auth, Config, Handler, Msg, Session, VerifiedPublicKey};
 use russh::{
     Channel, ChannelId, ChannelOpenFailure, Disconnect, MethodKind, MethodSet, Preferred, Pty, Sig,
 };
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, Join, ReadBuf};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, watch};
-use tokio::task::JoinSet;
+use tokio::net::tcp::OwnedWriteHalf;
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::cert::{self, Refusal};
 use crate::leg::{self, ChannelSink, LegEnd, LegOpen, ToLeg};
@@ -56,6 +58,8 @@ const WINDOW: u32 = 256 * 1024;
 const RESTARTING: &str = "disconnected: the SSH service is restarting; reconnect";
 /// The time a leg that is being abandoned has to take its close frame.
 const LEG_CLOSE_WAIT: Duration = Duration::from_secs(1);
+/// The time a channel's task has, after the client closed the channel, before it is ended.
+const CLOSE_GRACE: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnError {
@@ -115,12 +119,17 @@ pub fn ssh_config(host_key: PrivateKey, s: &crate::state::Settings) -> Config {
 struct Ctl {
     authed: AtomicBool,
     session: OnceLock<Arc<Sess>>,
+    /// `true` once the connection has been given up. Held while a session is registered and
+    /// while the connection looks for one, so that one of the two always reports it.
+    closed: Mutex<bool>,
     /// Open SSH channels (the watcher writes goodbyes to them and waits for them to close).
     open: Mutex<HashSet<ChannelId>>,
     /// Channels that have had their goodbye: each gets one.
     told: Mutex<HashSet<ChannelId>>,
     /// `true` once the connection is to end: from then it has a limited time.
     over: watch::Sender<bool>,
+    /// `true` once the client has closed its side.
+    left: watch::Sender<bool>,
     /// Whether the client has opened a session channel at all.
     had_channel: AtomicBool,
 }
@@ -130,6 +139,12 @@ impl Ctl {
     async fn ending(&self) {
         // The sender lives in `self`, so the channel cannot close while this waits.
         let _ = self.over.subscribe().wait_for(|v| *v).await;
+    }
+
+    /// Completes when the client has closed its side of the connection.
+    async fn client_left(&self) {
+        // The sender lives in `self`, so the channel cannot close while this waits.
+        let _ = self.left.subscribe().wait_for(|v| *v).await;
     }
 
     /// A closed channel gives up its place, once.
@@ -262,6 +277,8 @@ struct Chan {
     env: Vec<(String, String)>,
     started: bool,
     tx: Option<mpsc::Sender<ToLeg>>,
+    /// The channel's task; dropping the sender ends it.
+    task: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
 }
 
 struct Conn {
@@ -274,6 +291,25 @@ struct Conn {
     permit_pty: bool,
     handle: Option<russh::server::Handle>,
     chans: HashMap<ChannelId, Chan>,
+}
+
+/// The client's side of the socket, read ahead of russh by its own task: russh reads nothing
+/// while a handler waits, and a close behind unread bytes never arrives. `ahead` holds all the
+/// channel windows let a client send; one that sends more only fills it.
+fn read_ahead(
+    stream: tokio::net::TcpStream,
+    ctl: Arc<Ctl>,
+    ahead: usize,
+) -> (Join<DuplexStream, OwnedWriteHalf>, JoinSet<()>) {
+    let (mut from, to_client) = stream.into_split();
+    let (ours, mut into) = tokio::io::duplex(ahead);
+    let mut pump = JoinSet::new();
+    pump.spawn(async move {
+        // However the reading ends, the client is gone.
+        let _ = tokio::io::copy(&mut from, &mut into).await;
+        ctl.left.send_replace(true);
+    });
+    (tokio::io::join(ours, to_client), pump)
 }
 
 fn refused_metric(kind: &'static str) {
@@ -383,8 +419,17 @@ impl Handler for Conn {
                 let s = Sess::new(r.session_id);
                 self.permit_pty = permit_pty;
                 self.sess = Some(s.clone());
-                let _ = self.ctl.session.set(s.clone());
-                self.shared.add_session(s);
+                let given_up = {
+                    let closed = self.ctl.closed.lock().unwrap_or_else(|e| e.into_inner());
+                    let _ = self.ctl.session.set(s.clone());
+                    self.shared.add_session(s.clone());
+                    *closed
+                };
+                // The API answered after the connection was cut off: nobody else will finish it.
+                if given_up {
+                    s.request_close("client_disconnect");
+                    self.shared.finish(&s, "client_disconnect").await;
+                }
                 Ok(Auth::Accept)
             }
             Ok(crate::plane::Opened::Refused(SessionRefusal::Limit)) => self.refuse(Refusal::Limit),
@@ -443,6 +488,7 @@ impl Handler for Conn {
                 env: Vec::new(),
                 started: false,
                 tx: None,
+                task: None,
             },
         );
         self.ctl
@@ -729,8 +775,18 @@ impl Handler for Conn {
         channel: ChannelId,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if let Some(tx) = self.chans.remove(&channel).and_then(|c| c.tx) {
-            let _ = tx.try_send(ToLeg::Close);
+        if let Some(c) = self.chans.remove(&channel) {
+            if let Some(tx) = c.tx {
+                let _ = tx.try_send(ToLeg::Close);
+            }
+            // The place is free once the task has ended. Input queued before the close gets a
+            // moment to reach the leg; then the task is ended, wherever it is.
+            if let Some((end, mut task)) = c.task
+                && tokio::time::timeout(CLOSE_GRACE, &mut task).await.is_err()
+            {
+                drop(end);
+                let _ = task.await;
+            }
         }
         if let Some(s) = &self.sess {
             self.ctl.free(channel, s);
@@ -741,15 +797,23 @@ impl Handler for Conn {
 
 impl Conn {
     /// Queues input for a channel's leg, waiting for room until the session is to end: russh
-    /// serves nothing else of the connection while a handler waits.
+    /// serves nothing else of the connection while a handler waits, so a client that leaves
+    /// meanwhile is looked for here.
     async fn queue(&self, tx: &mpsc::Sender<ToLeg>, msg: ToLeg) {
         let Some(sess) = &self.sess else {
+            return;
+        };
+        let Err(TrySendError::Full(msg)) = tx.try_send(msg) else {
             return;
         };
         tokio::select! {
             biased;
             () = sess.ended() => {}
             _ = tx.send(msg) => {}
+            () = self.ctl.client_left() => {
+                sess.request_close("client_disconnect");
+                self.ctl.over.send_replace(true);
+            }
         }
     }
 
@@ -799,7 +863,8 @@ impl Conn {
             tty: c.pty.clone(),
             env: c.env.clone(),
         };
-        tokio::spawn(run_channel(
+        let (end, ended) = oneshot::channel();
+        let task = tokio::spawn(run_channel(
             self.shared.clone(),
             self.ctl.clone(),
             sess,
@@ -807,7 +872,9 @@ impl Conn {
             channel,
             open,
             rx,
+            ended,
         ));
+        c.task = Some((end, task));
         Ok(())
     }
 }
@@ -834,8 +901,9 @@ fn sig_of(name: &str) -> Sig {
 /// One accepted channel: the API's grant (waiting for a waking sandbox), the leg to the runner,
 /// the bytes, the exit status. A failure before the leg is up is a one-line notice on stderr and
 /// a failed request; a leg that ends without an exit status is `relay_error` (`exit-status` 255
-/// and a notice). Once the session is to end, nothing of the channel starts or goes on: the leg
-/// is closed and no more input reaches the sandbox (the notice is `watch_session`'s).
+/// and a notice). Once the session is to end, or the client has closed the channel, nothing of
+/// it starts or goes on: the leg is closed and no more input reaches the sandbox.
+#[allow(clippy::too_many_arguments)]
 async fn run_channel(
     shared: Arc<Shared>,
     ctl: Arc<Ctl>,
@@ -844,55 +912,88 @@ async fn run_channel(
     ch: ChannelId,
     open: LegOpen,
     rx: mpsc::Receiver<ToLeg>,
+    mut ended: oneshot::Receiver<()>,
 ) {
-    // Returning drops `rx`, which releases a sender waiting on the queue.
-    let connected = tokio::select! {
+    let mut leg = None;
+    // Leaving the select drops `rx`, which releases a sender waiting on the queue.
+    let outcome = tokio::select! {
         biased;
-        () = sess.ended() => return,
-        r = open_leg(&shared, &sess, &open) => r,
+        _ = &mut ended => None,
+        () = sess.ended() => None,
+        o = serve_channel(&shared, &sess, &handle, ch, &open, rx, &mut leg) => Some(o),
     };
-    let mut ws = match connected {
-        Ok(ws) => ws,
-        Err(why) => {
-            let refusal = async {
-                let line = Bytes::from(format!("aurora: {}\r\n", why.message()));
-                let _ = handle.extended_data(ch, 1, line).await;
-                let _ = handle.channel_failure(ch).await;
-                let _ = handle.close(ch).await;
-            };
-            if matches!(why, NoLeg::SessionClosed) {
-                // The reason goes out first; a client that takes no output does not delay the end.
-                let _ = tokio::time::timeout(shared.settings.notice_wait, refusal).await;
-                ctl.free(ch, &sess);
-                sess.request_close("session_closed");
-            } else {
-                refusal.await;
-                ctl.free(ch, &sess);
+    // An abandoned leg takes its close frame on its own time.
+    if let Some(mut ws) = leg {
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(LEG_CLOSE_WAIT, ws.close(None)).await;
+        });
+    }
+    match outcome {
+        Some(Outcome::Closed) => ctl.free(ch, &sess),
+        Some(Outcome::SessionClosed) => {
+            // This refusal is the channel's goodbye. The session ends first, so that no other
+            // channel takes more input while it waits to be sent.
+            let first = ctl.first_goodbye(ch);
+            sess.request_close("session_closed");
+            if first {
+                let send = refuse(&handle, ch, "this session is no longer open");
+                tokio::select! {
+                    _ = &mut ended => {}
+                    _ = tokio::time::timeout(shared.settings.notice_wait, send) => {}
+                }
             }
-            return;
+            ctl.free(ch, &sess);
+        }
+        // The channel stays for `watch_session`'s goodbye, or for the client's close.
+        Some(Outcome::ClientClosed) | None => {}
+    }
+}
+
+/// How a channel's own work finished.
+enum Outcome {
+    /// The server has closed the channel.
+    Closed,
+    ClientClosed,
+    /// The API says the session is closed; nothing has been sent yet.
+    SessionClosed,
+}
+
+/// The one-line refusal of a channel that gets no leg.
+async fn refuse(handle: &russh::server::Handle, ch: ChannelId, why: &str) {
+    let line = Bytes::from(format!("aurora: {why}\r\n"));
+    let _ = handle.extended_data(ch, 1, line).await;
+    let _ = handle.channel_failure(ch).await;
+    let _ = handle.close(ch).await;
+}
+
+/// Opens the leg (kept in `leg` while it is in use) and relays until the channel is over.
+async fn serve_channel(
+    shared: &Shared,
+    sess: &Sess,
+    handle: &russh::server::Handle,
+    ch: ChannelId,
+    open: &LegOpen,
+    rx: mpsc::Receiver<ToLeg>,
+    leg: &mut Option<leg::Ws>,
+) -> Outcome {
+    let ws = match open_leg(shared, sess, open).await {
+        Ok(ws) => leg.insert(ws),
+        Err(NoLeg::SessionClosed) => return Outcome::SessionClosed,
+        Err(NoLeg::Refused(why)) => {
+            refuse(handle, ch, why).await;
+            return Outcome::Closed;
         }
     };
     sess.stats.count_mode(open.mode);
+    let _ = handle.channel_success(ch).await;
     // The channel's bytes count towards the session: the sink shares its stats.
     let sink = ChannelSink {
         handle: handle.clone(),
         channel: ch,
         stats: sess.stats.clone(),
     };
-    let relay = async {
-        let _ = handle.channel_success(ch).await;
-        leg::bridge(&mut ws, rx, sink).await
-    };
-    let end = tokio::select! {
-        biased;
-        () = sess.ended() => None,
-        end = relay => Some(end),
-    };
-    let Some(end) = end else {
-        let _ = tokio::time::timeout(LEG_CLOSE_WAIT, ws.close(None)).await;
-        return;
-    };
-    drop(ws);
+    let end = leg::bridge(ws, rx, sink).await;
+    *leg = None;
     match end {
         LegEnd::Exit { status, signal } => {
             if let Some(sig) = signal {
@@ -915,26 +1016,17 @@ async fn run_channel(
                 .await;
             let _ = handle.exit_status_request(ch, 255).await;
         }
-        LegEnd::ClientClosed => return,
+        LegEnd::ClientClosed => return Outcome::ClientClosed,
     }
     let _ = handle.eof(ch).await;
     let _ = handle.close(ch).await;
-    ctl.free(ch, &sess);
+    Outcome::Closed
 }
 
 /// Why a channel got no leg.
 enum NoLeg {
     SessionClosed,
     Refused(&'static str),
-}
-
-impl NoLeg {
-    fn message(&self) -> &'static str {
-        match self {
-            NoLeg::SessionClosed => "this session is no longer open",
-            NoLeg::Refused(msg) => msg,
-        }
-    }
 }
 
 /// The API's grant (waiting for a waking sandbox), then the leg to the runner.
@@ -1005,6 +1097,10 @@ async fn watch_session(
     };
     sess.request_close(&reason);
     ctl.over.send_replace(true);
+    // Nobody is there to read a notice.
+    if reason == "client_disconnect" {
+        return;
+    }
     let notice = match reason.split(':').next().unwrap_or("") {
         "idle" => "disconnected: no activity",
         "lifetime" => "disconnected: maximum session time reached",
@@ -1146,7 +1242,12 @@ async fn connection(
         told: Mutex::new(HashSet::new()),
         over: watch::Sender::new(false),
         had_channel: AtomicBool::new(false),
+        closed: Mutex::new(false),
+        left: watch::Sender::new(false),
     });
+    // Every channel's window, and as much again for the packets' own bytes.
+    let ahead = 2 * WINDOW as usize * shared.cfg().channels_per_session.max(1) as usize;
+    let (stream, _pump) = read_ahead(stream, ctl.clone(), ahead);
     let handler = Conn {
         shared: shared.clone(),
         ctl: ctl.clone(),
@@ -1207,8 +1308,16 @@ async fn connection(
             }
         }
     }
-    match ctl.session.get() {
+    // From here on a sign-in still under way finishes its own session.
+    let session = {
+        let mut closed = ctl.closed.lock().unwrap_or_else(|e| e.into_inner());
+        *closed = true;
+        ctl.session.get()
+    };
+    match session {
         Some(sess) => {
+            // Ends what still runs for the session: the legs and the watcher.
+            sess.request_close("client_disconnect");
             let reason = sess
                 .close_tx
                 .borrow()

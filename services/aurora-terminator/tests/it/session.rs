@@ -1,7 +1,11 @@
 //! Authenticated sessions: the leg round trip, the channel/request allow-list, notices before a
 //! disconnect, revocation, idle and the heartbeat fail-closed rule.
 
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use aurora_terminator::state::Sess;
 
 use russh::ChannelMsg;
 use russh::client::Msg;
@@ -550,8 +554,8 @@ async fn stalled(r: &Rig) -> Stalled {
 
 /// The end is known: no input passes, the socket closes within the limit, and the close is
 /// reported once with `reason`.
-async fn the_stalled_session_ends(r: &Rig, s: Stalled, reason: &str) {
-    tokio::time::sleep(Duration::from_millis(300)).await;
+async fn the_stalled_session_ends(r: &Rig, s: Stalled, sess: &Sess, reason: &str) {
+    wait_for(|| sess.is_over(), "the end of the session").await;
     let _ = s.silent.data_bytes(&b"after"[..]).await;
     wait_for(
         || !r.stub.closes.lock().unwrap().is_empty(),
@@ -563,6 +567,13 @@ async fn the_stalled_session_ends(r: &Rig, s: Stalled, reason: &str) {
     let closes = r.stub.closes.lock().unwrap().clone();
     assert_eq!(closes.len(), 1, "{closes:?}");
     assert_eq!(closes[0].1["reason"], reason);
+}
+
+/// The one session of the rig, to see when its end is known.
+fn only_session(r: &Rig) -> Arc<Sess> {
+    let sessions = r.shared.sessions.lock().unwrap();
+    assert_eq!(sessions.len(), 1);
+    sessions.values().next().unwrap().clone()
 }
 
 fn short_end() -> RigOpts {
@@ -579,19 +590,20 @@ async fn a_revocation_ends_a_session_that_takes_no_output() {
     let id = Uuid::new_v4();
     *r.stub.next.lock().unwrap() = Some(id);
     let s = stalled(&r).await;
+    let sess = only_session(&r);
     r.stub.revoke.lock().unwrap().push(id);
-    the_stalled_session_ends(&r, s, "revoked:user_disconnect").await;
+    the_stalled_session_ends(&r, s, &sess, "revoked:user_disconnect").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_lifetime_ends_a_session_that_takes_no_output() {
     let mut o = short_end();
-    o.settings.lifetime = Some(Duration::from_secs(2));
+    // Long enough to set the channels up on a slow machine.
+    o.settings.lifetime = Some(Duration::from_secs(5));
     let r = rig(o).await;
     let s = stalled(&r).await;
-    wait_for(|| r.shared.sessions.lock().unwrap().len() == 1, "open").await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    the_stalled_session_ends(&r, s, "lifetime").await;
+    let sess = only_session(&r);
+    the_stalled_session_ends(&r, s, &sess, "lifetime").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -648,10 +660,14 @@ async fn a_command_that_does_not_read_does_not_keep_the_session() {
     )
     .await;
     wait_for(|| c.is_closed(), "the closed socket").await;
-    assert_eq!(
-        r.stub.closes.lock().unwrap()[0].1["reason"],
-        "revoked:user_disconnect"
-    );
+    wait_for(
+        || r.runner.closed.load(Ordering::SeqCst) == 1,
+        "the closed leg",
+    )
+    .await;
+    let closes = r.stub.closes.lock().unwrap().clone();
+    assert_eq!(closes.len(), 1, "{closes:?}");
+    assert_eq!(closes[0].1["reason"], "revoked:user_disconnect");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -661,13 +677,16 @@ async fn a_command_waiting_for_the_sandbox_is_not_started_after_the_end() {
     let r = rig(o).await;
     let id = Uuid::new_v4();
     *r.stub.next.lock().unwrap() = Some(id);
-    *r.stub.grant_delay.lock().unwrap() = Duration::from_millis(1500);
+    r.stub.hold_grants.send_replace(true);
     let c = login(&r).await;
     let ch = c.channel_open_session().await.unwrap();
     ch.exec(true, "echo hi").await.unwrap();
     wait_for(|| r.stub.count("channels") == 1, "the grant request").await;
+    let sess = only_session(&r);
     r.stub.revoke.lock().unwrap().push(id);
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    wait_for(|| sess.is_over(), "the end of the session").await;
+    r.stub.hold_grants.send_replace(false);
+    tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(r.runner.opens.lock().unwrap().is_empty(), "no leg");
 }
 
@@ -763,4 +782,109 @@ async fn the_server_returns_only_after_the_close_report() {
         .expect("the server did not return")
         .unwrap();
     assert_eq!(r.stub.closes.lock().unwrap().len(), 1);
+}
+
+/// The API answers a sign-in only after the connection was cut off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_answered_after_the_cut_leaves_no_session() {
+    let mut o = RigOpts::default();
+    o.settings.auth_timeout = Duration::from_millis(500);
+    let r = rig(o).await;
+    *r.stub.open_delay.lock().unwrap() = Duration::from_millis(2000);
+    let mut c = connect(r.ssh).await;
+    let (agent, key, cert) = (r.agent.to_string(), r.user_key.clone(), r.good());
+    tokio::spawn(async move {
+        let _ = c.authenticate_openssh_cert(agent, key, cert).await;
+    });
+    wait_for(
+        || !r.stub.closes.lock().unwrap().is_empty(),
+        "the close report",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(r.stub.closes.lock().unwrap().len(), 1);
+    assert!(r.shared.sessions.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_leaves_while_its_input_waits_ends_its_leg() {
+    let r = rig(short_end()).await;
+    let (addr, cut) = cuttable(r.ssh).await;
+    let mut c = connect(addr).await;
+    let res = c
+        .authenticate_openssh_cert(r.agent.to_string(), r.user_key.clone(), r.good())
+        .await
+        .unwrap();
+    assert!(failure(&res).is_none());
+    let mut ch = c.channel_open_session().await.unwrap();
+    ch.exec(true, "deaf").await.unwrap();
+    assert!(reply(&mut ch).await);
+    let writing = tokio::spawn(async move { ch.data_bytes(vec![b'y'; 64 << 20]).await });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!writing.is_finished(), "the input is blocked");
+    cut.send(()).unwrap();
+    wait_for(
+        || r.runner.closed.load(Ordering::SeqCst) == 1,
+        "the closed leg",
+    )
+    .await;
+    wait_for(
+        || !r.stub.closes.lock().unwrap().is_empty(),
+        "the close report",
+    )
+    .await;
+    assert_eq!(
+        r.stub.closes.lock().unwrap()[0].1["reason"],
+        "client_disconnect"
+    );
+}
+
+/// Four commands wait for their sandbox, are closed by the client and replaced by four more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_the_client_closes_stops_waiting_for_the_sandbox() {
+    let r = rig(RigOpts::default()).await;
+    r.stub.hold_grants.send_replace(true);
+    let c = login(&r).await;
+    for round in 1..=2 {
+        let mut opened = Vec::new();
+        for n in 0..4 {
+            let ch = c
+                .channel_open_session()
+                .await
+                .unwrap_or_else(|e| panic!("round {round}, command {n}: {e}"));
+            ch.exec(true, "silent").await.unwrap();
+            opened.push(ch);
+        }
+        wait_for(
+            || r.stub.count("channels") == 4 * round,
+            "the grant requests",
+        )
+        .await;
+        if round == 1 {
+            for ch in &opened {
+                ch.close().await.unwrap();
+            }
+        } else {
+            r.stub.hold_grants.send_replace(false);
+            wait_for(|| r.runner.opens.lock().unwrap().len() >= 4, "the legs").await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert_eq!(r.runner.opens.lock().unwrap().len(), 4);
+        }
+    }
+}
+
+/// A refusal that cannot be delivered does not keep the other channels taking input.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_the_api_has_closed_takes_no_more_input_at_once() {
+    let mut o = RigOpts::default();
+    o.settings.notice_wait = Duration::from_secs(3);
+    let r = rig(o).await;
+    let s = stalled(&r).await;
+    let sess = only_session(&r);
+    *r.stub.grant_closed.lock().unwrap() = true;
+    s.spare.exec(true, "echo hi").await.unwrap();
+    wait_for(|| r.stub.count("channels") == 3, "the grant request").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(sess.is_over(), "the session is to end");
+    the_stalled_session_ends(&r, s, &sess, "session_closed").await;
 }
