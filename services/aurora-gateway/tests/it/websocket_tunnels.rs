@@ -18,6 +18,7 @@ use aurora_gateway::pipeline::{
 use aurora_gateway::proxy::{ByoParts, Proxy, ProxyParts, TunnelLimits};
 use aurora_llm::governance::{ByoInputs, ByoInstance, ByoPosture, effective_byo};
 use base64::Engine;
+use http_body_util::BodyExt;
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -40,6 +41,8 @@ struct Creds {
     reread: AtomicUsize,
     /// Set: the database cannot be read on a re-read.
     unreadable: AtomicBool,
+    /// Set: a re-read never returns.
+    silent: AtomicBool,
     /// The admission settings the credentials resolve with.
     byo: Mutex<Option<ByoAdmission>>,
 }
@@ -101,6 +104,9 @@ impl CredentialResolver for Creds {
     }
     async fn resolve_credential(&self, id: Uuid) -> Result<Option<RequestIdentity>, ResolveError> {
         self.reread.fetch_add(1, Ordering::SeqCst);
+        if self.silent.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         if self.unreadable.load(Ordering::SeqCst) {
             return Err(ResolveError::DatabaseUnavailable);
         }
@@ -192,6 +198,12 @@ impl RequestHandler for Handler {
             self.1.approve.notified().await;
             waiting.1 = true;
         }
+        let mut req = req;
+        if req.path.ends_with("/reads") {
+            // Reads the body to decide, and decides to forward when it stops arriving too.
+            let body = std::mem::replace(&mut req.body, aurora_gateway::empty_body());
+            assert!(body.collect().await.is_err(), "the body stalls");
+        }
         let echo_check = req.path.contains("/stream");
         let mut prepared = req.into_prepared();
         prepared.hook = Some(Box::new(Row {
@@ -212,6 +224,17 @@ impl RequestHandler for Handler {
     ) {
         let row = format!("refused {}", err.code());
         self.1.rows.lock().unwrap().push(row);
+    }
+
+    fn body_stalled(
+        &self,
+        _: &Arc<RequestIdentity>,
+        _: &'static str,
+        _: &str,
+        _: &str,
+        _: &aurora_core::ApiError,
+    ) {
+        self.1.rows.lock().unwrap().push("stalled row".to_owned());
     }
 
     fn tunnel_closed(&self, r: TunnelReport) {
@@ -328,6 +351,7 @@ struct Env {
     closed: Arc<Closed>,
     hold: Arc<Hold>,
     seen: Arc<Seen>,
+    px: Arc<Proxy>,
 }
 
 async fn listen() -> (TcpListener, SocketAddr) {
@@ -380,6 +404,7 @@ async fn start(per_credential: usize) -> Env {
         freeze_after_resolve: Mutex::default(),
         reread: AtomicUsize::new(0),
         unreadable: AtomicBool::new(false),
+        silent: AtomicBool::new(false),
         byo: Mutex::default(),
     });
     let hold = Arc::new(Hold::default());
@@ -411,8 +436,9 @@ async fn start(per_credential: usize) -> Env {
         },
     )
     .unwrap();
-    tokio::spawn(p.run(l, std::future::pending()));
+    tokio::spawn(p.clone().run(l, std::future::pending()));
     Env {
+        px: p,
         proxy,
         https,
         http,
@@ -952,7 +978,6 @@ async fn a_revocation_drops_a_tls_tunnel_that_awaits_its_answer() {
 /// One HTTP/2 tunnel with a stream that is answering and one that still waits.
 #[tokio::test]
 async fn a_freeze_refuses_the_waiting_stream_and_leaves_the_answering_one_its_grace() {
-    use http_body_util::BodyExt;
     let env = start(64).await;
     let s = tunnelled(&env, env.https, b"h2").await;
     let (mut send, conn) = hyper::client::conn::http2::handshake(
@@ -1183,6 +1208,74 @@ async fn a_plain_request_closed_during_admission_reaches_no_handler() {
     assert!(got.contains(" 403 "), "{got}");
     assert!(!env.hold.waiting.load(Ordering::SeqCst), "the handler ran");
     assert!(rows(&env).is_empty());
+}
+
+/// The limit of a re-read, short enough to tell from the real one.
+const SHORT_LIMIT: Duration = Duration::from_millis(200);
+
+#[tokio::test]
+async fn a_re_check_that_never_returns_closes_with_503_at_its_limit() {
+    let env = start(64).await;
+    env.tunnels.set_recheck_limit(SHORT_LIMIT);
+    let mut s = open(&env, "GET", "/held", "", "").await;
+    eventually("held", || env.hold.waiting.load(Ordering::SeqCst)).await;
+    env.creds.silent.store(true, Ordering::SeqCst);
+    let began = Instant::now();
+    close_all(&env, false);
+    let got = whole_answer(&mut *s).await;
+    assert!(
+        got.contains(" 503 ") && got.contains("gateway_degraded"),
+        "{got}"
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        began.elapsed()
+    );
+    eventually("deregistered", || env.tunnels.is_empty()).await;
+}
+
+/// The same for the re-read at registration, after an invalidation during admission.
+#[tokio::test]
+async fn an_admission_re_check_that_never_returns_is_a_503_at_its_limit() {
+    let env = start(64).await;
+    env.tunnels.set_recheck_limit(SHORT_LIMIT);
+    env.creds.silent.store(true, Ordering::SeqCst);
+    *env.creds.freeze_after_resolve.lock().unwrap() = Some(env.tunnels.clone());
+    let mut s = open(&env, "GET", "/held", "", "").await;
+    let got = whole_answer(&mut *s).await;
+    assert!(got.contains(" 503 "), "{got}");
+    assert!(!env.hold.waiting.load(Ordering::SeqCst), "the handler ran");
+}
+
+/// The body stops while the handler reads it, and the handler still decides: the decision's hook
+/// writes the one row, so it keeps what the decision recorded.
+#[tokio::test]
+async fn a_stall_after_the_decision_leaves_the_decisions_row_only() {
+    let env = start(64).await;
+    env.px.set_body_idle_timeout(Duration::from_millis(300));
+    let mut s = open(&env, "POST", "/reads", "Content-Length: 100\r\n", "01234").await;
+    let got = whole_answer(&mut *s).await;
+    assert!(got.contains(" 408 "), "{got}");
+    assert_eq!(rows(&env), ["request_body_timeout"]);
+}
+
+#[tokio::test]
+async fn a_push_closed_after_its_decision_says_it_may_have_been_applied() {
+    const APPLIED: &str = "The push may have been applied; check the branch.";
+    for decided in [false, true] {
+        let env = start(64).await;
+        let mut s = open(&env, "POST", "/slow/git-receive-pack", PUSH, "0000").await;
+        eventually("held", || env.hold.waiting.load(Ordering::SeqCst)).await;
+        if decided {
+            env.hold.approve.notify_one();
+            eventually("sent", || env.seen.requests.load(Ordering::SeqCst) == 1).await;
+        }
+        close_all(&env, false);
+        let got = whole_answer(&mut *s).await;
+        assert!(got.contains("paused"), "{got}");
+        assert_eq!(got.contains(APPLIED), decided, "{got}");
+    }
 }
 
 #[tokio::test]

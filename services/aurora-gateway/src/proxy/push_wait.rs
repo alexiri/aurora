@@ -9,7 +9,7 @@
 //! on the wire never says the push was applied: only upstream's own report-status, in the band
 //! git reads it from, does.
 
-use super::{Proxy, Target, body_idle};
+use super::{AfterDecision, Proxy, Target, body_idle};
 use crate::pipeline::{Outcome, PushHeld};
 use crate::{Body, BoxError, full_body, guidance};
 use bytes::Bytes;
@@ -204,7 +204,9 @@ impl Proxy {
                     return end_killed(decided).await;
                 }
                 () = stall.tripped() => {
-                    let r = self.answer_stalled(&t, None, &method_name, http1);
+                    job.0.abort();
+                    let decided = (&mut job.0).await.ok();
+                    let r = self.answer_stalled_decided(&t, decided, &method_name, http1);
                     end_with(&tx, &wire, r).await;
                     return;
                 }
@@ -233,7 +235,7 @@ impl Proxy {
             }
         };
         if stall.is_set() {
-            let r = self.answer_stalled(&t, None, &method_name, http1);
+            let r = self.answer_stalled_decided(&t, Some(outcome), &method_name, http1);
             end_with(&tx, &wire, r).await;
             return;
         }
@@ -264,6 +266,7 @@ impl Proxy {
                 || format!("{app} refused the push (HTTP {}).", resp.status().as_u16()),
                 |x| x.message.clone(),
             );
+            say_maybe_applied(&tx, resp.extensions().get::<AfterDecision>().is_some()).await;
             let _ = tx.send(fatal(&text)).await;
             return;
         }
@@ -311,8 +314,22 @@ impl Proxy {
 async fn end_with(tx: &mpsc::Sender<Bytes>, wire: &crate::wire::Wire, r: Response<Body>) {
     let text = refusal_text(&r);
     wire.response(r.status());
+    let after_decision = r.extensions().get::<AfterDecision>().is_some();
     drop(r);
+    say_maybe_applied(tx, after_decision).await;
     let _ = tx.send(fatal(&text)).await;
+}
+
+/// The line before the refusal of a push that a closed tunnel stopped after its decision. It goes
+/// first: git stops reading at the fatal line.
+async fn say_maybe_applied(tx: &mpsc::Sender<Bytes>, after_decision: bool) {
+    if after_decision {
+        let _ = tx
+            .send(progress(
+                "The push may have been applied; check the branch.",
+            ))
+            .await;
+    }
 }
 
 impl Proxy {

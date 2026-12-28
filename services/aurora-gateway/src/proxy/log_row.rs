@@ -33,6 +33,20 @@ pub(super) fn watch(outcome: Outcome, held: &Arc<Held>) -> Outcome {
     }
 }
 
+/// The report of a secret-link or webhook request as a hook, for an answer that ends the request
+/// before the lane runs.
+pub(super) struct ReportRow(pub(super) Box<dyn Report>);
+
+impl PostHook for ReportRow {
+    fn on_response(self: Box<Self>, _: StatusCode, _: &HeaderMap) -> Option<Response<Body>> {
+        None
+    }
+
+    fn on_error(self: Box<Self>, err: &ApiError) {
+        self.0.finish(err.status().as_u16(), None, Some(err.code()));
+    }
+}
+
 struct WatchedReport {
     report: Option<Box<dyn Report>>,
     held: Arc<Held>,

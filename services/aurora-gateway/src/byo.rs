@@ -170,6 +170,10 @@ pub struct Stamp {
 /// connection is dropped regardless.
 pub const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long the re-read of an open connection's credential may take, the wait for a database
+/// connection included. Longer counts as a database that cannot be read.
+pub const RECHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 struct Entry {
     credential: Uuid,
     agent: Uuid,
@@ -192,6 +196,8 @@ pub struct TunnelRegistry {
     live: Mutex<HashMap<u64, Entry>>,
     resolver: Arc<dyn CredentialResolver>,
     external_url: String,
+    /// [`RECHECK_TIMEOUT`], milliseconds (overridden by tests only).
+    recheck_limit_ms: AtomicU64,
 }
 
 /// Held by a tunnel for its lifetime; deregisters on drop.
@@ -234,7 +240,16 @@ impl TunnelRegistry {
             live: Mutex::new(HashMap::new()),
             resolver,
             external_url: external_url.trim_end_matches('/').to_owned(),
+            recheck_limit_ms: AtomicU64::new(
+                u64::try_from(RECHECK_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
+            ),
         })
+    }
+
+    /// Replace [`RECHECK_TIMEOUT`]; for tests, which do not wait 5 s.
+    pub fn set_recheck_limit(&self, d: std::time::Duration) {
+        let ms = u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        self.recheck_limit_ms.store(ms, Ordering::Relaxed);
     }
 
     pub fn len(&self) -> usize {
@@ -326,12 +341,15 @@ impl TunnelRegistry {
         let (kill, closed_by) = (e.kill.clone(), e.closed_by.clone());
         let resolver = self.resolver.clone();
         let external = self.external_url.clone();
+        let limit = std::time::Duration::from_millis(self.recheck_limit_ms.load(Ordering::Relaxed));
         async move {
             let mut answer: Option<ClosedBy> = None;
             // A freeze and a posture tightening let answers already going out finish; every
             // other close is at once.
             // Counted from when the re-read answers, so a slow one does not use it up.
-            let found = resolver.resolve_credential(credential).await;
+            let found = tokio::time::timeout(limit, resolver.resolve_credential(credential))
+                .await
+                .unwrap_or(Err(ResolveError::DatabaseUnavailable));
             let grace = Some(Instant::now() + CLOSE_GRACE);
             let keep = match found {
                 // `admit` is a no-op for credentials without BYO control.

@@ -318,6 +318,10 @@ A plain `http://` upload and streamed answer are dropped whether or not the othe
 
 The expiry of an agent token comes with the identity the connection was admitted with. An invalidation that arrives between resolving the credential and registering the tunnel is noticed at registration and the credential is read again before anything is done with it; without one, registration reads nothing.
 
+Each open connection's credential is read again on its own task, and at registration, within 5 s (the wait for a database connection included). A read that takes longer counts as a database that cannot be read: the connection closes at once with that 503.
+
+A held push refused this way after its decision gets the line `The push may have been applied; check the branch.` on the sideband, before the refusal. A request body that stops arriving after the decision was returned is logged once, by that decision's row.
+
 ## Database lane (phase 2, P2-DBL-1, D-80)
 
 Spec: `21 §Phase 2 — Database lane`; invariant SEC-60. Code: `services/aurora-gateway/src/db/`

@@ -218,6 +218,26 @@ impl Proxy {
         res
     }
 
+    /// [`Self::answer_stalled`] for a request whose decision may have been returned: a decision to
+    /// forward writes the row itself, so that it is the only one and keeps its approval.
+    fn answer_stalled_decided(
+        &self,
+        t: &Target,
+        decided: Option<Outcome>,
+        method: &str,
+        http1: bool,
+    ) -> Response<Body> {
+        let row = match decided {
+            Some(Outcome::Forward(mut p)) => p.hook.take().or_else(|| {
+                p.link.take().map(|l| {
+                    Box::new(log_row::ReportRow(l.report)) as Box<dyn crate::pipeline::PostHook>
+                })
+            }),
+            _ => None,
+        };
+        self.answer_stalled(t, row, method, http1)
+    }
+
     /// (RFE-025) BYO admission checks 1 (posture) and 2 (source address): counted, logged at
     /// most once per credential per minute, answered 403.
     fn byo_gate(
@@ -540,7 +560,9 @@ impl Proxy {
                     return self.answer_killed(t, &method_name, http1, decided);
                 }
                 () = stall.tripped() => {
-                    return self.answer_stalled(t, None, &method_name, http1);
+                    job.0.abort();
+                    let decided = (&mut job.0).await.ok();
+                    return self.answer_stalled_decided(t, decided, &method_name, http1);
                 }
                 Ok(held) = &mut held_rx => {
                     return self.answer_held_push(
@@ -576,7 +598,7 @@ impl Proxy {
             }
         };
         if stall.is_set() {
-            return self.answer_stalled(t, None, &method_name, http1);
+            return self.answer_stalled_decided(t, Some(outcome), &method_name, http1);
         }
         // Closed just as the decision came: nothing is sent upstream.
         if t.held.is_killed() {
@@ -1115,6 +1137,10 @@ fn refused(hook: Option<Box<dyn crate::pipeline::PostHook>>, e: ApiError) -> Res
     guidance::response(&e)
 }
 
+/// Marks the refusal of a request a closed tunnel caught after its decision.
+#[derive(Clone)]
+struct AfterDecision;
+
 /// The refusal of a request the closing of its tunnel caught. After the decision the request may
 /// have reached the upstream, so the client is told not to send it again, whatever the refusal.
 fn closed_response(error: &ApiError, http1: bool, decided: bool) -> Response<Body> {
@@ -1123,6 +1149,7 @@ fn closed_response(error: &ApiError, http1: bool, decided: bool) -> Response<Bod
         let headers = res.headers_mut();
         headers.insert("x-should-retry", http::HeaderValue::from_static("false"));
         headers.remove(http::header::RETRY_AFTER);
+        res.extensions_mut().insert(AfterDecision);
     }
     closing(&mut res, http1);
     res
