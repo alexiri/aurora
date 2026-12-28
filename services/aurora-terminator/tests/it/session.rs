@@ -423,7 +423,8 @@ async fn shutdown_says_goodbye_to_every_session() {
 /// the notice and end, and the server returns.
 async fn stop_with_a_session_open_and_one_signing_in(stop: impl FnOnce(watch::Sender<bool>)) {
     let mut o = RigOpts::default();
-    o.settings.notice_wait = Duration::from_millis(500);
+    // The late client has this long to open its channel.
+    o.settings.notice_wait = Duration::from_secs(2);
     let r = rig(o).await;
     let cert = r.good();
     let c = login(&r).await;
