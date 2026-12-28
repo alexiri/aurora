@@ -207,7 +207,7 @@ async fn add_by_email(
         }
         audit::commit_critical(tx, &ev).await?;
         if self_grant {
-            super::self_grant::notify_for_user(&s, a.org_id, ws, &c, role).await?;
+            super::self_grant::notify_committed(&s, a.org_id, ws, &c, role).await;
         }
         return Ok(Json(AddByEmailResponse {
             result: AddResult::Added,

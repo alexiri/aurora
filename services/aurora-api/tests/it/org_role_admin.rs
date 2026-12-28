@@ -13,6 +13,8 @@
 
 use crate::common::*;
 use aurora_api::domains::auth::mail::{Mail, MailError, Mailer};
+use aurora_api::domains::tenancy::self_grant::notify_committed;
+use aurora_api::http::auth::{Caller, Principal};
 use aurora_db::repo::gateway;
 use axum::http::Method;
 use serde_json::{Value, json};
@@ -1151,6 +1153,42 @@ async fn a_failing_self_grant_notice_keeps_the_group_change() {
         before,
         "the failing mailer sent nothing"
     );
+}
+
+/// A notice that fails after its change committed is logged as an error and returns nothing a
+/// route could answer with. No database state a request can leave behind makes it fail, so the
+/// function is called for a workspace that is not there.
+#[tokio::test]
+async fn a_self_grant_notice_that_fails_after_the_commit_is_logged_as_an_error() {
+    let logs = crate::channel_presence_connection::Logs::default();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(logs.clone())
+            .with_ansi(false)
+            .finish(),
+    );
+    tracing::callsite::rebuild_interest_cache();
+    let f = owner_case().await;
+    let caller = Caller {
+        user_id: f.admin,
+        email: "admin@x.io".into(),
+        is_instance_admin: false,
+        principal: Principal::Session { id: Uuid::now_v7() },
+        ip: None,
+    };
+    let missing = Uuid::now_v7();
+    let before = f.h.mail.sent().len();
+    notify_committed(&f.h.state, f.org, missing, &caller, "owner").await;
+    let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let line = text
+        .lines()
+        .find(|l| l.contains("self-grant notice"))
+        .expect("the failure is logged");
+    assert!(
+        line.contains("ERROR") && line.contains(&missing.to_string()),
+        "{line}"
+    );
+    assert_eq!(f.h.mail.sent().len(), before);
 }
 
 /// The admin's own setups stop: a creator-anchored schedule of an admin without own access is

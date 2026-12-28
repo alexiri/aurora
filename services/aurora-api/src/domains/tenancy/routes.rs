@@ -1000,7 +1000,7 @@ async fn put_access(
     audit::commit_critical(tx, &ev).await?;
     if self_grant {
         // (FIX-234 review 5) The notice names the actor by their display name, never the
-        // e-mail — `notify_for_user` resolves it like the other notices.
+        // e-mail — `notify_committed` resolves it like the other notices.
         crate::domains::tenancy::self_grant::notify_committed(
             &s,
             a.org_id,

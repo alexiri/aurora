@@ -52,11 +52,11 @@ pub async fn audit_tx(
     Ok(())
 }
 
-/// [`notify_for_user`] after the change committed: a failing notice is logged and the change
-/// stands.
+/// Tells the owners after the change committed. A notice that fails is logged and the change
+/// stands: no route may answer an error for it.
 pub async fn notify_committed(state: &AppState, org: Uuid, ws: Uuid, actor: &Caller, role: &str) {
     if let Err(e) = notify_for_user(state, org, ws, actor, role).await {
-        tracing::warn!(
+        tracing::error!(
             error = %e,
             workspace = %ws,
             "self-grant notice after the change failed; the change stands"
@@ -138,7 +138,7 @@ fn people_path(org_slug: &str, ws_slug: &str) -> String {
 /// Tell the owners. Fire-and-forget per recipient (a failed send is logged, as in the other
 /// notifiers); called after the self-grant's transaction committed.
 #[allow(clippy::too_many_arguments)]
-pub async fn notify(
+async fn notify(
     state: &AppState,
     org: Uuid,
     ws: Uuid,
@@ -179,14 +179,12 @@ pub async fn notify(
     Ok(())
 }
 
-/// The same notice for a self-grant that already knows the caller is the target (e.g.
-/// by-email): fetches the names, slugs and the actor's org role, then sends. Called after the
-/// commit.
-pub async fn notify_for_user(
+/// Fetches the names, slugs and the actor's org role, then sends.
+async fn notify_for_user(
     state: &AppState,
     org: Uuid,
     ws: Uuid,
-    actor: &crate::http::auth::Caller,
+    actor: &Caller,
     role: &str,
 ) -> Result<(), ApiError> {
     let (org_slug, ws_slug, ws_name): (String, String, String) = sqlx::query_as(
