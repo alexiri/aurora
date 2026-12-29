@@ -8,7 +8,7 @@ This page is the review policy for those PRs.
 | Ecosystem | Directory | Weekly slot (Europe/Zurich) | PR shape |
 |---|---|---|---|
 | `cargo` | `/` (the root workspace, `Cargo.lock`) | Mon 06:00 | one grouped PR for minor + patch; each major its own PR |
-| `cargo` | `plugins/builtin/{aws-keys,github,google-workspace}/hooks` (own lockfiles, D-77) | Mon 06:30 | grouped minor + patch |
+| `cargo` | `plugins/builtin/{aws-keys,github,google-workspace}/hooks` (own lockfiles, D-77; each folder's `.cargo/config.toml` switches the compile cache off, which Dependabot cannot run) | Mon 06:30 | grouped minor + patch |
 | `npm` (pnpm) | `web/` (`pnpm-lock.yaml`) | Tue 06:00 | grouped minor + patch; majors separate |
 | `npm` | `images/sandbox/harness/claude-code` | Tue 06:30 | nothing: the CLI is ignored (below) |
 | `npm` | `images/sandbox/harness/pi` | Tue 06:30 | nothing: the CLI is ignored (below) |

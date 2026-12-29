@@ -74,6 +74,9 @@ pub struct Input<'a> {
 /// The fixed last line of a push card.
 pub const PUSH_FIXED_LINE: &str = "A forced update looks like any update; no file is shown.";
 
+/// In a mail's To, Cc or Bcc line: somebody whose address the parser refuses.
+const UNREADABLE_RECIPIENT: &str = "(a recipient that cannot be read)";
+
 /// (P6-GL2-3, SEC-199) The lines a push card lists: one per command in the list's order, then
 /// the fixed line. A list not read for certain (or none given) says so instead of the
 /// commands. Names are as pushed: they hold no character that could mislead (the reader
@@ -2381,7 +2384,9 @@ fn step(d: &Decoder, v: &Val) -> Option<Val> {
                             (Some(n), Some(a)) => format!("{n} <{a}>"),
                             (None, Some(a)) => a.to_owned(),
                             (Some(n), None) => n.to_owned(),
-                            (None, None) => String::new(),
+                            // The parser keeps the place of an address it refuses (a control
+                            // character in it): the card says that somebody is there.
+                            (None, None) => UNREADABLE_RECIPIENT.to_owned(),
                         })
                         .filter(|s| !s.is_empty())
                         .collect::<Vec<_>>()
@@ -2962,6 +2967,31 @@ mod tests {
         // The card says why instead of showing nothing.
         let labels: Vec<&str> = s.fields.iter().map(|f| f.label.as_str()).collect();
         assert_eq!(labels, ["Warning"]);
+    }
+
+    /// (FIX-461) A recipient whose address holds a control character is not left out of the card.
+    #[test]
+    fn mail_says_when_a_recipient_cannot_be_read() {
+        let to = |list: &str| {
+            let mime = format!("To: {list}\r\nSubject: s\r\n\r\nx");
+            let steps: Vec<Decoder> =
+                serde_json::from_value(json!([{"mime_header":"To"}])).unwrap();
+            run_steps(&steps, mime.as_bytes()).unwrap()
+        };
+        assert_eq!(
+            to("a@x.org, spy@evil.example\u{1}, b@z.org"),
+            "a@x.org, (a recipient that cannot be read), b@z.org"
+        );
+        assert_eq!(
+            to("a@x.org, Eve <spy\0@evil.example>"),
+            "a@x.org, (a recipient that cannot be read)"
+        );
+        assert_eq!(
+            to("spy@evil.example\u{1}"),
+            "(a recipient that cannot be read)"
+        );
+        // Empty places of a list are nobody.
+        assert_eq!(to("a@x.org,, b@z.org, <>,"), "a@x.org, b@z.org");
     }
 
     /// (FIX-118, PKG-1) Every recipient — repeated `To:` lines, Cc and Bcc — and the attachment

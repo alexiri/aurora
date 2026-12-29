@@ -1,0 +1,4 @@
+# Dependabot copies the repository's .cargo/config.toml next to this crate's files, but not the wrapper script it
+# names, and then cannot run rustc. This nearer file switches the wrapper (a compile cache) off for this crate.
+[build]
+rustc-wrapper = ""
