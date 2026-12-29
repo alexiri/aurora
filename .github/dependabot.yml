@@ -55,6 +55,8 @@ updates:
 
   # --- Rust: standalone hook guests of the built-in plugins (own Cargo.lock and [workspace]) ----
   # Each ships inside a signed built-in package (D-77); one PR per hook crate keeps the review small.
+  # Each folder has its own .cargo/config.toml without the compile cache wrapper: Dependabot copies that setting
+  # from the repository's root but not the script it names.
   - package-ecosystem: cargo
     directories:
       - /plugins/builtin/aws-keys/hooks
