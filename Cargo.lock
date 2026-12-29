@@ -303,7 +303,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "aurora-api"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-channels"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-core",
  "aurora-crypto",
@@ -391,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-cli"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "anyhow",
  "aurora-client",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-client"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "reqwest",
  "serde",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-config"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-core",
  "aurora-counters",
@@ -452,7 +452,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-conformance-connector"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-connector-fake"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "aurora-channels",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-connector-gitlab"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "aurora-channels",
@@ -523,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-connector-host"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-config",
  "aurora-connector-fake",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-connector-jira"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "aurora-channels",
@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-connector-mattermost"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "aurora-channels",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-connector-sdk"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "aurora-core",
@@ -633,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-connectors-builtin"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-connector-fake",
  "aurora-connector-gitlab",
@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-core"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -682,7 +682,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-counters"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "aurora-counters",
@@ -700,7 +700,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-crypto"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-core",
  "aws-lc-rs",
@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-db"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "aurora-config",
@@ -734,7 +734,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-e2e-gateway"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "anyhow",
  "aurora-config",
@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-e2e-hosted"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "anyhow",
  "aurora-config",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-gateway"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -851,11 +851,11 @@ dependencies = [
 
 [[package]]
 name = "aurora-hook-wit"
-version = "0.3.8"
+version = "0.3.9"
 
 [[package]]
 name = "aurora-hookhost"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-config",
  "aurora-core",
@@ -883,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-llm"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "aurora-config",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-plugin-sdk"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-registry",
  "wit-bindgen 0.62.0",
@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-policy"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-core",
  "aws-lc-rs",
@@ -934,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-protocol"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-core",
  "schemars 1.2.3",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-registry"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-core",
  "aurora-crypto",
@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-relay"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-config",
  "aurora-core",
@@ -997,7 +997,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-runner"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "aurora-config",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-secrets"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-sqlclass"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "pg_query",
  "serde",
@@ -1077,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-summary"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-core",
  "aurora-policy",
@@ -1092,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-supervisor"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "aurora-core",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-template"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-core",
  "base64 0.23.1",
@@ -1150,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-terminator"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-config",
  "aurora-core",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-testkit"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "anyhow",
  "aurora-db",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-webhook"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "aurora-core",
  "hex",

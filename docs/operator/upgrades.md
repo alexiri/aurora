@@ -9,7 +9,7 @@ notes where the shipped artifacts do not follow them yet.
 1. Read the release notes for schema and contract changes.
 2. Back up Postgres, the keyring, the signing key and the gateway CA ([backups.md](backups.md)).
 3. Check the current state: `curl -i https://<external-url>/v1/instance`, and the pods are healthy.
-4. Choose the new version. Set `image.tag` (default: the chart appVersion, `0.3.8`).
+4. Choose the new version. Set `image.tag` (default: the chart appVersion, `0.3.9`).
 5. **External database: give the gateway its own login first** (FIX-106, D-178 Q-R5-11, D-182). From
    this release the chart refuses to render with an external database (`postgres.enabled: false`, the
    default) unless the gateway has its own least-privilege role: create the role and a Secret with key
@@ -152,6 +152,11 @@ keep running, and their sessions through the runner are interrupted while it is 
 *Release-note text:* "An agent whose runner is lost keeps its files: on Kubernetes another runner in the
 same namespace takes over its home volume, and otherwise the agent waits for its runner and the dashboard
 says so. The runner's Role in the sandbox namespace now has `get` on that namespace."
+
+**Approval cards for outgoing mail name a recipient that cannot be read.** In 0.3.7 and 0.3.8 the card left
+out a recipient whose address contains control characters, so the person approving did not see that the
+message had one more recipient. The card now lists it as "(a recipient that cannot be read)". Nothing needs
+to be done after the upgrade.
 
 ## Rules that make a rolling upgrade safe
 
